@@ -1,0 +1,55 @@
+# we-family
+
+一个面向多人和 AI 共同创作的 macOS 项目。第一个版本提供个人创作工作区，可以聊天、生成图片、在历史里继续创作，并在起草企划、编排图文或比较创意时使用技能。多人房间的权限、同步和共同改稿列入后续里程碑。[完整计划](docs/PLAN.md)
+
+## 运行
+
+解压 macOS 发布包后，将 **We Family.app** 拖入“应用程序”并打开。当前提供 Apple Silicon 构建，使用临时签名。首发包的实测环境和限制见[验收记录](docs/VALIDATION.md)。
+
+打开「模型设置」，填入已有 **LiteLLM Proxy** 的地址和访问密钥，点击「读取模型列表」，选定网关中的对话与图片模型。可以使用已有团队网关，也可以按下文启动本机网关。「自动选择」技能模式需要支持工具调用的对话模型。「日常对话」及手选技能支持普通流式对话。图片编辑需要所选网关模型支持 `/v1/images/edits`。
+
+聊天、图片和模型设置保存在 `~/Library/Application Support/we-family/`。网关密钥只写入当前用户可访问的本地数据库，模型供应商密钥由 LiteLLM 管理。
+
+## 启动 LiteLLM Proxy
+
+[网关配置](gateway/litellm.yaml) 固定了 `studio-chat` 和 `studio-image` 两个别名。设置以下环境变量后从项目根运行。对话模型填写供应商前缀及所获授权的实际模型名。图片模型选择同时支持生图和编辑、能返回 Base64 图片的模型。供应商密钥可相同。
+
+```sh
+export LITELLM_MASTER_KEY="sk-$(openssl rand -hex 32)"
+# 按实际账号设置 WE_FAMILY_CHAT_MODEL、WE_FAMILY_CHAT_PROVIDER_KEY
+# 以及 WE_FAMILY_IMAGE_MODEL、WE_FAMILY_IMAGE_PROVIDER_KEY
+docker run --rm -p 127.0.0.1:4000:4000 \
+  --env LITELLM_MASTER_KEY \
+  --env WE_FAMILY_CHAT_MODEL --env WE_FAMILY_CHAT_PROVIDER_KEY \
+  --env WE_FAMILY_IMAGE_MODEL --env WE_FAMILY_IMAGE_PROVIDER_KEY \
+  -v "$PWD/gateway/litellm.yaml:/app/config.yaml:ro" \
+  ghcr.io/berriai/litellm:v1.108.20 --config /app/config.yaml --port 4000
+```
+
+也可在独立 Python 3.12 虚拟环境安装 `litellm[proxy]==1.108.20`，运行 `litellm --config gateway/litellm.yaml --host 127.0.0.1 --port 4000`。本机应用默认连 `http://127.0.0.1:4000/v1`。团队网关使用管理员分配的地址和限权密钥。[官方网关配置](https://docs.litellm.ai/docs/proxy/configuration/overview)
+
+## 从源码构建
+
+在 macOS 上安装 Xcode Command Line Tools、Node.js 与项目声明的 pnpm。使用适配本机架构的独立 Node 运行时打包。详见打包脚本对二进制和许可证的检查。
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+pnpm test
+pnpm macos
+```
+
+应用与压缩包在 `release/`。桌面壳负责启动和关闭服务，分发包内含 Web 界面、技能、服务端及 Node。
+
+## 仓库结构
+
+| 目录 | 内容 |
+| --- | --- |
+| desktop | Swift、AppKit 窗口和 WebKit 宿主 |
+| web | assistant-ui 工作区和模型设置 |
+| server | 本地 API、模型适配与 SQLite 持久化 |
+| gateway | LiteLLM 模型别名与本机网关配置 |
+| skills | 企划共写、叙事编辑、图文编排、同稿试案、装饰配图 |
+| scripts | macOS 构建与打包 |
+
+技术选型、旧能力去留、协作数据边界与各阶段验收见[完整计划](docs/PLAN.md)。

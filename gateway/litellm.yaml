@@ -1,0 +1,18 @@
+model_list:
+  - model_name: studio-chat
+    litellm_params:
+      model: os.environ/WE_FAMILY_CHAT_MODEL
+      api_key: os.environ/WE_FAMILY_CHAT_PROVIDER_KEY
+  - model_name: studio-image
+    litellm_params:
+      model: os.environ/WE_FAMILY_IMAGE_MODEL
+      api_key: os.environ/WE_FAMILY_IMAGE_PROVIDER_KEY
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+
+litellm_settings:
+  telemetry: false
+
+router_settings:
+  num_retries: 0

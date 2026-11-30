@@ -1,0 +1,18 @@
+{
+  "name": "@we-family/server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node dist/index.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@ai-sdk/openai": "4.0.109",
+    "@ai-sdk/provider-utils": "5.0.75",
+    "ai": "7.0.163",
+    "yaml": "2.9.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {"esbuild": "0.25.12"}
+}
