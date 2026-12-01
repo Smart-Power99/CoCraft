@@ -1,3 +1,5 @@
+import type { Block } from "./artifacts";
+
 export type Role = "owner" | "editor" | "viewer";
 
 export type UserRef = {
@@ -66,19 +68,64 @@ export type RoomSummary = {
 
 export type AutoStatus = "idle" | "pending" | "working" | "unavailable" | "limit";
 
+export type AutoPhase = "waiting" | "reading" | "thinking" | "writing";
+
 export type RoomAutoState = {
   enabled: boolean;
   status: AutoStatus;
   artifactId: string | null;
+  phase: AutoPhase | null;
+  messageIds: string[];
+  likely: boolean;
+  startedAt: string | null;
+};
+
+export type AutoDoneOutcome = "changed" | "no_change" | "failed" | "cancelled";
+
+export type AutoDoneEvent = {
+  messageIds: string[];
+  outcome: AutoDoneOutcome;
+  artifactId: string | null;
+  versionId: string | null;
+};
+
+export type AutoPreviewEvent = {
+  artifactId: string | null;
+  baseVersionId: string | null;
+  title: string;
+  blocks: Block[];
+  newIds: string[];
+  changedIds: string[];
+  removedIds: string[];
+  typingId: string | null;
 };
 
 export const DEFAULT_ROOM_AUTO: RoomAutoState = {
   enabled: true,
   status: "idle",
   artifactId: null,
+  phase: null,
+  messageIds: [],
+  likely: false,
+  startedAt: null,
 };
 
 const AUTO_STATUSES = new Set<AutoStatus>(["idle", "pending", "working", "unavailable", "limit"]);
+const AUTO_PHASES = new Set<AutoPhase>(["waiting", "reading", "thinking", "writing"]);
+const AUTO_DONE_OUTCOMES = new Set<AutoDoneOutcome>(["changed", "no_change", "failed", "cancelled"]);
+const BLOCK_TYPES = new Set<Block["type"]>([
+  "heading",
+  "paragraph",
+  "list",
+  "quote",
+  "table",
+  "code",
+]);
+
+function normalizeStringArray(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((item): item is string => typeof item === "string" && item.length > 0);
+}
 
 export function normalizeRoomAuto(
   raw: unknown,
@@ -93,13 +140,91 @@ export function normalizeRoomAuto(
     typeof record.status === "string" && AUTO_STATUSES.has(record.status as AutoStatus)
       ? (record.status as AutoStatus)
       : fallback.status;
+  const active = status === "pending" || status === "working";
   const artifactId =
     typeof record.artifactId === "string"
       ? record.artifactId
       : record.artifactId === null
         ? null
-        : fallback.artifactId;
-  return { enabled, status, artifactId };
+        : active
+          ? fallback.artifactId
+          : null;
+  if (!active) {
+    return {
+      enabled,
+      status,
+      artifactId: null,
+      phase: null,
+      messageIds: [],
+      likely: false,
+      startedAt: null,
+    };
+  }
+  const phase =
+    typeof record.phase === "string" && AUTO_PHASES.has(record.phase as AutoPhase)
+      ? (record.phase as AutoPhase)
+      : record.phase === null
+        ? null
+        : status === "pending"
+          ? "waiting"
+          : null;
+  const messageIds = "messageIds" in record ? normalizeStringArray(record.messageIds) : [];
+  const likely = typeof record.likely === "boolean" ? record.likely : false;
+  const startedAt =
+    typeof record.startedAt === "string" && record.startedAt.length > 0 ? record.startedAt : null;
+  return {
+    enabled,
+    status,
+    artifactId,
+    phase,
+    messageIds,
+    likely,
+    startedAt,
+  };
+}
+
+export function normalizeAutoDone(raw: unknown): AutoDoneEvent | null {
+  if (!raw || typeof raw !== "object") return null;
+  const record = raw as Record<string, unknown>;
+  if (
+    typeof record.outcome !== "string" ||
+    !AUTO_DONE_OUTCOMES.has(record.outcome as AutoDoneOutcome)
+  ) {
+    return null;
+  }
+  return {
+    messageIds: normalizeStringArray(record.messageIds),
+    outcome: record.outcome as AutoDoneOutcome,
+    artifactId: typeof record.artifactId === "string" ? record.artifactId : null,
+    versionId: typeof record.versionId === "string" ? record.versionId : null,
+  };
+}
+
+export function normalizeAutoPreview(raw: unknown): AutoPreviewEvent | null {
+  if (!raw || typeof raw !== "object") return null;
+  const record = raw as Record<string, unknown>;
+  if (!Array.isArray(record.blocks)) return null;
+  const blocks: Block[] = [];
+  for (const item of record.blocks) {
+    if (!item || typeof item !== "object") continue;
+    const b = item as Record<string, unknown>;
+    if (typeof b.id !== "string" || !b.id || typeof b.text !== "string") continue;
+    const type: Block["type"] =
+      typeof b.type === "string" && BLOCK_TYPES.has(b.type as Block["type"])
+        ? (b.type as Block["type"])
+        : "paragraph";
+    blocks.push({ id: b.id, type, text: b.text });
+  }
+  return {
+    artifactId: typeof record.artifactId === "string" ? record.artifactId : null,
+    baseVersionId: typeof record.baseVersionId === "string" ? record.baseVersionId : null,
+    title: typeof record.title === "string" ? record.title : "",
+    blocks,
+    newIds: normalizeStringArray(record.newIds),
+    changedIds: normalizeStringArray(record.changedIds),
+    removedIds: normalizeStringArray(record.removedIds),
+    typingId: typeof record.typingId === "string" && record.typingId.length > 0 ? record.typingId : null,
+  };
 }
 
 export type RoomDetail = {
@@ -120,6 +245,7 @@ export type SystemEvent =
   | "room.created"
   | "room.renamed"
   | "room.auto_organize"
+  | "room.auto_organize_changed"
   | "member.joined"
   | "member.left"
   | "member.removed"
@@ -185,7 +311,7 @@ export type RoomSnapshotResponse = {
   messages: Message[];
   hasMore: boolean;
   rev: number;
-  auto?: RoomAutoState;
+  auto?: Partial<RoomAutoState>;
 };
 
 export type UpdateModelPayload =

@@ -4,8 +4,11 @@ import { api } from "../api/client";
 import {
   DEFAULT_ROOM_AUTO,
   isApiError,
+  normalizeAutoDone,
+  normalizeAutoPreview,
   normalizeRoomAuto,
   type ApiError,
+  type AutoPreviewEvent,
   type Member,
   type Message,
   type PendingAttachment,
@@ -20,6 +23,11 @@ import { applyRoomEvent, notifyRoomReconnected } from "../stage";
 import { useApp } from "./AppContext";
 
 export type ConnectionStatus = "connected" | "reconnecting" | "reconnected";
+
+export type AutoNoChangeNotice = {
+  id: number;
+  fading: boolean;
+};
 
 export type RevokedState = {
   reason: "removed" | "left" | "not_found";
@@ -124,6 +132,9 @@ export function useRoom(roomId: string) {
   const [room, setRoom] = useState<RoomDetail | null>(null);
   const [role, setRole] = useState<Role | null>(null);
   const [auto, setAuto] = useState<RoomAutoState>(DEFAULT_ROOM_AUTO);
+  const [autoPreview, setAutoPreview] = useState<AutoPreviewEvent | null>(null);
+  const [autoNoChangeNotice, setAutoNoChangeNotice] = useState<AutoNoChangeNotice | null>(null);
+  const [failedAutoMessageIds, setFailedAutoMessageIds] = useState<Set<string>>(() => new Set());
   const [members, setMembers] = useState<Member[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [pendingMessages, setPendingMessages] = useState<PendingMessage[]>([]);
@@ -138,6 +149,11 @@ export function useRoom(roomId: string) {
   const roomIdRef = useRef(roomId);
   const roomRef = useRef<RoomDetail | null>(null);
   const autoRef = useRef<RoomAutoState>(DEFAULT_ROOM_AUTO);
+  const roundHadPlaceholderRef = useRef(false);
+  const noChangeSeqRef = useRef(0);
+  const noChangeFadeTimerRef = useRef<number | null>(null);
+  const noChangeClearTimerRef = useRef<number | null>(null);
+  const failedAutoTimersRef = useRef<Map<string, number>>(new Map());
   const meRef = useRef(me);
   const pendingAttachmentsRef = useRef<Map<string, PendingAttachment[]>>(new Map());
   const connectionStatusRef = useRef<ConnectionStatus>("connected");
@@ -178,6 +194,132 @@ export function useRoom(roomId: string) {
     setConnectionStatus(next);
   }, []);
 
+  const clearNoChangeTimers = useCallback(() => {
+    if (noChangeFadeTimerRef.current !== null) {
+      window.clearTimeout(noChangeFadeTimerRef.current);
+      noChangeFadeTimerRef.current = null;
+    }
+    if (noChangeClearTimerRef.current !== null) {
+      window.clearTimeout(noChangeClearTimerRef.current);
+      noChangeClearTimerRef.current = null;
+    }
+  }, []);
+
+  const clearNoChangeNotice = useCallback(() => {
+    clearNoChangeTimers();
+    setAutoNoChangeNotice(null);
+  }, [clearNoChangeTimers]);
+
+  const showNoChangeNotice = useCallback(() => {
+    clearNoChangeTimers();
+    const id = ++noChangeSeqRef.current;
+    setAutoNoChangeNotice({ id, fading: false });
+    const reduceMotion =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    noChangeFadeTimerRef.current = window.setTimeout(() => {
+      noChangeFadeTimerRef.current = null;
+      if (!mountedRef.current || noChangeSeqRef.current !== id) return;
+      if (reduceMotion) {
+        setAutoNoChangeNotice(null);
+        return;
+      }
+      setAutoNoChangeNotice((prev) => (prev && prev.id === id ? { ...prev, fading: true } : prev));
+      noChangeClearTimerRef.current = window.setTimeout(() => {
+        noChangeClearTimerRef.current = null;
+        if (!mountedRef.current || noChangeSeqRef.current !== id) return;
+        setAutoNoChangeNotice((prev) => (prev && prev.id === id ? null : prev));
+      }, 360);
+    }, 2500);
+  }, [clearNoChangeTimers]);
+
+  const clearAllFailedAutoMessages = useCallback(() => {
+    for (const timer of failedAutoTimersRef.current.values()) {
+      window.clearTimeout(timer);
+    }
+    failedAutoTimersRef.current.clear();
+    setFailedAutoMessageIds(new Set());
+  }, []);
+
+  const clearFailedAutoMessages = useCallback((ids: string[]) => {
+    if (ids.length === 0) return;
+    let removedAny = false;
+    for (const id of ids) {
+      const timer = failedAutoTimersRef.current.get(id);
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        failedAutoTimersRef.current.delete(id);
+        removedAny = true;
+      }
+    }
+    if (!removedAny) return;
+    setFailedAutoMessageIds((prev) => {
+      let changed = false;
+      for (const id of ids) {
+        if (prev.has(id)) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return prev;
+      const next = new Set(prev);
+      for (const id of ids) next.delete(id);
+      return next;
+    });
+  }, []);
+
+  const markFailedAutoMessages = useCallback((ids: string[]) => {
+    if (ids.length === 0) return;
+    setFailedAutoMessageIds((prev) => {
+      const next = new Set(prev);
+      for (const id of ids) next.add(id);
+      return next;
+    });
+    for (const id of ids) {
+      const existing = failedAutoTimersRef.current.get(id);
+      if (existing !== undefined) {
+        window.clearTimeout(existing);
+      }
+      const timer = window.setTimeout(() => {
+        failedAutoTimersRef.current.delete(id);
+        if (!mountedRef.current) return;
+        setFailedAutoMessageIds((prev) => {
+          if (!prev.has(id)) return prev;
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+      }, 5000);
+      failedAutoTimersRef.current.set(id, timer);
+    }
+  }, []);
+
+  const applyAutoState = useCallback(
+    (next: RoomAutoState) => {
+      autoRef.current = next;
+      setAuto(next);
+      if (next.status === "pending" || next.status === "working") {
+        if (next.likely && next.messageIds.length > 0) {
+          roundHadPlaceholderRef.current = true;
+          clearNoChangeNotice();
+        } else {
+          roundHadPlaceholderRef.current = false;
+        }
+        clearFailedAutoMessages(next.messageIds);
+        if (next.status !== "working") {
+          setAutoPreview(null);
+        }
+      } else {
+        setAutoPreview(null);
+        if (!next.enabled || next.status === "limit" || next.status === "unavailable") {
+          roundHadPlaceholderRef.current = false;
+          clearNoChangeNotice();
+        }
+      }
+    },
+    [clearFailedAutoMessages, clearNoChangeNotice],
+  );
+
   const clearTimers = useCallback(() => {
     if (disconnectTimerRef.current !== null) {
       window.clearTimeout(disconnectTimerRef.current);
@@ -191,7 +333,12 @@ export function useRoom(roomId: string) {
       window.clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
     }
-  }, []);
+    clearNoChangeTimers();
+    for (const timer of failedAutoTimersRef.current.values()) {
+      window.clearTimeout(timer);
+    }
+    failedAutoTimersRef.current.clear();
+  }, [clearNoChangeTimers]);
 
   const closeStream = useCallback(() => {
     if (esRef.current) {
@@ -206,6 +353,10 @@ export function useRoom(roomId: string) {
       revokedRef.current = true;
       closeStream();
       clearTimers();
+      roundHadPlaceholderRef.current = false;
+      setAutoPreview(null);
+      setAutoNoChangeNotice(null);
+      setFailedAutoMessageIds(new Set());
       setRevoked({ reason, roomName: roomName ?? roomRef.current?.name });
       setMessages([]);
       clearAllPendingPreviews();
@@ -223,7 +374,7 @@ export function useRoom(roomId: string) {
       setRoom(snap.room);
       setRole(snap.role);
       if (snap.auto !== undefined) {
-        setAuto(normalizeRoomAuto(snap.auto));
+        applyAutoState(normalizeRoomAuto(snap.auto));
       }
       setMembers(snap.members);
       lastRevRef.current = Math.max(lastRevRef.current, snap.rev);
@@ -244,7 +395,7 @@ export function useRoom(roomId: string) {
         }
       }
     }
-  }, [enterRevoked, handleUnauthenticated, roomId]);
+  }, [applyAutoState, enterRevoked, handleUnauthenticated, roomId]);
 
   const connectStreamRef = useRef<() => void>(() => {});
   const loadRoomRef = useRef<() => Promise<void>>(async () => {});
@@ -268,7 +419,7 @@ export function useRoom(roomId: string) {
       setRoom(snap.room);
       setRole(snap.role);
       if (snap.auto !== undefined) {
-        setAuto(normalizeRoomAuto(snap.auto));
+        applyAutoState(normalizeRoomAuto(snap.auto));
       }
       setMembers(snap.members);
       lastRevRef.current = Math.max(lastRevRef.current, snap.rev);
@@ -294,7 +445,7 @@ export function useRoom(roomId: string) {
       }
       scheduleReconnect();
     }
-  }, [enterRevoked, handleUnauthenticated, roomId, scheduleReconnect]);
+  }, [applyAutoState, enterRevoked, handleUnauthenticated, roomId, scheduleReconnect]);
 
   const connectStream = useCallback(() => {
     if (revokedRef.current || !mountedRef.current) return;
@@ -364,24 +515,38 @@ export function useRoom(roomId: string) {
 
       if (msg.kind === "system") {
         applyRoomEvent(msg);
+        if (msg.event === "artifact.auto") {
+          setAutoPreview(null);
+          if (msg.data && Array.isArray(msg.data.messageIds)) {
+            const ids = msg.data.messageIds.filter((x): x is string => typeof x === "string");
+            clearFailedAutoMessages(ids);
+          }
+        }
         if (msg.event === "room.renamed" && msg.data && typeof msg.data.name === "string") {
           const newName = msg.data.name;
           setRoom((prev) => (prev ? { ...prev, name: newName } : prev));
         }
         if (
-          msg.event === "room.auto_organize" &&
+          (msg.event === "room.auto_organize" || msg.event === "room.auto_organize_changed") &&
           msg.data &&
           typeof msg.data.autoOrganize === "boolean"
         ) {
           const nextEnabled = msg.data.autoOrganize;
-          setAuto((prev) => ({
-            ...prev,
-            enabled: nextEnabled,
-            status:
-              !nextEnabled && (prev.status === "pending" || prev.status === "working")
-                ? "idle"
-                : prev.status,
-          }));
+          const prev = autoRef.current;
+          const nextStatus =
+            !nextEnabled && (prev.status === "pending" || prev.status === "working")
+              ? "idle"
+              : prev.status;
+          applyAutoState(
+            normalizeRoomAuto(
+              {
+                ...prev,
+                enabled: nextEnabled,
+                status: nextStatus,
+              },
+              prev,
+            ),
+          );
         }
         if (msg.event === "member.role_changed" && msg.data) {
           const targetUser = msg.data.user as { id?: string } | undefined;
@@ -521,7 +686,76 @@ export function useRoom(roomId: string) {
         return;
       }
       if (!payload || typeof payload !== "object") return;
-      setAuto((prev) => normalizeRoomAuto(payload, prev));
+      applyAutoState(normalizeRoomAuto(payload, autoRef.current));
+    });
+
+    es.addEventListener("auto.preview", (event) => {
+      if (esRef.current !== es || !mountedRef.current) return;
+      const msgEvent = event as MessageEvent<string>;
+      let payload: unknown;
+      try {
+        payload = JSON.parse(msgEvent.data);
+      } catch {
+        return;
+      }
+      const preview = normalizeAutoPreview(payload);
+      if (!preview) return;
+      roundHadPlaceholderRef.current = true;
+      clearNoChangeNotice();
+      setAutoPreview(preview);
+    });
+
+    es.addEventListener("auto.done", (event) => {
+      if (esRef.current !== es || !mountedRef.current) return;
+      const msgEvent = event as MessageEvent<string>;
+      let payload: unknown;
+      try {
+        payload = JSON.parse(msgEvent.data);
+      } catch {
+        return;
+      }
+      const done = normalizeAutoDone(payload);
+      if (!done) return;
+
+      setAutoPreview(null);
+      const hadPlaceholder = roundHadPlaceholderRef.current;
+      roundHadPlaceholderRef.current = false;
+
+      // Clear active auto state immediately if this done event corresponds to the current batch
+      const cur = autoRef.current;
+      if (cur.status === "working" || (cur.status === "pending" && done.outcome === "cancelled")) {
+        const doneSet = new Set(done.messageIds);
+        const matchesCurrent =
+          done.messageIds.length === 0 ||
+          cur.messageIds.length === 0 ||
+          cur.messageIds.every((id) => doneSet.has(id));
+        if (matchesCurrent) {
+          const idleAuto: RoomAutoState = {
+            ...cur,
+            status: "idle",
+            artifactId: null,
+            phase: null,
+            messageIds: [],
+            likely: false,
+            startedAt: null,
+          };
+          autoRef.current = idleAuto;
+          setAuto(idleAuto);
+        }
+      }
+
+      if (done.outcome === "no_change") {
+        clearFailedAutoMessages(done.messageIds);
+        if (hadPlaceholder) {
+          showNoChangeNotice();
+        }
+      } else if (done.outcome === "failed") {
+        clearNoChangeNotice();
+        markFailedAutoMessages(done.messageIds);
+      } else {
+        clearNoChangeNotice();
+        clearFailedAutoMessages(done.messageIds);
+      }
     });
 
     es.addEventListener("revoked", (event) => {
@@ -569,14 +803,19 @@ export function useRoom(roomId: string) {
     };
   }, [
     announce,
+    applyAutoState,
+    clearFailedAutoMessages,
+    clearNoChangeNotice,
     closeStream,
     enterRevoked,
+    markFailedAutoMessages,
     probeAfterClosed,
     refreshMe,
     releasePendingPreviews,
     roomId,
     scheduleRefreshRooms,
     setConnStatus,
+    showNoChangeNotice,
     syncRoomMeta,
   ]);
 
@@ -587,6 +826,8 @@ export function useRoom(roomId: string) {
     closeStream();
     clearTimers();
     clearAllPendingPreviews();
+    clearAllFailedAutoMessages();
+    roundHadPlaceholderRef.current = false;
     revokedRef.current = false;
     leavingSelfRef.current = false;
     lastReportedReadSeqRef.current = 0;
@@ -595,7 +836,10 @@ export function useRoom(roomId: string) {
     setLoading(true);
     setLoadError(null);
     setRevoked(null);
+    autoRef.current = DEFAULT_ROOM_AUTO;
     setAuto(DEFAULT_ROOM_AUTO);
+    setAutoPreview(null);
+    setAutoNoChangeNotice(null);
     setPendingMessages([]);
     setConnStatus("connected");
     setStoppingId(null);
@@ -605,7 +849,7 @@ export function useRoom(roomId: string) {
       if (!mountedRef.current || loadGenRef.current !== gen) return;
       setRoom(snap.room);
       setRole(snap.role);
-      setAuto(normalizeRoomAuto(snap.auto));
+      applyAutoState(normalizeRoomAuto(snap.auto));
       setMembers(snap.members);
       const sorted = snap.messages.map(normalizeMessage).sort((a, b) => a.seq - b.seq);
       setMessages(sorted);
@@ -633,6 +877,8 @@ export function useRoom(roomId: string) {
       }
     }
   }, [
+    applyAutoState,
+    clearAllFailedAutoMessages,
     clearAllPendingPreviews,
     clearTimers,
     closeStream,
@@ -962,16 +1208,18 @@ export function useRoom(roomId: string) {
   const setAutoOrganize = useCallback(
     async (enabled: boolean) => {
       const previous = autoRef.current;
-      const optimistic: RoomAutoState = {
-        ...previous,
-        enabled,
-        status:
-          !enabled && (previous.status === "pending" || previous.status === "working")
-            ? "idle"
-            : previous.status,
-      };
-      autoRef.current = optimistic;
-      setAuto(optimistic);
+      const optimistic = normalizeRoomAuto(
+        {
+          ...previous,
+          enabled,
+          status:
+            !enabled && (previous.status === "pending" || previous.status === "working")
+              ? "idle"
+              : previous.status,
+        },
+        previous,
+      );
+      applyAutoState(optimistic);
       try {
         const res = await api.updateRoomAutoOrganize(roomId, enabled);
         if (!mountedRef.current) return;
@@ -979,19 +1227,16 @@ export function useRoom(roomId: string) {
           setRoom(res.room);
         }
         if (res?.auto !== undefined) {
-          const nextAuto = normalizeRoomAuto(res.auto, optimistic);
-          autoRef.current = nextAuto;
-          setAuto(nextAuto);
+          applyAutoState(normalizeRoomAuto(res.auto, optimistic));
         }
       } catch (err) {
         if (mountedRef.current) {
-          autoRef.current = previous;
-          setAuto(previous);
+          applyAutoState(previous);
         }
         throw err;
       }
     },
-    [roomId],
+    [applyAutoState, roomId],
   );
 
   const changeMemberRole = useCallback(
@@ -1037,6 +1282,9 @@ export function useRoom(roomId: string) {
     room,
     role,
     auto,
+    autoPreview,
+    autoNoChangeNotice,
+    failedAutoMessageIds,
     members,
     messages,
     pendingMessages,
