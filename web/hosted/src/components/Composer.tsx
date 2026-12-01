@@ -40,6 +40,7 @@ type ComposerProps = {
   role: Role;
   skills: Skill[];
   isDesktop: boolean;
+  visible: boolean;
   streamingAiMessage: Message | null;
   stoppingId: string | null;
   onStopAi: (messageId: string) => Promise<void>;
@@ -83,6 +84,7 @@ export function Composer({
   role,
   skills,
   isDesktop,
+  visible,
   streamingAiMessage,
   stoppingId,
   onStopAi,
@@ -142,17 +144,13 @@ export function Composer({
     }
   }, [cancelAndClearAttachments, role]);
 
-  const adjustHeight = () => {
+  useEffect(() => {
     const el = textareaRef.current;
-    if (!el) return;
+    if (!el || !visible) return;
     el.style.height = "auto";
     const nextHeight = Math.min(Math.max(el.scrollHeight, 44), 120);
     el.style.height = `${nextHeight}px`;
-  };
-
-  useEffect(() => {
-    adjustHeight();
-  }, [text]);
+  }, [text, visible]);
 
   const updateAttachment = useCallback(
     (localId: string, updater: (item: ComposerAttachment) => ComposerAttachment) => {

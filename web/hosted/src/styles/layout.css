@@ -269,6 +269,10 @@
   min-height: 0;
 }
 
+.workbench-chat[hidden] {
+  display: none;
+}
+
 .workbench-body > .workbench-chat {
   flex: 0 0 clamp(290px, 28vw, 340px);
   border-left: 1px solid var(--pencil-mark);

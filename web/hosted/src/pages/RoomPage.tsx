@@ -439,35 +439,41 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
       )
     ) : null;
 
+  const chatVisible = isDesktop ? showChat : mobileTab === "chat";
   const chatNode =
     roomReady && room && role ? (
-      <section className="workbench-chat" aria-label="房间聊天">
-        {banners}
-        <Timeline
-          roomId={room.id}
-          ownerId={room.ownerId}
-          myUserId={me.id}
-          myRole={role}
-          messages={messages}
-          pendingMessages={pendingMessages}
-          skills={skills}
-          hasMore={hasMore}
-          loadingMore={loadingMore}
-          hasStreamingAi={streamingAiMessage !== null}
-          scrollRef={timelineScrollRef}
-          isNearBottomRef={isNearBottomRef}
-          onLoadOlder={loadOlderMessages}
-          onRetryPending={(cid) => void retryPendingMessage(cid)}
-          onRetryAi={handleRetryAi}
-          onOpenInvites={openInvites}
-          onOpenArtifactVersion={handleOpenArtifactVersion}
-        />
+      <section className="workbench-chat" aria-label="房间聊天" hidden={!chatVisible}>
+        {chatVisible && (
+          <>
+            {banners}
+            <Timeline
+              roomId={room.id}
+              ownerId={room.ownerId}
+              myUserId={me.id}
+              myRole={role}
+              messages={messages}
+              pendingMessages={pendingMessages}
+              skills={skills}
+              hasMore={hasMore}
+              loadingMore={loadingMore}
+              hasStreamingAi={streamingAiMessage !== null}
+              scrollRef={timelineScrollRef}
+              isNearBottomRef={isNearBottomRef}
+              onLoadOlder={loadOlderMessages}
+              onRetryPending={(cid) => void retryPendingMessage(cid)}
+              onRetryAi={handleRetryAi}
+              onOpenInvites={openInvites}
+              onOpenArtifactVersion={handleOpenArtifactVersion}
+            />
+          </>
+        )}
         <Composer
           roomId={room.id}
           me={me}
           role={role}
           skills={skills}
           isDesktop={isDesktop}
+          visible={chatVisible}
           streamingAiMessage={streamingAiMessage}
           stoppingId={stoppingId}
           onStopAi={stopAi}
@@ -537,7 +543,7 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
                 {!showChat ? banners : null}
                 {stageNode}
               </div>
-              {showChat ? chatNode : null}
+              {chatNode}
             </div>
           ) : (
             <div className="workbench-mobile">
@@ -560,8 +566,11 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
                               : msg.kind === "system"
                                 ? "动态"
                                 : (msg.author?.name ?? "成员");
+                          const imageCount = msg.attachments.length;
+                          const imagePreview = imageCount > 1 ? `[${imageCount} 张图片]` : "[图片]";
                           const preview =
                             msg.text.trim() ||
+                            (imageCount > 0 ? imagePreview : "") ||
                             (msg.kind === "ai" && msg.status === "streaming"
                               ? "正在回复…"
                               : "");
@@ -576,25 +585,26 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
                     </button>
                   ) : null}
                 </div>
-              ) : mobileTab === "chat" ? (
-                chatNode
-              ) : selectedId ? (
-                <div className="workbench-versions-mobile">
-                  <VersionRail
-                    roomId={room.id}
-                    artifactId={selectedId}
-                    role={role}
-                    me={me}
-                    onOpenStage={() => setMobileTab("stage")}
-                  />
-                </div>
-              ) : (
-                <div className="workbench-versions-empty">
-                  <p className="loading-line">
-                    这个房间还没有作品，请先在「舞台」新建空白作品。
-                  </p>
-                </div>
-              )}
+              ) : null}
+              {mobileTab === "versions" &&
+                (selectedId ? (
+                  <div className="workbench-versions-mobile">
+                    <VersionRail
+                      roomId={room.id}
+                      artifactId={selectedId}
+                      role={role}
+                      me={me}
+                      onOpenStage={() => setMobileTab("stage")}
+                    />
+                  </div>
+                ) : (
+                  <div className="workbench-versions-empty">
+                    <p className="loading-line">
+                      这个房间还没有作品，请先在「舞台」新建空白作品。
+                    </p>
+                  </div>
+                ))}
+              {chatNode}
             </div>
           )}
         </div>
