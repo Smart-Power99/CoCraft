@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fakeKey, fakeModel, startFakeLiteLLM } from "../scripts/fake-litellm.mjs";
+import { likelyRelevant } from "../src/hosted/artifacts/auto-organize.mjs";
 import { quotaClock } from "../src/hosted/models.mjs";
 import { bounded, createInvite, createRoom, expectError, hosted, register } from "./hosted-helpers.mjs";
 import { fakeUpstream } from "./hosted-upstream.mjs";
@@ -58,6 +59,15 @@ const newTexts = request => context(request, "新消息").map(({ text }) => text
 const autoEvent = (status, artifactId = null, enabled = true) => ({ event: "auto", data: { status, artifactId, enabled } });
 const noChange = request => request.tools(["submit", { no_change: "没有已明确的信息" }]);
 const insertTop = (title, text) => ["submit", { title, ops: [{ op: "insert", after: null, type: "paragraph", text }], summary: text }];
+
+test("即时提示按去空白后的字数、数字、时间词和安排词判断", () => {
+  for (const text of ["明天去上海", "编号为42", "九　点可以", "半 天以后", "原价两元", "星期六可以", "大后天也行", "月底合适吗", "我们AA吧", "计划取消吧"]) {
+    assert.equal(likelyRelevant(text), true, text);
+  }
+  for (const text of ["", "去 上海", "去 😊😀", "两　元", "一言为定", "大家早上好", "天气真不错"]) {
+    assert.equal(likelyRelevant(text), false, text);
+  }
+});
 
 test("静默期结束触发整理，预筛和 no_change 推进游标且不改方案", { timeout: 12_000 }, async t => {
   const { app, upstream, call, send, cursor, create } = await fixture(t, {
