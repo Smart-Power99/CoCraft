@@ -50,6 +50,7 @@
 | `not_streaming` | 409 | 这条回复已经结束 |
 | `cannot_retry` | 409 | 这条回复不能重试 |
 | `owner_cannot_leave` | 409 | 房主不能离开房间 |
+| `internal_error` | 500 | 服务暂时无法处理请求 |
 
 ### 字段限制
 
@@ -170,6 +171,8 @@ system 消息的 `data` 字段：
 | `POST /api/me/model/check` | `{ baseURL, apiKey? }` | `{ models: string[] }`。不传 apiKey 并且地址和已保存的相同时，使用已保存的密钥 |
 | `GET /api/skills` | — | `{ skills: Skill[] }` |
 
+登录、邀请注册和首次设置共用限流计数。已有个人网关时，修改地址须提供 `apiKey`；可显式传 `""` 清空密钥。
+
 ### 房间
 
 | 方法和路径 | 请求 | 响应 |
@@ -183,6 +186,8 @@ system 消息的 `data` 字段：
 | `POST /api/rooms/:id/read` | `{ seq }` | 204，把已读位置推进到 seq |
 | `POST /api/rooms/:id/ai/:messageId/stop` | `{}` | 202 `{}`，最终结果通过 SSE 推送 |
 | `POST /api/rooms/:id/ai/:messageId/retry` | `{}` | 201 `{ aiMessage }` |
+
+在首段文本到达前停止回复时，`status` 仍为 `stopped`，`text` 为空。主动停止计入默认模型额度；失败（包括服务重启中断）且尚未收到文本时，退还原扣费日期的额度。重试使用操作者的模型设置和额度，新消息沿用原提问人、`replyTo` 和技能。
 
 ### 成员
 

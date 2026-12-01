@@ -148,9 +148,16 @@ messages(
 );
 usage_daily(user_id TEXT NOT NULL, day TEXT NOT NULL, count INTEGER NOT NULL,
   PRIMARY KEY (user_id, day));
+ai_pending_usage(
+  message_id TEXT PRIMARY KEY REFERENCES messages(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  day TEXT NOT NULL, has_text INTEGER NOT NULL DEFAULT 0
+);
 ```
 
 需要的索引：`messages(room_id, rev)`、`members(user_id)`、`invites(room_id)`、`sessions(user_id)`。
+
+`ai_pending_usage` 记录使用默认模型且尚未结束的回复扣费人、扣费日期和是否已收到首段文本。首段文本到达时只更新一次标记。增量文本仍只保存在内存中，不分配 rev。
 
 ### seq 与 rev（核心）
 
@@ -208,7 +215,7 @@ usage_daily(user_id TEXT NOT NULL, day TEXT NOT NULL, count INTEGER NOT NULL,
 
 **限流**：在进程内存里计数。
 
-- 登录、注册、首次设置：同一 IP 和同一 nickname_key 各自每 10 分钟最多 10 次。
+- 登录、注册、首次设置共用计数。同一 IP 和同一 nickname_key 各自每 10 分钟最多 10 次。
 - 发消息：每人每个房间每分钟 20 条。
 - 生成邀请：每人每小时 30 次。
 - SSE：每个用户最多同时保持 6 条连接。
@@ -256,17 +263,17 @@ usage_daily(user_id TEXT NOT NULL, day TEXT NOT NULL, count INTEGER NOT NULL,
 | 情况 | 结果 |
 | --- | --- |
 | 正常完成 | 写入全文，status 为 `done` |
-| 有文本但被停止 | status 为 `stopped`，记录 `stopped_by`，保留已生成的文本 |
+| 被停止 | status 为 `stopped`，记录 `stopped_by`，保留已生成的文本；在首段文本前停止时正文为空 |
 | 出错或超时 | status 为 `failed`；`error_code` 为 `gateway_error`、`timeout` 或 `model_error`；`error_message` 是中文说明，不包含密钥；已生成的部分文本保留 |
 | 正常结束但没有任何文本 | status 为 `failed`，`error_code` 为 `empty_reply` |
 
-用默认模型时，如果失败发生在**还没有产生任何文本之前**，退还这次的额度。
+用默认模型时，如果失败发生在**还没有产生任何文本之前**，按原扣费日期退还这次的额度。主动停止计入额度。
 
-**服务重启**：启动时把所有 `streaming` 状态的消息改为 `failed`，`error_code` 为 `interrupted`（"服务重启，回复中断"），并分配新的 rev。
+**服务重启**：启动时把所有 `streaming` 状态的消息改为 `failed`，`error_code` 为 `interrupted`（"服务重启，回复中断"），并分配新的 rev。根据 `ai_pending_usage` 的标记退还尚未收到首段文本的默认模型额度。
 
 **停止**：`POST …/ai/:id/stop`。消息不在生成中时返回 409 `not_streaming`；然后检查权限，再中止生成。接口返回 202，最终状态通过 SSE 推送。
 
-**重试**：只能对 `failed` 或 `stopped` 的 AI 消息重试。前置条件和提问时相同（是否有回复在生成、模型、额度），额度算在**发起重试的人**身上。重试会新建一条 AI 消息，`reply_to` 指向原来的触发消息，技能也沿用原来的。
+**重试**：只能对 `failed` 或 `stopped` 的 AI 消息重试。前置条件和提问时相同（是否有回复在生成、模型、额度），模型设置和额度均使用**发起重试的人**的账号。重试会新建一条 AI 消息，`reply_to` 指向原来的触发消息，作者和技能沿用原来的。
 
 ## 7. 实时事件（SSE）
 
