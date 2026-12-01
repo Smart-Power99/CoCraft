@@ -6,7 +6,8 @@ export const userRef = (id, name) => id ? { id, name } : null;
 function toMessage(row) {
   return {
     id: row.id, roomId: row.room_id, seq: row.seq, rev: row.rev, kind: row.kind,
-    text: row.text, createdAt: row.created_at, updatedAt: row.updated_at,
+    text: row.text, reasoning: row.reasoning, reasoningMs: row.reasoning_ms,
+    createdAt: row.created_at, updatedAt: row.updated_at,
     author: userRef(row.author_id, row.author_name),
     clientId: row.client_id, askAi: Boolean(row.ask_ai), skill: row.skill,
     replyTo: row.reply_to, status: row.status,
@@ -36,8 +37,8 @@ export function createMessages(db) {
     FROM messages m LEFT JOIN users u ON u.id = m.author_id
     WHERE m.room_id = ? AND m.seq <= ? AND (m.kind = 'user' OR (m.kind = 'ai' AND m.status IN ('done', 'stopped')))
     ORDER BY m.seq DESC LIMIT 40`);
-  const finish = db.prepare(`UPDATE messages SET rev = ?, text = ?, status = ?, error_code = ?, error_message = ?,
-    stopped_by = ?, updated_at = ? WHERE id = ?`);
+  const finish = db.prepare(`UPDATE messages SET rev = ?, text = ?, reasoning = ?, reasoning_ms = ?,
+    status = ?, error_code = ?, error_message = ?, stopped_by = ?, updated_at = ? WHERE id = ?`);
 
   function get(roomId, id) {
     const row = lookup.get(roomId, id);
@@ -51,7 +52,8 @@ export function createMessages(db) {
       return row ? toMessage(row) : null;
     },
     history: (roomId, throughSeq) => history.all(roomId, throughSeq),
-    streaming: () => db.prepare("SELECT id, room_id, text FROM messages WHERE status = 'streaming' ORDER BY room_id, seq").all(),
+    streaming: () => db.prepare(`SELECT id, room_id, text, reasoning, reasoning_ms FROM messages
+      WHERE status = 'streaming' ORDER BY room_id, seq`).all(),
     isStreaming: roomId => Boolean(db.prepare("SELECT 1 FROM messages WHERE room_id = ? AND status = 'streaming' LIMIT 1").get(roomId)),
     // All callers insert within the same transaction as the associated mutation.
     add(roomId, {
@@ -65,10 +67,10 @@ export function createMessages(db) {
         skill, replyTo, status, event, data ? JSON.stringify(data) : null, time, time);
       return get(roomId, id);
     },
-    finish(roomId, id, { text, status, error = null, stoppedBy = null }) {
+    finish(roomId, id, { text, reasoning, reasoningMs, status, error = null, stoppedBy = null }) {
       const time = now();
       const { seq: rev } = advance.get(time, roomId);
-      finish.run(rev, text, status, error?.code ?? null, error?.message ?? null, stoppedBy, time, id);
+      finish.run(rev, text, reasoning, reasoningMs, status, error?.code ?? null, error?.message ?? null, stoppedBy, time, id);
       return get(roomId, id);
     },
     page(roomId, before = Number.MAX_SAFE_INTEGER, limit = 50) {

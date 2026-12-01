@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@ai-sdk/openai": "4.0.109",
+    "@ai-sdk/openai-compatible": "3.0.86",
     "@ai-sdk/provider-utils": "5.0.75",
     "ai": "7.0.163",
     "undici": "8.14.0",

@@ -51,7 +51,7 @@ export function createModels(db, config) {
   const charge = db.prepare(`INSERT INTO usage_daily (user_id, day, count) VALUES (?, ?, 1)
     ON CONFLICT(user_id, day) DO UPDATE SET count = count + 1`);
   const pendingUsage = db.prepare("INSERT INTO ai_pending_usage (message_id, user_id, day) VALUES (?, ?, ?)");
-  const markText = db.prepare("UPDATE ai_pending_usage SET has_text = 1 WHERE message_id = ?");
+  const markOutput = db.prepare("UPDATE ai_pending_usage SET has_text = 1 WHERE message_id = ?");
   const removePending = db.prepare("DELETE FROM ai_pending_usage WHERE message_id = ? RETURNING user_id, day, has_text");
   const refund = db.prepare("UPDATE usage_daily SET count = count - 1 WHERE user_id = ? AND day = ? AND count > 0");
 
@@ -131,7 +131,7 @@ export function createModels(db, config) {
       charge.run(usage.userId, usage.day);
       pendingUsage.run(messageId, usage.userId, usage.day);
     },
-    markText: messageId => markText.run(messageId),
+    markOutput: messageId => markOutput.run(messageId),
     settle(messageId, failed) {
       const pending = removePending.get(messageId);
       if (failed && pending && !pending.has_text) refund.run(pending.user_id, pending.day);

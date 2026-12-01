@@ -1,7 +1,7 @@
 import { APICallError, isStepCount, streamText, tool } from "ai";
 import { z } from "zod";
-import { connectLiteLLM } from "../shared/litellm.mjs";
 import { transaction } from "./db.mjs";
+import { createChatModel } from "./gateway.mjs";
 import { fail } from "./http.mjs";
 import { rateLimit } from "./limits.mjs";
 import { requireWriter, roleName } from "./rooms.mjs";
@@ -9,6 +9,7 @@ import { requireWriter, roleName } from "./rooms.mjs";
 const deltaInterval = 80;
 const replyTimeout = 180_000;
 const historyLimit = 24_000;
+const reasoningLimit = 32_000;
 const interrupted = { code: "interrupted", message: "服务重启，回复中断" };
 const emptyReply = { code: "empty_reply", message: "模型没有返回文字，请重试或检查模型设置" };
 const timedOut = { code: "timeout", message: "模型回复超时，请稍后重试" };
@@ -38,6 +39,10 @@ function contextHistory(messages, trigger) {
   return newestFirst.reverse();
 }
 
+function outputOf({ text, reasoning, reasoningMs }) {
+  return { text, reasoning, reasoningMs };
+}
+
 function skillInstructions(skills) {
   const catalog = [...skills.values()].map(({ slug, description }) => `${slug} — ${description}`);
   if (!catalog.length) return () => ({});
@@ -59,7 +64,15 @@ function skillInstructions(skills) {
     return {
       additionalSystem: ["有符合需求的技能时，先用 load_skill 读取对应说明。普通讨论直接回答。", ...catalog].join("\n"),
       tools, stopWhen: isStepCount(2),
-      prepareStep: ({ stepNumber }) => stepNumber === 0 ? undefined : { activeTools: [] },
+      prepareStep: ({ stepNumber, messages }) => {
+        if (stepNumber === 0) return;
+        return {
+          activeTools: [],
+          messages: messages.map(message => message.role === "assistant" && Array.isArray(message.content)
+            ? { ...message, content: message.content.filter(part => part.type !== "reasoning") }
+            : message),
+        };
+      },
     };
   };
 }
@@ -95,14 +108,17 @@ export function createAi({ db, config, rooms, messages, models, events, skills }
   function flush(job) {
     clearTimeout(job.timer);
     job.timer = null;
-    if (job.sent === job.text.length) return;
-    events.delta(job.roomId, job.id, job.text.slice(job.sent), job.sent);
-    job.sent = job.text.length;
+    for (const field of ["reasoning", "text"]) {
+      const sent = job.sent[field];
+      if (sent === job[field].length) continue;
+      events.delta(job.roomId, job.id, field, job[field].slice(sent), sent);
+      job.sent[field] = job[field].length;
+    }
   }
 
   function finish(job, result) {
     const final = transaction(db, () => {
-      const message = messages.finish(job.roomId, job.id, { ...result, text: job.text });
+      const message = messages.finish(job.roomId, job.id, { ...result, ...outputOf(job) });
       models.settle(job.id, result.status === "failed");
       return message;
     });
@@ -117,6 +133,7 @@ export function createAi({ db, config, rooms, messages, models, events, skills }
       "只在有人点名时回答。回答点名的那个人，把房间里的讨论当作背景。不要把一个人的意见说成大家的共识。",
       "直接给内容，不打招呼，不做自我介绍，不说「作为 AI」或「希望对你有帮助」，不用 emoji。",
       "需要结构时用 Markdown 列表或表格。简单的问题简短回答，用提问人使用的语言回复。",
+      "思考过程也使用提问人使用的语言。",
     ].join("\n");
     const { additionalSystem, ...options } = skillOptions(trigger.skill ?? "auto");
     return {
@@ -129,16 +146,18 @@ export function createAi({ db, config, rooms, messages, models, events, skills }
     const timeout = AbortSignal.timeout(replyTimeout);
     const signal = AbortSignal.any([job.controller.signal, timeout]);
     let error = null;
-    const append = text => {
-      try {
-        if (settings.usage && !job.text) models.markText(job.id);
-      } catch {
-        error = modelError;
-        job.controller.abort();
-        return;
-      }
-      job.text += text;
+    let pendingUsage = Boolean(settings.usage);
+    let reasoningStartedAt = null;
+    let reasoningRemaining = reasoningLimit;
+    const append = (field, text) => {
+      job[field] += text;
       job.timer ??= setTimeout(() => flush(job), deltaInterval);
+    };
+    const appendText = (text, receivedAt) => {
+      if (!job.text && reasoningStartedAt !== null && receivedAt >= reasoningStartedAt) {
+        job.reasoningMs = Math.round(receivedAt - reasoningStartedAt);
+      }
+      append("text", text);
     };
     try {
       const request = prompt(room, trigger);
@@ -146,14 +165,14 @@ export function createAi({ db, config, rooms, messages, models, events, skills }
       // 这段话不该出现在房间里：第一步的文本先暂存，出现工具调用就丢弃；
       // 超过 80 个字符、遇到换行或该步结束仍无工具调用，才当作正文放行。
       const guardFirstStep = Boolean(request.tools);
-      let step = -1, held = "", holding = false, dropping = false;
+      let step = -1, held = "", heldAt, holding = false, dropping = false;
       const release = () => {
         holding = false;
-        if (held) append(held);
+        if (held) appendText(held, heldAt);
         held = "";
       };
       const result = streamText({
-        model: connectLiteLLM(settings).chat(settings.chatModel),
+        model: createChatModel(settings),
         ...request, abortSignal: signal, maxRetries: 0,
         // SDK errors may carry the request body and headers.
         onError: () => {}, telemetry: { isEnabled: false },
@@ -183,13 +202,35 @@ export function createAi({ db, config, rooms, messages, models, events, skills }
           if (holding) release();
           continue;
         }
-        if (part.type !== "text-delta" || !part.text || dropping) continue;
+        if ((part.type !== "text-delta" && part.type !== "reasoning-delta") || !part.text) continue;
+        const receivedAt = performance.now();
+        if (pendingUsage) {
+          try {
+            models.markOutput(job.id);
+            pendingUsage = false;
+          } catch {
+            error = modelError;
+            job.controller.abort();
+            continue;
+          }
+        }
+        if (part.type === "reasoning-delta") {
+          if (reasoningRemaining > 0) {
+            reasoningStartedAt ??= receivedAt;
+            const characters = Array.from(part.text).slice(0, reasoningRemaining);
+            reasoningRemaining -= characters.length;
+            append("reasoning", characters.join(""));
+          }
+          continue;
+        }
+        if (dropping) continue;
         if (holding) {
+          if (!held) heldAt = receivedAt;
           held += part.text;
           if (Array.from(held).length >= 80 || held.includes("\n")) release();
           continue;
         }
-        append(part.text);
+        appendText(part.text, receivedAt);
       }
       if (holding && !error && !signal.aborted) release();
     } catch (cause) {
@@ -215,7 +256,8 @@ export function createAi({ db, config, rooms, messages, models, events, skills }
   function start(room, trigger, assistant, settings) {
     events.message(assistant);
     const job = {
-      id: assistant.id, roomId: room.id, text: "", sent: 0, timer: null,
+      id: assistant.id, roomId: room.id, text: "", reasoning: "", reasoningMs: null,
+      sent: { text: 0, reasoning: 0 }, timer: null,
       controller: new AbortController(), stoppedBy: null, interrupted: false,
     };
     active.set(room.id, job);
@@ -278,18 +320,21 @@ export function createAi({ db, config, rooms, messages, models, events, skills }
       return {
         ...page, messages: page.messages.map(message => {
           const job = message.status === "streaming" ? active.get(message.roomId) : null;
-          return job?.id === message.id ? { ...message, text: job.text } : message;
+          return job?.id === message.id ? { ...message, ...outputOf(job) } : message;
         }),
       };
     },
     snapshots(roomId) {
       const job = active.get(roomId);
-      return job ? [{ id: job.id, text: job.text }] : [];
+      return job ? [{ id: job.id, ...outputOf(job) }] : [];
     },
     recover() {
       transaction(db, () => {
         for (const message of messages.streaming()) {
-          messages.finish(message.room_id, message.id, { status: "failed", text: message.text, error: interrupted });
+          messages.finish(message.room_id, message.id, {
+            status: "failed", error: interrupted,
+            text: message.text, reasoning: message.reasoning, reasoningMs: message.reasoning_ms,
+          });
           models.settle(message.id, true);
         }
       });

@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-const schema = `
+const schemaV1 = `
   CREATE TABLE users (
     id TEXT PRIMARY KEY,
     nickname TEXT NOT NULL, nickname_key TEXT NOT NULL UNIQUE,
@@ -85,9 +85,15 @@ export function openDatabase(directory) {
     db.exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;");
     transaction(db, () => {
       const { user_version: version } = db.prepare("PRAGMA user_version").get();
+      if (version === 2) return;
       // The unique (room_id, rev) constraint supplies the replay index.
-      if (version === 0) db.exec(schema + "PRAGMA user_version = 1;");
+      if (version === 0) db.exec(schemaV1);
       else if (version !== 1) throw new Error("数据库版本高于当前服务支持的版本");
+      db.exec(`
+        ALTER TABLE messages ADD COLUMN reasoning TEXT NOT NULL DEFAULT '';
+        ALTER TABLE messages ADD COLUMN reasoning_ms INTEGER;
+        PRAGMA user_version = 2;
+      `);
     });
     return db;
   } catch (error) {

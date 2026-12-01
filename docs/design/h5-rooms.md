@@ -91,7 +91,7 @@ web/vite.hosted.config.ts       root 为 hosted，输出 web/dist-hosted
 
 ## 4. 数据模型
 
-数据库是 SQLite，用 `node:sqlite`，文件为 `$WE_FAMILY_DATA_DIR/hosted.sqlite`。开启 WAL、`foreign_keys=ON`、`busy_timeout=5000`。用 `PRAGMA user_version` 做有序迁移，第一版即 version 1。
+数据库是 SQLite，用 `node:sqlite`，文件为 `$WE_FAMILY_DATA_DIR/hosted.sqlite`。开启 WAL、`foreign_keys=ON`、`busy_timeout=5000`。用 `PRAGMA user_version` 做有序迁移。第 2 版在事务中为 `messages` 增加 `reasoning` 和 `reasoning_ms`，既有消息保留原有内容，思考字段分别默认为 `''` 和 `NULL`。
 
 ```sql
 users(
@@ -138,6 +138,8 @@ messages(
   author_id TEXT REFERENCES users(id), -- user 消息为发言人；ai 消息为提问人；system 消息为触发人，可以为空
   client_id TEXT,                      -- user 消息的幂等键
   text TEXT NOT NULL DEFAULT '',
+  reasoning TEXT NOT NULL DEFAULT '',  -- AI 思考内容，最多 32,000 个 Unicode 字符
+  reasoning_ms INTEGER,                -- 从首段思考到首段正文的毫秒数
   ask_ai INTEGER NOT NULL DEFAULT 0,   -- user 消息是否点名 AI
   skill TEXT,                          -- 'auto' 或技能 slug
   reply_to TEXT REFERENCES messages(id),
@@ -159,14 +161,14 @@ ai_pending_usage(
 
 需要的索引：`messages(room_id, rev)`、`members(user_id)`、`invites(room_id)`、`sessions(user_id)`。
 
-`ai_pending_usage` 记录使用默认模型且尚未结束的回复扣费人、扣费日期和是否已收到首段文本。首段文本到达时只更新一次标记。增量文本仍只保存在内存中，不分配 rev。
+`ai_pending_usage` 记录使用默认模型且尚未结束的回复扣费人、扣费日期和输出标记 `has_text`。首段思考或文本到达时更新一次标记。思考和正文增量保存在内存中，不分配 rev。
 
 ### seq 与 rev（核心）
 
 - 房间里每新增一条消息或改动一条消息，都在同一个事务里先执行 `UPDATE rooms SET seq = seq + 1, updated_at = ? WHERE id = ? RETURNING seq`，取得号 n。
 - 新增消息时 `seq = rev = n`。改动消息时（例如 AI 回复完成、被停止或失败）只把 `rev` 改为 n。
 - 客户端按 `seq` 排序显示，按 `rev` 断点续传：`SELECT … WHERE room_id = ? AND rev > ? ORDER BY rev`。SSE 的 `id:` 就是 rev。
-- 流式增量文本不写库，也不分配号。
+- 正文和思考的流式增量不写库，也不分配号。
 
 这样房间里所有可见的变化共用一个全序。重连时补发"rev N 之后变过的所有消息"，离线期间完成的 AI 回复也会补上。不需要单独的事件表。
 
@@ -250,7 +252,7 @@ ai_pending_usage(
 
 - system 提示词 = 基础提示词 + 技能部分。技能为 `auto` 时，附上技能目录并提供 `load_skill` 工具，和 local 模式一样最多两步；指定了技能时，直接附上该技能的正文。
 - 历史消息：取触发消息及之前的消息，只要 user 消息和已完成或已停止的 AI 消息，不要 system 消息、失败的消息和正在生成的消息。从最新的往前取，最多 40 条或 24,000 个字符，然后按时间顺序排列。
-- user 消息转为 `{ role: "user", content: "小林：……" }`。触发消息写成 `"小林（点名问 AI）：……"`。AI 消息转为 `{ role: "assistant" }`。
+- user 消息转为 `{ role: "user", content: "小林：……" }`。触发消息写成 `"小林（点名问 AI）：……"`。AI 历史只取正文，转为 `{ role: "assistant" }`。工具接续请求也会滤除思考片段。
 
 **基础提示词的要点**（中文），这也是 AI 回复内容"去 AI 味"的部分：
 
@@ -259,21 +261,24 @@ ai_pending_usage(
 - 不要把某一个人的意见说成大家的共识。
 - 直接给内容：不打招呼，不做自我介绍，不说"作为 AI"，不写"希望对你有帮助"，不用 emoji。
 - 需要结构时用 Markdown 列表或表格；简单的问题用简短的话回答。用提问人使用的语言回复。
+- 思考过程也使用提问人使用的语言。
 
-**流式输出**：调用 `streamText`，传入 `abortSignal`（来自停止操作或 180 秒超时），`maxRetries: 0`。增量文本在内存里累加，每 80 毫秒合并一次，以 `delta` 事件广播。累加的全文保存在内存里，供房间 GET 接口和重连时的 `snapshot` 使用。
+hosted 对话使用 `@ai-sdk/openai-compatible` 将 LiteLLM 的 `delta.reasoning` 和 `delta.reasoning_content` 转为 SDK 的 `reasoning-delta`。调用 `streamText` 时传入 `abortSignal`（来自停止操作或 180 秒超时），并设置 `maxRetries: 0`。
+
+思考和正文在内存里累加，分别用 `reasoning` 和 `delta` 事件每 80 毫秒合并广播。房间 GET 接口和重连的 `snapshot` 返回当前累加的内容。思考最多保留 32,000 个字符，按 Unicode 码点计。`reasoning_ms` 从首段思考计算到首段正文到达，缺少任一片段或正文先到达时为 `NULL`。
 
 **结束**：
 
 | 情况 | 结果 |
 | --- | --- |
-| 正常完成 | 写入全文，status 为 `done` |
-| 被停止 | status 为 `stopped`，记录 `stopped_by`，保留已生成的文本；在首段文本前停止时正文为空 |
-| 出错或超时 | status 为 `failed`；`error_code` 为 `gateway_error`、`timeout` 或 `model_error`；`error_message` 是中文说明，不包含密钥；已生成的部分文本保留 |
-| 正常结束但没有任何文本 | status 为 `failed`，`error_code` 为 `empty_reply` |
+| 正常完成 | 写入正文和思考，status 为 `done` |
+| 被停止 | status 为 `stopped`，记录 `stopped_by`，保留已生成的正文和思考。在首段正文前停止时正文为空 |
+| 出错或超时 | status 为 `failed`，`error_code` 为 `gateway_error`、`timeout` 或 `model_error`。`error_message` 是不含密钥的中文说明，已生成的正文和思考保留 |
+| 正常结束但没有正文 | status 为 `failed`，`error_code` 为 `empty_reply`，保留已生成的思考 |
 
-用默认模型时，如果失败发生在**还没有产生任何文本之前**，按原扣费日期退还这次的额度。主动停止计入额度。
+默认模型回复失败时，如果思考和文本片段都未收到，按原扣费日期退还额度。主动停止计入额度。
 
-**服务重启**：启动时把所有 `streaming` 状态的消息改为 `failed`，`error_code` 为 `interrupted`（"服务重启，回复中断"），并分配新的 rev。根据 `ai_pending_usage` 的标记退还尚未收到首段文本的默认模型额度。
+服务启动时把所有 `streaming` 状态的消息改为 `failed`，`error_code` 为 `interrupted`（"服务重启，回复中断"），并分配新的 rev。根据 `ai_pending_usage` 的标记退还尚未收到任何片段的默认模型额度。进程被强制结束时，尚在内存中的增量会丢失。
 
 **停止**：`POST …/ai/:id/stop`。消息不在生成中时返回 409 `not_streaming`；然后检查权限，再中止生成。接口返回 202，最终状态通过 SSE 推送。
 
@@ -285,7 +290,7 @@ ai_pending_usage(
 
 - 每个打开的房间页面使用一条 `GET /api/rooms/:id/events` 连接。
 - 断点位置优先取请求头 `Last-Event-ID`，其次取查询参数 `after`。
-- 先补发错过的消息，再发 `snapshot`，之后推送实时事件。每 20 秒发一次心跳。
+- 先补发错过的消息，再发包含 `id`、`text` 和 `reasoning` 的 `snapshot`，之后推送实时事件。正文 `delta` 和思考 `reasoning` 的 data 都是 `{ id, text }`，均不带 id 行。每 20 秒发一次心跳。
 - 被移出房间时，先推送 `revoked` 再断开。错过的变更超过 500 条时，发送 `reset`，让客户端重新加载。
 - 响应头加上 `X-Accel-Buffering: no`，防止 nginx 之类的代理缓冲事件流。
 
@@ -355,11 +360,11 @@ ai_pending_usage(
 5. **多人并发**：三个用户各发 20 条消息（用 `Promise.all`）。seq 唯一且连续；三个 SSE 客户端收到的顺序完全相同；用 Last-Event-ID 重连能补齐；用同一个 clientId 重复提交，返回同一条消息。
 6. **只读成员**：发消息返回 403，可以正常查看。
 7. **AI**：
-   - 完整流程：提问 → 用户消息和 AI 消息（streaming）→ delta → done，所有订阅者最终看到的全文一致。
+   - 完整流程为提问 → 用户消息和 AI 消息（streaming）→ `reasoning` 和 `delta` → done。假上游覆盖两种思考字段，所有订阅者最终看到的正文和思考一致。已保存的思考不会进入下一轮上下文。
    - 有回复在生成时再次提问，返回 409。
-   - 不是提问人的编辑停止回复，返回 403；提问人停止后，状态为 stopped 且保留已生成的文本；房主可以停止别人发起的回复。
-   - 上游返回 401 时，消息状态为 failed，`error_code` 为 `gateway_error`；还没有文本时退还额度。
-   - 生成中途重连，能收到 snapshot。
+   - 其他编辑停止回复时返回 403。提问人和房主能停止回复，状态为 stopped，保留已生成的正文和思考。
+   - 上游返回 401 时，状态为 failed，`error_code` 为 `gateway_error`，退还尚未收到任何片段的额度。只收到思考并正常结束时，错误码为 `empty_reply`，保留思考及扣费。
+   - 生成中途重连，能收到包含当前正文和思考的 `snapshot`。
 8. **额度**：额度设为 2 时，第三次提问返回 429 `quota_exceeded`。
 9. **用户网关**：http 地址被拒绝；`https://127.0.0.1` 被拒绝（用 lookup 的单元测试覆盖）；`GET /api/me` 的响应里不包含密钥；改了地址但没有填密钥，返回 400 `gateway_key_required`。
 10. **移除成员**：被移除者的 SSE 收到 revoked 并断开；之后 GET 和 POST 都返回 403；已撤销的邀请不能再加入。

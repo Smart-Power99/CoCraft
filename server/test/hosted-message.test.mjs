@@ -2,6 +2,32 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createInvite, createRoom, expectError, hosted, register } from "./hosted-helpers.mjs";
 
+test("版本 1 升级保留房间旧消息，并为消息补齐思考字段", { timeout: 12_000 }, async t => {
+  const app = await hosted(t);
+  await app.start();
+  const owner = await app.setup();
+  const room = await createRoom(app, owner);
+  const sent = await app.call(room + "/messages", "POST", { clientId: "legacy-message", text: "数据库升级前发出的消息" }, owner.cookie);
+  assert.equal(sent.status, 201);
+  await app.stop();
+  app.withDatabase(db => db.exec(`
+    ALTER TABLE messages DROP COLUMN reasoning;
+    ALTER TABLE messages DROP COLUMN reasoning_ms;
+    PRAGMA user_version = 1;
+  `));
+
+  await app.start();
+  const detail = await app.call(room, "GET", undefined, owner.cookie);
+  assert.equal(detail.status, 200);
+  assert.equal(detail.data.rev, 2);
+  assert.deepEqual(detail.data.messages.at(-1), sent.data.message);
+  assert.deepEqual(detail.data.messages.map(({ kind, reasoning, reasoningMs }) => ({ kind, reasoning, reasoningMs })), [
+    { kind: "system", reasoning: "", reasoningMs: null },
+    { kind: "user", reasoning: "", reasoningMs: null },
+  ]);
+  assert.equal(app.withDatabase(db => db.prepare("PRAGMA user_version").get().user_version), 2);
+});
+
 test("三人并发发送 60 条消息，seq 连续，三条 SSE 顺序相同且可断点重放", { timeout: 15_000 }, async t => {
   const app = await hosted(t);
   await app.start();

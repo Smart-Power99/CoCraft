@@ -93,10 +93,11 @@ async function waitFor(stream, select) {
 }
 
 const deltaOf = (stream, id) => waitFor(stream, frame => frame.event === "delta" && frame.data.id === id);
+const reasoningOf = (stream, id) => waitFor(stream, frame => frame.event === "reasoning" && frame.data.id === id);
 const finalOf = (stream, id) => waitFor(stream, frame => frame.event === "message"
   && frame.data.id === id && frame.data.status !== "streaming");
 
-test("AI 组装房间历史和指定技能，向所有成员合并推送文本，重连带快照", { timeout: 15_000 }, async t => {
+test("AI 向所有成员推送两种网关字段的思考和正文，重连恢复思考，后续上下文只含正文", { timeout: 15_000 }, async t => {
   const up = await fakeUpstream(t);
   const app = await hosted(t, up.env);
   await mkdir(join(app.skillsDir, "planning"));
@@ -116,7 +117,11 @@ test("AI 组装房间历史和指定技能，向所有成员合并推送文本�
   const { message, aiMessage } = submitted.data;
   assert.equal(message.askAi, true);
   assert.equal(message.skill, "planning");
+  assert.equal(message.reasoning, "");
+  assert.equal(message.reasoningMs, null);
   assert.equal(aiMessage.status, "streaming");
+  assert.equal(aiMessage.reasoning, "");
+  assert.equal(aiMessage.reasoningMs, null);
   assert.equal(aiMessage.seq, 6);
   assert.equal(aiMessage.replyTo, message.id);
   assert.equal(aiMessage.author.name, "阿周");
@@ -136,24 +141,46 @@ test("AI 组装房间历史和指定技能，向所有成员合并推送文本�
     { role: "user", content: "阿周（点名问 AI）：比较两个方案" },
   ]);
   assert.equal(request.body.tools, undefined);
+  request.chunk({ reasoning: "先比较" });
+  request.chunk({ reasoning_content: "两个方案。" });
+  const reasoning = "先比较两个方案。";
+  for (const stream of streams) assert.deepEqual(await reasoningOf(stream, aiMessage.id), {
+    event: "reasoning", data: { id: aiMessage.id, text: reasoning },
+  });
+  const thinking = await app.call(room, "GET", undefined, observer.cookie);
+  assert.equal(thinking.data.rev, 6);
+  assert.deepEqual(thinking.data.messages.at(-1), { ...aiMessage, reasoning });
+  assert.equal(app.withDatabase(db => db.prepare("SELECT has_text FROM ai_pending_usage").get().has_text), 1);
+  const reconnected = await subscribe(app, room, editor, aiMessage.rev - 1);
+  assert.deepEqual(await reconnected.next(), {
+    id: aiMessage.rev, event: "message", data: { ...aiMessage, reasoning },
+  });
+  assert.deepEqual(await reconnected.next(), { event: "snapshot", data: { id: aiMessage.id, text: "", reasoning } });
+
+  const all = [...streams, reconnected];
+  const continued = "再考虑分工。";
+  request.chunk({ reasoning: continued });
   request.write("第一");
   request.write("段");
-  for (const stream of streams) assert.deepEqual(await deltaOf(stream, aiMessage.id), {
-    event: "delta", data: { id: aiMessage.id, text: "第一段" },
-  });
+  for (const stream of all) {
+    assert.deepEqual(await reasoningOf(stream, aiMessage.id), {
+      event: "reasoning", data: { id: aiMessage.id, text: continued },
+    });
+    assert.deepEqual(await deltaOf(stream, aiMessage.id), { event: "delta", data: { id: aiMessage.id, text: "第一段" } });
+  }
   const latest = await app.call(room, "GET", undefined, observer.cookie);
-  assert.equal(latest.data.rev, 6);
-  assert.equal(latest.data.messages.at(-1).text, "第一段");
-  assert.equal(app.withDatabase(db => db.prepare("SELECT text FROM messages WHERE id = ?").get(aiMessage.id).text), "");
-  assert.equal(app.withDatabase(db => db.prepare("SELECT has_text FROM ai_pending_usage").get().has_text), 1);
-  const reconnected = await subscribe(app, room, editor, latest.data.rev);
-  assert.deepEqual(await reconnected.next(), { event: "snapshot", data: { id: aiMessage.id, text: "第一段" } });
+  const streaming = latest.data.messages.at(-1);
+  assert.equal(streaming.text, "第一段");
+  assert.equal(streaming.reasoning, reasoning + continued);
+  assert.ok(Number.isInteger(streaming.reasoningMs) && streaming.reasoningMs > 0);
+  const persisted = () => app.withDatabase(db => db.prepare("SELECT text, reasoning, reasoning_ms FROM messages WHERE id = ?")
+    .get(aiMessage.id));
+  assert.deepEqual({ ...persisted() }, { text: "", reasoning: "", reasoning_ms: null });
 
   const later = await app.call(room + "/messages", "POST", { clientId: "ordinary-later", text: "仍可继续聊天" }, owner.cookie);
   assert.equal(later.status, 201);
   request.write("\n\n| 方案 | 特点 |\n| --- | --- |\n| 写作 | 产出一份稿件 |");
   request.done();
-  const all = [...streams, reconnected];
   const suffixes = await Promise.all(all.map(stream => deltaOf(stream, aiMessage.id)));
   const finals = await Promise.all(all.map(stream => finalOf(stream, aiMessage.id)));
   for (const [index, final] of finals.entries()) {
@@ -163,12 +190,28 @@ test("AI 组装房间历史和指定技能，向所有成员合并推送文本�
     assert.equal(final.id, 8);
     assert.equal("id" in suffixes[index], false);
     assert.equal(final.data.text, "第一段" + suffixes[index].data.text);
+    assert.equal(final.data.reasoning, thinking.data.messages.at(-1).reasoning + continued);
+    assert.equal(final.data.reasoningMs, streaming.reasoningMs);
   }
+  const finished = finals[0].data;
+  assert.deepEqual({ ...persisted() }, { text: finished.text, reasoning: finished.reasoning, reasoning_ms: finished.reasoningMs });
   assert.equal(await usage(app, editor), 1);
   assert.equal(await usage(app, owner), 0);
   const replay = await subscribe(app, room, editor, later.data.message.rev);
   assert.deepEqual(await replay.next(), finals[0]);
   await Promise.all([...all, replay].map(stream => stream.close()));
+
+  const followUp = await ask(app, room, editor, "reasoning-follow-up", "接着给一个建议");
+  const next = await up.next();
+  assert.deepEqual(next.body.messages.find(message => message.role === "assistant"), { role: "assistant", content: finished.text });
+  assert.doesNotMatch(JSON.stringify(next.body.messages), /先比较两个方案|再考虑分工|reasoning(?:_content)?/);
+  next.write("给出一个建议。");
+  next.done();
+  const finalStream = await subscribe(app, room, editor, followUp.data.aiMessage.rev);
+  const withoutReasoning = (await finalOf(finalStream, followUp.data.aiMessage.id)).data;
+  assert.equal(withoutReasoning.reasoning, "");
+  assert.equal(withoutReasoning.reasoningMs, null);
+  await finalStream.close();
 });
 
 test("自动技能最多两步，第二步收到技能正文且关闭工具", { timeout: 12_000 }, async t => {
@@ -186,6 +229,9 @@ test("自动技能最多两步，第二步收到技能正文且关闭工具", { 
   assert.equal(first.body.tools[0].function.name, "load_skill");
   assert.match(first.body.messages[0].content, /planning — 制定计划/);
   assert.doesNotMatch(first.body.messages[0].content, /保留成员原话/);
+  const reasoning = "先判断是否需要整理成员意见。";
+  first.chunk({ reasoning_content: reasoning });
+  assert.equal((await reasoningOf(stream, data.aiMessage.id)).data.text, reasoning);
   // 真实模型常在调用工具前先说一句话，这句话不能进入房间。
   first.write("I'll read the skill first.");
   first.chunk({ role: "assistant", tool_calls: [{ index: 0, id: "call-skill", type: "function",
@@ -194,10 +240,13 @@ test("自动技能最多两步，第二步收到技能正文且关闭工具", { 
   const second = await up.next();
   assert.ok(!second.body.tools?.length);
   assert.match(JSON.stringify(second.body.messages.find(({ role }) => role === "tool")), /保留成员原话/);
+  assert.doesNotMatch(JSON.stringify(second.body.messages), /先判断是否需要整理成员意见|reasoning_content/);
   second.write("技能已应用");
   second.done();
   const final = await finalOf(stream, data.aiMessage.id);
   assert.equal(final.data.text, "技能已应用");
+  assert.equal(final.data.reasoning, reasoning);
+  assert.ok(final.data.reasoningMs > 0);
   await stream.close();
 });
 
@@ -268,7 +317,33 @@ test("提问人和房主能停止回复，重试沿用原触发消息并扣操�
   await stream.close();
 });
 
-test("网关 401、空回复和部分失败正确落库，只有无文本失败退额度", { timeout: 15_000 }, async t => {
+test("思考阶段停止会保留思考和已用额度", { timeout: 12_000 }, async t => {
+  const up = await fakeUpstream(t);
+  const app = await hosted(t, up.env);
+  await app.start();
+  const owner = await app.setup();
+  const room = await createRoom(app, owner);
+  const stream = await subscribe(app, room, owner, 1);
+  const { data: { aiMessage } } = await ask(app, room, owner, "stop-reasoning", "请先列出可行做法");
+  const request = await up.next();
+  const reasoning = "先梳理可行做法。";
+  request.chunk({ reasoning });
+  assert.equal((await reasoningOf(stream, aiMessage.id)).data.text, reasoning);
+  assert.equal((await operate(app, room, owner, aiMessage, "stop")).status, 202);
+  const final = (await finalOf(stream, aiMessage.id)).data;
+  assert.equal(final.status, "stopped");
+  assert.equal(final.text, "");
+  assert.equal(final.reasoning, reasoning);
+  assert.equal(final.reasoningMs, null);
+  assert.equal(final.stoppedBy.id, owner.data.me.id);
+  const detail = await app.call(room, "GET", undefined, owner.cookie);
+  assert.deepEqual(detail.data.messages.at(-1), final);
+  assert.equal(await usage(app, owner), 1);
+  await bounded(request.closed, "停止后上游仍连接");
+  await stream.close();
+});
+
+test("网关失败或空回复只在无思考和正文时退额度，只有思考时按字符截断保存", { timeout: 15_000 }, async t => {
   const up = await fakeUpstream(t);
   const app = await hosted(t, up.env);
   await app.start();
@@ -291,6 +366,22 @@ test("网关 401、空回复和部分失败正确落库，只有无文本失败�
   assert.equal(empty.error.code, "empty_reply");
   assert.equal(await usage(app, owner), 0);
 
+  const thinkingPost = await ask(app, room, owner, "think-only-reply", "只有思考的回复");
+  const thinkingAi = thinkingPost.data.aiMessage;
+  const thinking = await up.next();
+  const prefix = "思".repeat(31_999);
+  thinking.chunk({ reasoning: prefix });
+  thinking.chunk({ reasoning_content: "🔍超出上限" });
+  thinking.chunk({ reasoning: "继续思考" });
+  thinking.done();
+  const thinkingOnly = (await finalOf(stream, thinkingAi.id)).data;
+  assert.equal(thinkingOnly.status, "failed");
+  assert.equal(thinkingOnly.error.code, "empty_reply");
+  assert.equal(thinkingOnly.text, "");
+  assert.equal(thinkingOnly.reasoning, prefix + "🔍");
+  assert.equal(thinkingOnly.reasoningMs, null);
+  assert.equal(await usage(app, owner), 1);
+
   const partialPost = await ask(app, room, owner, "partial-error", "部分回答");
   const partialAi = partialPost.data.aiMessage;
   const request = await up.next();
@@ -300,7 +391,7 @@ test("网关 401、空回复和部分失败正确落库，只有无文本失败�
   const partial = (await finalOf(stream, partialAi.id)).data;
   assert.equal(partial.status, "failed");
   assert.equal(partial.text, "已生成部分");
-  assert.equal(await usage(app, owner), 1);
+  assert.equal(await usage(app, owner), 2);
   await stream.close();
 });
 
@@ -332,7 +423,7 @@ test("每日个人与全站额度、全站生成容量均在保存前检查", { 
   await stream.close();
 });
 
-test("重启恢复中断的 AI 回复和 rev，按首段文本标记返还原额度", { timeout: 15_000 }, async t => {
+test("重启恢复中断的 AI 回复和 rev，已经生成思考的回复计入额度", { timeout: 15_000 }, async t => {
   const up = await fakeUpstream(t);
   const app = await hosted(t, up.env);
   await app.start();
@@ -344,8 +435,8 @@ test("重启恢复中断的 AI 回复和 rev，按首段文本标记返还原额
   const first = await up.next();
   const two = (await ask(app, secondRoom, owner, "interrupted-partial", "已经生成一部分")).data;
   const second = await up.next();
-  second.write("中断前片段");
-  await deltaOf(stream, two.aiMessage.id);
+  second.chunk({ reasoning: "中断前的思考片段" });
+  await reasoningOf(stream, two.aiMessage.id);
   assert.equal(await usage(app, owner), 2);
   await app.stop("SIGKILL");
   await Promise.all([bounded(first.closed, "第一个上游连接没有结束"), bounded(second.closed, "第二个上游连接没有结束")]);

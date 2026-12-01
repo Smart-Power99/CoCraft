@@ -105,6 +105,8 @@ type Message = {
   rev: number;                          // 最后一次变化的顺序号
   kind: "user" | "ai" | "system";
   text: string;                         // ai 消息生成中时，是目前已有的文本；system 消息是服务端拼好的中文，例如"阿周 加入了房间"
+  reasoning: string;                    // AI 思考内容，最多 32,000 个字符，按 Unicode 码点计。其他消息为 ""
+  reasoningMs: number | null;           // 从首段思考到首段正文的整数毫秒数。缺少首段思考或正文时为 null
   createdAt: string; updatedAt: string;
   author: UserRef | null;               // user：发言人；ai：提问人；system：触发人（可能为 null）
   clientId: string | null;              // 仅 user 消息
@@ -179,15 +181,17 @@ system 消息的 `data` 字段：
 | --- | --- | --- |
 | `GET /api/rooms` | — | `{ rooms: RoomSummary[] }`，按 updatedAt 从新到旧排列 |
 | `POST /api/rooms` | `{ name }` | 201 `{ room: RoomSummary }`；创建者成为房主，并写入一条 `room.created` 消息 |
-| `GET /api/rooms/:id` | — | `{ room: { id, name, ownerId, createdAt }, role, members: Member[], messages: Message[], hasMore, rev }`。messages 是最近 50 条，按 seq 从旧到新排列；正在生成的 AI 消息带有当前已生成的文本；`rev` 是房间当前的计数器 |
+| `GET /api/rooms/:id` | — | `{ room: { id, name, ownerId, createdAt }, role, members: Member[], messages: Message[], hasMore, rev }`。messages 是最近 50 条，按 seq 从旧到新排列。正在生成的 AI 消息带有内存中的正文、思考和已确定的 `reasoningMs`。`rev` 是房间当前的计数器 |
 | `PATCH /api/rooms/:id` | `{ name }` | `{ room: { id, name, ownerId, createdAt } }`，只有房主可以操作 |
-| `GET /api/rooms/:id/messages?before=<seq>&limit=<1..100>` | — | `{ messages: Message[], hasMore }`，按 seq 从旧到新排列；limit 默认 50 |
+| `GET /api/rooms/:id/messages?before=<seq>&limit=<1..100>` | — | `{ messages: Message[], hasMore }`，按 seq 从旧到新排列。limit 默认 50。正在生成的消息与房间详情一样返回当前内容 |
 | `POST /api/rooms/:id/messages` | `{ clientId, text, askAi?: boolean, skill?: string }` | 201 `{ message, aiMessage: Message \| null }`。skill 只在 askAi 为 true 时有效，默认是 `"auto"`。**同一用户在同一房间重复提交相同的 clientId 时**，返回 200 和已有的那条消息，`aiMessage` 为 null |
 | `POST /api/rooms/:id/read` | `{ seq }` | 204，把已读位置推进到 seq |
 | `POST /api/rooms/:id/ai/:messageId/stop` | `{}` | 202 `{}`，最终结果通过 SSE 推送 |
 | `POST /api/rooms/:id/ai/:messageId/retry` | `{}` | 201 `{ aiMessage }` |
 
-在首段文本到达前停止回复时，`status` 仍为 `stopped`，`text` 为空。主动停止计入默认模型额度；失败（包括服务重启中断）且尚未收到文本时，退还原扣费日期的额度。重试使用操作者的模型设置和额度，新消息沿用原提问人、`replyTo` 和技能。
+主动停止时，`status` 为 `stopped`，已生成的正文和思考都会保留。如果停止时仍处于思考阶段，`text` 为空，`reasoningMs` 为 `null`。模型正常结束但始终没有正文时，`status` 为 `failed`，错误码为 `empty_reply`，思考内容保留。
+
+主动停止计入默认模型额度。失败（包括服务重启中断）时，思考和文本片段都未收到才退还原扣费日期的额度。重试使用操作者的模型设置和额度，新消息沿用原提问人、`replyTo` 和技能。
 
 ### 成员
 
@@ -219,24 +223,27 @@ system 消息的 `data` 字段：
 
 1. `retry: 3000`
 2. **补发**：rev 大于起点的消息按 rev 顺序逐条发送。每条格式为 `id: <rev>`、`event: message`、`data: <Message JSON>`。如果需要补发的消息超过 500 条，改为只发送一条 `event: reset`，然后断开连接。
-3. **快照**：对房间里每条正在生成的 AI 消息，发送 `event: snapshot`，`data: { "id": "...", "text": "目前已生成的全文" }`，不带 id 行。
+3. **快照**：对房间里每条正在生成的 AI 消息发送 `event: snapshot`。`data` 为 `{ id, text, reasoning }`，包含截至当前的正文和思考。事件不带 id 行。
 4. **实时事件**：
 
 | event | 带 id 行 | data | 含义 |
 | --- | --- | --- | --- |
 | `message` | 是，值为 rev | Message | 消息新增或变化，客户端按 id 新增或覆盖 |
-| `delta` | 否 | `{ id, text }` | 给正在生成的 AI 消息**追加**一段文本 |
-| `snapshot` | 否 | `{ id, text }` | 用这段文本**替换**正在生成的 AI 消息的当前文本 |
+| `delta` | 否 | `{ id, text }` | 给正在生成的 AI 消息的 `text` **追加**一段正文 |
+| `reasoning` | 否 | `{ id, text }` | 给正在生成的 AI 消息的 `reasoning` **追加**一段思考 |
+| `snapshot` | 否 | `{ id, text, reasoning }` | **替换**正在生成的 AI 消息当前的正文和思考 |
 | `revoked` | 否 | `{ reason: "removed" \| "left" }` | 当前用户被移出或已离开房间，服务端随后断开 |
 | `reset` | 否 | `{ reason }` | 客户端落后太多，需要重新 GET 房间 |
 | 注释 `: ping` | — | — | 每 20 秒发送一次的心跳 |
+
+`delta` 和 `reasoning` 都按 80 毫秒合并推送。生成结束时，`message` 提供完整的正文、思考和 `reasoningMs`。旧版客户端可继续处理已订阅的事件和已使用的字段。
 
 ### 客户端处理流程（规范）
 
 1. 调用 `GET /api/rooms/:id`，渲染页面，令 `lastRev = rev`。
 2. 建立连接：`new EventSource('/api/rooms/' + id + '/events?after=' + lastRev)`。
 3. 收到 `message`：按 id 新增或覆盖消息。如果本地有一条待确认消息的 clientId 与之相同，就用这条消息替换它。然后令 `lastRev = max(lastRev, Number(event.lastEventId))`。
-4. 收到 `delta`：如果对应消息处于 streaming 状态，就把文本追加上去；如果找不到这条消息，忽略即可，后面会有 snapshot。收到 `snapshot`：直接覆盖文本。
+4. 收到 `delta` 或 `reasoning` 时，把 `data.text` 分别追加到生成中消息的 `text` 或 `reasoning`。找不到消息时可忽略增量，重连会发送快照。收到 `snapshot` 时，用 `data.text` 和 `data.reasoning` 覆盖两个字段。
 5. 收到 `revoked`：关闭连接，显示"已不在房间"的拦截页。收到 `reset`：关闭连接，回到第 1 步。
 6. 断线时：EventSource 会自动重连并带上 Last-Event-ID。如果超过 1.5 秒仍未恢复连接，显示"连接已断开，正在重连…"。如果 `readyState` 变为 CLOSED（服务端返回了非 200），调用 `GET /api/rooms/:id` 判断原因：401 跳转登录页；403 或 404 显示拦截页；其他情况按 1、2、4、8 秒（最长 8 秒）退避，然后带上 `after=lastRev` 重新建立连接。页面从后台切回前台、而连接已经关闭时，立即重连。
 7. 离开房间页面时，关闭 EventSource。
