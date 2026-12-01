@@ -67,7 +67,10 @@ export type SystemEvent =
   | "member.joined"
   | "member.left"
   | "member.removed"
-  | "member.role_changed";
+  | "member.role_changed"
+  | "artifact.created"
+  | "artifact.version"
+  | "artifact.reverted";
 
 export type AiStatus = "streaming" | "done" | "stopped" | "failed";
 
