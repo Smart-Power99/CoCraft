@@ -167,7 +167,9 @@ test("个人网关校验地址和换址密钥，数据库加密保存，响应�
   const changed = { ...config, baseURL: "https://different.example.test", apiKey: undefined };
   expectError(await set(changed), 400, "gateway_key_required");
   assert.equal((await set({ ...changed, apiKey: "" })).data.me.model.own.hasApiKey, false);
-  assert.equal((await set({ source: "default" })).data.me.model.own.baseURL, "https://different.example.test/v1");
+  const unkeyed = await set({ ...changed, baseURL: "https://unkeyed.example.test" });
+  assert.equal(unkeyed.status, 200);
+  assert.equal((await set({ source: "default" })).data.me.model.own.baseURL, "https://unkeyed.example.test/v1");
 });
 
 test("网关 lookup 拒绝特殊用途地址并把通过检查的结果直接交给套接字", async () => {

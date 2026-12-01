@@ -3,6 +3,7 @@ import { json } from "../shared/http.mjs";
 import { postInput } from "./ai.mjs";
 import { credentialsInput } from "./auth.mjs";
 import { fail } from "./http.mjs";
+import { roomDetail } from "./rooms.mjs";
 
 const roomInput = z.object({ name: z.string() });
 const role = z.enum(["editor", "viewer"]);
@@ -65,9 +66,9 @@ export function createRoomRoutes({ auth, rooms, invites, messages, events, model
     // immediately before touching room state.
     if (action === undefined) {
       if (method === "GET") {
-        const { id, name, owner_id: ownerId, created_at: createdAt, role, seq: rev } = initial.room;
+        const { id, role, seq: rev } = initial.room;
         return json(res, 200, {
-          room: { id, name, ownerId, createdAt }, role, members: rooms.members(id), ...ai.page(messages.page(id)), rev,
+          room: roomDetail(initial.room), role, members: rooms.members(id), ...ai.page(messages.page(id)), rev,
         });
       }
       if (method === "PATCH") {

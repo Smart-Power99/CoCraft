@@ -7,6 +7,10 @@ export const roleName = { owner: "房主", editor: "编辑", viewer: "只读" };
 export const requireOwner = room => { if (room.role !== "owner") fail("forbidden"); };
 export const requireWriter = room => { if (room.role === "viewer") fail("forbidden"); };
 
+export function roomDetail({ id, name, owner_id: ownerId, created_at: createdAt }) {
+  return { id, name, ownerId, createdAt };
+}
+
 const memberInfo = `SELECT u.id, u.nickname AS name, m.role, m.joined_at AS joinedAt
   FROM members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ?`;
 
@@ -87,12 +91,12 @@ export function createRooms(db, messages) {
     rename(room, user, value) {
       requireOwner(room);
       const name = roomName(value);
-      if (name === room.name) return { room: toSummary(oneSummary.get(user.id, room.id)) };
+      if (name === room.name) return { room: roomDetail(room) };
       return transaction(db, () => {
         db.prepare("UPDATE rooms SET name = ? WHERE id = ?").run(name, room.id);
         const by = userRef(user.id, user.nickname);
         const message = system(room.id, by, "room.renamed", `${by.name} 将房间改名为「${name}」`, { by, name });
-        return { room: toSummary(oneSummary.get(user.id, room.id)), message };
+        return { room: roomDetail({ ...room, name }), message };
       });
     },
     markRead(room, userId, seq) {

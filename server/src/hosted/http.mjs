@@ -72,8 +72,9 @@ export function requestNetwork(req, config, isWrite) {
 
   const forwardedIP = config.trustProxy && firstHeader(req.headers["x-forwarded-for"]);
   const ip = isIP(forwardedIP || "") ? forwardedIP : req.socket.remoteAddress ?? "unknown";
-  const secure = proto === "https" || originURL?.protocol === "https:"
-    || (!forwardedProto && config.origins.has(`https://${host}`));
+  const configuredHttps = config.origins.has(`https://${host}`) && !config.origins.has(`http://${host}`);
+  const secure = proto === "https"
+    || (!forwardedProto && (originURL ? originURL.protocol === "https:" : configuredHttps));
   return { ip, secure };
 }
 
@@ -93,7 +94,7 @@ export async function payload(req, schema) {
   let body;
   try {
     const bytes = await readBody(req, 64 * 1024, { destroyOnReturn: false });
-    body = JSON.parse(bytes.toString("utf8"));
+    body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   } catch (error) {
     fail("invalid_input", error instanceof HttpError ? error.message : "JSON 格式无效");
   }

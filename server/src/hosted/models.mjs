@@ -84,7 +84,7 @@ export function createModels(db, config) {
       } else {
         allowGateway();
         const baseURL = ownGatewayURL(input.baseURL);
-        if (user.gateway_url && user.gateway_url !== baseURL && input.apiKey === undefined) {
+        if (user.gateway_key_enc && user.gateway_url !== baseURL && input.apiKey === undefined) {
           fail("gateway_key_required");
         }
         const encrypted = input.apiKey === undefined ? user.gateway_key_enc

@@ -71,9 +71,12 @@ export function replacePassword(db, userId, passwordHash, keepSession = "") {
 export function createAuth(db, config, log) {
   const findUser = db.prepare("SELECT * FROM users WHERE nickname_key = ?");
   const findById = db.prepare("SELECT * FROM users WHERE id = ?");
+  const findActiveSession = db.prepare("SELECT 1 FROM sessions WHERE id_hash = ? AND expires_at > ?");
   const needsSetup = () => !db.prepare("SELECT 1 FROM users LIMIT 1").get();
   const setupCode = needsSetup() ? config.setupCode || newSetupCode() : null;
-  if (setupCode && !config.setupCode) log(`首次设置码：${setupCode}，打开 /setup 创建管理员`);
+  if (setupCode && (!config.setupCode || config.showConfiguredSetupCode)) {
+    log(`首次设置码：${setupCode}，打开 /setup 创建管理员`);
+  }
   const authRate = rateLimit(10, 10 * 60 * 1000);
   db.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(now());
 
@@ -109,7 +112,7 @@ export function createAuth(db, config, log) {
   }
 
   function sessionActive(idHash) {
-    return Boolean(db.prepare("SELECT 1 FROM sessions WHERE id_hash = ? AND expires_at > ?").get(idHash, now()));
+    return Boolean(findActiveSession.get(idHash, now()));
   }
 
   function optional(req, res, network, { renew = true } = {}) {

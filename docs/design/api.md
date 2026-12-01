@@ -171,7 +171,7 @@ system 消息的 `data` 字段：
 | `POST /api/me/model/check` | `{ baseURL, apiKey? }` | `{ models: string[] }`。不传 apiKey 并且地址和已保存的相同时，使用已保存的密钥 |
 | `GET /api/skills` | — | `{ skills: Skill[] }` |
 
-登录、邀请注册和首次设置共用限流计数。已有个人网关时，修改地址须提供 `apiKey`；可显式传 `""` 清空密钥。
+登录、邀请注册和首次设置共用限流计数。已有个人网关密钥时，修改地址须提供 `apiKey`，可显式传 `""` 清空密钥。
 
 ### 房间
 
@@ -180,7 +180,7 @@ system 消息的 `data` 字段：
 | `GET /api/rooms` | — | `{ rooms: RoomSummary[] }`，按 updatedAt 从新到旧排列 |
 | `POST /api/rooms` | `{ name }` | 201 `{ room: RoomSummary }`；创建者成为房主，并写入一条 `room.created` 消息 |
 | `GET /api/rooms/:id` | — | `{ room: { id, name, ownerId, createdAt }, role, members: Member[], messages: Message[], hasMore, rev }`。messages 是最近 50 条，按 seq 从旧到新排列；正在生成的 AI 消息带有当前已生成的文本；`rev` 是房间当前的计数器 |
-| `PATCH /api/rooms/:id` | `{ name }` | `{ room }`，只有房主可以操作 |
+| `PATCH /api/rooms/:id` | `{ name }` | `{ room: { id, name, ownerId, createdAt } }`，只有房主可以操作 |
 | `GET /api/rooms/:id/messages?before=<seq>&limit=<1..100>` | — | `{ messages: Message[], hasMore }`，按 seq 从旧到新排列；limit 默认 50 |
 | `POST /api/rooms/:id/messages` | `{ clientId, text, askAi?: boolean, skill?: string }` | 201 `{ message, aiMessage: Message \| null }`。skill 只在 askAi 为 true 时有效，默认是 `"auto"`。**同一用户在同一房间重复提交相同的 clientId 时**，返回 200 和已有的那条消息，`aiMessage` 为 null |
 | `POST /api/rooms/:id/read` | `{ seq }` | 204，把已读位置推进到 seq |

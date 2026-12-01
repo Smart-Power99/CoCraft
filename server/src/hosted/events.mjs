@@ -36,6 +36,8 @@ export function createEvents(messages, auth) {
   function send(connection, event) {
     const { res } = connection;
     if (res.destroyed || res.writableEnded) return;
+    // The admin CLI can invalidate sessions through a separate DB connection.
+    if (!auth.sessionActive(connection.idHash)) return end(connection);
     if (res.writableLength + Buffer.byteLength(event) > backlogLimit) {
       detach(connection);
       res.destroy();
@@ -46,10 +48,7 @@ export function createEvents(messages, auth) {
 
   const heartbeat = setInterval(() => {
     for (const group of byUser.values()) {
-      for (const connection of group) {
-        if (auth.sessionActive(connection.idHash)) send(connection, ": ping\n\n");
-        else end(connection);
-      }
+      for (const connection of group) send(connection, ": ping\n\n");
     }
   }, 20_000);
   heartbeat.unref();

@@ -84,7 +84,9 @@ test("角色、房名和离开写入时间线，移除及时撤销事件流及�
   expectError(await app.call(editMember, "PATCH", { role: "viewer" }, editor.cookie), 403, "forbidden");
   expectError(await app.call(room + "/members/" + owner.data.me.id, "DELETE", {}, owner.cookie), 409, "owner_cannot_leave");
   expectError(await app.call(room, "PATCH", { name: "没权限改名" }, editor.cookie), 403, "forbidden");
-  assert.equal((await app.call(room, "PATCH", { name: "重命名房间" }, owner.cookie)).data.room.name, "重命名房间");
+  const before = (await app.call(room, "GET", undefined, owner.cookie)).data.room;
+  const renamed = await app.call(room, "PATCH", { name: "重命名房间" }, owner.cookie);
+  assert.deepEqual(renamed.data, { room: { ...before, name: "重命名房间" } });
   assert.equal((await app.call(editMember, "PATCH", { role: "viewer" }, owner.cookie)).data.member.role, "viewer");
 
   const ownerEvents = await app.events(room + "/events?after=5", owner.cookie);
