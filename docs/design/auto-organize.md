@@ -23,14 +23,17 @@
   - 最后一条消息之后 12 秒内没有新消息。
   - 第一条未整理的消息已经等了 45 秒。
   - 未整理的消息已经攒到 6 条。
+  - 三项阈值可以分别用 `WE_FAMILY_AUTO_IDLE_MS`、`WE_FAMILY_AUTO_MAX_WAIT_MS` 和 `WE_FAMILY_AUTO_BATCH_SIZE` 覆盖。
 - **预筛**：一批消息去掉空白后，正文总共不到 4 个字（例如"好""嗯嗯"），就直接推进 auto_seq，不调用模型。
 - 并发：和房间里其他 AI 任务共用同一把锁。锁被占用时不报错，等锁释放后再整理。
 - 服务重启后：未整理的消息照常在下一次触发时处理，不做任何补跑。
+- 模型出错时保留未处理的批次，等下一次普通消息触发再整理。
 
 ## 3. 模型和费用
 
 - 使用管理员的**默认模型**，不扣任何个人的额度。
 - 每个房间每天最多自动整理 `WE_FAMILY_AUTO_DAILY_LIMIT` 次（默认 60 次），按 `WE_FAMILY_TIMEZONE` 的自然日计算；用完就停止，第二天恢复。
+- 额度按实际启动的模型任务计次。服务运行时，用完额度后收到的批次会等到次日再处理。额度设为 `0` 时自动整理停止运行。
 - 默认模型没有配置时，自动整理不运行，房间的 `auto.status` 为 `unavailable`。
 - **思考过程不推送**。只推送状态，表示 AI 正在整理，见第 6 节。
 
@@ -83,9 +86,12 @@ runBlockEditor({
 ## 5. 写入方案
 
 1. **确定目标作品**：房间里 `updated_at` 最新的 doc 作品。如果房间里一个作品都没有，就给模型增加一个工具 `create_doc(title)`。模型判断有值得记录的信息时，会先调用它（标题例如"行程方案""野餐计划"），然后在一个空白的 v1 上编辑。
+   - 自动新建的空白 v1 的 `origin` 为 `create`，其 `authorKind` 为 `ai`、`author` 为 `null`。作品的 `createdBy` 记录房主。聊天内容提交到 v2。
+   - 如果整理期间有人手工新建作品，提交时把原计划写入的内容合并到房间最新的作品，优先保留人的标题和块。
 2. 开始整理时，记下主线版本 H0。编辑完成后：
    - 如果主线还是 H0：直接提交新版本。
    - 如果主线已经变了（这期间有人推送）：执行 `merge3(base = H0, ours = AI 的结果, theirs = 当前主线)`。冲突一律采用 theirs，**人的改动优先**，丢弃 AI 在冲突块上的修改。
+   - 合并丢弃部分 AI 改动时，按实际写入内容生成摘要。主线已有相同内容时，只推进整理游标。
 3. 新版本的字段：`author_kind = 'ai'`，`author_id = null`，`origin = 'auto'`，`source_messages` 为这批消息的 id 列表，`message` 为 summary。
 4. 往聊天里写一条 system 消息，事件为 `artifact.auto`：
 
@@ -101,14 +107,17 @@ text: "AI 根据聊天更新了「行程方案」v5：明天去上海"
 
 - 计算 `merge3(base = Vn, ours = Vn 的父版本, theirs = 当前主线)`，也就是把这一版的改动从主线上反向撤掉，同时保留它之后其他人的改动。
 - 有冲突时返回 409 `conflict`，格式和推送相同；带上 resolutions 再提交一次。
-- 成功后生成新版本：`origin = 'undo'`，message 为"撤回 v5（AI 自动整理）"，并写一条 system 消息 `artifact.version`。
+- 成功后生成新版本并返回 201 `{ version: VersionSummary }`。新版本的 `origin` 为 `undo`，`message` 为「撤回 v5」。如果被撤回的是自动整理版本，`message` 为「撤回 v5（AI 自动整理）」。成功后写一条 system 消息 `artifact.version`。
 - 这个接口适用于任何版本，不只用于自动整理。
 - v1 不能撤回：返回 409 `cannot_undo`。
 
 ## 7. 房间设置和状态
 
 - `PATCH /api/rooms/:id { autoOrganize: boolean }`：只有房主可以修改。修改后写一条 system 消息：「小林 关闭了自动整理」或「小林 打开了自动整理」。
+  - 房主也可以在同一次请求中传 `name`。响应为 `{ room }`。开关变化时，system 消息的 `event` 为 `room.auto_organize_changed`，`data` 为 `{ by, autoOrganize }`。
+  - 关闭时取消当前整理，并从重新打开后的普通消息开始整理。
 - `GET /api/rooms/:id` 新增 `auto: { enabled, status: "idle" | "pending" | "working" | "unavailable" | "limit", artifactId: string | null }`。
+  - `artifactId` 在 `working` 且已知目标作品时返回作品 id，其余情况为 `null`。
 - 新增即时 SSE 事件 `auto`，data 和上面的 auto 相同，发给房间所有人，状态变化时推送。
 - 版本数据增加字段：`VersionSummary.origin: "push" | "merge" | "revert" | "undo" | "auto" | "create" | "rename"`，以及 `sourceMessages: string[]`（只有 auto 版本才有值）。
 
@@ -121,6 +130,8 @@ ALTER TABLE versions ADD COLUMN origin TEXT;                         -- 已有�
 ALTER TABLE versions ADD COLUMN source_messages TEXT;
 CREATE TABLE auto_usage (room_id TEXT NOT NULL, day TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (room_id, day));
 ```
+
+迁移时无父版本的记录标记为 `create`，有 `reverted_from` 的标记为 `revert`，有 `merged_from` 的标记为 `merge`，其余标记为 `push`。旧数据里的改名和纯标题推送都归为 `push`。迁移后通过改名接口提交的版本标记为 `rename`。
 
 ## 9. 前端（Gemini）
 

@@ -1,6 +1,6 @@
 # CoCraft 接口契约 · C 阶段（作品与版本）
 
-在 [api.md](api.md) 的基础上扩展。通用约定、错误格式、鉴权和来源校验都和 api.md 第 1 节相同。设计说明见 [c-artifacts.md](c-artifacts.md)。
+在 [api.md](api.md) 的基础上扩展。通用约定、错误格式、鉴权和来源校验都和 api.md 第 1 节相同。设计说明见 [c-artifacts.md](c-artifacts.md) 和 [auto-organize.md](auto-organize.md)。
 
 ## 1. 数据结构
 
@@ -17,11 +17,13 @@ type ArtifactSummary = {
 type VersionSummary = {
   id: string; n: number; parentId: string | null; title: string;
   authorKind: "user" | "ai";
-  author: UserRef | null;     // user 版本：推送人；ai 版本：发起请求的人
+  author: UserRef | null;     // 用户版本为提交人，AI 候选为发起人，自动整理为 null
   message: string;
   stats: { added: number; removed: number; changed: number };
   merged: boolean;            // 这个版本是不是合并产生的
   revertedFrom: number | null;
+  origin: "push" | "merge" | "revert" | "undo" | "auto" | "create" | "rename";
+  sourceMessages: string[];   // auto 版本的普通聊天消息 id，按 seq 排列。其他版本为 []
   createdAt: string;
 };
 type Version = VersionSummary & { blocks: Block[] };
@@ -73,6 +75,12 @@ type DiffEntry = {
   id: string; status: "added" | "removed" | "changed" | "moved" | "same";
   from: Block | null; to: Block | null;
 };
+
+type RoomAuto = {
+  enabled: boolean;
+  status: "idle" | "pending" | "working" | "unavailable" | "limit";
+  artifactId: string | null;  // working 时已知的目标作品 id，其余情况为 null
+};
 ```
 
 `n` 是版本号，界面上显示为 `v{n}`。
@@ -81,7 +89,8 @@ type DiffEntry = {
 
 | code | 状态码 | 含义 |
 | --- | --- | --- |
-| `conflict` | 409 | 推送、同步主线或采纳候选时有冲突需要处理。响应里额外带 `conflicts: Conflict[]` 和 `head: VersionSummary` |
+| `conflict` | 409 | 推送、同步主线、撤回版本或采纳候选时有冲突需要处理。响应里额外带 `conflicts: Conflict[]` 和 `head: VersionSummary` |
+| `cannot_undo` | 409 | 初始版本 v1 无法撤回 |
 | `nothing_to_push` | 409 | 草稿和主线完全一样 |
 | `no_draft` | 404 | 当前用户在这个作品上没有草稿 |
 | `stale_base` | 409 | 保存草稿时，传入的 baseVersionId 不属于这个作品 |
@@ -101,6 +110,15 @@ type DiffEntry = {
 ```
 
 ## 3. 接口
+
+### 房间自动整理
+
+| 方法和路径 | 请求 | 响应 |
+| --- | --- | --- |
+| `GET /api/rooms/:id` | — | 房间详情增加 `auto: RoomAuto` |
+| `PATCH /api/rooms/:id` | `{ name?, autoOrganize?: boolean }`，至少提供一项，仅房主可调用 | `{ room }`。开关变更时产生 `room.auto_organize_changed` 时间线消息和 `auto` 即时事件 |
+
+`pending` 表示等待凑够一批消息或等待房间 AI 空闲。`working` 表示自动整理已开始，若正在创建第一份方案，`artifactId` 为 `null`。缺少默认模型时状态为 `unavailable`。当前自然日额度用完时状态为 `limit`，自然日按 `WE_FAMILY_TIMEZONE` 计算。
 
 ### 作品
 
@@ -122,6 +140,9 @@ type DiffEntry = {
 | `GET /api/artifacts/:aid/diff?from=<ref>&to=<ref>` | — | `{ from: VersionSummary \| null, entries: DiffEntry[], stats }` |
 | `GET /api/artifacts/:aid/blame` | — | `{ n, blocks: Array<{ id, author: UserRef \| null, authorKind, n, at }> }`，针对主线 |
 | `POST /api/artifacts/:aid/revert` | `{ n }` | 201 `{ version: VersionSummary }` |
+| `POST /api/artifacts/:aid/versions/:n/undo` | `{ resolutions? }`，编辑或房主可调用 | 201 `{ version: VersionSummary }`；或者 409 `conflict` / `cannot_undo` / `head_changed` |
+
+撤回会在当前主线上反向应用 `v{n}` 相对其父版本的改动。冲突响应中的 `base` 是 `v{n}` 的块，`mine` 是其父版的块，`theirs` 是当前主线的块。客户端可沿用推送的 `resolutions` 格式重试。新版本的 `origin` 为 `undo`，撤回自动整理版本时，`message` 例如 `撤回 v5（AI 自动整理）`。
 
 diff 的 `ref` 可以是以下几种：
 
@@ -177,11 +198,20 @@ diff 的 `ref` 可以是以下几种：
 继续使用房间的 `GET /api/rooms/:id/events`。
 
 - **新的 system 消息**：仍然通过 `event: message` 推送（带 id 行，可以回放），新的 `event` 字段取值见 c-artifacts.md 第 7 节。客户端看到 `artifact.*` 或 `proposal.*` 类型的 system 消息时，刷新作品数据。
+
+| system 消息的 `event` | `data` | `text` 示例 |
+| --- | --- | --- |
+| `artifact.auto` | `{ artifactId, versionId, n, summary, stats, messageIds: string[], created: boolean }` | AI 根据聊天更新了「行程方案」v5：明天去上海 |
+| `room.auto_organize_changed` | `{ by: UserRef, autoOrganize: boolean }` | 小林 关闭了自动整理 |
+
+`artifact.auto` 的 `messageIds` 与该版的 `sourceMessages` 相同。新建作品时 `created` 为 `true`，此时 `text` 例如 `AI 根据聊天新建了方案「行程方案」`。撤回成功时写入 `artifact.version`，沿用已有的 `data` 格式。
+
 - **新的即时事件**（不带 id 行，不回放）：
 
 | event | data | 发给谁 |
 | --- | --- | --- |
 | `presence` | `Presence`，或者 `{ userId, activity: "gone" }` | 房间所有人 |
+| `auto` | `RoomAuto`，状态变化时发送 | 房间所有人 |
 | `draft` | `{ artifactId, userId, rev, baseN, changed }` | 房间所有人 |
 | `proposal` | `{ artifactId, proposal: Proposal }` | 房间所有人 |
 | `proposal.delta` / `proposal.reasoning` | `{ artifactId, id, text }`，追加文本 | 房间所有人 |
@@ -192,7 +222,7 @@ diff 的 `ref` 可以是以下几种：
   - 操作台：`event: console`。
   - 候选：`event: proposal`。
 
-当前新增的 SSE 事件包括 `artifact.*` 时间线消息、`presence` 和 `draft`。候选和操作台的 SSE 事件及快照随对应端点开放。
+客户端初次进入或重连时通过房间详情获取 `auto`。当前新增的 SSE 事件包括 `artifact.*` 和 `room.auto_organize_changed` 时间线消息，以及 `auto`、`presence` 和 `draft` 即时事件。候选和操作台的 SSE 事件及快照随对应端点开放。
 
 ## 5. 客户端要点
 
