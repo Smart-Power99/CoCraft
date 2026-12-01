@@ -397,6 +397,9 @@ test("网关失败或空回复只在无思考和正文时退额度，只有思�
   assert.match(denied.error.message, /HTTP 401/);
   assert.equal(await usage(app, owner), 0);
   assert.doesNotMatch(app.stderr, /private-(?:upstream-error|message)-fixture|fixture-default-gateway-key/);
+  // 房间列表的摘要不能只剩「AI：」
+  const listed = (await app.call("/api/rooms", "GET", undefined, owner.cookie)).data.rooms[0].lastMessage;
+  assert.deepEqual([listed.authorName, listed.preview], ["AI", "[回复失败]"]);
 
   const retry = await operate(app, room, owner, failedAi, "retry");
   (await up.next()).done();

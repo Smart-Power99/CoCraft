@@ -16,7 +16,7 @@ const memberInfo = `SELECT u.id, u.nickname AS name, m.role, m.joined_at AS join
 
 const summaryInfo = `SELECT r.id, r.name, r.updated_at, membership.role,
     (SELECT count(*) FROM members WHERE room_id = r.id) AS member_count,
-    last.kind, last.text, last.created_at, author.nickname AS author_name,
+    last.kind, last.text, last.status, last.created_at, author.nickname AS author_name,
     EXISTS(SELECT 1 FROM messages m
       WHERE m.room_id = r.id AND m.seq > membership.last_read_seq
         AND m.author_id <> membership.user_id AND m.kind IN ('user', 'ai')) AS unread
@@ -28,8 +28,12 @@ const summaryInfo = `SELECT r.id, r.name, r.updated_at, membership.role,
 const activeRoom = `SELECT r.*, m.role FROM rooms r
   LEFT JOIN members m ON m.room_id = r.id AND m.user_id = ? WHERE r.id = ?`;
 
+// AI \u6d88\u606f\u6b63\u6587\u4e3a\u7a7a\u65f6\uff08\u751f\u6210\u4e2d\u3001\u5931\u8d25\u6216\u505c\u6b62\u5f97\u592a\u65e9\uff09\u7ed9\u4e00\u4e2a\u8bf4\u6cd5\uff0c\u4e0d\u8ba9\u5217\u8868\u53ea\u5269\u300cAI\uff1a\u300d
+const emptyAiPreview = { streaming: "\u6b63\u5728\u56de\u590d\u2026", failed: "[\u56de\u590d\u5931\u8d25]", stopped: "[\u56de\u590d\u5df2\u505c\u6b62]" };
+
 function toSummary(row) {
-  const preview = row.text?.replace(/\r\n|[\r\n\u2028\u2029]/g, " ");
+  const text = row.text?.trim() ? row.text : row.kind === "ai" ? emptyAiPreview[row.status] ?? "" : row.text ?? "";
+  const preview = text.replace(/\r\n|[\r\n\u2028\u2029]/g, " ");
   const authorName = row.kind === "ai" ? "AI" : row.kind === "user" ? row.author_name : null;
   return {
     id: row.id, name: row.name, role: row.role, memberCount: row.member_count,
