@@ -28,6 +28,18 @@ const environment = common.extend({
   WE_FAMILY_ROOM_MAX_MEMBERS: integer(10, 1),
   WE_FAMILY_AI_CONCURRENCY: integer(4, 1),
   WE_FAMILY_TIMEZONE: z.string().trim().min(1).default("Asia/Shanghai"),
+  WE_FAMILY_STORAGE: z.enum(["local", "s3"]).default("local"),
+});
+const s3Environment = z.object({
+  WE_FAMILY_S3_ENDPOINT: z.string().trim().refine(value => {
+    const url = URL.parse(value);
+    return url && ["http:", "https:"].includes(url.protocol) && url.pathname === "/"
+      && !url.username && !url.password && !/[?#]/.test(value);
+  }),
+  WE_FAMILY_S3_BUCKET: z.string().trim().regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/),
+  WE_FAMILY_S3_ACCESS_KEY: z.string().trim().regex(/^[A-Za-z0-9_.-]+$/),
+  WE_FAMILY_S3_SECRET_KEY: z.string().min(1),
+  WE_FAMILY_S3_REGION: z.string().trim().regex(/^[A-Za-z0-9-]+$/).default("us-east-1"),
 });
 
 function parseEnv(schema, env) {
@@ -76,6 +88,19 @@ function defaultGateway(env) {
   return baseURL && apiKey && chatModel ? { baseURL, apiKey, chatModel } : null;
 }
 
+function storageConfig(driver, env) {
+  if (driver === "local") return { driver };
+  const vars = parseEnv(s3Environment, env);
+  return {
+    driver,
+    endpoint: new URL(vars.WE_FAMILY_S3_ENDPOINT).origin,
+    bucket: vars.WE_FAMILY_S3_BUCKET,
+    accessKey: vars.WE_FAMILY_S3_ACCESS_KEY,
+    secretKey: vars.WE_FAMILY_S3_SECRET_KEY,
+    region: vars.WE_FAMILY_S3_REGION,
+  };
+}
+
 export function readConfig(env = process.env) {
   const vars = parseEnv(environment, env);
   const timeZone = vars.WE_FAMILY_TIMEZONE;
@@ -98,5 +123,6 @@ export function readConfig(env = process.env) {
     roomMaxMembers: vars.WE_FAMILY_ROOM_MAX_MEMBERS,
     aiConcurrency: vars.WE_FAMILY_AI_CONCURRENCY,
     timeZone,
+    storage: storageConfig(vars.WE_FAMILY_STORAGE, env),
   };
 }
