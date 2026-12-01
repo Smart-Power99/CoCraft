@@ -177,11 +177,11 @@ console_messages(                      -- 我和 AI 在操作台的私下对话
 POST push { expectedHead, message?, resolutions? }
 
 1. 读取草稿 D 和主线 H。
-2. 如果 D.base == H：快进，tree = D.tree。
+2. 如果 D.base == H：快进，tree = D.tree，title = D.title。
    否则：三方合并 merge(base = D.base, ours = D, theirs = H)。
    - 有冲突，并且 resolutions 没有覆盖全部冲突：返回 409 conflict，附上冲突列表和当前主线。
-   - 用 resolutions 处理冲突，得到 tree。
-3. 如果 tree 和 H.tree 完全相同：返回 409 nothing_to_push。
+   - 用 resolutions 处理冲突，得到 tree 和 title。
+3. 如果 tree 和 title 分别与 H.tree 和 H.title 完全相同：返回 409 nothing_to_push。
 4. 新建版本 V（parent = H，n = next_n），然后：
    UPDATE artifacts SET head_version_id = V, next_n = next_n + 1
      WHERE id = ? AND head_version_id = H
@@ -195,8 +195,10 @@ POST push { expectedHead, message?, resolutions? }
 ### 3.2 三方合并（纯函数，重点测试）
 
 ```ts
-merge(base: Tree, ours: Tree, theirs: Tree, oursTitle, theirsTitle, baseTitle)
-  → { tree, title, conflicts: Conflict[] }
+type Snapshot = { title: string; tree: Array<{ id: string; hash: string }> };
+
+merge3({ base, ours, theirs, blockOf, resolutions? })
+  → { tree, title, conflicts: Conflict[], newBlocks: Array<{ hash; type; text }> }
 
 type Conflict = {
   blockId: string;
@@ -217,15 +219,16 @@ type Conflict = {
 **顺序规则**（简单、确定，不追求完美）：
 
 1. 以 theirs 的顺序为骨架，去掉结果中被删除的块。
-2. 我新增的块（不在 base 里，也不在 theirs 里）：插到它在 ours 中前面那个、已经出现在结果里的块的后面；如果前面没有这样的块，就放到最前面。
-3. 如果 theirs 的顺序和 base 一致（对方没有调整顺序），而我调整了顺序，那么共同块按我的顺序排列。
+2. 分别比较 ours、theirs 与 base 共有块的相对顺序。如果只有 ours 调整了顺序，在骨架中按 ours 的顺序重新排列两边共有的块，保留 theirs 独有块的槽位。
+3. 对于结果里要保留但骨架里没有的块（我新增的块，或解决冲突后保留的块），按 ours 的顺序逐个插到它在 ours 中最近的已入结果的前驱块后。如果没有前驱，就放在最前面。
 
 **标题**：和块一样按三方规则处理；两边改得不一样时，采用对方的标题，不算冲突。
 
 **冲突的处理方式**：`resolutions` 的格式为 `{ [blockId]: "mine" | "theirs" | { type, text } }`。
 
-- 传 `{ type, text }`，表示采用一段新内容，通常是"让 AI 合并"的结果。
+- 传 `{ type, text }`，表示采用一段新内容，通常是"让 AI 合并"的结果。合并函数校验、规范化这段内容，将它和哈希放进 `newBlocks`，由调用方存储。
 - 采用的一方如果是"已删除"，这一块就删除。
+- 未解决的冲突暂用对方的状态，包括删除。调用方在 `conflicts` 为空且合并后的块数符合上限时保存结果。
 
 ### 3.3 比较
 
