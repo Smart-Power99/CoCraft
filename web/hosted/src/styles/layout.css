@@ -28,7 +28,7 @@
 
 .rail {
   position: relative;
-  width: 280px;
+  width: 248px;
   flex-shrink: 0;
   background-color: var(--pad);
   background-image: var(--paper-grain);
@@ -206,6 +206,237 @@
 }
 
 .topbar__members-btn[aria-expanded="true"] {
+  background: var(--hi);
+  color: var(--ink);
+}
+
+.topbar__toggle-btn {
+  flex-shrink: 0;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 11px;
+  border: 1px solid var(--pencil-mark);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink-soft);
+  font-size: 14px;
+  font-weight: 600;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.topbar__toggle-btn:hover {
+  background: var(--paper-shade);
+  color: var(--ink);
+}
+
+.topbar__toggle-btn.is-active {
+  background: var(--hi);
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+/* Workbench split layout (desktop side-by-side & mobile tabs) */
+.workbench-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.workbench-rail {
+  width: 240px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--pencil-mark);
+}
+
+.workbench-stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.workbench-chat {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.workbench-body > .workbench-chat {
+  flex: 0 0 clamp(290px, 28vw, 340px);
+  border-left: 1px solid var(--pencil-mark);
+}
+
+.workbench-body > .workbench-chat .timeline {
+  padding: 12px 12px 18px;
+}
+
+.workbench-mobile {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.workbench-stage--mobile {
+  flex: 1;
+  min-height: 0;
+}
+
+.workbench-versions-mobile {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.workbench-versions-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+}
+
+/* Mobile 3-tab bar below topbar */
+.mobile-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 6px 10px 8px;
+  border-bottom: 1px solid var(--pencil-mark);
+  background: transparent;
+}
+
+.mobile-tabs__btn {
+  min-height: 44px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 14px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.mobile-tabs__btn:hover {
+  background: var(--paper-shade);
+}
+
+.mobile-tabs__btn.is-active {
+  background: var(--hi);
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.mobile-tabs__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--marker);
+  border: 1px solid var(--ink);
+  flex-shrink: 0;
+}
+
+/* Mobile translucent bottom chat preview strip on Stage tab */
+.mobile-chat-ticker {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: calc(100% - 16px);
+  margin: 0 8px calc(8px + env(safe-area-inset-bottom));
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 1px solid var(--pencil-mark);
+  border-radius: 6px 8px 5px 7px;
+  background: rgb(255 253 246 / 0.88);
+  color: var(--ink);
+  text-align: left;
+  box-shadow: var(--shadow-sticky);
+}
+
+.mobile-chat-ticker__lines {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.mobile-chat-ticker__line {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ink-soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mobile-chat-ticker__line strong {
+  color: var(--ink);
+}
+
+.mobile-chat-ticker__hint {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--you);
+}
+
+/* Artifact event sticky card in chat timeline (v3-stage §8) */
+.artifact-event-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px auto;
+  padding: 7px 10px;
+  max-width: 440px;
+  background-color: var(--sticky);
+  background-image: var(--paper-grain);
+  background-size: 160px 160px;
+  border: 1px solid var(--pencil-mark);
+  border-radius: 4px 7px 5px 6px;
+  box-shadow: var(--shadow-sticky);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.artifact-event-card__text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.artifact-event-card__btn {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--ink);
+  border-radius: 5px 7px 6px 5px;
+  background: var(--paper);
+  color: var(--you-deep);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.artifact-event-card__btn:hover {
   background: var(--hi);
   color: var(--ink);
 }

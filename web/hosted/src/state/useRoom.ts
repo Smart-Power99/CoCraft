@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { DraftEvent, PresenceEvent } from "../api/artifacts";
 import { api } from "../api/client";
 import {
   isApiError,
@@ -11,6 +12,7 @@ import {
 } from "../api/types";
 import { generateClientId } from "../lib/id";
 import { navigate } from "../lib/router";
+import { applyRoomEvent, notifyRoomReconnected } from "../stage";
 import { useApp } from "./AppContext";
 
 export type ConnectionStatus = "connected" | "reconnecting" | "reconnected";
@@ -264,6 +266,7 @@ export function useRoom(roomId: string) {
       if (connectionStatusRef.current === "reconnecting") {
         setConnStatus("reconnected");
         announce("已重新连接");
+        notifyRoomReconnected(roomId);
         if (reconnectedTimerRef.current !== null) {
           window.clearTimeout(reconnectedTimerRef.current);
         }
@@ -311,6 +314,7 @@ export function useRoom(roomId: string) {
       }
 
       if (msg.kind === "system") {
+        applyRoomEvent(msg);
         if (msg.event === "room.renamed" && msg.data && typeof msg.data.name === "string") {
           const newName = msg.data.name;
           setRoom((prev) => (prev ? { ...prev, name: newName } : prev));
@@ -415,6 +419,32 @@ export function useRoom(roomId: string) {
             : m,
         ),
       );
+    });
+
+    es.addEventListener("draft", (event) => {
+      if (esRef.current !== es || !mountedRef.current) return;
+      const msgEvent = event as MessageEvent<string>;
+      let payload: DraftEvent;
+      try {
+        payload = JSON.parse(msgEvent.data) as DraftEvent;
+      } catch {
+        return;
+      }
+      if (!payload?.artifactId || !payload?.userId) return;
+      applyRoomEvent({ type: "draft", roomId, data: payload });
+    });
+
+    es.addEventListener("presence", (event) => {
+      if (esRef.current !== es || !mountedRef.current) return;
+      const msgEvent = event as MessageEvent<string>;
+      let payload: PresenceEvent;
+      try {
+        payload = JSON.parse(msgEvent.data) as PresenceEvent;
+      } catch {
+        return;
+      }
+      if (!payload?.userId) return;
+      applyRoomEvent({ type: "presence", roomId, data: payload });
     });
 
     es.addEventListener("revoked", (event) => {

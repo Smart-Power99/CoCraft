@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Composer } from "../components/Composer";
 import { InkRule, Stamp, Tape } from "../components/PaperProps";
 import { RoomPanel } from "../components/RoomPanel";
@@ -6,6 +6,16 @@ import { Timeline } from "../components/Timeline";
 import { Ink } from "../ink";
 import { navigate } from "../lib/router";
 import { formatErrorMessage } from "../lib/validation";
+import {
+  ArtifactSwitcher,
+  EmptyStage,
+  openArtifactView,
+  PresenceAvatars,
+  Stage,
+  useArtifact,
+  useRoomArtifacts,
+  VersionRail,
+} from "../stage";
 import { useApp } from "../state/AppContext";
 import { useRoom } from "../state/useRoom";
 
@@ -14,13 +24,32 @@ type RoomPageProps = {
   isDesktop: boolean;
 };
 
+type MobileTab = "stage" | "chat" | "versions";
+
+function ArtifactPresenceBridge({
+  roomId,
+  artifactId,
+  maxVisible,
+  myUserId,
+}: {
+  roomId: string;
+  artifactId: string;
+  maxVisible: number;
+  myUserId: string;
+}) {
+  const artifact = useArtifact(roomId, artifactId);
+  return (
+    <PresenceAvatars
+      presence={artifact.data?.presence}
+      blocks={artifact.data?.head.blocks}
+      maxVisible={maxVisible}
+      myUserId={myUserId}
+    />
+  );
+}
+
 export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
-  const {
-    me,
-    skills,
-    globalQuotaBannerVisible,
-    dismissGlobalQuotaBanner,
-  } = useApp();
+  const { me, skills, globalQuotaBannerVisible, dismissGlobalQuotaBanner } = useApp();
 
   const {
     loading,
@@ -48,17 +77,65 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
     leaveRoom,
   } = useRoom(roomId);
 
+  const roomReady = !revoked && !loading && !loadError && !!room && !!role;
+
+  const {
+    artifacts,
+    currentArtifact,
+    selectedId,
+    loading: artifactsLoading,
+    error: artifactsError,
+    selectArtifact,
+    reload: reloadArtifacts,
+    createArtifact,
+    renameArtifact,
+  } = useRoomArtifacts(roomId, roomReady);
+
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelTab, setPanelTab] = useState<"members" | "invites">("members");
   const [retryNotice, setRetryNotice] = useState<string | null>(null);
+  const [showVersions, setShowVersions] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1320 : true,
+  );
+  const [showChat, setShowChat] = useState(true);
+  const [mobileTab, setMobileTab] = useState<MobileTab>("stage");
+  const [inDraftMode, setInDraftMode] = useState(false);
+  const [chatUnreadMobile, setChatUnreadMobile] = useState(false);
 
   const timelineScrollRef = useRef<HTMLDivElement | null>(null);
   const isNearBottomRef = useRef(true);
+  const lastSeenMsgIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     setPanelOpen(false);
     setRetryNotice(null);
+    setMobileTab("stage");
+    setInDraftMode(false);
+    setChatUnreadMobile(false);
+    lastSeenMsgIdRef.current = null;
   }, [roomId]);
+
+  const latestMessage = messages.length > 0 ? messages[messages.length - 1]! : null;
+
+  useEffect(() => {
+    if (!latestMessage) return;
+    if (lastSeenMsgIdRef.current === null) {
+      lastSeenMsgIdRef.current = latestMessage.id;
+      return;
+    }
+    if (latestMessage.id !== lastSeenMsgIdRef.current) {
+      lastSeenMsgIdRef.current = latestMessage.id;
+      if (!isDesktop && mobileTab !== "chat" && latestMessage.kind !== "system") {
+        setChatUnreadMobile(true);
+      }
+    }
+  }, [isDesktop, latestMessage, mobileTab]);
+
+  useEffect(() => {
+    if (mobileTab === "chat" && chatUnreadMobile) {
+      setChatUnreadMobile(false);
+    }
+  }, [chatUnreadMobile, mobileTab]);
 
   const handleFocusInput = useCallback(() => {
     if (!isNearBottomRef.current) return;
@@ -84,6 +161,24 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
     setPanelOpen(true);
   }, []);
 
+  const handleOpenArtifactVersion = useCallback(
+    (artifactId: string, versionN?: number) => {
+      selectArtifact(artifactId);
+      openArtifactView(roomId, artifactId, versionN ? `version:${versionN}` : "head", !!versionN);
+      if (!isDesktop) {
+        setMobileTab("stage");
+      }
+    },
+    [isDesktop, roomId, selectArtifact],
+  );
+
+  const recentChat = useMemo(() => {
+    const relevant = messages.filter(
+      (m) => m.kind === "user" || m.kind === "ai" || m.event?.startsWith("artifact."),
+    );
+    return relevant.slice(-2);
+  }, [messages]);
+
   if (!me) return null;
 
   const revokedTitle = revoked
@@ -98,12 +193,63 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
         : "你已不在这个房间，或房间不存在"
     : "";
 
-  const revokedStampText =
-    revoked?.reason === "left"
-      ? "已离开"
-      : revoked?.reason === "removed"
-        ? "已移出"
-        : "已移出";
+  const revokedStampText = revoked?.reason === "left" ? "已离开" : "已移出";
+
+  const banners =
+    connectionStatus === "reconnecting" ||
+    connectionStatus === "reconnected" ||
+    globalQuotaBannerVisible ||
+    retryNotice ? (
+      <div className="banner-stack">
+        {connectionStatus === "reconnecting" ? (
+          <div className="status-banner status-banner--disconnect" role="status">
+            <Tape position="left" />
+            <span>连接断开了，正在重连…</span>
+          </div>
+        ) : connectionStatus === "reconnected" ? (
+          <div className="status-banner status-banner--ok" role="status">
+            <Tape position="left" />
+            <span>已重新连接</span>
+          </div>
+        ) : null}
+
+        {globalQuotaBannerVisible ? (
+          <div
+            className="status-banner status-banner--quota status-banner--dismissible"
+            role="status"
+          >
+            <Tape position="left" />
+            <span>今天全站的默认额度用完了，明天恢复。</span>
+            <button
+              type="button"
+              className="status-banner__close"
+              aria-label="关闭全站额度提示"
+              onClick={dismissGlobalQuotaBanner}
+            >
+              ×
+            </button>
+          </div>
+        ) : null}
+
+        {retryNotice ? (
+          <div
+            className="status-banner status-banner--disconnect status-banner--dismissible"
+            role="alert"
+          >
+            <Tape position="left" />
+            <span>{retryNotice}</span>
+            <button
+              type="button"
+              className="status-banner__close"
+              aria-label="关闭提示"
+              onClick={() => setRetryNotice(null)}
+            >
+              ×
+            </button>
+          </div>
+        ) : null}
+      </div>
+    ) : null;
 
   const topbar = (
     <div className="room-topbar-wrap">
@@ -127,17 +273,88 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
               </svg>
             </button>
           ) : null}
-          <h1 className="topbar__title">
-            <span className="hi-title">
-              <span className="hi-title__text">{room ? room.name : "房间"}</span>
-            </span>
-          </h1>
+
+          {isDesktop ? (
+            <>
+              <h1 className="topbar__title">
+                <span className="hi-title">
+                  <span className="hi-title__text">{room ? room.name : "房间"}</span>
+                </span>
+              </h1>
+              {roomReady && room && role ? (
+                <ArtifactSwitcher
+                  roomName={room.name}
+                  artifacts={artifacts}
+                  current={currentArtifact}
+                  role={role}
+                  onSelect={(id) => selectArtifact(id)}
+                  onCreate={createArtifact}
+                  onRename={renameArtifact}
+                />
+              ) : null}
+            </>
+          ) : roomReady && room && role ? (
+            <ArtifactSwitcher
+              roomName={room.name}
+              artifacts={artifacts}
+              current={currentArtifact}
+              role={role}
+              compact
+              onSelect={(id) => {
+                selectArtifact(id);
+                setMobileTab("stage");
+              }}
+              onCreate={async (title) => {
+                const created = await createArtifact(title);
+                setMobileTab("stage");
+                return created;
+              }}
+              onRename={renameArtifact}
+            />
+          ) : (
+            <h1 className="topbar__title">
+              <span className="hi-title">
+                <span className="hi-title__text">{room ? room.name : "房间"}</span>
+              </span>
+            </h1>
+          )}
         </div>
 
         {room && !revoked ? (
           <div className="topbar__actions">
+            {roomReady && selectedId ? (
+              <ArtifactPresenceBridge
+                roomId={room.id}
+                artifactId={selectedId}
+                maxVisible={isDesktop ? 5 : 3}
+                myUserId={me.id}
+              />
+            ) : null}
+
+            {isDesktop && roomReady ? (
+              <>
+                {selectedId ? (
+                  <button
+                    type="button"
+                    className={`topbar__toggle-btn${showVersions ? " is-active" : ""}`}
+                    aria-pressed={showVersions}
+                    onClick={() => setShowVersions((prev) => !prev)}
+                  >
+                    版本
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className={`topbar__toggle-btn${showChat ? " is-active" : ""}`}
+                  aria-pressed={showChat}
+                  onClick={() => setShowChat((prev) => !prev)}
+                >
+                  聊天
+                </button>
+              </>
+            ) : null}
+
             {role && role !== "viewer" ? (
-              // 邀请是把人拉进房间的唯一途径，必须在顶栏直接可见，不能藏在成员面板的标签里
               <button
                 type="button"
                 className="topbar__invite-btn ink-host"
@@ -163,8 +380,101 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
         ) : null}
       </header>
       <InkRule seed="room-topbar-rule" tone="pencil" />
+
+      {!isDesktop && roomReady ? (
+        <nav className="mobile-tabs" role="tablist" aria-label="房间视图">
+          <button
+            type="button"
+            role="tab"
+            className={`mobile-tabs__btn${mobileTab === "stage" ? " is-active" : ""}`}
+            aria-selected={mobileTab === "stage"}
+            onClick={() => setMobileTab("stage")}
+          >
+            舞台
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className={`mobile-tabs__btn${mobileTab === "chat" ? " is-active" : ""}`}
+            aria-selected={mobileTab === "chat"}
+            onClick={() => setMobileTab("chat")}
+          >
+            <span>聊天</span>
+            {(chatUnreadMobile || streamingAiMessage !== null) && mobileTab !== "chat" ? (
+              <span className="mobile-tabs__dot" aria-label="有新动态" />
+            ) : null}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className={`mobile-tabs__btn${mobileTab === "versions" ? " is-active" : ""}`}
+            aria-selected={mobileTab === "versions"}
+            onClick={() => setMobileTab("versions")}
+          >
+            版本
+          </button>
+        </nav>
+      ) : null}
     </div>
   );
+
+  const stageNode =
+    roomReady && room && role ? (
+      selectedId ? (
+        <Stage
+          roomId={room.id}
+          role={role}
+          me={me}
+          artifactId={selectedId}
+          onDraftModeChange={setInDraftMode}
+        />
+      ) : (
+        <EmptyStage
+          role={role}
+          loading={artifactsLoading}
+          error={artifactsError}
+          onRetry={() => void reloadArtifacts()}
+          onCreate={createArtifact}
+        />
+      )
+    ) : null;
+
+  const chatNode =
+    roomReady && room && role ? (
+      <section className="workbench-chat" aria-label="房间聊天">
+        {banners}
+        <Timeline
+          roomId={room.id}
+          ownerId={room.ownerId}
+          myUserId={me.id}
+          myRole={role}
+          messages={messages}
+          pendingMessages={pendingMessages}
+          skills={skills}
+          hasMore={hasMore}
+          loadingMore={loadingMore}
+          hasStreamingAi={streamingAiMessage !== null}
+          scrollRef={timelineScrollRef}
+          isNearBottomRef={isNearBottomRef}
+          onLoadOlder={loadOlderMessages}
+          onRetryPending={(cid) => void retryPendingMessage(cid)}
+          onRetryAi={handleRetryAi}
+          onOpenInvites={openInvites}
+          onOpenArtifactVersion={handleOpenArtifactVersion}
+        />
+        <Composer
+          me={me}
+          role={role}
+          skills={skills}
+          isDesktop={isDesktop}
+          streamingAiMessage={streamingAiMessage}
+          stoppingId={stoppingId}
+          onStopAi={stopAi}
+          onSend={sendMessage}
+          onFocusInput={handleFocusInput}
+        />
+      </section>
+    ) : null;
 
   return (
     <div className={`room-page${isDesktop ? "" : " room-page--mobile"}`}>
@@ -215,98 +525,80 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
                 </button>
               </div>
             </div>
-          ) : (
-            <>
-              {connectionStatus === "reconnecting" ||
-              connectionStatus === "reconnected" ||
-              globalQuotaBannerVisible ||
-              retryNotice ? (
-                <div className="banner-stack">
-                  {connectionStatus === "reconnecting" ? (
-                    <div className="status-banner status-banner--disconnect" role="status">
-                      <Tape position="left" />
-                      <span>连接断开了，正在重连…</span>
-                    </div>
-                  ) : connectionStatus === "reconnected" ? (
-                    <div className="status-banner status-banner--ok" role="status">
-                      <Tape position="left" />
-                      <span>已重新连接</span>
-                    </div>
-                  ) : null}
-
-                  {globalQuotaBannerVisible ? (
-                    <div
-                      className="status-banner status-banner--quota status-banner--dismissible"
-                      role="status"
-                    >
-                      <Tape position="left" />
-                      <span>今天全站的默认额度用完了，明天恢复。</span>
-                      <button
-                        type="button"
-                        className="status-banner__close"
-                        aria-label="关闭全站额度提示"
-                        onClick={dismissGlobalQuotaBanner}
-                      >
-                        ×
-                      </button>
-                    </div>
-                  ) : null}
-
-                  {retryNotice ? (
-                    <div
-                      className="status-banner status-banner--disconnect status-banner--dismissible"
-                      role="alert"
-                    >
-                      <Tape position="left" />
-                      <span>{retryNotice}</span>
-                      <button
-                        type="button"
-                        className="status-banner__close"
-                        aria-label="关闭提示"
-                        onClick={() => setRetryNotice(null)}
-                      >
-                        ×
-                      </button>
-                    </div>
-                  ) : null}
+          ) : isDesktop ? (
+            <div className="workbench-body">
+              {selectedId && showVersions ? (
+                <div className="workbench-rail">
+                  <VersionRail roomId={room.id} artifactId={selectedId} role={role} me={me} />
                 </div>
               ) : null}
-
-              <Timeline
-                roomId={room.id}
-                ownerId={room.ownerId}
-                myUserId={me.id}
-                myRole={role}
-                messages={messages}
-                pendingMessages={pendingMessages}
-                skills={skills}
-                hasMore={hasMore}
-                loadingMore={loadingMore}
-                hasStreamingAi={streamingAiMessage !== null}
-                scrollRef={timelineScrollRef}
-                isNearBottomRef={isNearBottomRef}
-                onLoadOlder={loadOlderMessages}
-                onRetryPending={(cid) => void retryPendingMessage(cid)}
-                onRetryAi={handleRetryAi}
-                onOpenInvites={openInvites}
-              />
-
-              <Composer
-                me={me}
-                role={role}
-                skills={skills}
-                isDesktop={isDesktop}
-                streamingAiMessage={streamingAiMessage}
-                stoppingId={stoppingId}
-                onStopAi={stopAi}
-                onSend={sendMessage}
-                onFocusInput={handleFocusInput}
-              />
-            </>
+              <div className="workbench-stage">
+                {!showChat ? banners : null}
+                {stageNode}
+              </div>
+              {showChat ? chatNode : null}
+            </div>
+          ) : (
+            <div className="workbench-mobile">
+              {mobileTab === "stage" ? (
+                <div className="workbench-stage workbench-stage--mobile">
+                  {banners}
+                  {stageNode}
+                  {!inDraftMode && recentChat.length > 0 ? (
+                    <button
+                      type="button"
+                      className="mobile-chat-ticker"
+                      aria-label="查看最新聊天消息"
+                      onClick={() => setMobileTab("chat")}
+                    >
+                      <span className="mobile-chat-ticker__lines">
+                        {recentChat.map((msg) => {
+                          const who =
+                            msg.kind === "ai"
+                              ? "AI"
+                              : msg.kind === "system"
+                                ? "动态"
+                                : (msg.author?.name ?? "成员");
+                          const preview =
+                            msg.text.trim() ||
+                            (msg.kind === "ai" && msg.status === "streaming"
+                              ? "正在回复…"
+                              : "");
+                          return (
+                            <span key={msg.id} className="mobile-chat-ticker__line">
+                              <strong>{who}</strong>：{preview}
+                            </span>
+                          );
+                        })}
+                      </span>
+                      <span className="mobile-chat-ticker__hint">聊 ▸</span>
+                    </button>
+                  ) : null}
+                </div>
+              ) : mobileTab === "chat" ? (
+                chatNode
+              ) : selectedId ? (
+                <div className="workbench-versions-mobile">
+                  <VersionRail
+                    roomId={room.id}
+                    artifactId={selectedId}
+                    role={role}
+                    me={me}
+                    onOpenStage={() => setMobileTab("stage")}
+                  />
+                </div>
+              ) : (
+                <div className="workbench-versions-empty">
+                  <p className="loading-line">
+                    这个房间还没有作品，请先在「舞台」新建空白作品。
+                  </p>
+                </div>
+              )}
+            </div>
           )}
         </div>
 
-        {!revoked && !loading && !loadError && room && role ? (
+        {roomReady && room && role ? (
           <RoomPanel
             open={panelOpen}
             initialTab={panelTab}

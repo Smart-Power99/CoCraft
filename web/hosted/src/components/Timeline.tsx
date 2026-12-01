@@ -10,6 +10,7 @@ import type { Message, PendingMessage, Role, Skill } from "../api/types";
 import { Ink } from "../ink";
 import { formatDividerTime, isSameDay } from "../lib/time";
 import { AiMessageBlock } from "./AiMessageBlock";
+import { Avatar } from "./Avatar";
 import { PendingMessageRow, UserMessageRow } from "./MessageBubble";
 import { Tape } from "./PaperProps";
 
@@ -30,6 +31,7 @@ type TimelineProps = {
   onRetryPending: (clientId: string) => void;
   onRetryAi: (messageId: string) => Promise<void>;
   onOpenInvites: () => void;
+  onOpenArtifactVersion?: (artifactId: string, versionN?: number) => void;
 };
 
 const FIVE_MINUTES = 5 * 60 * 1000;
@@ -70,6 +72,7 @@ export function Timeline({
   onRetryPending,
   onRetryAi,
   onOpenInvites,
+  onOpenArtifactVersion,
 }: TimelineProps) {
   const [showNewPill, setShowNewPill] = useState(false);
   const prevRoomIdRef = useRef<string | null>(null);
@@ -198,9 +201,43 @@ export function Timeline({
                 ) : null}
 
                 {msg.kind === "system" ? (
-                  <div className="system-event">
-                    <span>{msg.text}</span>
-                  </div>
+                  msg.event === "artifact.created" ||
+                  msg.event === "artifact.version" ||
+                  msg.event === "artifact.reverted" ? (
+                    (() => {
+                      const createdArtifact = msg.data?.artifact as { id?: string } | undefined;
+                      const artifactId =
+                        typeof msg.data?.artifactId === "string"
+                          ? msg.data.artifactId
+                          : typeof createdArtifact?.id === "string"
+                            ? createdArtifact.id
+                            : null;
+                      const versionN = typeof msg.data?.n === "number" ? msg.data.n : undefined;
+                      const actor =
+                        (msg.data?.by as { id?: string; name?: string } | undefined) ?? msg.author;
+                      return (
+                        <div className="artifact-event-card">
+                          {actor?.id && actor?.name ? (
+                            <Avatar userId={actor.id} name={actor.name} size="sm" />
+                          ) : null}
+                          <span className="artifact-event-card__text">{msg.text}</span>
+                          {artifactId && onOpenArtifactVersion ? (
+                            <button
+                              type="button"
+                              className="artifact-event-card__btn"
+                              onClick={() => onOpenArtifactVersion(artifactId, versionN)}
+                            >
+                              看
+                            </button>
+                          ) : null}
+                        </div>
+                      );
+                    })()
+                  ) : (
+                    <div className="system-event">
+                      <span>{msg.text}</span>
+                    </div>
+                  )
                 ) : msg.kind === "ai" ? (
                   <AiMessageBlock
                     message={msg}
