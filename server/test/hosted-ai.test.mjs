@@ -1,77 +1,10 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
 import { mkdir, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
 import { join } from "node:path";
 import { test } from "node:test";
 import { quotaClock } from "../src/hosted/models.mjs";
 import { bounded, createInvite, createRoom, expectError, hosted, register } from "./hosted-helpers.mjs";
-
-const upstreamKey = "fixture-default-gateway-key";
-
-async function fakeUpstream(t) {
-  const received = [];
-  let requestCount = 0;
-  let resolveNext;
-  const server = createServer(async (req, res) => {
-    if (req.url !== "/v1/chat/completions" || req.headers.authorization !== "Bearer " + upstreamKey) {
-      return res.writeHead(401, { "Content-Type": "application/json" }).end(JSON.stringify({ error: { message: "unexpected request" } }));
-    }
-    const chunks = [];
-    for await (const chunk of req) chunks.push(chunk);
-    const body = JSON.parse(Buffer.concat(chunks).toString());
-    requestCount++;
-    const closed = once(res, "close");
-    const begin = () => {
-      if (!res.headersSent) res.writeHead(200, { "Content-Type": "text/event-stream" });
-    };
-    const chunk = (delta, finishReason = null) => {
-      begin();
-      res.write("data: " + JSON.stringify({
-        id: "hosted-fake", created: 1, model: body.model,
-        choices: [{ index: 0, delta, finish_reason: finishReason }],
-      }) + "\n\n");
-    };
-    const request = {
-      body, chunk, closed,
-      write(text) { chunk({ role: "assistant", content: text }); },
-      done(reason = "stop") {
-        chunk({}, reason);
-        res.end("data: [DONE]\n\n");
-      },
-      reject() {
-        res.writeHead(401, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: { message: "private-upstream-error-fixture" } }));
-      },
-      failMidStream() {
-        begin();
-        res.end('data: {"error":{"message":"private-upstream-error-fixture"}}\n\n');
-      },
-    };
-    if (resolveNext) {
-      resolveNext(request);
-      resolveNext = null;
-    } else received.push(request);
-  });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  t.after(() => new Promise(resolve => {
-    server.close(resolve);
-    server.closeAllConnections();
-  }));
-  return {
-    get requestCount() { return requestCount; },
-    next() {
-      if (received.length) return Promise.resolve(received.shift());
-      return bounded(new Promise(resolve => { resolveNext = resolve; }), "等待上游 AI 请求超时");
-    },
-    env: {
-      WE_FAMILY_DEFAULT_GATEWAY_URL: `http://127.0.0.1:${server.address().port}`,
-      WE_FAMILY_DEFAULT_GATEWAY_KEY: upstreamKey,
-      WE_FAMILY_DEFAULT_CHAT_MODEL: "studio-chat",
-    },
-  };
-}
+import { fakeUpstream } from "./hosted-upstream.mjs";
 
 const ask = (app, room, user, clientId, text, skill) => app.call(room + "/messages", "POST",
   { clientId, text, askAi: true, skill }, user.cookie);

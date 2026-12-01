@@ -1,0 +1,76 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { runBlockEditor } from "../src/hosted/artifacts/ai-editor.mjs";
+import { readConfig } from "../src/hosted/config.mjs";
+import { testSecret } from "./hosted-helpers.mjs";
+import { fakeUpstream } from "./hosted-upstream.mjs";
+
+const heading = { id: "heading1", type: "heading", text: "# 出游" };
+const paragraph = { id: "parag001", type: "paragraph", text: "南门见" };
+const snapshot = { title: "行程方案", blocks: [heading, paragraph] };
+
+function edit(upstream, options = {}) {
+  const { defaultGateway: settings } = readConfig({ ...upstream.env, WE_FAMILY_SECRET: testSecret });
+  return runBlockEditor({
+    settings, snapshot, system: "根据成员的要求维护方案。", messages: [{ role: "user", content: "改一下集合地点" }],
+    signal: AbortSignal.timeout(5000), ...options,
+  });
+}
+
+const results = request => request.body.messages.filter(({ role }) => role === "tool").map(({ content }) => content);
+
+test("块编辑立即验证工具参数和内容，模型可纠正错误且无关块保持原样", { timeout: 10_000 }, async t => {
+  const upstream = await fakeUpstream(t);
+  const reasoning = [];
+  const result = edit(upstream, { onReasoning: text => reasoning.push(text) });
+  const first = await upstream.next();
+  assert.equal(first.body.tools.some(({ function: { name } }) => name === "no_change"), false);
+  assert.match(first.body.messages[1].content, /heading1/);
+  first.chunk({ role: "assistant", reasoning_content: "先找集合地点" });
+  first.tools(["replace_block", { id: "notthere", text: "西门" }],
+    ["replace_block", { id: heading.id, text: "没有标题前缀" }],
+    ["insert_block", { after: null, type: "paragraph", text: 123 }]);
+
+  const second = await upstream.next();
+  assert.match(results(second)[0], /没有找到指定的块 id/);
+  assert.match(results(second)[1], /标题块必须/);
+  assert.match(results(second)[2], /Invalid input/);
+  second.tools(["replace_block", { id: paragraph.id, text: "  西门见  " }],
+    ["insert_block", { after: paragraph.id, type: "list", text: "- 带水" }]);
+  const third = await upstream.next();
+  const inserted = JSON.parse(results(third).at(-1));
+  assert.match(inserted.id, /^[A-Za-z0-9]{8}$/);
+  third.tools(["finish", { summary: "改到西门，记下要带水" }]);
+
+  assert.deepEqual(await result, {
+    changed: true, title: snapshot.title, summary: "改到西门，记下要带水", noChangeReason: null,
+    blocks: [heading, { ...paragraph, text: "西门见" }, { id: inserted.id, type: "list", text: "- 带水" }],
+  });
+  assert.deepEqual(snapshot.blocks, [heading, paragraph]);
+  assert.deepEqual(reasoning, ["先找集合地点"]);
+});
+
+test("新方案先创建后编辑，no_change 会丢弃未提交的工作副本", { timeout: 10_000 }, async t => {
+  const upstream = await fakeUpstream(t);
+  const result = edit(upstream, { snapshot: null, allowNoChange: true });
+  (await upstream.next()).tools(["insert_block", { after: null, type: "paragraph", text: "先写正文" }]);
+  const create = await upstream.next();
+  assert.match(results(create).at(-1), /请先调用 create_doc/);
+  create.tools(["create_doc", { title: "   行程方案   " }]);
+  (await upstream.next()).tools(["insert_block", { after: null, type: "paragraph", text: "讨论过的内容" }]);
+  (await upstream.next()).tools(["no_change", { reason: "仍在讨论" }]);
+  assert.deepEqual(await result, { changed: false, title: "", blocks: [], summary: "", noChangeReason: "仍在讨论" });
+});
+
+test("块编辑最多走八步，缺少 finish 时保留已校验的编辑和末段文字摘要", { timeout: 10_000 }, async t => {
+  const upstream = await fakeUpstream(t);
+  const result = edit(upstream);
+  const first = await upstream.next();
+  first.write("字".repeat(61));
+  first.tools(["delete_block", { id: paragraph.id }]);
+  for (let n = 2; n <= 8; n++) (await upstream.next()).tools(["set_title", { title: `行程方案 ${n}` }]);
+  assert.deepEqual(await result, {
+    changed: true, title: "行程方案 8", blocks: [heading], summary: "字".repeat(60), noChangeReason: null,
+  });
+  assert.equal(upstream.requestCount, 8);
+});
