@@ -128,6 +128,7 @@ test("Hosted 静态资源支持 SPA 回退、CSP、缓存和 gzip", { timeout: 1
   assert.equal(html.status, 200);
   assert.match(html.data, /CoCraft hosted/);
   assert.equal(html.headers.get("Cache-Control"), "no-store");
+  assert.match(html.headers.get("Content-Security-Policy"), /img-src 'self' data: blob:;/);
   assert.match(html.headers.get("Content-Security-Policy"), /form-action 'self'; frame-ancestors 'none'/);
   assert.equal(html.headers.get("Referrer-Policy"), "no-referrer");
   assert.equal(html.headers.get("X-Frame-Options"), "DENY");
