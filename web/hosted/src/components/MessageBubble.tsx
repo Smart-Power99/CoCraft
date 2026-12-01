@@ -2,6 +2,7 @@ import type { Message, PendingMessage, Skill } from "../api/types";
 import { Ink } from "../ink";
 import { hashBucket } from "../lib/avatar";
 import { Avatar } from "./Avatar";
+import { MessageAttachments, type AttachmentLike } from "./MessageAttachments";
 import { Stamp } from "./PaperProps";
 
 function getAskAiTag(skillSlug: string | null, skills: Skill[]): string {
@@ -10,12 +11,19 @@ function getAskAiTag(skillSlug: string | null, skills: Skill[]): string {
   return found ? `问 AI · ${found.name}` : `问 AI · ${skillSlug}`;
 }
 
+type OpenImageHandler = (
+  images: AttachmentLike[],
+  index: number,
+  trigger: HTMLButtonElement | null,
+) => void;
+
 type UserMessageRowProps = {
   message: Message;
   isSelf: boolean;
   isOwnerAuthor: boolean;
   grouped: boolean;
   skills: Skill[];
+  onOpenImage?: OpenImageHandler;
 };
 
 export function UserMessageRow({
@@ -24,9 +32,12 @@ export function UserMessageRow({
   isOwnerAuthor,
   grouped,
   skills,
+  onOpenImage,
 }: UserMessageRowProps) {
   const askTag = message.askAi ? getAskAiTag(message.skill, skills) : null;
   const variant = hashBucket(message.id, 3);
+  const hasAttachments = message.attachments.length > 0;
+  const hasText = message.text.length > 0;
 
   if (isSelf) {
     return (
@@ -38,8 +49,20 @@ export function UserMessageRow({
               <span className="ask-tag__text">{askTag}</span>
             </span>
           ) : null}
-          <div className={`bubble bubble--self bubble--v${variant}`}>
-            <div className="bubble__text">{message.text}</div>
+          <div className="msg-content-stack msg-content-stack--self">
+            {hasAttachments ? (
+              <MessageAttachments
+                attachments={message.attachments}
+                seed={message.id}
+                isSelf
+                onOpenImage={onOpenImage}
+              />
+            ) : null}
+            {hasText || !hasAttachments ? (
+              <div className={`bubble bubble--self bubble--v${variant}`}>
+                <div className="bubble__text">{message.text}</div>
+              </div>
+            ) : null}
           </div>
         </div>
       </div>
@@ -73,8 +96,19 @@ export function UserMessageRow({
             <span className="ask-tag__text">{askTag}</span>
           </span>
         ) : null}
-        <div className={`bubble bubble--other bubble--v${variant}`}>
-          <div className="bubble__text">{message.text}</div>
+        <div className="msg-content-stack msg-content-stack--other">
+          {hasAttachments ? (
+            <MessageAttachments
+              attachments={message.attachments}
+              seed={message.id}
+              onOpenImage={onOpenImage}
+            />
+          ) : null}
+          {hasText || !hasAttachments ? (
+            <div className={`bubble bubble--other bubble--v${variant}`}>
+              <div className="bubble__text">{message.text}</div>
+            </div>
+          ) : null}
         </div>
       </div>
     </div>
@@ -85,12 +119,20 @@ type PendingMessageRowProps = {
   pending: PendingMessage;
   skills: Skill[];
   onRetry: (clientId: string) => void;
+  onOpenImage?: OpenImageHandler;
 };
 
-export function PendingMessageRow({ pending, skills, onRetry }: PendingMessageRowProps) {
+export function PendingMessageRow({
+  pending,
+  skills,
+  onRetry,
+  onOpenImage,
+}: PendingMessageRowProps) {
   const askTag = pending.askAi ? getAskAiTag(pending.skill, skills) : null;
   const isSending = pending.state === "sending";
   const variant = hashBucket(pending.clientId, 3);
+  const hasAttachments = pending.attachments.length > 0;
+  const hasText = pending.text.length > 0;
 
   return (
     <div className="msg-row msg-row--self">
@@ -112,8 +154,21 @@ export function PendingMessageRow({ pending, skills, onRetry }: PendingMessageRo
             <span className="ask-tag__text">{askTag}</span>
           </span>
         ) : null}
-        <div className={`bubble bubble--self bubble--v${variant}${isSending ? " is-sending" : ""}`}>
-          <div className="bubble__text">{pending.text}</div>
+        <div className="msg-content-stack msg-content-stack--self">
+          {hasAttachments ? (
+            <MessageAttachments
+              attachments={pending.attachments}
+              seed={pending.clientId}
+              isSelf
+              isSending={isSending}
+              onOpenImage={onOpenImage}
+            />
+          ) : null}
+          {hasText || !hasAttachments ? (
+            <div className={`bubble bubble--self bubble--v${variant}${isSending ? " is-sending" : ""}`}>
+              <div className="bubble__text">{pending.text}</div>
+            </div>
+          ) : null}
         </div>
       </div>
     </div>

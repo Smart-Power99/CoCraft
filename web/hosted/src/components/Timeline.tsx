@@ -11,6 +11,8 @@ import { Ink } from "../ink";
 import { formatDividerTime, isSameDay } from "../lib/time";
 import { AiMessageBlock } from "./AiMessageBlock";
 import { Avatar } from "./Avatar";
+import { ImageLightbox } from "./ImageLightbox";
+import type { AttachmentLike } from "./MessageAttachments";
 import { PendingMessageRow, UserMessageRow } from "./MessageBubble";
 import { Tape } from "./PaperProps";
 
@@ -75,10 +77,39 @@ export function Timeline({
   onOpenArtifactVersion,
 }: TimelineProps) {
   const [showNewPill, setShowNewPill] = useState(false);
+  const [lightbox, setLightbox] = useState<{
+    images: AttachmentLike[];
+    index: number;
+  } | null>(null);
+  const lightboxTriggerRef = useRef<HTMLButtonElement | null>(null);
   const prevRoomIdRef = useRef<string | null>(null);
   const prevLastKeyRef = useRef<string | null>(null);
   const prependingHeightRef = useRef<number | null>(null);
   const loadingOlderLockRef = useRef(false);
+
+  useEffect(() => {
+    setLightbox(null);
+    lightboxTriggerRef.current = null;
+  }, [roomId]);
+
+  const handleOpenImage = useCallback(
+    (images: AttachmentLike[], index: number, trigger: HTMLButtonElement | null) => {
+      lightboxTriggerRef.current = trigger;
+      setLightbox({ images, index });
+    },
+    [],
+  );
+
+  const handleCloseLightbox = useCallback(() => {
+    setLightbox(null);
+    const trigger = lightboxTriggerRef.current;
+    lightboxTriggerRef.current = null;
+    if (trigger && trigger.isConnected) {
+      window.requestAnimationFrame(() => {
+        if (trigger.isConnected) trigger.focus();
+      });
+    }
+  }, []);
 
   const scrollToBottom = useCallback(
     (behavior: ScrollBehavior = "auto") => {
@@ -108,7 +139,7 @@ export function Timeline({
   const lastKey = lastPendingMsg
     ? `p:${lastPendingMsg.clientId}`
     : lastServerMsg
-      ? `m:${lastServerMsg.id}:${lastServerMsg.rev}:${lastServerMsg.text.length}:${lastServerMsg.reasoning.length}`
+      ? `m:${lastServerMsg.id}:${lastServerMsg.rev}:${lastServerMsg.text.length}:${lastServerMsg.reasoning.length}:${lastServerMsg.attachments.length}`
       : "empty";
 
   useEffect(() => {
@@ -253,6 +284,7 @@ export function Timeline({
                     isOwnerAuthor={msg.author?.id === ownerId}
                     grouped={grouped}
                     skills={skills}
+                    onOpenImage={handleOpenImage}
                   />
                 )}
               </div>
@@ -265,6 +297,7 @@ export function Timeline({
               pending={pending}
               skills={skills}
               onRetry={onRetryPending}
+              onOpenImage={handleOpenImage}
             />
           ))}
 
@@ -300,6 +333,17 @@ export function Timeline({
           <Ink seed="new-msg-pill" shape="rect" radius={6} className="ink-frame--ink" />
           <span className="btn__label">有新消息 ↓</span>
         </button>
+      ) : null}
+
+      {lightbox ? (
+        <ImageLightbox
+          images={lightbox.images}
+          index={lightbox.index}
+          onChangeIndex={(nextIndex) =>
+            setLightbox((prev) => (prev ? { ...prev, index: nextIndex } : null))
+          }
+          onClose={handleCloseLightbox}
+        />
       ) : null}
     </div>
   );
