@@ -86,6 +86,8 @@ type DiffEntry = {
 | `no_draft` | 404 | 当前用户在这个作品上没有草稿 |
 | `stale_base` | 409 | 保存草稿时，传入的 baseVersionId 不属于这个作品 |
 | `block_invalid` | 400 | 块的 id 重复、类型非法、标题块不以 `#` 开头、长度或数量超限 |
+| `head_changed` | 409 | 主线指针更新失败，重试 3 次仍未成功。客户端可刷新后再试 |
+| `not_implemented` | 501 | 当前服务暂未开放从聊天新建作品 |
 | `proposal_not_ready` | 409 | 候选还没有做好，或者已经被处理过 |
 
 冲突响应的示例：
@@ -101,6 +103,8 @@ type DiffEntry = {
 ## 3. 接口
 
 ### 作品
+
+当前 `source: "chat"` 返回 501 `not_implemented`。作品详情的 `proposals` 返回空数组。
 
 | 方法和路径 | 请求 | 响应 |
 | --- | --- | --- |
@@ -127,7 +131,7 @@ diff 的 `ref` 可以是以下几种：
 | `head` | 主线 |
 | `draft` | 我的草稿 |
 | `draft:<userId>` | 某人的草稿 |
-| `proposal:<id>` | 某个候选 |
+| `proposal:<id>` | 某个候选。当前返回 404 `not_found` |
 
 `from` 不传时，默认取 to 的基线：草稿和候选的基线是它开始时的版本，版本的基线是它的父版本。
 
@@ -138,9 +142,11 @@ diff 的 `ref` 可以是以下几种：
 | `PUT /api/artifacts/:aid/draft` | `{ baseVersionId, title, blocks: Block[] }` | `{ draft: DraftSummary }`。新块的 id 由**客户端**生成（8 位 base62，用 `crypto.getRandomValues`），服务端校验格式和唯一性 |
 | `DELETE /api/artifacts/:aid/draft` | `{}` | 204 |
 | `GET /api/artifacts/:aid/drafts/:userId` | — | `{ draft: Draft }`，用于围观（只读） |
-| `POST /api/artifacts/:aid/push` | `{ expectedHead, message?, resolutions? }` | 201 `{ version: VersionSummary, merged: boolean }`；或者 409 `conflict` / `nothing_to_push` |
+| `POST /api/artifacts/:aid/push` | `{ expectedHead, message?, resolutions? }`。自定义说明去掉首尾空白后最多 4,000 个 Unicode 字符 | 201 `{ version: VersionSummary, merged: boolean }`。推送也可能返回 409 `conflict` / `nothing_to_push` / `head_changed` |
 | `POST /api/artifacts/:aid/rebase` | `{ resolutions? }` | `{ draft: Draft }`；或者 409 `conflict` |
 | `POST /api/artifacts/:aid/merge-ai` | `{ blockId, base, mine, theirs }`（三个 Block，可以为 null） | `{ block: { type, text } }`。由 AI 给出合并后的一块，非流式，超时 60 秒，算一次额度，**不写库** |
+
+当前房间成员访问 `merge-ai`、`console`、`tasks` 和 `proposals` 端点时，返回 404 `not_found`。
 
 ### 操作台（只有本人可见）
 
@@ -185,6 +191,8 @@ diff 的 `ref` 可以是以下几种：
 - **连接建立时的快照**：除了 B 阶段的 snapshot，如果有正在进行的操作台回复或候选生成，也各发一次，带上当前的全文：
   - 操作台：`event: console`。
   - 候选：`event: proposal`。
+
+当前新增的 SSE 事件包括 `artifact.*` 时间线消息、`presence` 和 `draft`。候选和操作台的 SSE 事件及快照随对应端点开放。
 
 ## 5. 客户端要点
 
