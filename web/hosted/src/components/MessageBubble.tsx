@@ -1,5 +1,8 @@
 import type { Message, PendingMessage, Skill } from "../api/types";
+import { Ink } from "../ink";
+import { hashBucket } from "../lib/avatar";
 import { Avatar } from "./Avatar";
+import { Stamp } from "./PaperProps";
 
 function getAskAiTag(skillSlug: string | null, skills: Skill[]): string {
   if (!skillSlug || skillSlug === "auto") return "问 AI";
@@ -23,13 +26,21 @@ export function UserMessageRow({
   skills,
 }: UserMessageRowProps) {
   const askTag = message.askAi ? getAskAiTag(message.skill, skills) : null;
+  const variant = hashBucket(message.id, 3);
 
   if (isSelf) {
     return (
       <div className={`msg-row msg-row--self${grouped ? " is-grouped" : ""}`}>
-        <div className="bubble bubble--self">
-          {askTag ? <span className="ask-tag">{askTag}</span> : null}
-          <div className="bubble__text">{message.text}</div>
+        <div className="msg-self-col">
+          {askTag ? (
+            <span className="ask-tag ink-host">
+              <Ink seed={`ask-${message.id}`} shape="rect" radius={4} strokeWidth={1.3} className="ink-frame--ink" />
+              <span className="ask-tag__text">{askTag}</span>
+            </span>
+          ) : null}
+          <div className={`bubble bubble--self bubble--v${variant}`}>
+            <div className="bubble__text">{message.text}</div>
+          </div>
         </div>
       </div>
     );
@@ -49,11 +60,20 @@ export function UserMessageRow({
         {!grouped ? (
           <div className="msg-author">
             <span className="msg-author__name">{authorName}</span>
-            {isOwnerAuthor ? <span className="badge badge--pine">房主</span> : null}
+            {isOwnerAuthor ? (
+              <Stamp variant="role-owner" seed={`owner-tag-${authorId}`}>
+                房主
+              </Stamp>
+            ) : null}
           </div>
         ) : null}
-        <div className="bubble bubble--other">
-          {askTag ? <span className="ask-tag">{askTag}</span> : null}
+        {askTag ? (
+          <span className="ask-tag ink-host">
+            <Ink seed={`ask-${message.id}`} shape="rect" radius={4} strokeWidth={1.3} className="ink-frame--ink" />
+            <span className="ask-tag__text">{askTag}</span>
+          </span>
+        ) : null}
+        <div className={`bubble bubble--other bubble--v${variant}`}>
           <div className="bubble__text">{message.text}</div>
         </div>
       </div>
@@ -70,6 +90,7 @@ type PendingMessageRowProps = {
 export function PendingMessageRow({ pending, skills, onRetry }: PendingMessageRowProps) {
   const askTag = pending.askAi ? getAskAiTag(pending.skill, skills) : null;
   const isSending = pending.state === "sending";
+  const variant = hashBucket(pending.clientId, 3);
 
   return (
     <div className="msg-row msg-row--self">
@@ -84,9 +105,16 @@ export function PendingMessageRow({ pending, skills, onRetry }: PendingMessageRo
           发送失败，点按重试
         </button>
       )}
-      <div className={`bubble bubble--self${isSending ? " is-sending" : ""}`}>
-        {askTag ? <span className="ask-tag">{askTag}</span> : null}
-        <div className="bubble__text">{pending.text}</div>
+      <div className="msg-self-col">
+        {askTag ? (
+          <span className="ask-tag ink-host">
+            <Ink seed={`ask-${pending.clientId}`} shape="rect" radius={4} strokeWidth={1.3} className="ink-frame--ink" />
+            <span className="ask-tag__text">{askTag}</span>
+          </span>
+        ) : null}
+        <div className={`bubble bubble--self bubble--v${variant}${isSending ? " is-sending" : ""}`}>
+          <div className="bubble__text">{pending.text}</div>
+        </div>
       </div>
     </div>
   );

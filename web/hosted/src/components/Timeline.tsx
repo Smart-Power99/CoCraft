@@ -7,9 +7,11 @@ import {
   type RefObject,
 } from "react";
 import type { Message, PendingMessage, Role, Skill } from "../api/types";
+import { Ink } from "../ink";
 import { formatDividerTime, isSameDay } from "../lib/time";
 import { AiMessageBlock } from "./AiMessageBlock";
 import { PendingMessageRow, UserMessageRow } from "./MessageBubble";
+import { Tape } from "./PaperProps";
 
 type TimelineProps = {
   roomId: string;
@@ -190,11 +192,15 @@ export function Timeline({
             return (
               <div key={msg.id}>
                 {showDivider ? (
-                  <div className="time-divider">{formatDividerTime(msg.createdAt)}</div>
+                  <div className="time-divider">
+                    <span>{formatDividerTime(msg.createdAt)}</span>
+                  </div>
                 ) : null}
 
                 {msg.kind === "system" ? (
-                  <div className="system-event">{msg.text}</div>
+                  <div className="system-event">
+                    <span>{msg.text}</span>
+                  </div>
                 ) : msg.kind === "ai" ? (
                   <AiMessageBlock
                     message={msg}
@@ -227,19 +233,22 @@ export function Timeline({
 
           {showEmptyRoomHint ? (
             <div className="empty-room">
-              <p className="empty-room__line">房间建好了，还没有人说话。</p>
-              {myRole !== "viewer" ? (
-                <p className="empty-room__line">
-                  先把邀请链接发给要一起商量的人。
-                  <button
-                    type="button"
-                    className="btn-link btn-link--compact"
-                    onClick={onOpenInvites}
-                  >
-                    邀请
-                  </button>
-                </p>
-              ) : null}
+              <div className="sticky-note sticky-note--room-empty">
+                <Tape position="top" />
+                <p className="empty-room__line">房间建好了，还没有人说话。</p>
+                {myRole !== "viewer" ? (
+                  <p className="empty-room__line">
+                    先把邀请链接发给要一起商量的人。
+                    <button
+                      type="button"
+                      className="btn-link btn-link--compact"
+                      onClick={onOpenInvites}
+                    >
+                      邀请
+                    </button>
+                  </p>
+                ) : null}
+              </div>
             </div>
           ) : null}
         </div>
@@ -248,10 +257,11 @@ export function Timeline({
       {showNewPill ? (
         <button
           type="button"
-          className="new-msg-pill"
+          className="new-msg-pill ink-host"
           onClick={() => scrollToBottom("smooth")}
         >
-          有新消息 ↓
+          <Ink seed="new-msg-pill" shape="rect" radius={6} className="ink-frame--ink" />
+          <span className="btn__label">有新消息 ↓</span>
         </button>
       ) : null}
     </div>

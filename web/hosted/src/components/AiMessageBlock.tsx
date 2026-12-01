@@ -2,10 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Message, Skill } from "../api/types";
+import { Ink } from "../ink";
+import { hashBucket } from "../lib/avatar";
 import { copyToClipboard } from "../lib/clipboard";
 import { navigate } from "../lib/router";
 import { formatAiTime } from "../lib/time";
 import { CopyFallback } from "./CopyFallback";
+import { InkRule, Stamp, Tape } from "./PaperProps";
 
 const MODEL_RELATED_ERROR_CODES = new Set([
   "gateway_error",
@@ -85,25 +88,49 @@ export function AiMessageBlock({
   }
 
   const stopperName = message.stoppedBy?.name ?? askerName;
+  const isLongReply = message.text.length > 260;
+  const tiltClass = isLongReply
+    ? ""
+    : hashBucket(message.id, 2) === 0
+      ? " ai-block--tilt-l"
+      : " ai-block--tilt-r";
 
   return (
     <article
-      className={`ai-block${isFailed ? " ai-block--failed" : ""}`}
+      className={`ai-block ink-host${isFailed ? " ai-block--failed" : ""}${tiltClass}`}
       aria-label={isFailed ? "AI 回复失败" : "AI 回复"}
     >
+      <Tape position="top" className="ai-block__tape" />
+      <Ink
+        seed={`ai-slip-${message.id}`}
+        shape="rect"
+        radius={3}
+        className={isFailed ? "ink-frame--red" : "ink-frame--pencil"}
+      />
+
       <header className="ai-block__head">
         {isFailed ? (
           <>
-            <span className="ai-block__title ai-block__title--danger">AI 回复失败</span>
+            <span className="ai-block__title">
+              <Stamp variant="ai" seed={`ai-stamp-${message.id}`}>
+                AI
+              </Stamp>
+              <span className="ai-block__title--danger">AI 回复失败</span>
+            </span>
             <span className="ai-block__meta">
+              <Stamp variant="status" seed={`ai-fail-${message.id}`} className="ai-block__fail-stamp">
+                没写完
+              </Stamp>
               <span className="ai-block__time">{formatAiTime(message.createdAt)}</span>
             </span>
           </>
         ) : (
           <>
             <span className="ai-block__title">
-              <strong className="ai-block__label">AI</strong>
-              {skillLabel ? <span className="ai-block__skill"> · {skillLabel}</span> : null}
+              <Stamp variant="ai" seed={`ai-stamp-${message.id}`}>
+                AI
+              </Stamp>
+              {skillLabel ? <span className="ai-block__skill">{skillLabel}</span> : null}
             </span>
             <span className="ai-block__meta">
               {isStreaming ? (
@@ -118,6 +145,10 @@ export function AiMessageBlock({
           </>
         )}
       </header>
+
+      <div className="ai-block__divider">
+        <InkRule seed={`ai-rule-${message.id}`} dashed tone="pencil" />
+      </div>
 
       <div className="ai-block__body">
         {isStreaming && !hasText ? (
@@ -168,20 +199,22 @@ export function AiMessageBlock({
               {(isStopped || isFailed) && canRetry ? (
                 <button
                   type="button"
-                  className="btn btn--secondary btn--compact"
+                  className={`btn ${isFailed ? "btn--primary" : "btn--secondary"} btn--compact ink-host`}
                   disabled={hasStreamingAi || retrying}
                   onClick={() => void handleRetryClick()}
                 >
-                  {retrying ? "重试中…" : "重试"}
+                  <Ink seed={`ai-retry-${message.id}`} shape="rect" radius={6} className="ink-frame--ink" />
+                  <span className="btn__label">{retrying ? "重试中…" : "重试"}</span>
                 </button>
               ) : null}
               {showSettingsLink ? (
                 <button
                   type="button"
-                  className="btn-link"
+                  className="btn btn--secondary btn--compact ink-host"
                   onClick={() => navigate("/settings")}
                 >
-                  去设置
+                  <Ink seed={`ai-settings-${message.id}`} shape="rect" radius={6} className="ink-frame--ink" />
+                  <span className="btn__label">去设置</span>
                 </button>
               ) : null}
             </div>

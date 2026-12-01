@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { Ink } from "../ink";
 
 type CopyFallbackProps = {
   value: string;
@@ -29,7 +30,8 @@ export function CopyFallback({
   }, [multiline, value]);
 
   return (
-    <div className="copy-fallback">
+    <div className="copy-fallback ink-host">
+      <Ink seed="copy-fallback" shape="rect" radius={6} className="ink-frame--pencil" />
       {multiline ? (
         <textarea
           ref={textareaRef}

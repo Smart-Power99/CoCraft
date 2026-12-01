@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { Me, Message, Role, Skill } from "../api/types";
+import { Ink } from "../ink";
 import { navigate } from "../lib/router";
 import { formatErrorMessage } from "../lib/validation";
 import type { SendResult } from "../state/useRoom";
+import { HandCheck, InkRule, Tape } from "./PaperProps";
 
 type ComposerProps = {
   me: Me;
@@ -154,47 +156,111 @@ export function Composer({
   return (
     <div className="composer-wrap">
       {streamingAiMessage ? (
-        <div className="ai-status-bar" role="status">
-          <div className="ai-status-bar__inner">
-            <div className="ai-status-bar__left">
-              <span className="ai-status-dot" aria-hidden="true" />
-              <span className="ai-status-bar__text">
-                AI 正在回复 {streamingAiMessage.author?.name ?? "成员"}
-              </span>
+        <div className="ai-status-slot">
+          <div className="ai-status-bar" role="status">
+            <Tape position="left" />
+            <div className="ai-status-bar__inner">
+              <div className="ai-status-bar__left">
+                <span className="ai-status-dot" aria-hidden="true" />
+                <span className="ai-status-bar__text">
+                  AI 正在回复 {streamingAiMessage.author?.name ?? "成员"}
+                </span>
+              </div>
+              {canStopAi ? (
+                <button
+                  type="button"
+                  className="btn btn--danger-outline btn--compact ai-status-bar__stop ink-host"
+                  disabled={isStopping}
+                  onClick={() => void onStopAi(streamingAiMessage.id)}
+                >
+                  <Ink seed="stop-ai-btn" shape="rect" radius={6} className="ink-frame--red" />
+                  <span className="btn__label">{isStopping ? "正在停止…" : "停止"}</span>
+                </button>
+              ) : null}
             </div>
-            {canStopAi ? (
-              <button
-                type="button"
-                className="btn btn--danger-outline btn--compact ai-status-bar__stop"
-                disabled={isStopping}
-                onClick={() => void onStopAi(streamingAiMessage.id)}
-              >
-                {isStopping ? "正在停止…" : "停止"}
-              </button>
-            ) : null}
           </div>
         </div>
       ) : null}
 
       {role === "viewer" ? (
-        <div className="viewer-bar" role="note">
-          你是只读成员，可以查看讨论，不能发言。
+        <div className="composer">
+          <div className="viewer-bar ink-host" role="note">
+            <Ink seed="viewer-note" shape="rect" radius={5} className="ink-frame--pencil" />
+            <span className="viewer-bar__text">你是只读成员，可以查看讨论，不能发言。</span>
+          </div>
         </div>
       ) : (
         <div className="composer">
-          <div className="composer__inner">
+          <div className="composer__inner ink-host">
+            <Ink seed="composer-napkin" shape="rect" radius={4} className="ink-frame--ink" />
+
+            <div className="composer__row">
+              <div className="composer__field">
+                <label className="sr-only" htmlFor="room-composer-input">
+                  {askAi ? "向 AI 提问" : "输入消息"}
+                </label>
+                <textarea
+                  id="room-composer-input"
+                  ref={textareaRef}
+                  className="composer__textarea"
+                  rows={1}
+                  value={text}
+                  placeholder={
+                    askAi
+                      ? "要 AI 做什么？比如：把上面的讨论整理成分工表"
+                      : "发消息"
+                  }
+                  onChange={(e) => {
+                    setText(e.target.value);
+                    if (submitError) setSubmitError(null);
+                  }}
+                  onFocus={onFocusInput}
+                  onKeyDown={handleKeyDown}
+                />
+                <InkRule seed="composer-write-line" tone="pencil" className="composer__rule" />
+              </div>
+
+              <div className="composer__send-col">
+                {text.length > COUNT_THRESHOLD ? (
+                  <span
+                    className={`composer__counter${isTooLong ? " is-over" : ""}`}
+                    aria-live="polite"
+                  >
+                    {text.length} / {MAX_LENGTH}
+                  </span>
+                ) : null}
+                <button
+                  type="button"
+                  className={`composer__send ink-host${askAi ? " is-ai" : ""}`}
+                  disabled={!canSend}
+                  onClick={() => void triggerSend()}
+                >
+                  <Ink
+                    seed={askAi ? "send-btn-ai" : "send-btn-normal"}
+                    shape="rect"
+                    radius={6}
+                    className={askAi ? "ink-frame--ink" : "ink-frame--you-deep"}
+                  />
+                  <span className="btn__label">{askAi ? "问 AI" : "发送"}</span>
+                </button>
+              </div>
+            </div>
+
             <div className="composer__toolbar">
               <button
                 type="button"
-                className={`ask-ai-toggle${askAi ? " is-on" : ""}`}
+                className={`ask-ai-toggle ink-host${askAi ? " is-on" : ""}`}
                 aria-pressed={askAi}
                 onClick={() => {
                   setAskAi((prev) => !prev);
                   setSubmitError(null);
                 }}
               >
-                {askAi ? <span aria-hidden="true">✓ </span> : null}
-                问 AI
+                <Ink seed="ask-ai-toggle" shape="rect" radius={6} className="ink-frame--ink" />
+                <span className="ask-ai-toggle__content">
+                  {askAi ? <HandCheck /> : null}
+                  <span>问 AI</span>
+                </span>
               </button>
 
               {askAi && streamingAiMessage ? (
@@ -211,7 +277,10 @@ export function Composer({
                     aria-pressed={skill === "auto"}
                     onClick={() => setSkill("auto")}
                   >
-                    <span className="skill-chip__pill">自动</span>
+                    <span className="skill-chip__pill ink-host">
+                      <Ink seed="skill-auto" shape="rect" radius={6} className="ink-frame--ink" />
+                      <span className="skill-chip__label">自动</span>
+                    </span>
                   </button>
                   {skills.map((item) => (
                     <button
@@ -221,7 +290,10 @@ export function Composer({
                       aria-pressed={skill === item.slug}
                       onClick={() => setSkill(item.slug)}
                     >
-                      <span className="skill-chip__pill">{item.name}</span>
+                      <span className="skill-chip__pill ink-host">
+                        <Ink seed={`skill-${item.slug}`} shape="rect" radius={6} className="ink-frame--ink" />
+                        <span className="skill-chip__label">{item.name}</span>
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -260,48 +332,6 @@ export function Composer({
                 ) : null}
               </div>
             ) : null}
-
-            <div className="composer__row">
-              <label className="sr-only" htmlFor="room-composer-input">
-                {askAi ? "向 AI 提问" : "输入消息"}
-              </label>
-              <textarea
-                id="room-composer-input"
-                ref={textareaRef}
-                className="composer__textarea"
-                rows={1}
-                value={text}
-                placeholder={
-                  askAi
-                    ? "要 AI 做什么？比如：把上面的讨论整理成分工表"
-                    : "发消息"
-                }
-                onChange={(e) => {
-                  setText(e.target.value);
-                  if (submitError) setSubmitError(null);
-                }}
-                onFocus={onFocusInput}
-                onKeyDown={handleKeyDown}
-              />
-              <div className="composer__send-col">
-                {text.length > COUNT_THRESHOLD ? (
-                  <span
-                    className={`composer__counter${isTooLong ? " is-over" : ""}`}
-                    aria-live="polite"
-                  >
-                    {text.length} / {MAX_LENGTH}
-                  </span>
-                ) : null}
-                <button
-                  type="button"
-                  className={`composer__send${askAi ? " is-ai" : ""}`}
-                  disabled={!canSend}
-                  onClick={() => void triggerSend()}
-                >
-                  {askAi ? "问 AI" : "发送"}
-                </button>
-              </div>
-            </div>
           </div>
         </div>
       )}
