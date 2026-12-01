@@ -82,7 +82,6 @@ const schemaV3 = `
     uploader_id TEXT NOT NULL REFERENCES users(id), day TEXT NOT NULL, count INTEGER NOT NULL,
     PRIMARY KEY (uploader_id, day)
   );
-  PRAGMA user_version = 3;
 `;
 
 export function transaction(db, work) {
@@ -104,8 +103,7 @@ export function openDatabase(directory) {
     db.exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;");
     transaction(db, () => {
       const { user_version: version } = db.prepare("PRAGMA user_version").get();
-      if (version === 3) return;
-      if (version < 0 || version > 3) throw new Error("数据库版本高于当前服务支持的版本");
+      if (version < 0 || version > 4) throw new Error("数据库版本高于当前服务支持的版本");
       // The unique (room_id, rev) constraint supplies the replay index.
       if (version === 0) db.exec(schemaV1);
       if (version < 2) db.exec(`
@@ -113,7 +111,11 @@ export function openDatabase(directory) {
         ALTER TABLE messages ADD COLUMN reasoning_ms INTEGER;
         PRAGMA user_version = 2;
       `);
-      db.exec(schemaV3);
+      // Databases opened by the standalone artifact build can be at v4 before the image migration.
+      const needsImageRepair = version === 4
+        && !db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'attachments'").get();
+      if (version < 3 || needsImageRepair) db.exec(schemaV3);
+      if (version < 4) migrateArtifacts(db);
     });
     return db;
   } catch (error) {
@@ -123,3 +125,52 @@ export function openDatabase(directory) {
 }
 
 export const now = () => new Date().toISOString();
+
+function migrateArtifacts(db) {
+  db.exec(`
+    CREATE TABLE artifacts (
+      id TEXT PRIMARY KEY, room_id TEXT NOT NULL REFERENCES rooms(id),
+      kind TEXT NOT NULL DEFAULT 'doc' CHECK (kind IN ('doc')),
+      title TEXT NOT NULL, head_version_id TEXT,
+      next_n INTEGER NOT NULL DEFAULT 1, next_proposal_n INTEGER NOT NULL DEFAULT 1,
+      created_by TEXT NOT NULL REFERENCES users(id),
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE TABLE blocks (hash TEXT PRIMARY KEY, type TEXT NOT NULL, text TEXT NOT NULL);
+    CREATE TABLE versions (
+      id TEXT PRIMARY KEY, artifact_id TEXT NOT NULL REFERENCES artifacts(id),
+      n INTEGER NOT NULL, parent_id TEXT REFERENCES versions(id),
+      merged_from TEXT, reverted_from INTEGER, title TEXT NOT NULL, tree TEXT NOT NULL,
+      author_kind TEXT NOT NULL CHECK (author_kind IN ('user','ai')),
+      author_id TEXT REFERENCES users(id), message TEXT NOT NULL, stats TEXT NOT NULL, created_at TEXT NOT NULL,
+      UNIQUE (artifact_id, n)
+    );
+    CREATE TABLE drafts (
+      artifact_id TEXT NOT NULL REFERENCES artifacts(id), user_id TEXT NOT NULL REFERENCES users(id),
+      base_version_id TEXT NOT NULL REFERENCES versions(id), title TEXT NOT NULL, tree TEXT NOT NULL,
+      rev INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL,
+      PRIMARY KEY (artifact_id, user_id)
+    );
+    CREATE TABLE proposals (
+      id TEXT PRIMARY KEY, artifact_id TEXT NOT NULL REFERENCES artifacts(id),
+      number INTEGER NOT NULL, requested_by TEXT NOT NULL REFERENCES users(id), request TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('queued','working','ready','adopted','discarded','failed')),
+      base_version_id TEXT REFERENCES versions(id), title TEXT, tree TEXT, summary TEXT,
+      reasoning TEXT NOT NULL DEFAULT '', error_code TEXT, error_message TEXT,
+      adopted_version_id TEXT REFERENCES versions(id), decided_by TEXT REFERENCES users(id),
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE TABLE console_messages (
+      id TEXT PRIMARY KEY, artifact_id TEXT NOT NULL, user_id TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('user','ai')),
+      client_id TEXT, text TEXT NOT NULL DEFAULT '', reasoning TEXT NOT NULL DEFAULT '',
+      status TEXT CHECK (status IN ('streaming','done','stopped','failed')),
+      edits TEXT, error_code TEXT, error_message TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+      UNIQUE (artifact_id, user_id, client_id)
+    );
+    CREATE INDEX artifacts_by_room ON artifacts(room_id, updated_at);
+    CREATE INDEX proposals_by_status ON proposals(artifact_id, status);
+    CREATE INDEX console_messages_by_user ON console_messages(artifact_id, user_id, created_at);
+    PRAGMA user_version = 4;
+  `);
+}

@@ -11,6 +11,12 @@ test("版本 1 升级保留房间旧消息，并为消息补齐思考字段", { 
   assert.equal(sent.status, 201);
   await app.stop();
   app.withDatabase(db => db.exec(`
+    DROP TABLE console_messages;
+    DROP TABLE proposals;
+    DROP TABLE drafts;
+    DROP TABLE versions;
+    DROP TABLE blocks;
+    DROP TABLE artifacts;
     DROP TABLE upload_usage_daily;
     DROP TABLE files;
     ALTER TABLE users DROP COLUMN gateway_vision;
@@ -29,7 +35,7 @@ test("版本 1 升级保留房间旧消息，并为消息补齐思考字段", { 
     { kind: "system", reasoning: "", reasoningMs: null },
     { kind: "user", reasoning: "", reasoningMs: null },
   ]);
-  assert.equal(app.withDatabase(db => db.prepare("PRAGMA user_version").get().user_version), 3);
+  assert.equal(app.withDatabase(db => db.prepare("PRAGMA user_version").get().user_version), 4);
 });
 
 test("三人并发发送 60 条消息，seq 连续，三条 SSE 顺序相同且可断点重放", { timeout: 15_000 }, async t => {
