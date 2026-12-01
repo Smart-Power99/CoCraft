@@ -3,10 +3,20 @@ import { artifactsApi, type Presence, type PresenceInput, type StageView } from 
 
 const HEARTBEAT = 15_000;
 const EXPIRY = 45_000;
-const REPORT_INTERVAL = 550;
+const REPORT_INTERVAL = 650;
 
-// Throttle rapid focus changes to two reports per second and send them in order.
-function presenceReporter(roomId: string) {
+type Reporter = {
+  report: (update: PresenceInput) => void;
+  cancel: () => void;
+};
+
+// Share one throttled reporter per room so artifact switches and rapid focus changes stay under 2 req/s.
+const reporters = new Map<string, Reporter>();
+
+function getPresenceReporter(roomId: string): Reporter {
+  const existing = reporters.get(roomId);
+  if (existing) return existing;
+
   let pending: PresenceInput | null = null;
   let running = false;
   let lastSent = -Infinity;
@@ -31,7 +41,7 @@ function presenceReporter(roomId: string) {
     }, Math.max(0, lastSent + REPORT_INTERVAL - Date.now()));
   }
 
-  return {
+  const reporter: Reporter = {
     report(update: PresenceInput) {
       pending = update;
       schedule();
@@ -41,6 +51,8 @@ function presenceReporter(roomId: string) {
       clearTimeout(timer);
     },
   };
+  reporters.set(roomId, reporter);
+  return reporter;
 }
 
 export function useStagePresence(
@@ -50,9 +62,9 @@ export function useStagePresence(
   blockId: string | null,
   active: boolean,
 ) {
-  const reporter = useMemo(() => presenceReporter(roomId), [roomId]);
   useEffect(() => {
     if (!active) return;
+    const reporter = getPresenceReporter(roomId);
     const report = () =>
       reporter.report({ artifactId, view, blockId, activity: blockId ? "editing" : "viewing" });
     report();
@@ -63,7 +75,7 @@ export function useStagePresence(
       reporter.cancel();
       document.removeEventListener("visibilitychange", report);
     };
-  }, [active, artifactId, blockId, reporter, view]);
+  }, [active, artifactId, blockId, roomId, view]);
 }
 
 export function useActivePresence(presence: Presence[] | undefined): Presence[] {

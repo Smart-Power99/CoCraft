@@ -487,6 +487,15 @@ function StageSurface({ roomId, role, me, artifactId, onDraftModeChange }: Stage
           {...note}
           fallback={fallbackFocus}
           onClose={() => setNote(null)}
+          onEdit={
+            canChange && !artifact.action && note.entry.to
+              ? () => {
+                  const id = note.entry.id;
+                  setNote(null);
+                  editBlock(id);
+                }
+              : undefined
+          }
           onRestore={
             canChange && !artifact.action && originalBlocks && (note.entry.to || canInsert)
               ? () => {

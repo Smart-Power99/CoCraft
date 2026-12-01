@@ -8,11 +8,13 @@ export type NotePosition = { entry: DiffEntry; trigger: HTMLElement; baseline: V
 type Props = NotePosition & {
   onClose: () => void;
   onRestore?: () => void;
+  onEdit?: () => void;
   fallback: () => HTMLElement | null;
 };
 
-export function OriginalNote({ entry, trigger, baseline, onClose, onRestore, fallback }: Props) {
+export function OriginalNote({ entry, trigger, baseline, onClose, onRestore, onEdit, fallback }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const skipFocusRestoreRef = useRef(false);
   const labelId = useId();
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -42,6 +44,7 @@ export function OriginalNote({ entry, trigger, baseline, onClose, onRestore, fal
       observer.disconnect();
       window.removeEventListener("resize", position);
       if (dialog.open) dialog.close();
+      if (skipFocusRestoreRef.current) return;
       window.requestAnimationFrame(() => {
         if (dialog.isConnected && dialog.open) return;
         [trigger, block, fallback()]
@@ -85,7 +88,7 @@ export function OriginalNote({ entry, trigger, baseline, onClose, onRestore, fal
             <p>原来的方案里还没有这块。</p>
           )}
         </div>
-        {onRestore && (
+        {(onRestore || onEdit) && (
           <div className="cs-actions cs-original-actions">
             {confirmDelete ? (
               <>
@@ -101,13 +104,29 @@ export function OriginalNote({ entry, trigger, baseline, onClose, onRestore, fal
                 </button>
               </>
             ) : (
-              <button
-                type="button"
-                className={`cs-button${entry.status === "added" ? " cs-danger" : ""}`}
-                onClick={entry.status === "added" ? () => setConfirmDelete(true) : onRestore}
-              >
-                {label}
-              </button>
+              <>
+                {onEdit && (
+                  <button
+                    type="button"
+                    className="cs-button cs-selected"
+                    onClick={() => {
+                      skipFocusRestoreRef.current = true;
+                      onEdit();
+                    }}
+                  >
+                    继续编辑
+                  </button>
+                )}
+                {onRestore && (
+                  <button
+                    type="button"
+                    className={`cs-button${entry.status === "added" ? " cs-danger" : ""}`}
+                    onClick={entry.status === "added" ? () => setConfirmDelete(true) : onRestore}
+                  >
+                    {label}
+                  </button>
+                )}
+              </>
             )}
           </div>
         )}
