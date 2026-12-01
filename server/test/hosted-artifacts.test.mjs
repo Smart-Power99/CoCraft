@@ -289,6 +289,74 @@ test("比较并交换失败时回滚版本与时间线，草稿可以再次推�
   assert.equal(success(await call(path + "/push", "POST", input), 201).version.n, 2);
 });
 
+test("撤回中间版本时保留之后的改动，并写入可重放的版本事件", { timeout: 12_000 }, async t => {
+  const { app, room, owner, call, join, create } = await roomFixture(t);
+  const editor = await join("编辑");
+  const { path, artifact } = await create();
+  const { head: v1 } = success(await call(path));
+  const changed = { ...v1.blocks[0], text: "# 修改集合地点" };
+  success(await call(path + "/draft", "PUT", draftBody(v1, [changed])));
+  const { version: v2 } = success(await call(path + "/push", "POST", { expectedHead: v1.id }), 201);
+  const laterBlock = paragraph("plan0002", "下午一起出发");
+  success(await call(path + "/draft", "PUT", draftBody(v2, [changed, laterBlock]), editor));
+  const { version: v3 } = success(await call(path + "/push", "POST", { expectedHead: v2.id }, editor), 201);
+  const { rev } = success(await call(room));
+  const stream = await app.events(room + "/events?after=" + rev, owner.cookie);
+  assert.deepEqual(await stream.next(), { retry: 3000 });
+
+  expectError(await call(path + "/versions/1/undo", "POST", {}), 409, "cannot_undo");
+  expectError(await call(path + "/versions/8/undo", "POST", {}), 404, "not_found");
+  const { version } = success(await call(path + "/versions/2/undo", "POST", {}, editor), 201);
+  assert.equal(version.n, 4);
+  assert.equal(version.parentId, v3.id);
+  assert.equal(version.origin, "undo");
+  assert.equal(version.revertedFrom, null);
+  assert.deepEqual(version.sourceMessages, []);
+  assert.equal(version.message, "撤回 v2");
+  assert.deepEqual(success(await call(path)).head.blocks, [...v1.blocks, laterBlock]);
+  assert.deepEqual(success(await call(path + "/versions/2")).version.blocks, [changed]);
+  const frame = await stream.next();
+  assert.equal(frame.id, rev + 1);
+  assert.equal(frame.event, "message");
+  assert.equal(frame.data.event, "artifact.version");
+  assert.deepEqual(frame.data.data, {
+    artifactId: artifact.id, versionId: version.id, n: 4, message: "撤回 v2",
+    by: version.author, authorKind: "user", stats: { added: 0, removed: 0, changed: 1 }, merged: false,
+  });
+  await stream.close();
+});
+
+test("撤回冲突使用推送的响应格式，提交 resolutions 后才生成版本", { timeout: 12_000 }, async t => {
+  const { room, call, create } = await roomFixture(t);
+  const { path } = await create();
+  const { head: v1 } = success(await call(path));
+  const [original] = v1.blocks;
+  const edited = { ...original, text: "# 在南门集合" };
+  const later = { ...original, text: "# 在北门集合" };
+  async function push(base, block) {
+    success(await call(path + "/draft", "PUT", draftBody(base, [block])));
+    return success(await call(path + "/push", "POST", { expectedHead: base.id }), 201).version;
+  }
+  const v2 = await push(v1, edited);
+  const v3 = await push(v2, later);
+  const { rev } = success(await call(room));
+  const undoPath = path + "/versions/2/undo";
+  const conflict = await call(undoPath, "POST", {});
+  expectError(conflict, 409, "conflict");
+  assert.deepEqual(conflict.data.head, v3);
+  assert.deepEqual(conflict.data.conflicts, [
+    { blockId: original.id, kind: "both_changed", base: edited, mine: original, theirs: later },
+  ]);
+  const resolve = text => ({ resolutions: { [original.id]: { type: "heading", text } } });
+  expectError(await call(undoPath, "POST", resolve("缺少标题前缀")), 400, "block_invalid");
+  assert.equal(success(await call(room)).rev, rev);
+  const { version } = success(await call(undoPath, "POST", resolve(" # 保留两个集合点 ")), 201);
+  assert.equal(version.n, 4);
+  assert.equal(version.origin, "undo");
+  assert.equal(version.parentId, v3.id);
+  assert.deepEqual(success(await call(path)).head.blocks, [{ ...original, text: "# 保留两个集合点" }]);
+});
+
 test("同步主线更新草稿基线与 rev，围观读到合并后的草稿", { timeout: 12_000 }, async t => {
   const { app, owner, room, call, join, create } = await roomFixture(t);
   const editor = await join("编辑");
@@ -387,7 +455,7 @@ test("只读成员可围观，移出成员后拒绝全部作品接口并隐藏�
     [path, "PATCH", { title: "无权改名" }],
     [path + "/draft", "PUT", body], [path + "/draft", "DELETE", {}],
     [path + "/push", "POST", { expectedHead: base.id }], [path + "/rebase", "POST", {}],
-    [path + "/revert", "POST", { n: 1 }],
+    [path + "/revert", "POST", { n: 1 }], [path + "/versions/1/undo", "POST", {}],
   ];
   for (const route of reads) success(await call(route, "GET", undefined, viewer));
   for (const [route, method, input] of writes) expectError(await call(route, method, input, viewer), 403, "forbidden");

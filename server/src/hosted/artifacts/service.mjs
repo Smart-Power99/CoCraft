@@ -120,8 +120,9 @@ export function createArtifactService({ db, rooms, messages, events, presence })
 
   function versionEvent(artifact, version) {
     const { id: versionId, n, message, author: by, authorKind, stats, merged } = version;
+    const text = version.origin === "undo" ? `${by.name} ${message}（新版本 v${n}）` : `${by.name} 推了 v${n}：${message}`;
     return messages.add(artifact.roomId, {
-      kind: "system", authorId: by.id, text: `${by.name} 推了 v${n}：${message}`,
+      kind: "system", authorId: by.id, text,
       event: "artifact.version", data: { artifactId: artifact.id, versionId, n, message, by, authorKind, stats, merged },
     });
   }
@@ -130,18 +131,22 @@ export function createArtifactService({ db, rooms, messages, events, presence })
     events.instant(roomId, "draft", { artifactId, userId, rev, baseN, changed });
   }
 
-  function mergeDraft(artifact, userId, resolutions) {
-    const draft = requireDraft(artifact, userId);
-    const head = headOf(artifact);
-    if (draft.base.id === head.id) return { draft, head, snapshot: draft, merged: false };
-
-    const { title, tree, conflicts, newBlocks } = merge3({ base: draft.base, ours: draft, theirs: head, blockOf, resolutions });
+  function mergeSnapshots(base, ours, head, resolutions) {
+    const { title, tree, conflicts, newBlocks } = merge3({ base, ours, theirs: head, blockOf, resolutions });
     if (conflicts.length) {
       fail("conflict", `有 ${conflicts.length} 块和主线的改动冲突`, { conflicts, head: versionSummary(head) });
     }
     if (tree.length > LIMITS.maxBlocks) throw new BlockError(`作品最多包含 ${LIMITS.maxBlocks} 块`);
     for (const block of newBlocks) store.addBlock(block);
-    return { draft, head, snapshot: { title, tree }, merged: true };
+    return { title, tree };
+  }
+
+  function mergeDraft(artifact, userId, resolutions) {
+    const draft = requireDraft(artifact, userId);
+    const head = headOf(artifact);
+    const merged = draft.base.id !== head.id;
+    const snapshot = merged ? mergeSnapshots(draft.base, draft, head, resolutions) : draft;
+    return { draft, head, snapshot, merged };
   }
 
   function reference(artifact, userId, ref) {
@@ -258,6 +263,19 @@ export function createArtifactService({ db, rooms, messages, events, presence })
         return { version, message };
       });
       events.message(message);
+      return { version };
+    },
+    undo(artifactId, user, n, { resolutions }) {
+      const { version, timeline } = writeHead(artifactId, user, artifact => {
+        const target = versionByNumber(artifact, n);
+        if (!target.parentId) fail("cannot_undo");
+        const head = headOf(artifact);
+        const snapshot = mergeSnapshots(target, store.getVersion(target.parentId), head, resolutions);
+        const message = `撤回 v${n}${target.origin === "auto" ? "（AI 自动整理）" : ""}`;
+        const version = commitVersion(artifact, head, snapshot, user, { origin: "undo", message });
+        return { version, timeline: versionEvent(artifact, version) };
+      });
+      events.message(timeline);
       return { version };
     },
     watchDraft(artifact, userId, viewerId) {

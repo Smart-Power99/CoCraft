@@ -33,6 +33,7 @@ const errors = {
   cannot_retry: [409, "这条回复不能重试"],
   owner_cannot_leave: [409, "房主不能离开房间"],
   block_invalid: [400, "块内容无效"],
+  cannot_undo: [409, "不能撤回作品的初始版本"],
   conflict: [409, "草稿与主线存在冲突"],
   head_changed: [409, "主线刚刚更新，请刷新后重试"],
   no_draft: [404, "你还没有这份作品的草稿"],

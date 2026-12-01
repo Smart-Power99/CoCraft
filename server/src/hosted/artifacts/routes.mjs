@@ -92,6 +92,13 @@ export function createArtifactRoutes({ db, rooms, messages, events, presenceTtlM
       const { n } = await body(revertInput);
       return json(res, 201, artifacts.revert(artifactId, authenticate().user, n));
     }
+    const undoNumber = action?.match(/^versions\/([^/]+)\/undo$/)?.[1];
+    if (method === "POST" && undoNumber) {
+      requireWriter(room);
+      const n = positiveInteger(undoNumber, "n");
+      const input = await payload(req, rebaseInput, snapshotBodyLimit);
+      return json(res, 201, artifacts.undo(artifactId, authenticate().user, n, input));
+    }
     if (action === "draft" && method === "PUT") {
       requireWriter(room);
       const input = await payload(req, draftInput, snapshotBodyLimit);
