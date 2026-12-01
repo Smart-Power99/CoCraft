@@ -1,8 +1,15 @@
 import { useState, type FormEvent } from "react";
-import type { Message, Role, RoomAutoState } from "../api/types";
+import {
+  DEFAULT_ROOM_AUTO,
+  type AutoPreviewEvent,
+  type Message,
+  type Role,
+  type RoomAutoState,
+} from "../api/types";
 import { Tape } from "../components/PaperProps";
 import type { AutoNoChangeNotice } from "../state/useRoom";
 import { AutoLiveNote, AutoNoChangeNote, AutoSkeleton } from "./AutoLiveNote";
+import { AutoPreviewBlocks } from "./AutoPreviewBlocks";
 import { MAX_TITLE_LENGTH } from "./blocks";
 import { errorMessage } from "./useArtifact";
 import "./stage.css";
@@ -10,6 +17,7 @@ import "./stage.css";
 type EmptyStageProps = {
   role: Role;
   auto?: RoomAutoState;
+  autoPreview?: AutoPreviewEvent | null;
   autoNoChangeNotice?: AutoNoChangeNotice | null;
   messages?: Message[];
   loading: boolean;
@@ -21,6 +29,7 @@ type EmptyStageProps = {
 export function EmptyStage({
   role,
   auto,
+  autoPreview,
   autoNoChangeNotice,
   messages,
   loading,
@@ -34,13 +43,20 @@ export function EmptyStage({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const autoHintVisible = !!auto?.enabled && auto.status !== "unavailable";
   const autoActive = auto?.status === "pending" || auto?.status === "working";
+  const showGhostPreview = !loading && !error && !!autoPreview && autoPreview.artifactId === null;
   const showGhostPaper =
-    !loading &&
-    !error &&
-    autoActive &&
-    !!auto?.likely &&
-    (auto?.messageIds.length ?? 0) > 0;
+    showGhostPreview ||
+    (!loading &&
+      !error &&
+      autoActive &&
+      !!auto?.likely &&
+      (auto?.messageIds.length ?? 0) > 0);
   const showWatchingText = !loading && !error && autoActive && !showGhostPaper;
+  const liveNoteAuto: RoomAutoState = auto ?? {
+    ...DEFAULT_ROOM_AUTO,
+    status: "working",
+    phase: "writing",
+  };
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -62,19 +78,44 @@ export function EmptyStage({
     }
   }
 
-  if (showGhostPaper && auto) {
+  if (showGhostPaper) {
+    const firstBlock = showGhostPreview ? autoPreview?.blocks[0] : undefined;
+    const previewTitle = showGhostPreview ? (autoPreview?.title ?? "") : "";
+    const previewTitleInDoc =
+      !!previewTitle &&
+      firstBlock?.type === "heading" &&
+      firstBlock.text.trim() === `# ${previewTitle}`;
+
     return (
       <section className="cc-stage cs-empty-stage cs-empty-stage--ghost" aria-label="作品舞台">
         <div className="cs-stage-scroll">
           <div className="cs-ghost-sheet">
             <Tape position="top" />
-            <AutoLiveNote auto={auto} messages={messages} />
+            <AutoLiveNote
+              auto={liveNoteAuto}
+              messages={messages}
+              phaseOverride={showGhostPreview ? "writing" : undefined}
+            />
             <div className="cs-ghost-heading">
               <p className="cs-document-context cs-ghost-context">AI 正在起草方案</p>
-              <div className="cs-ghost-title-skel" aria-hidden="true" />
+              {showGhostPreview && autoPreview ? (
+                previewTitle && !previewTitleInDoc ? (
+                  <h1 className="cs-ghost-title">
+                    <span className="cs-swipe">{previewTitle}</span>
+                  </h1>
+                ) : !previewTitle && autoPreview.blocks.length === 0 ? (
+                  <div className="cs-ghost-title-skel" aria-hidden="true" />
+                ) : null
+              ) : (
+                <div className="cs-ghost-title-skel" aria-hidden="true" />
+              )}
             </div>
             <div className="cs-ghost-body">
-              <AutoSkeleton inset={false} />
+              {showGhostPreview && autoPreview ? (
+                <AutoPreviewBlocks headBlocks={[]} preview={autoPreview} compactGutter />
+              ) : (
+                <AutoSkeleton inset={false} />
+              )}
             </div>
           </div>
         </div>

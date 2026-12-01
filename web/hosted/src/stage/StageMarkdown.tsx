@@ -124,7 +124,7 @@ function projectedFragments(
   return fragments;
 }
 
-function inkPlugin(markdown: string, ink: Ink, ranges: Range[]) {
+function inkPlugin(markdown: string, ink: Ink, ranges: Range[], interactive: boolean) {
   function decorate(node: MarkdownNode, withinLink = false): boolean {
     let marked = false;
     const link = node.tagName === "a";
@@ -158,12 +158,12 @@ function inkPlugin(markdown: string, ink: Ink, ranges: Range[]) {
           children: [content],
           properties: {
             className: [`cs-ink-${ink}`],
-            ...(ink === "added" && !inLink ? { dataStageInk: true } : {}),
+            ...(interactive && ink === "added" && !inLink ? { dataStageInk: true } : {}),
           },
         };
       });
     });
-    if (link && marked && ink === "added") {
+    if (interactive && link && marked && ink === "added") {
       node.properties = { ...node.properties, dataStageInk: true };
     }
     return marked;
@@ -174,16 +174,57 @@ function inkPlugin(markdown: string, ink: Ink, ranges: Range[]) {
   };
 }
 
+function appendCursorNode(node: MarkdownNode): boolean {
+  if (!node.children || node.children.length === 0) return false;
+  for (let i = node.children.length - 1; i >= 0; i--) {
+    const child = node.children[i]!;
+    if (child.type === "text") {
+      if (child.value && child.value.trim().length > 0) {
+        node.children.splice(i + 1, 0, {
+          type: "element",
+          tagName: "span",
+          properties: { className: ["cs-typing-cursor"], ariaHidden: "true" },
+          children: [],
+        });
+        return true;
+      }
+      continue;
+    }
+    if (child.type === "element") {
+      if (child.tagName === "br" || child.tagName === "hr" || child.tagName === "img") {
+        node.children.splice(i + 1, 0, {
+          type: "element",
+          tagName: "span",
+          properties: { className: ["cs-typing-cursor"], ariaHidden: "true" },
+          children: [],
+        });
+        return true;
+      }
+      if (appendCursorNode(child)) return true;
+    }
+  }
+  return false;
+}
+
+function cursorPlugin() {
+  return () => (tree: MarkdownNode) => {
+    appendCursorNode(tree);
+  };
+}
+
 type MarkdownProps = {
   text: string;
-  change?: { before: string; open: OpenOriginal };
+  change?: { before: string; open?: OpenOriginal };
   deletionsAgainst?: string;
+  showCursor?: boolean;
 };
 
 function renderMarkdown(
   text: string,
   before: string | undefined,
+  interactive: boolean,
   deletionsAgainst: string | undefined,
+  showCursor: boolean,
   openOriginal: OpenOriginal,
 ) {
   const ink = before !== undefined ? "added" : "removed";
@@ -259,10 +300,15 @@ function renderMarkdown(
     ),
   };
 
+  const rehypePlugins = [
+    ...(ranges.length ? [inkPlugin(text, ink, ranges, interactive)] : []),
+    ...(showCursor ? [cursorPlugin()] : []),
+  ];
+
   return (
     <Markdown
       remarkPlugins={[remarkGfm]}
-      rehypePlugins={ranges.length ? [inkPlugin(text, ink, ranges)] : []}
+      rehypePlugins={rehypePlugins}
       components={components}
     >
       {text}
@@ -270,15 +316,29 @@ function renderMarkdown(
   );
 }
 
-export function StageMarkdown({ text, change, deletionsAgainst }: MarkdownProps) {
+export function StageMarkdown({
+  text,
+  change,
+  deletionsAgainst,
+  showCursor = false,
+}: MarkdownProps) {
   const open = useRef(change?.open);
   useLayoutEffect(() => {
     open.current = change?.open;
   }, [change?.open]);
   const before = change?.before;
+  const interactive = !!change?.open;
   const markup = useMemo(
-    () => renderMarkdown(text, before, deletionsAgainst, (trigger) => open.current?.(trigger)),
-    [text, before, deletionsAgainst],
+    () =>
+      renderMarkdown(
+        text,
+        before,
+        interactive,
+        deletionsAgainst,
+        showCursor,
+        (trigger) => open.current?.(trigger),
+      ),
+    [text, before, interactive, deletionsAgainst, showCursor],
   );
   return <div className="cs-md">{markup}</div>;
 }

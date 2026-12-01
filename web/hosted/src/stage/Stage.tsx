@@ -1,9 +1,17 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Block, DiffEntry } from "../api/artifacts";
-import type { Message, Role, RoomAutoState, UserRef } from "../api/types";
+import {
+  DEFAULT_ROOM_AUTO,
+  type AutoPreviewEvent,
+  type Message,
+  type Role,
+  type RoomAutoState,
+  type UserRef,
+} from "../api/types";
 import { Tape } from "../components/PaperProps";
 import type { AutoNoChangeNotice } from "../state/useRoom";
 import { AutoLiveNote, AutoNoChangeNote, AutoSkeleton } from "./AutoLiveNote";
+import { AutoPreviewBlocks } from "./AutoPreviewBlocks";
 import { MAX_BLOCKS, newBlockId, restoreBlock } from "./blocks";
 import { ConflictPanel } from "./ConflictPanel";
 import { OriginalNote, type NotePosition } from "./OriginalNote";
@@ -19,6 +27,7 @@ export type StageProps = {
   me: UserRef;
   artifactId: string;
   auto?: RoomAutoState;
+  autoPreview?: AutoPreviewEvent | null;
   autoNoChangeNotice?: AutoNoChangeNotice | null;
   messages?: Message[];
   onDraftModeChange?: (inDraft: boolean) => void;
@@ -198,6 +207,7 @@ function StageSurface({
   me,
   artifactId,
   auto,
+  autoPreview,
   autoNoChangeNotice,
   messages,
   onDraftModeChange,
@@ -270,6 +280,8 @@ function StageSurface({
   );
   const autoActive = auto?.status === "pending" || auto?.status === "working";
   const autoTargetsHere = !auto?.artifactId || auto.artifactId === artifactId;
+  const previewTargetsHere = !!autoPreview && autoPreview.artifactId === artifactId;
+  const showLivePreview = !conflict && view === "head" && previewTargetsHere && !!data;
   const showAutoPlaceholder =
     !conflict &&
     view === "head" &&
@@ -277,8 +289,20 @@ function StageSurface({
     autoTargetsHere &&
     !!auto?.likely &&
     (auto?.messageIds.length ?? 0) > 0;
-  const showNoChangeNote = !conflict && view === "head" && !showAutoPlaceholder && !!autoNoChangeNotice;
-  const showToolbarWatching = autoActive && !showAutoPlaceholder;
+  const showLiveNote = showLivePreview || showAutoPlaceholder;
+  const showDraftWritingBanner =
+    !conflict &&
+    draftView &&
+    (previewTargetsHere ||
+      (auto?.status === "working" && auto.phase === "writing" && autoTargetsHere));
+  const showNoChangeNote = !conflict && view === "head" && !showLiveNote && !!autoNoChangeNotice;
+  const showToolbarWatching = autoActive && !showLiveNote && !showDraftWritingBanner;
+  const liveNoteAuto: RoomAutoState = auto ?? {
+    ...DEFAULT_ROOM_AUTO,
+    status: "working",
+    artifactId,
+    phase: "writing",
+  };
 
   async function handleConfirmUndo(versionN: number) {
     setUndoError(null);
@@ -348,9 +372,12 @@ function StageSurface({
   }
 
   const originalBlocks = work.baseBlocks;
-  const firstBlock = work.entries.find(({ to }) => !!to)?.to;
+  const displayTitle = showLivePreview && autoPreview?.title ? autoPreview.title : work.title;
+  const firstBlock = showLivePreview
+    ? autoPreview?.blocks[0]
+    : work.entries.find(({ to }) => !!to)?.to;
   const titleInDocument =
-    firstBlock?.type === "heading" && firstBlock.text.trim() === `# ${work.title}`;
+    firstBlock?.type === "heading" && firstBlock.text.trim() === `# ${displayTitle}`;
   const selectedName = watchView
     ? `围观${work.watchName ? ` ${work.watchName}` : ""}`
     : `v${view.slice(8)}`;
@@ -434,6 +461,12 @@ function StageSurface({
       ) : (
         <>
           <div className="cs-canvas">
+            {showDraftWritingBanner && (
+              <div className="cs-draft-auto-banner" role="status" aria-live="polite">
+                <span className="cs-auto-live-note__dot" aria-hidden="true" />
+                <span>AI 正在往主线写入，写完你可以合并</span>
+              </div>
+            )}
             <div className="cs-stage-scroll" ref={scroll}>
               <div className="cs-sheet">
                 {artifact.error && (
@@ -475,13 +508,18 @@ function StageSurface({
                 )}
                 {data && !work.watchMissing && (
                   <>
-                    {showAutoPlaceholder && auto && (
-                      <AutoLiveNote auto={auto} messages={messages} inset />
+                    {showLiveNote && (
+                      <AutoLiveNote
+                        auto={liveNoteAuto}
+                        messages={messages}
+                        phaseOverride={showLivePreview ? "writing" : undefined}
+                        inset
+                      />
                     )}
                     {showNoChangeNote && autoNoChangeNotice && (
                       <AutoNoChangeNote notice={autoNoChangeNotice} inset />
                     )}
-                    {autoVersion && !showAutoPlaceholder && (
+                    {autoVersion && !showLiveNote && (
                       <aside className="cs-sheet-inset cs-auto-banner" aria-label="自动整理说明">
                         <Tape position="left" />
                         <p className="cs-auto-banner__text">{autoSourceSummary}</p>
@@ -555,18 +593,18 @@ function StageSurface({
                               ? `版本 ${selectedName}（只读）`
                               : `主线 v${data.head.n}`}
                       </p>
-                      {work.title && !titleInDocument && (
+                      {displayTitle && !titleInDocument && (
                         <h1>
-                          <span className="cs-swipe">{work.title}</span>
+                          <span className="cs-swipe">{displayTitle}</span>
                         </h1>
                       )}
                     </div>
-                    {work.busy && (
+                    {!showLivePreview && work.busy && (
                       <p role="status" className="cs-sheet-inset cs-caption">
                         正在打开内容…
                       </p>
                     )}
-                    {!work.busy && !work.error && !work.entries.length && (
+                    {!showLivePreview && !work.busy && !work.error && !work.entries.length && (
                       <div className="cs-sheet-inset cs-empty-blocks">
                         <p className="cs-caption">还没有内容。</p>
                         {canInsert && (
@@ -589,56 +627,60 @@ function StageSurface({
                         )}
                       </div>
                     )}
-                    <div className="cs-blocks" key={view === "head" ? data.head.id : view}>
-                      {renderGap(null)}
-                      {work.entries.map((entry) => {
-                        const id = entry.id;
-                        const index = canChange
-                          ? draft.blocks.findIndex((block) => block.id === id)
-                          : -1;
-                        return (
-                          <Fragment key={id}>
-                            <StageBlock
-                              entry={entry}
-                              showChanges={showChanges}
-                              flashing={flashing}
-                              presence={editingPresence.get(id)}
-                              findAuthor={work.findAuthor}
-                              onOriginal={openOriginal}
-                              edit={
-                                canChange && index >= 0
-                                  ? {
-                                      active: blockId === id,
-                                      disabled: !!artifact.action,
-                                      canInsert,
-                                      canMoveUp: index > 0,
-                                      canMoveDown: index < draft.blocks.length - 1,
-                                      begin: () => editBlock(id),
-                                      finish: () => finish(id),
-                                      insert: () => setInsertAfter(id),
-                                      write: (text) =>
-                                        artifact.updateBlocks((blocks) =>
-                                          blocks.map((block) =>
-                                            block.id === id ? { ...block, text } : block,
+                    {showLivePreview && autoPreview ? (
+                      <AutoPreviewBlocks headBlocks={data.head.blocks} preview={autoPreview} />
+                    ) : (
+                      <div className="cs-blocks" key={view === "head" ? data.head.id : view}>
+                        {renderGap(null)}
+                        {work.entries.map((entry) => {
+                          const id = entry.id;
+                          const index = canChange
+                            ? draft.blocks.findIndex((block) => block.id === id)
+                            : -1;
+                          return (
+                            <Fragment key={id}>
+                              <StageBlock
+                                entry={entry}
+                                showChanges={showChanges}
+                                flashing={flashing}
+                                presence={editingPresence.get(id)}
+                                findAuthor={work.findAuthor}
+                                onOriginal={openOriginal}
+                                edit={
+                                  canChange && index >= 0
+                                    ? {
+                                        active: blockId === id,
+                                        disabled: !!artifact.action,
+                                        canInsert,
+                                        canMoveUp: index > 0,
+                                        canMoveDown: index < draft.blocks.length - 1,
+                                        begin: () => editBlock(id),
+                                        finish: () => finish(id),
+                                        insert: () => setInsertAfter(id),
+                                        write: (text) =>
+                                          artifact.updateBlocks((blocks) =>
+                                            blocks.map((block) =>
+                                              block.id === id ? { ...block, text } : block,
+                                            ),
                                           ),
-                                        ),
-                                      remove: () => {
-                                        artifact.updateBlocks((blocks) =>
-                                          blocks.filter((block) => block.id !== id),
-                                        );
-                                        setEditingId(null);
-                                      },
-                                      move: (step) => move(id, step),
-                                    }
-                                  : undefined
-                              }
-                            />
-                            {entry.to && renderGap(id)}
-                          </Fragment>
-                        );
-                      })}
-                    </div>
-                    {showAutoPlaceholder && <AutoSkeleton inset />}
+                                        remove: () => {
+                                          artifact.updateBlocks((blocks) =>
+                                            blocks.filter((block) => block.id !== id),
+                                          );
+                                          setEditingId(null);
+                                        },
+                                        move: (step) => move(id, step),
+                                      }
+                                    : undefined
+                                }
+                              />
+                              {entry.to && renderGap(id)}
+                            </Fragment>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {showAutoPlaceholder && !showLivePreview && <AutoSkeleton inset />}
                   </>
                 )}
               </div>
