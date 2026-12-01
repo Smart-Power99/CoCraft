@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Message, Skill } from "../api/types";
@@ -20,6 +20,20 @@ const MODEL_RELATED_ERROR_CODES = new Set([
   "user_gateway_disabled",
 ]);
 
+function computeElapsedSeconds(createdAt: string, nowMs: number): number {
+  const createdMs = Date.parse(createdAt);
+  if (Number.isNaN(createdMs)) return 0;
+  return Math.max(0, Math.floor((nowMs - createdMs) / 1000));
+}
+
+function formatReasoningSummary(reasoningMs: number | null): string {
+  if (reasoningMs === null || !Number.isFinite(reasoningMs) || reasoningMs < 0) {
+    return "思考过程";
+  }
+  const seconds = Math.max(1, Math.round(reasoningMs / 1000));
+  return `思考了 ${seconds} 秒`;
+}
+
 type AiMessageBlockProps = {
   message: Message;
   skills: Skill[];
@@ -38,7 +52,11 @@ export function AiMessageBlock({
   const [copied, setCopied] = useState(false);
   const [showCopyFallback, setShowCopyFallback] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  const [reasoningExpanded, setReasoningExpanded] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const copyTimerRef = useRef<number | null>(null);
+  const reasoningScrollRef = useRef<HTMLDivElement | null>(null);
+  const reasoningPanelId = useId();
 
   useEffect(() => {
     return () => {
@@ -60,6 +78,28 @@ export function AiMessageBlock({
   const isStopped = status === "stopped";
   const isFailed = status === "failed";
   const hasText = message.text.length > 0;
+  const reasoning = message.reasoning ?? "";
+  const hasReasoning = reasoning.length > 0;
+  const isThinking = isStreaming && !hasText && hasReasoning;
+
+  useEffect(() => {
+    if (!isThinking) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isThinking]);
+
+  useLayoutEffect(() => {
+    if (!isThinking) return;
+    const el = reasoningScrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [isThinking, reasoning]);
+
+  const thinkingSeconds = isThinking ? computeElapsedSeconds(message.createdAt, nowMs) : 0;
+  const reasoningSummary = formatReasoningSummary(message.reasoningMs ?? null);
 
   const showSettingsLink =
     isFailed && canRetry && message.error !== null && MODEL_RELATED_ERROR_CODES.has(message.error.code);
@@ -134,7 +174,9 @@ export function AiMessageBlock({
             </span>
             <span className="ai-block__meta">
               {isStreaming ? (
-                <span className="ai-block__streaming">正在回复…</span>
+                <span className="ai-block__streaming">
+                  {isThinking ? "正在思考…" : "正在回复…"}
+                </span>
               ) : (
                 <>
                   <span className="ai-block__reply-to">回复 {askerName}</span>
@@ -151,7 +193,49 @@ export function AiMessageBlock({
       </div>
 
       <div className="ai-block__body">
-        {isStreaming && !hasText ? (
+        {hasReasoning ? (
+          <div
+            className={`ai-reasoning${isThinking ? " ai-reasoning--thinking" : ""}`}
+            aria-label="思考过程"
+          >
+            {isThinking ? (
+              <>
+                <div className="ai-reasoning__head">正在思考 · {thinkingSeconds} 秒</div>
+                <div
+                  ref={reasoningScrollRef}
+                  className="ai-reasoning__draft ai-reasoning__draft--live"
+                >
+                  {reasoning}
+                </div>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="ai-reasoning__toggle"
+                  aria-expanded={reasoningExpanded}
+                  aria-controls={reasoningPanelId}
+                  onClick={() => setReasoningExpanded((prev) => !prev)}
+                >
+                  <span className="ai-reasoning__toggle-text">{reasoningSummary}</span>
+                  <span className="ai-reasoning__caret" aria-hidden="true">
+                    ▸
+                  </span>
+                </button>
+                {reasoningExpanded ? (
+                  <div
+                    id={reasoningPanelId}
+                    className="ai-reasoning__draft ai-reasoning__draft--full"
+                  >
+                    {reasoning}
+                  </div>
+                ) : null}
+              </>
+            )}
+          </div>
+        ) : null}
+
+        {isStreaming && !hasText && !hasReasoning ? (
           <p className="ai-block__waiting">等待模型返回…</p>
         ) : null}
 

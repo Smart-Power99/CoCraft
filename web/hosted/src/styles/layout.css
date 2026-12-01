@@ -819,6 +819,107 @@
   color: var(--pencil);
 }
 
+/* AI reasoning scratchpad & collapsible summary (Section 3.5) */
+.ai-reasoning {
+  margin: -8px 0 4px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--pencil);
+}
+
+.ai-reasoning:last-child {
+  margin-bottom: -4px;
+}
+
+.ai-reasoning--thinking {
+  margin: 0;
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--pencil-mark);
+}
+
+.ai-reasoning--thinking:last-child {
+  margin-bottom: 0;
+}
+
+.ai-reasoning__head {
+  font-size: 14px;
+  line-height: 1.6;
+  font-weight: 600;
+  color: var(--pencil);
+  margin-bottom: 4px;
+}
+
+.ai-reasoning__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 6px 10px 6px 8px;
+  margin-left: -8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--pencil);
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 500;
+  text-align: left;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.ai-reasoning__toggle:hover {
+  background: var(--paper-shade);
+  color: var(--ink-soft);
+}
+
+.ai-reasoning__caret {
+  display: inline-block;
+  line-height: 1;
+  transition: transform 140ms ease;
+}
+
+.ai-reasoning__toggle[aria-expanded="true"] .ai-reasoning__caret {
+  transform: rotate(90deg);
+}
+
+.ai-reasoning__draft {
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--pencil);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.ai-reasoning__draft--live {
+  max-height: calc(1.6em * 5);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.ai-reasoning__draft--full {
+  margin: 2px 0 10px;
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--pencil-mark);
+}
+
+.ai-block--failed .ai-reasoning,
+.ai-block--failed .ai-reasoning__head,
+.ai-block--failed .ai-reasoning__toggle,
+.ai-block--failed .ai-reasoning__draft {
+  color: var(--ink-soft);
+}
+
+.ai-block--failed .ai-reasoning--thinking,
+.ai-block--failed .ai-reasoning__draft--full {
+  border-left-color: rgb(var(--shade) / 0.45);
+}
+
+.ai-block--failed .ai-reasoning__toggle:hover {
+  background: rgb(var(--shade) / 0.08);
+  color: var(--ink);
+}
+
 .ai-block__footnote {
   margin: 12px 0 0;
   font-size: 12px;
@@ -1061,5 +1162,10 @@
   .stamp,
   .ask-tag {
     transform: none !important;
+  }
+
+  .ai-reasoning__caret,
+  .ai-reasoning__toggle {
+    transition: none;
   }
 }
