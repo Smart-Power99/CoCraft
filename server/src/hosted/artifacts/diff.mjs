@@ -100,3 +100,30 @@ export function describeChange({ entries, blockOf }) {
   if (!label) return `改了 ${count} 块`;
   return count === 1 ? `改了「${label}」` : `改了「${label}」等 ${count} 块`;
 }
+
+export function blame({ headVersionId, getVersion }) {
+  const head = headVersionId == null ? null : getVersion(headVersionId);
+  if (!head) return new Map();
+
+  const pending = new Map(head.tree.map(({ id, hash }) => [id, hash]));
+  const byId = new Map();
+  let current = head;
+  while (pending.size > 0) {
+    const parent = current.parentId == null ? null : getVersion(current.parentId);
+    const parentHashes = new Map(parent?.tree.map(({ id, hash }) => [id, hash]));
+    // 尚未归属的块在已遍历版本中的 hash 都与主线相同。
+    for (const [id, hash] of pending) {
+      if (parentHashes.get(id) === hash) continue;
+      byId.set(id, {
+        n: current.n,
+        versionId: current.id,
+        authorKind: current.authorKind,
+        authorId: current.authorId,
+        at: current.createdAt,
+      });
+      pending.delete(id);
+    }
+    current = parent;
+  }
+  return new Map(head.tree.map(({ id }) => [id, byId.get(id)]));
+}
