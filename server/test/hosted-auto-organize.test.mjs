@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { fakeKey, fakeModel, startFakeLiteLLM } from "../scripts/fake-litellm.mjs";
 import { quotaClock } from "../src/hosted/models.mjs";
 import { bounded, createInvite, createRoom, expectError, hosted, register } from "./hosted-helpers.mjs";
 import { fakeUpstream } from "./hosted-upstream.mjs";
@@ -360,4 +361,39 @@ test("默认模型缺失时房间状态为 unavailable，也不会预先消耗�
   assert.deepEqual(await artifacts(), []);
   assert.equal(cursor(), 0);
   assert.equal(upstream.requestCount, 0);
+});
+
+test("开发假网关会跳过闲聊，并能从聊天创建和更新方案", { timeout: 12_000 }, async t => {
+  const gateway = await startFakeLiteLLM();
+  t.after(gateway.stop);
+  const app = await hosted(t, {
+    WE_FAMILY_DEFAULT_GATEWAY_URL: gateway.baseURL, WE_FAMILY_DEFAULT_GATEWAY_KEY: fakeKey,
+    WE_FAMILY_DEFAULT_CHAT_MODEL: fakeModel, WE_FAMILY_AUTO_DAILY_LIMIT: "60",
+    WE_FAMILY_AUTO_IDLE_MS: "40", WE_FAMILY_AUTO_MAX_WAIT_MS: "90",
+  });
+  await app.start();
+  const owner = await app.setup();
+  const room = await createRoom(app, owner);
+  const call = (path, method, input) => app.call(path, method, input, owner.cookie);
+  const cursor = () => app.withDatabase(db => db.prepare("SELECT auto_seq FROM rooms").get().auto_seq);
+  let nextId = 0;
+  async function send(text) {
+    const { message } = success(await call(room + "/messages", "POST", { clientId: `demo-chat-${++nextId}`, text }), 201);
+    await eventually(() => cursor() === message.seq);
+  }
+
+  await send("早上好，大家好");
+  assert.deepEqual(success(await call(room + "/artifacts")).artifacts, []);
+  await send("明天去上海");
+  const [artifact] = success(await call(room + "/artifacts")).artifacts;
+  assert.equal(artifact.title, "行程方案");
+  const path = `/api/artifacts/${artifact.id}`;
+  const { head: first } = success(await call(path));
+  assert.equal(first.n, 2);
+  assert.equal(first.blocks[0].text, "明天去上海");
+  await send("后天去杭州");
+  const { head } = success(await call(path));
+  assert.equal(head.n, 3);
+  assert.equal(head.parentId, first.id);
+  assert.deepEqual(head.blocks, [{ ...first.blocks[0], text: "后天去杭州" }]);
 });

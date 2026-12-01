@@ -21,6 +21,34 @@ const answer = [
   "今天可以先收集每个人的一个点子，下次碰面时一起决定主题。",
 ].join("\n");
 
+function context(messages, label) {
+  const prefix = `${label}（JSON）\n`;
+  const content = messages.find(({ role, content }) =>
+    role === "user" && typeof content === "string" && content.startsWith(prefix))?.content;
+  return content ? JSON.parse(content.slice(prefix.length)) : null;
+}
+
+function demoEdit({ tools = [], messages = [] }) {
+  const names = new Set(tools.map(tool => tool.function?.name));
+  if (!names.has("finish") || !names.has("no_change")) return null;
+  const text = context(messages, "新消息")?.at(-1)?.text ?? "";
+  const keyword = text.match(/预算|负责|去|点|号/u)?.[0];
+  if (!keyword) return ["no_change", { reason: "这轮没有可以记入方案的信息" }];
+
+  const previous = messages.findLast(message => message.role === "assistant" && message.tool_calls?.length)
+    ?.tool_calls.at(-1).function.name;
+  if (previous === "insert_block" || previous === "replace_block") {
+    const summary = Array.from(text.trim().replace(/\s+/g, " ")).slice(0, 60).join("");
+    return ["finish", { summary }];
+  }
+  if (names.has("create_doc") && previous !== "create_doc") return ["create_doc", { title: "行程方案" }];
+
+  const blocks = context(messages, "当前方案")?.blocks ?? [];
+  const existing = blocks.findLast(block => block.type === "paragraph" && block.text.includes(keyword));
+  if (existing) return ["replace_block", { id: existing.id, text }];
+  return ["insert_block", { after: blocks.at(-1)?.id ?? null, type: "paragraph", text }];
+}
+
 async function route(req, res) {
   if (req.headers.authorization !== "Bearer " + fakeKey) {
     return json(res, 401, { error: { message: "开发网关密钥不正确" } });
@@ -31,7 +59,8 @@ async function route(req, res) {
   if (req.method !== "POST" || req.url !== "/v1/chat/completions") {
     return json(res, 404, { error: { message: "开发网关没有这个入口" } });
   }
-  await readBody(req, 1024 * 1024, { destroyOnReturn: false });
+  const bytes = await readBody(req, 1024 * 1024, { destroyOnReturn: false });
+  const edit = demoEdit(JSON.parse(bytes.toString("utf8")));
   const abort = new AbortController();
   res.once("close", () => abort.abort());
   const id = "chatcmpl-dev-" + randomUUID();
@@ -42,6 +71,14 @@ async function route(req, res) {
   }) + "\n\n");
   res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store" });
   write({ role: "assistant" });
+  if (edit) {
+    const [name, args] = edit;
+    write({ tool_calls: [{
+      index: 0, id: `call-${randomUUID()}`, type: "function", function: { name, arguments: JSON.stringify(args) },
+    }] });
+    write({}, "tool_calls");
+    return res.end("data: [DONE]\n\n");
+  }
   for (const character of reasoning) {
     await setTimeout(55, undefined, { signal: abort.signal });
     write({ reasoning: character });
