@@ -1,11 +1,13 @@
 import { now, transaction } from "../db.mjs";
 import { quotaClock } from "../models.mjs";
-import { runPatchEditor } from "./patch-editor.mjs";
+import { hasChanges } from "./ai-editor.mjs";
+import { applyPatch, runPatchEditor } from "./patch-editor.mjs";
 
 // 单请求整理通常 5–30 秒；网关偶尔瞬时报错，重试一次，避免这批消息要等下一条聊天才处理
 const attemptTimeout = 75_000;
 const attempts = 2;
 const retryDelay = 1500;
+const previewInterval = 150;
 
 const minimumTextLength = 4;
 const withoutWhitespace = text => text.replace(/\s/g, "");
@@ -26,6 +28,65 @@ function tooShort(batch) {
     if (length >= minimumTextLength) return false;
   }
   return true;
+}
+
+function createPreview(target, publish) {
+  const snapshot = target?.snapshot ?? null;
+  const original = new Map(snapshot?.blocks.map(block => [block.id, block]));
+  let previous = snapshot ?? { title: "", blocks: [] };
+  let nextFrameAt = 0;
+  let pending;
+  let timer;
+
+  function flush() {
+    const remaining = nextFrameAt - performance.now();
+    if (remaining > 0) {
+      timer = setTimeout(flush, Math.ceil(remaining)).unref();
+      return;
+    }
+    timer = null;
+    const patch = pending;
+    pending = null;
+    let sequence = 0;
+    let typingId = null;
+    let current;
+    try {
+      current = applyPatch(snapshot, patch, {
+        newId: () => `P${String(++sequence).padStart(7, "0")}`,
+        onTypingId: id => { typingId = id; },
+      });
+    } catch { return; } // 半截参数可能还无法通过校验。
+    if (!hasChanges(previous, current)) return;
+
+    const { title, blocks } = current;
+    const newIds = [], changedIds = [];
+    const currentIds = new Set();
+    for (const { id, type, text } of blocks) {
+      currentIds.add(id);
+      const before = original.get(id);
+      if (!before) newIds.push(id);
+      else if (before.type !== type || before.text !== text) changedIds.push(id);
+    }
+    const removedIds = [...original.keys()].filter(id => !currentIds.has(id));
+    previous = current;
+    nextFrameAt = performance.now() + previewInterval;
+    publish({
+      artifactId: target?.artifactId ?? null, baseVersionId: target?.versionId ?? null,
+      title, blocks, newIds, changedIds, removedIds, typingId,
+    });
+  }
+
+  return {
+    update(patch) {
+      pending = patch;
+      if (!timer) flush();
+    },
+    clear() {
+      clearTimeout(timer);
+      timer = null;
+      pending = null;
+    },
+  };
 }
 
 export function createAutoOrganizer({ db, config, messages, artifacts, locks, events }) {
@@ -148,15 +209,16 @@ export function createAutoOrganizer({ db, config, messages, artifacts, locks, ev
     };
   }
 
-  async function edit(job, work, onPhase) {
+  async function edit(job, work, { onPhase, preview }) {
     for (let attempt = 1; ; attempt++) {
       const signal = AbortSignal.any([job.controller.signal, AbortSignal.timeout(attemptTimeout)]);
       try {
         return await runPatchEditor({
           ...prompt(work), settings: defaultGateway, snapshot: work.target?.snapshot ?? null,
-          signal, reasoningEffort: autoReasoningEffort, onPhase,
+          signal, reasoningEffort: autoReasoningEffort, onPhase, onPartial: preview.update,
         });
       } catch (error) {
+        preview.clear();
         if (attempt >= attempts || job.controller.signal.aborted || closed) throw error;
         await new Promise(resolve => setTimeout(resolve, retryDelay).unref());
         job.controller.signal.throwIfAborted();
@@ -182,13 +244,16 @@ export function createAutoOrganizer({ db, config, messages, artifacts, locks, ev
 
   async function run(task, job, work, release) {
     const publishPhase = () => publish(task, stateOf(work.room, task, clock.dayAt(Date.now())));
+    const preview = createPreview(work.target, frame => events.instant(task.roomId, "auto.preview", frame));
+    const onPhase = phase => {
+      if (job.phase === phase || job.phase === "writing") return;
+      job.phase = phase;
+      publishPhase();
+    };
+    job.controller.signal.addEventListener("abort", preview.clear, { once: true });
     try {
       publishPhase();
-      const result = await edit(job, work, phase => {
-        if (job.phase === phase || job.phase === "writing") return;
-        job.phase = phase;
-        publishPhase();
-      });
+      const result = await edit(job, work, { onPhase, preview });
       job.controller.signal.throwIfAborted();
       const committed = transaction(db, () => {
         const room = readRoom.get(task.roomId);
@@ -209,6 +274,8 @@ export function createAutoOrganizer({ db, config, messages, artifacts, locks, ev
         finish(task, job, "failed");
       }
     } finally {
+      preview.clear();
+      job.controller.signal.removeEventListener("abort", preview.clear);
       task.job = null;
       release();
       schedule(task);

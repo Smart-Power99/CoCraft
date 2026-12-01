@@ -250,7 +250,16 @@ test("从聊天新建空白 v1 后提交自动版本，向全房间发送状态�
   request.chunk({ reasoning_content: "第二段思考也不应该进入 SSE" });
   request.tools(insertTop("行程方案", "明天去上海"));
   const writing = autoEvent("working", { ...reading.data, phase: "writing" });
-  for (const stream of streams) assert.deepEqual(await stream.next(), writing);
+  for (const stream of streams) {
+    assert.deepEqual(await stream.next(), writing);
+    assert.deepEqual(await stream.next(), {
+      event: "auto.preview", data: {
+        artifactId: null, baseVersionId: null, title: "行程方案",
+        blocks: [{ id: "P0000001", type: "paragraph", text: "明天去上海" }],
+        newIds: ["P0000001"], changedIds: [], removedIds: [], typingId: "P0000001",
+      },
+    });
+  }
   const frame = await streams[0].next();
   assert.equal(frame.event, "message");
   assert.equal(frame.id, sent.seq + 1);
@@ -297,6 +306,63 @@ test("从聊天新建空白 v1 后提交自动版本，向全房间发送状态�
   assert.equal((await replay.next()).data.event, "artifact.version");
   assert.equal(success(await call("/api/me")).me.model.quota.used, 0);
   await Promise.all([...streams, replay].map(stream => stream.close()));
+});
+
+test("边写边预览节流并合并最新参数，块 id 稳定且正式提交前主线不变", { timeout: 12_000 }, async t => {
+  const { app, upstream, owner, room, call, send, detail, create } = await fixture(t);
+  const { artifact, path, head: initial } = await create("行程方案");
+  const heading = { ...initial.blocks[0], id: "heading1" };
+  const removed = { id: "removed1", type: "paragraph", text: "旧的集合地点" };
+  const kept = { id: "keep0001", type: "paragraph", text: "原有分工" };
+  success(await call(path + "/draft", "PUT", { baseVersionId: initial.id, title: initial.title, blocks: [heading, removed, kept] }));
+  const { version: base } = success(await call(path + "/push", "POST", { expectedHead: initial.id }), 201);
+  const { rev } = await detail();
+  const stream = await app.events(`${room}/events?after=${rev}`, owner.cookie);
+  assert.deepEqual(await stream.next(), { retry: 3000 });
+  const sent = success(await send("明天高铁虹桥站集合"), 201).message;
+  const request = await upstream.next();
+  const reading = await readingEvent(detail, [sent.id], artifact.id);
+  assert.equal((await stream.next()).data.id, sent.id);
+  assert.deepEqual(await stream.next(), pendingEvent([sent.id], true));
+  assert.deepEqual(await stream.next(), reading);
+
+  // 只收到半个标题前缀时，无法应用预览，但已经进入 writing。
+  request.toolInput('{"ops":[{"op":"delete","id":"removed1"},{"op":"replace","id":"heading1","text":"#', "submit");
+  const writing = autoEvent("working", { ...reading.data, phase: "writing" });
+  assert.deepEqual(await stream.next(), writing);
+  assert.deepEqual((await detail()).auto, writing.data);
+
+  const burstAt = performance.now();
+  request.toolInput(' 新行程"},{"op":"insert","after":null,"type":"paragraph","text":"高铁');
+  request.toolInput("虹桥");
+  request.toolInput("站集合");
+  const preview = text => ({
+    event: "auto.preview", data: {
+      artifactId: artifact.id, baseVersionId: base.id, title: base.title,
+      blocks: [{ id: "P0000001", type: "paragraph", text }, { ...heading, text: "# 新行程" }, kept],
+      newIds: ["P0000001"], changedIds: [heading.id], removedIds: [removed.id], typingId: "P0000001",
+    },
+  });
+  assert.deepEqual(await stream.next(), preview("高铁"));
+  assert.deepEqual(await stream.next(), preview("高铁虹桥站集合"));
+  assert.ok(performance.now() - burstAt >= 150);
+  assert.equal(success(await call(path)).head.id, base.id);
+
+  request.toolInput('"}],"summary":"按新行程');
+  await delay(180);
+  request.toolInput('集合"}');
+  request.done("tool_calls");
+  const committed = await stream.next();
+  assert.equal(committed.event, "message");
+  assert.equal(committed.data.event, "artifact.auto");
+  const { head } = success(await call(path));
+  assert.notEqual(head.blocks[0].id, "P0000001");
+  assert.deepEqual(head.blocks, preview("高铁虹桥站集合").data.blocks.with(0, {
+    id: head.blocks[0].id, type: "paragraph", text: "高铁虹桥站集合",
+  }));
+  assert.deepEqual(await stream.next(), doneEvent([sent.id], "changed", artifact.id, head.id));
+  assert.deepEqual(await stream.next(), autoEvent("idle"));
+  await stream.close();
 });
 
 test("整理最新作品时遇到并发推送，保留人的冲突改动和 AI 的独立改动", { timeout: 12_000 }, async t => {
