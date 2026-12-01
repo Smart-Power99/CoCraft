@@ -8,6 +8,7 @@ import { json, readBody } from "../src/shared/http.mjs";
 
 export const fakeKey = "cocraft-development-key";
 export const fakeModel = "studio-chat";
+const reasoning = "先梳理展览要解决的几个问题。主题还没有确定，可以让大家先提出点子，再根据选定的主题安排布展和分工。";
 const answer = [
   "先定下展览主题，再分工准备材料。",
   "",
@@ -41,6 +42,10 @@ async function route(req, res) {
   }) + "\n\n");
   res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store" });
   write({ role: "assistant" });
+  for (const character of reasoning) {
+    await setTimeout(55, undefined, { signal: abort.signal });
+    write({ reasoning: character });
+  }
   for (const character of answer) {
     await setTimeout(34, undefined, { signal: abort.signal });
     write({ content: character });
