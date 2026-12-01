@@ -86,9 +86,9 @@ type Block = { id: string; type: BlockType; text: string };   // text 是这一�
 
   这部分写成纯函数 `splitMarkdown(md) → Block[]`，并单独测试。
 
-### 2.2 数据表（迁移到 user_version 3）
+### 2.2 数据表（迁移到 user_version 4）
 
-本期的迁移以 B 阶段后端（含思考过程）的迁移版本为基础，再加一版。
+迁移编号：思考过程为 2，图片（[images.md](images.md)）为 3，本期为 4。各部分并行开发，合并时由 Opus 保证编号按这个顺序排列。
 
 ```sql
 artifacts(
