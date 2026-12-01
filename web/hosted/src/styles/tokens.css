@@ -1,51 +1,73 @@
+@font-face {
+  font-family: "Kevin Sans";
+  src: url("/fonts/KevinSans-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Kevin Sans";
+  src: url("/fonts/KevinSans-Bold.woff2") format("woff2");
+  font-weight: 600 700;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
-  /* 表面 */
-  --canvas: #eef1ec;
-  --surface: #ffffff;
-  --rail: #eceee8;
-  --hover: #e6eae2;
-  --self: #e1ece4;
-  --self-line: #c6d8cb;
+  color-scheme: light;
 
-  /* 文字 */
-  --ink: #1f2521;
-  --ink-2: #48514a;
-  --muted: #5d665e;
-  --ai-head: #f6f8f5;
+  /* 桌面与纸 */
+  --desk: #a8c8bb;
+  --desk-deep: #93b4a7;
+  --paper: #f8f5ee;
+  --paper-shade: #ece6da;
+  --pad: #f8f2de;
+  --slip: #fffdf6;
+  --rule-blue: #8fb0d4;
+  --rule-red: #d9776a;
 
-  /* 线条 */
-  --line: #d9ddd5;
-  --line-strong: #8a928b;
+  /* 笔 */
+  --ink: #2a2420;
+  --ink-soft: #4a423b;
+  --pencil: #5a554e;
+  --pencil-mark: #8e887f;
+  --you: #2c4f9e;
+  --you-deep: #1f3b7a;
 
-  /* 品牌色 */
-  --pine: #254e3e;
-  --pine-hover: #1d3f31;
-  --pine-tint: #e1ece4;
-  --pine-line: #9bb5a6;
-  --send-dark: #2a332e;
+  /* 马克笔与荧光笔 */
+  --marker: #df6b3c;
+  --marker-hover: #d45f30;
+  --hi: #f8dc4c;
+  --sticky: #f7e38a;
+  --sticky-orange: #f7c08e;
+  --sticky-pink: #f6b8b0;
+  --red: #c2412d;
+  --green: #3b7a4b;
 
-  /* 语义色 */
-  --danger: #a1382a;
-  --danger-bg: #fbeeec;
-  --danger-line: #e2b9b2;
-  --warn: #8a5314;
-  --warn-bg: #fcf4e4;
-  --warn-line: #e3cc9c;
+  /* 头像：浅色实心圆，配墨水色轮廓，按用户 id 取一种 */
+  --av-1: #f6b8b0;
+  --av-2: #bcd8f0;
+  --av-3: #cfe6a8;
+  --av-4: #f7c08e;
+  --av-5: #d9cdf2;
+  --av-6: #f7e38a;
 
-  /* 头像（5 组低饱和色，按用户 id 哈希取） */
-  --av1-bg: #dfeae3;
-  --av1-fg: #1e4435;
-  --av2-bg: #e0e7ef;
-  --av2-fg: #264263;
-  --av3-bg: #f0e3dc;
-  --av3-fg: #6e331f;
-  --av4-bg: #efe9d5;
-  --av4-fg: #5e4612;
-  --av5-bg: #eae2ec;
-  --av5-fg: #52325c;
+  /* 胶带 */
+  --tape: rgb(246 244 236 / 0.6);
+  --tape-edge: rgb(140 135 120 / 0.35);
+
+  /* 纸张阴影（取自 Looseleaf） */
+  --shade: 58 44 30;
+  --shadow-paper: 0 1px 1.5px rgb(var(--shade) / 0.2), 0 2px 5px -1px rgb(var(--shade) / 0.1), 0 12px 22px -8px rgb(var(--shade) / 0.2);
+  --shadow-card: 0 1px 1.5px rgb(var(--shade) / 0.2), 0 6px 11px -5px rgb(var(--shade) / 0.24);
+  --shadow-sticky: 0 1px 1px rgb(var(--shade) / 0.2), 0 9px 10px -7px rgb(var(--shade) / 0.34);
+
+  /* 纹理 */
+  --paper-grain: url("/paper-grain.png");
 
   /* 字体 */
-  --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --hand: "Kevin Sans", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   /* 动态视口兜底（由 viewport.ts 维护） */
@@ -63,11 +85,16 @@ html,
 body {
   margin: 0;
   padding: 0;
-  background: var(--canvas);
+  background-color: var(--desk);
+  background-image: var(--paper-grain);
+  background-repeat: repeat;
+  background-size: 160px 160px;
   color: var(--ink);
-  font-family: var(--font);
+  font-family: var(--hand);
   font-size: 16px;
   line-height: 1.5;
+  caret-color: var(--you);
+  accent-color: var(--marker);
   -webkit-font-smoothing: antialiased;
   -webkit-text-size-adjust: 100%;
 }
@@ -81,6 +108,7 @@ textarea {
 
 button {
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 
 button:disabled {
@@ -88,11 +116,26 @@ button:disabled {
 }
 
 a {
-  color: var(--pine);
+  color: var(--you);
+  text-underline-offset: 3px;
+}
+
+a:hover {
+  color: var(--you-deep);
+}
+
+::placeholder {
+  color: var(--pencil);
+  opacity: 1;
+}
+
+::selection {
+  background: rgb(248 220 76 / 0.55);
+  color: var(--ink);
 }
 
 :focus-visible {
-  outline: 2px solid var(--pine);
+  outline: 2px solid var(--you);
   outline-offset: 2px;
 }
 
