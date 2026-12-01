@@ -29,8 +29,32 @@ export async function runBlockEditor({ settings, snapshot, system, messages, sig
 
   function indexOfBlock(id) {
     const index = blocks.findIndex(block => block.id === id);
-    if (index === -1) throw new BlockError("没有找到指定的块 id");
+    if (index === -1) throw new BlockError(missingId(id));
     return index;
+  }
+
+  // 告诉模型有哪些 id 可用，它才能在下一步自己改正
+  function missingId(id) {
+    const known = blocks.map(block => block.id);
+    return `没有找到块 id「${id}」。` + (known.length ? `现有的块 id：${known.join("、")}。` : "方案还没有任何块。")
+      + "要插到最前面，after 传 null。";
+  }
+
+  // 实测（glm-5.3-flash）：插到最前面时 after 会写成 "null"、""、"root"、"__root__" 或干脆不传；
+  // 一次并行插入多块时还会引用自己编出来、实际不存在的 id（如 "h-1"）。
+  // 前一类按"插到最前面"处理；后一类追加到末尾，并在结果里说明，避免整条链失败。
+  const topAliases = new Set(["", "null", "none", "root", "__root__", "top", "start", "begin", "beginning", "head", "0"]);
+  function insertIndex(after) {
+    if (after == null || topAliases.has(String(after).trim().toLowerCase())) return { index: 0 };
+    const index = blocks.findIndex(block => block.id === after);
+    if (index !== -1) return { index: index + 1 };
+    return { index: blocks.length, note: `没有找到块 id「${after}」，已追加到末尾。插入新块后请使用返回的 id。` };
+  }
+
+  // 标题块必须以 # 开头；模型常常只写标题文字，这里补上二级标题前缀
+  function normalizeHeading(type, text) {
+    return type === "heading" && typeof text === "string" && !/^#{1,3} /.test(text.trim())
+      ? `## ${text.trim().replace(/^#+\s*/, "")}` : text;
   }
 
   function checkedTool(description, inputSchema, apply, requiresDocument = true) {
@@ -52,18 +76,20 @@ export async function runBlockEditor({ settings, snapshot, system, messages, sig
   const tools = {
     replace_block: checkedTool("改写指定的块，保留原有类型", blockIdInput.extend({ text: textInput }), ({ id, text }) => {
       const index = indexOfBlock(id);
-      blocks = validateBlocks(blocks.with(index, { ...blocks[index], text }));
+      blocks = validateBlocks(blocks.with(index, { ...blocks[index], text: normalizeHeading(blocks[index].type, text) }));
     }),
-    insert_block: checkedTool("插到指定块之后。after 为 null 时插到最前面", z.object({
-      after: z.string().nullable(), type: z.enum(BLOCK_TYPES), text: textInput,
-    }), ({ after, type, text }) => {
-      const index = after === null ? 0 : indexOfBlock(after) + 1;
-      let id = newBlockId();
-      while (usedIds.has(id)) id = newBlockId();
-      blocks = validateBlocks(blocks.toSpliced(index, 0, { id, type, text }));
-      usedIds.add(id);
-      return { id };
-    }),
+    insert_block: checkedTool(
+      "插入一块，放在 after 指定的块之后；after 传 null 时插到最前面。after 只能用当前方案里已有的块 id，或之前 insert_block 返回的 id。heading 类型的 text 以 ## 开头",
+      z.object({ after: z.string().nullable().optional(), type: z.enum(BLOCK_TYPES), text: textInput }),
+      ({ after, type, text }) => {
+        const { index, note } = insertIndex(after);
+        let id = newBlockId();
+        while (usedIds.has(id)) id = newBlockId();
+        blocks = validateBlocks(blocks.toSpliced(index, 0, { id, type, text: normalizeHeading(type, text) }));
+        usedIds.add(id);
+        return note ? { id, note } : { id };
+      },
+    ),
     delete_block: checkedTool("删除指定的块", blockIdInput, ({ id }) => {
       blocks = validateBlocks(blocks.toSpliced(indexOfBlock(id), 1));
     }),

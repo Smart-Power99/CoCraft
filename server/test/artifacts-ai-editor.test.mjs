@@ -28,12 +28,13 @@ test("块编辑立即验证工具参数和内容，模型可纠正错误且无�
   assert.match(first.body.messages[1].content, /heading1/);
   first.chunk({ role: "assistant", reasoning_content: "先找集合地点" });
   first.tools(["replace_block", { id: "notthere", text: "西门" }],
-    ["replace_block", { id: heading.id, text: "没有标题前缀" }],
+    ["replace_block", { id: paragraph.id, text: "字".repeat(8001) }],
     ["insert_block", { after: null, type: "paragraph", text: 123 }]);
 
   const second = await upstream.next();
-  assert.match(results(second)[0], /没有找到指定的块 id/);
-  assert.match(results(second)[1], /标题块必须/);
+  // 找不到 id 时把现有 id 告诉模型，方便它下一步改正
+  assert.match(results(second)[0], /没有找到块 id「notthere」。现有的块 id：heading1、parag001/);
+  assert.match(results(second)[1], /8000|长度|过长|超过/);
   assert.match(results(second)[2], /Invalid input/);
   second.tools(["replace_block", { id: paragraph.id, text: "  西门见  " }],
     ["insert_block", { after: paragraph.id, type: "list", text: "- 带水" }]);
@@ -48,6 +49,31 @@ test("块编辑立即验证工具参数和内容，模型可纠正错误且无�
   });
   assert.deepEqual(snapshot.blocks, [heading, paragraph]);
   assert.deepEqual(reasoning, ["先找集合地点"]);
+});
+
+test("真实模型的常见写法：after 写成 \"null\" 或不传、引用自造 id、标题不带 #，都能写进新方案", { timeout: 10_000 }, async t => {
+  const upstream = await fakeUpstream(t);
+  const result = edit(upstream, { snapshot: null, allowNoChange: true });
+  (await upstream.next()).tools(["create_doc", { title: "上海出行" }]);
+  // glm-5.3-flash 实测的写法：一步里并行插入，第二块引用了自己编的 "h-1"
+  (await upstream.next()).tools(
+    ["insert_block", { after: "null", type: "heading", text: "行程安排" }],
+    ["insert_block", { after: "h-1", type: "list", text: "- 12 月 2 日去上海（小林）" }],
+  );
+  const third = await upstream.next();
+  const [first, second] = results(third).slice(-2).map(text => JSON.parse(text));
+  assert.equal(first.ok, true);
+  assert.match(second.note, /没有找到块 id「h-1」，已追加到末尾/);
+  third.tools(["insert_block", { type: "paragraph", text: "其他人还没确认" }]);
+  (await upstream.next()).tools(["finish", { summary: "新建方案并记下去上海" }]);
+  const { changed, title, blocks } = await result;
+  assert.equal(changed, true);
+  assert.equal(title, "上海出行");
+  assert.deepEqual(blocks.map(({ type, text }) => [type, text]), [
+    ["paragraph", "其他人还没确认"],
+    ["heading", "## 行程安排"],
+    ["list", "- 12 月 2 日去上海（小林）"],
+  ]);
 });
 
 test("新方案先创建后编辑，no_change 会丢弃未提交的工作副本", { timeout: 10_000 }, async t => {
