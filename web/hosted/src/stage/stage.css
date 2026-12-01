@@ -87,10 +87,15 @@
 .cs-diff-toggle[aria-pressed="true"] .cs-switch { background: var(--hi, #f8dc4c); }
 .cs-diff-toggle[aria-pressed="true"] .cs-switch::after { transform: translateX(11px); background: var(--ink, #2a2420); }
 
-.cs-canvas { display: flex; flex: 1; flex-direction: column; min-height: 0; position: relative; }
+.cs-canvas { display: flex; flex: 1; flex-direction: column; min-height: 0; position: relative; container-type: inline-size; }
 .cs-stage-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .cs-sheet { max-width: 720px; margin-inline: auto; padding: 26px clamp(10px, 2.5vw, 26px) 36px; }
 .cs-sheet-inset { margin-inline: var(--cs-gutter) var(--cs-menu); }
+@container (max-width: 420px) {
+  .cs-auto-banner.cs-sheet-inset {
+    margin-inline: 0;
+  }
+}
 .cs-document-heading { margin-bottom: 20px; }
 .cs-auto-banner {
   position: relative;
