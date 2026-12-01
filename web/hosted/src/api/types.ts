@@ -78,6 +78,8 @@ export type Message = {
   rev: number;
   kind: "user" | "ai" | "system";
   text: string;
+  reasoning: string;
+  reasoningMs: number | null;
   createdAt: string;
   updatedAt: string;
   author: UserRef | null;

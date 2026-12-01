@@ -105,7 +105,7 @@ export function Timeline({
   const lastKey = lastPendingMsg
     ? `p:${lastPendingMsg.clientId}`
     : lastServerMsg
-      ? `m:${lastServerMsg.id}:${lastServerMsg.rev}:${lastServerMsg.text.length}`
+      ? `m:${lastServerMsg.id}:${lastServerMsg.rev}:${lastServerMsg.text.length}:${lastServerMsg.reasoning.length}`
       : "empty";
 
   useEffect(() => {

@@ -32,15 +32,40 @@ export type SendResult =
 
 const BACKOFF_MS = [1000, 2000, 4000, 8000];
 
-function upsertMessage(list: Message[], incoming: Message): Message[] {
+function normalizeMessage(m: Message): Message {
+  return {
+    ...m,
+    reasoning: typeof m.reasoning === "string" ? m.reasoning : "",
+    reasoningMs: typeof m.reasoningMs === "number" ? m.reasoningMs : null,
+  };
+}
+
+function upsertMessage(list: Message[], rawIncoming: Message): Message[] {
+  const incoming = normalizeMessage(rawIncoming);
   const idx = list.findIndex((m) => m.id === incoming.id);
   if (idx >= 0) {
     const existing = list[idx]!;
     if (incoming.rev < existing.rev) {
       return list;
     }
+    let merged = incoming;
+    if (
+      incoming.rev === existing.rev &&
+      existing.status === "streaming" &&
+      incoming.status === "streaming"
+    ) {
+      merged = {
+        ...incoming,
+        text: existing.text.length > incoming.text.length ? existing.text : incoming.text,
+        reasoning:
+          existing.reasoning.length > incoming.reasoning.length
+            ? existing.reasoning
+            : incoming.reasoning,
+        reasoningMs: incoming.reasoningMs ?? existing.reasoningMs,
+      };
+    }
     const next = list.slice();
-    next[idx] = incoming;
+    next[idx] = merged;
     return next.sort((a, b) => a.seq - b.seq);
   }
   const next = [...list, incoming];
@@ -51,7 +76,7 @@ function upsertMessage(list: Message[], incoming: Message): Message[] {
 function mergeOlderMessages(existing: Message[], older: Message[]): Message[] {
   if (older.length === 0) return existing;
   const map = new Map<string, Message>();
-  for (const m of older) map.set(m.id, m);
+  for (const m of older) map.set(m.id, normalizeMessage(m));
   for (const m of existing) {
     const prev = map.get(m.id);
     if (!prev || m.rev >= prev.rev) {
@@ -158,15 +183,6 @@ export function useRoom(roomId: string) {
       setMessages((prev) => {
         let merged = prev;
         for (const m of snap.messages) {
-          const existing = merged.find((item) => item.id === m.id);
-          if (
-            existing &&
-            existing.status === "streaming" &&
-            m.status === "streaming" &&
-            existing.text.length > m.text.length
-          ) {
-            continue;
-          }
           merged = upsertMessage(merged, m);
         }
         return merged;
@@ -358,7 +374,7 @@ export function useRoom(roomId: string) {
       );
     });
 
-    es.addEventListener("snapshot", (event) => {
+    es.addEventListener("reasoning", (event) => {
       if (esRef.current !== es || !mountedRef.current) return;
       const msgEvent = event as MessageEvent<string>;
       let payload: { id: string; text: string };
@@ -369,7 +385,35 @@ export function useRoom(roomId: string) {
       }
       if (!payload.id || typeof payload.text !== "string") return;
       setMessages((prev) =>
-        prev.map((m) => (m.id === payload.id ? { ...m, text: payload.text } : m)),
+        prev.map((m) =>
+          m.id === payload.id && m.status === "streaming"
+            ? { ...m, reasoning: m.reasoning + payload.text }
+            : m,
+        ),
+      );
+    });
+
+    es.addEventListener("snapshot", (event) => {
+      if (esRef.current !== es || !mountedRef.current) return;
+      const msgEvent = event as MessageEvent<string>;
+      let payload: { id: string; text: string; reasoning?: string };
+      try {
+        payload = JSON.parse(msgEvent.data) as { id: string; text: string; reasoning?: string };
+      } catch {
+        return;
+      }
+      if (!payload.id || typeof payload.text !== "string") return;
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === payload.id
+            ? {
+                ...m,
+                text: payload.text,
+                reasoning:
+                  typeof payload.reasoning === "string" ? payload.reasoning : m.reasoning,
+              }
+            : m,
+        ),
       );
     });
 
@@ -451,7 +495,7 @@ export function useRoom(roomId: string) {
       setRoom(snap.room);
       setRole(snap.role);
       setMembers(snap.members);
-      const sorted = snap.messages.slice().sort((a, b) => a.seq - b.seq);
+      const sorted = snap.messages.map(normalizeMessage).sort((a, b) => a.seq - b.seq);
       setMessages(sorted);
       setPendingMessages([]);
       setHasMore(snap.hasMore);
