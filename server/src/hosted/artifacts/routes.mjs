@@ -4,7 +4,7 @@ import { fail, payload } from "../http.mjs";
 import { requireWriter } from "../rooms.mjs";
 import { isBlockId } from "./blocks.mjs";
 import { createPresence } from "./presence.mjs";
-import { createArtifactService } from "./service.mjs";
+import { createArtifactService, versionMessageLimit } from "./service.mjs";
 
 const titleInput = z.object({ title: z.string() });
 const createInput = titleInput.extend({ source: z.enum(["empty", "chat"]) });
@@ -12,7 +12,9 @@ const revertInput = z.object({ n: z.int().min(1) });
 const draftInput = titleInput.extend({ baseVersionId: z.string().min(1), blocks: z.unknown() });
 const resolution = z.union([z.enum(["mine", "theirs"]), z.object({ type: z.string(), text: z.string() })]);
 const rebaseInput = z.object({ resolutions: z.record(z.string().refine(isBlockId), resolution).optional() });
-const pushInput = rebaseInput.extend({ expectedHead: z.string().min(1), message: z.string().trim().optional() });
+const versionMessage = z.string().trim().refine(text => text.length <= versionMessageLimit
+  || (text.length <= 2 * versionMessageLimit && Array.from(text).length <= versionMessageLimit));
+const pushInput = rebaseInput.extend({ expectedHead: z.string().min(1), message: versionMessage.optional() });
 const emptyInput = z.object({});
 const presenceInput = z.object({
   artifactId: z.string().min(1).nullable(),

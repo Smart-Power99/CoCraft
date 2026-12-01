@@ -316,6 +316,7 @@ test("草稿校验基线与块限制，接受大文档并按哈希去重", { tim
 
   const titleOnly = success(await put({ ...draftBody(base), title: "雨天路线" })).draft;
   assert.equal(titleOnly.rev, 2);
+  expectError(await call(path + "/push", "POST", { expectedHead: base.id, message: "文".repeat(4001) }), 400, "invalid_input");
   const { version } = success(await call(path + "/push", "POST", { expectedHead: base.id }), 201);
   assert.equal(version.title, "雨天路线");
   assert.deepEqual(version.stats, { added: 0, removed: 0, changed: 0 });

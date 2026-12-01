@@ -10,6 +10,7 @@ import { createArtifactStore } from "./store.mjs";
 
 const maxHeadRetries = 3;
 const blameCacheLimit = 200;
+export const versionMessageLimit = 4000;
 class HeadChanged extends Error {}
 
 const versionSummary = ({ tree, artifactId, ...summary }) => summary;
@@ -103,11 +104,14 @@ export function createArtifactService({ db, rooms, messages, events, presence })
 
   function commitVersion(artifact, parent, { title, tree }, user, { message, mergedFrom = null, revertedFrom = null }) {
     const { entries, stats } = diffTrees({ from: parent, to: { title, tree }, blockOf });
+    if (!message) {
+      message = sameTree(parent?.tree ?? [], tree) ? "修改了标题" : describeChange({ entries, blockOf });
+      message = Array.from(message).slice(0, versionMessageLimit).join("");
+    }
     const version = {
       id: randomUUID(), artifactId: artifact.id, n: artifact.nextN, parentId: parent?.id ?? null, title, tree,
       author: userRef(user.id, user.nickname), authorKind: "user", stats, merged: mergedFrom !== null,
-      message: message ?? (sameTree(parent?.tree ?? [], tree) ? "修改了标题" : describeChange({ entries, blockOf })),
-      revertedFrom, createdAt: now(),
+      message, revertedFrom, createdAt: now(),
     };
     store.addVersion(version, mergedFrom);
     if (!store.swapHead(artifact, version)) throw new HeadChanged();
@@ -272,18 +276,15 @@ export function createArtifactService({ db, rooms, messages, events, presence })
     },
     push(artifactId, user, { message, resolutions }) {
       // expectedHead is a client hint. The merge always uses the head read inside the transaction.
-      const result = writeHead(artifactId, user, artifact => {
+      const { timeline, version, merged } = writeHead(artifactId, user, artifact => {
         const { draft, head, snapshot, merged } = mergeDraft(artifact, user.id, resolutions);
         if (snapshot.title === head.title && sameTree(snapshot.tree, head.tree)) fail("nothing_to_push");
-        const version = commitVersion(artifact, head, snapshot, user, {
-          message: message || undefined, mergedFrom: merged ? draft.base.id : null,
-        });
+        const version = commitVersion(artifact, head, snapshot, user, { message, mergedFrom: merged ? draft.base.id : null });
         store.deleteDraft(artifactId, user.id);
         return { version, merged, timeline: versionEvent(artifact, version) };
       });
-      const { timeline, ...response } = result;
       events.message(timeline);
-      return response;
+      return { version, merged };
     },
     rebase(artifactId, user, { resolutions }) {
       const { draft, roomId } = write(artifactId, user, artifact => {
