@@ -257,6 +257,7 @@ test("每日额度按房间和时区统计，额度用尽后保留未处理的�
   const otherRequest = await upstream.next();
   assert.deepEqual(newTexts(otherRequest), ["五点到南门"]);
   noChange(otherRequest);
+  await eventually(async () => success(await call(other)).auto.status === "limit");
 
   // Make the recorded usage belong to a past local day without real-time waiting until midnight.
   app.withDatabase(db => db.prepare("UPDATE auto_usage SET day = ? WHERE room_id = ?").run(clock.dayAt(Date.now() - 172_800_000), roomId));
@@ -361,6 +362,23 @@ test("默认模型缺失时房间状态为 unavailable，也不会预先消耗�
   assert.deepEqual(await artifacts(), []);
   assert.equal(cursor(), 0);
   assert.equal(upstream.requestCount, 0);
+});
+
+test("上游失败将批次留给下次触发，日志不包含聊天和网关凭据", { timeout: 12_000 }, async t => {
+  const { app, upstream, send, detail, cursor } = await fixture(t);
+  const pending = success(await send("只用于上游失败测试的聊天"), 201).message;
+  (await upstream.next()).reject();
+  await eventually(async () => (await detail()).auto.status === "idle" && app.stderr.includes("Hosted 自动整理未能完成"));
+  assert.equal(cursor(), 0);
+  for (const privateValue of [pending.text, upstream.env.WE_FAMILY_DEFAULT_GATEWAY_KEY, "private-upstream-error-fixture"]) {
+    assert.equal(app.stderr.includes(privateValue), false);
+  }
+  const later = success(await send("小林负责带水"), 201).message;
+  const next = await upstream.next();
+  assert.deepEqual(newTexts(next), [pending.text, later.text]);
+  noChange(next);
+  await eventually(() => cursor() === later.seq);
+  assert.equal(upstream.requestCount, 2);
 });
 
 test("开发假网关会跳过闲聊，并能从聊天创建和更新方案", { timeout: 12_000 }, async t => {
