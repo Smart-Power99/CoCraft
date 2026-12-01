@@ -59,7 +59,9 @@ function createPreview(target, publish) {
     } catch { return; } // 半截参数可能还无法通过校验。
     if (!hasChanges(previous, current)) return;
 
-    const { title, blocks } = current;
+    const { blocks } = current;
+    // 新建方案时模型常常先写正文、后写标题；标题还没写出来时不要拿第一个小节名顶替
+    const title = snapshot || (typeof patch.title === "string" && patch.title.trim()) ? current.title : "";
     const newIds = [], changedIds = [];
     const currentIds = new Set();
     for (const { id, type, text } of blocks) {

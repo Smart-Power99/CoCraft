@@ -308,6 +308,29 @@ test("从聊天新建空白 v1 后提交自动版本，向全房间发送状态�
   await Promise.all([...streams, replay].map(stream => stream.close()));
 });
 
+test("新建方案的预览在模型写出标题前标题为空，不拿小节名顶替", { timeout: 12_000 }, async t => {
+  const { app, upstream, owner, room, send, detail } = await fixture(t);
+  const { rev } = await detail();
+  const stream = await app.events(`${room}/events?after=${rev}`, owner.cookie);
+  assert.deepEqual(await stream.next(), { retry: 3000 });
+  success(await send("明天去上海"), 201);
+  const request = await upstream.next();
+  const nextPreview = async () => {
+    for (;;) {
+      const frame = await stream.next();
+      if (frame.event === "auto.preview") return frame.data;
+    }
+  };
+  request.toolInput('{"ops":[{"op":"insert","after":null,"type":"heading","text":"## 时间"}', "submit");
+  assert.equal((await nextPreview()).title, "");
+  await delay(160);
+  request.toolInput(',{"op":"insert","after":null,"type":"paragraph","text":"明天"}],"title":"上海之行"');
+  assert.equal((await nextPreview()).title, "上海之行");
+  request.toolInput("}");
+  request.done("tool_calls");
+  await stream.close();
+});
+
 test("边写边预览节流并合并最新参数，块 id 稳定且正式提交前主线不变", { timeout: 12_000 }, async t => {
   const { app, upstream, owner, room, call, send, detail, create } = await fixture(t);
   const { artifact, path, head: initial } = await create("行程方案");
