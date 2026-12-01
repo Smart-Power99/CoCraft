@@ -97,6 +97,7 @@ artifacts(
   title TEXT NOT NULL,
   head_version_id TEXT,                -- 主线；只在事务里用"比较并交换"的方式修改
   next_n INTEGER NOT NULL DEFAULT 1,   -- 下一个版本号
+  next_proposal_n INTEGER NOT NULL DEFAULT 1,  -- 下一个候选编号（#1、#2……）
   created_by TEXT NOT NULL REFERENCES users(id),
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
@@ -106,6 +107,7 @@ versions(
   n INTEGER NOT NULL,                  -- v1、v2……
   parent_id TEXT REFERENCES versions(id),
   merged_from TEXT,                    -- 合并时记下对方的基线版本 id（仅用于展示）
+  reverted_from INTEGER,               -- 回到某一版时，记下那一版的 n
   title TEXT NOT NULL,
   tree TEXT NOT NULL,                  -- JSON：[{ "id": "b4Xk2p9q", "hash": "…" }, …]
   author_kind TEXT NOT NULL CHECK (author_kind IN ('user','ai')),
@@ -125,6 +127,7 @@ drafts(
 );
 proposals(
   id TEXT PRIMARY KEY, artifact_id TEXT NOT NULL REFERENCES artifacts(id),
+  number INTEGER NOT NULL,             -- 作品内的候选编号
   requested_by TEXT NOT NULL REFERENCES users(id),
   request TEXT NOT NULL,               -- 提的要求
   status TEXT NOT NULL CHECK (status IN ('queued','working','ready','adopted','discarded','failed')),

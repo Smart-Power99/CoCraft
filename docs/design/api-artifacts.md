@@ -1,0 +1,198 @@
+# CoCraft 接口契约 · C 阶段（作品与版本）
+
+在 [api.md](api.md) 的基础上扩展。通用约定、错误格式、鉴权和来源校验都和 api.md 第 1 节相同。设计说明见 [c-artifacts.md](c-artifacts.md)。
+
+## 1. 数据结构
+
+```ts
+type BlockType = "heading" | "paragraph" | "list" | "quote" | "table" | "code";
+type Block = { id: string; type: BlockType; text: string };
+
+type ArtifactSummary = {
+  id: string; roomId: string; kind: "doc"; title: string;
+  head: { id: string; n: number; createdAt: string; author: UserRef | null; authorKind: "user" | "ai" };
+  createdBy: UserRef; updatedAt: string;
+};
+
+type VersionSummary = {
+  id: string; n: number; parentId: string | null; title: string;
+  authorKind: "user" | "ai";
+  author: UserRef | null;     // user 版本：推送人；ai 版本：发起请求的人
+  message: string;
+  stats: { added: number; removed: number; changed: number };
+  merged: boolean;            // 这个版本是不是合并产生的
+  revertedFrom: number | null;
+  createdAt: string;
+};
+type Version = VersionSummary & { blocks: Block[] };
+
+type DraftSummary = {
+  userId: string; name: string; baseN: number; rev: number;
+  changed: number;            // 相对基线改动了几块
+  updatedAt: string;
+};
+type Draft = DraftSummary & { baseVersionId: string; title: string; blocks: Block[] };
+
+type Presence = {
+  userId: string; name: string; artifactId: string | null;
+  view: "head" | "draft" | `draft:${string}` | `version:${number}` | `proposal:${string}`;
+  blockId: string | null;
+  activity: "viewing" | "editing" | "ai";
+  at: string;
+};
+
+type Proposal = {
+  id: string; artifactId: string; number: number;   // number 是房间内的候选编号，例如 #3
+  requestedBy: UserRef; request: string;
+  status: "queued" | "working" | "ready" | "adopted" | "discarded" | "failed";
+  baseN: number | null;
+  summary: string | null;
+  stats: { added: number; removed: number; changed: number } | null;
+  reasoning: string;
+  error: { code: string; message: string } | null;
+  adoptedN: number | null; decidedBy: UserRef | null;
+  createdAt: string; updatedAt: string;
+};
+
+type ConsoleMessage = {
+  id: string; role: "user" | "ai"; text: string; reasoning: string;
+  status: "streaming" | "done" | "stopped" | "failed" | null;
+  edits: { changed: number; added: number; removed: number; summary: string } | null;
+  error: { code: string; message: string } | null;
+  clientId: string | null; createdAt: string; updatedAt: string;
+};
+
+type Conflict = {
+  blockId: string;
+  kind: "both_changed" | "changed_deleted" | "deleted_changed";
+  base: Block | null; mine: Block | null; theirs: Block | null;
+};
+type Resolution = "mine" | "theirs" | { type: BlockType; text: string };
+
+type DiffEntry = {
+  id: string; status: "added" | "removed" | "changed" | "moved" | "same";
+  from: Block | null; to: Block | null;
+};
+```
+
+`n` 是版本号，界面上显示为 `v{n}`。
+
+## 2. 新增的错误码
+
+| code | 状态码 | 含义 |
+| --- | --- | --- |
+| `conflict` | 409 | 推送、同步主线或采纳候选时有冲突需要处理。响应里额外带 `conflicts: Conflict[]` 和 `head: VersionSummary` |
+| `nothing_to_push` | 409 | 草稿和主线完全一样 |
+| `no_draft` | 404 | 当前用户在这个作品上没有草稿 |
+| `stale_base` | 409 | 保存草稿时，传入的 baseVersionId 不属于这个作品 |
+| `block_invalid` | 400 | 块的 id 重复、类型非法、标题块不以 `#` 开头、长度或数量超限 |
+| `proposal_not_ready` | 409 | 候选还没有做好，或者已经被处理过 |
+
+冲突响应的示例：
+
+```json
+{
+  "error": { "code": "conflict", "message": "有 1 块和主线的改动冲突" },
+  "conflicts": [ … ],
+  "head": { … }
+}
+```
+
+## 3. 接口
+
+### 作品
+
+| 方法和路径 | 请求 | 响应 |
+| --- | --- | --- |
+| `GET /api/rooms/:id/artifacts` | — | `{ artifacts: ArtifactSummary[] }` |
+| `POST /api/rooms/:id/artifacts` | `{ title, source: "empty" \| "chat" }` | 201 `{ artifact, proposal: Proposal \| null }`。source 为 chat 时，同时创建一个排队任务"根据最近的聊天整理初稿" |
+| `GET /api/artifacts/:aid` | — | `{ artifact, head: Version, myDraft: Draft \| null, drafts: DraftSummary[], proposals: Proposal[], presence: Presence[], role }`。proposals 只包含 queued、working、ready 三种状态，以及最近 10 条已经处理过的 |
+| `PATCH /api/artifacts/:aid` | `{ title }` | `{ artifact }`。改标题等于推送一个只改了标题的新版本 |
+
+### 版本
+
+| 方法和路径 | 请求 | 响应 |
+| --- | --- | --- |
+| `GET /api/artifacts/:aid/versions?before=<n>&limit=<1..100>` | — | `{ versions: VersionSummary[], hasMore }`，从新到旧排列 |
+| `GET /api/artifacts/:aid/versions/:n` | — | `{ version: Version }` |
+| `GET /api/artifacts/:aid/diff?from=<ref>&to=<ref>` | — | `{ from: VersionSummary \| null, entries: DiffEntry[], stats }` |
+| `GET /api/artifacts/:aid/blame` | — | `{ n, blocks: Array<{ id, author: UserRef \| null, authorKind, n, at }> }`，针对主线 |
+| `POST /api/artifacts/:aid/revert` | `{ n }` | 201 `{ version: VersionSummary }` |
+
+diff 的 `ref` 可以是以下几种：
+
+| ref | 含义 |
+| --- | --- |
+| `v12` | 某个版本 |
+| `head` | 主线 |
+| `draft` | 我的草稿 |
+| `draft:<userId>` | 某人的草稿 |
+| `proposal:<id>` | 某个候选 |
+
+`from` 不传时，默认取 to 的基线：草稿和候选的基线是它开始时的版本，版本的基线是它的父版本。
+
+### 草稿
+
+| 方法和路径 | 请求 | 响应 |
+| --- | --- | --- |
+| `PUT /api/artifacts/:aid/draft` | `{ baseVersionId, title, blocks: Block[] }` | `{ draft: DraftSummary }`。新块的 id 由**客户端**生成（8 位 base62，用 `crypto.getRandomValues`），服务端校验格式和唯一性 |
+| `DELETE /api/artifacts/:aid/draft` | `{}` | 204 |
+| `GET /api/artifacts/:aid/drafts/:userId` | — | `{ draft: Draft }`，用于围观（只读） |
+| `POST /api/artifacts/:aid/push` | `{ expectedHead, message?, resolutions? }` | 201 `{ version: VersionSummary, merged: boolean }`；或者 409 `conflict` / `nothing_to_push` |
+| `POST /api/artifacts/:aid/rebase` | `{ resolutions? }` | `{ draft: Draft }`；或者 409 `conflict` |
+| `POST /api/artifacts/:aid/merge-ai` | `{ blockId, base, mine, theirs }`（三个 Block，可以为 null） | `{ block: { type, text } }`。由 AI 给出合并后的一块，非流式，超时 60 秒，算一次额度，**不写库** |
+
+### 操作台（只有本人可见）
+
+| 方法和路径 | 请求 | 响应 |
+| --- | --- | --- |
+| `GET /api/artifacts/:aid/console?before=<iso>&limit=<1..100>` | — | `{ messages: ConsoleMessage[], hasMore }`，从旧到新排列 |
+| `POST /api/artifacts/:aid/console` | `{ clientId, text, skill? }` | 201 `{ message, aiMessage }`。用户消息立即返回；AI 在我的草稿上工作（没有草稿就以主线为基线新建），过程通过 `console*` 事件推送，结束后发出一个 `draft` 事件 |
+| `POST /api/artifacts/:aid/console/:messageId/stop` | `{}` | 202 `{}`。已经应用到草稿上的编辑保留 |
+
+### 排队与候选
+
+| 方法和路径 | 请求 | 响应 |
+| --- | --- | --- |
+| `POST /api/artifacts/:aid/tasks` | `{ clientId, text, skill? }` | 201 `{ proposal }`，状态为 queued |
+| `GET /api/artifacts/:aid/proposals/:pid` | — | `{ proposal, blocks: Block[] \| null }`。状态为 ready 之后才有 blocks |
+| `POST /api/artifacts/:aid/proposals/:pid/adopt` | `{ resolutions? }` | 201 `{ version, merged }`；或者 409 `conflict` / `proposal_not_ready` |
+| `POST /api/artifacts/:aid/proposals/:pid/discard` | `{}` | 204 |
+| `POST /api/artifacts/:aid/proposals/:pid/stop` | `{}` | 202。只能在 working 状态下调用，任务变为 failed，错误码为 `stopped` |
+
+### 在线状态
+
+| 方法和路径 | 请求 | 响应 |
+| --- | --- | --- |
+| `POST /api/rooms/:id/presence` | `{ artifactId, view, blockId, activity }` | 204。服务端按用户限流，每秒最多 2 次 |
+
+## 4. SSE 新增事件
+
+继续使用房间的 `GET /api/rooms/:id/events`。
+
+- **新的 system 消息**：仍然通过 `event: message` 推送（带 id 行，可以回放），新的 `event` 字段取值见 c-artifacts.md 第 7 节。客户端看到 `artifact.*` 或 `proposal.*` 类型的 system 消息时，刷新作品数据。
+- **新的即时事件**（不带 id 行，不回放）：
+
+| event | data | 发给谁 |
+| --- | --- | --- |
+| `presence` | `Presence`，或者 `{ userId, activity: "gone" }` | 房间所有人 |
+| `draft` | `{ artifactId, userId, rev, baseN, changed }` | 房间所有人 |
+| `proposal` | `{ artifactId, proposal: Proposal }` | 房间所有人 |
+| `proposal.delta` / `proposal.reasoning` | `{ artifactId, id, text }`，追加文本 | 房间所有人 |
+| `console` | `{ artifactId, message: ConsoleMessage }` | 只发给本人 |
+| `console.delta` / `console.reasoning` | `{ artifactId, id, text }`，追加文本 | 只发给本人 |
+
+- **连接建立时的快照**：除了 B 阶段的 snapshot，如果有正在进行的操作台回复或候选生成，也各发一次，带上当前的全文：
+  - 操作台：`event: console`。
+  - 候选：`event: proposal`。
+
+## 5. 客户端要点
+
+- **打开作品**：先调用 `GET /api/artifacts/:aid`；之后靠房间 SSE 的 system 消息和即时事件做增量更新。
+- **编辑草稿**：在本地修改块列表，防抖 800 毫秒后用 PUT 保存整份草稿；收到保存响应之前，不再发起下一次保存，最新的改动排在后面。
+- **新块的 id**：在客户端生成。
+- **推送流程**：
+  1. 发起 `push`。
+  2. 如果返回 409 `conflict`，进入冲突界面。用户逐块选择「用我的」「用他的」或「让 AI 合并」（调用 merge-ai 拿到合并后的文本，用户确认后作为 `{ type, text }`）。
+  3. 带上 resolutions 再推一次。
+- **同步主线**：草稿的基线落后于主线时，草稿视图顶部提示"主线已经到 v12 了"，并提供「先合并主线」按钮（调用 rebase）。
