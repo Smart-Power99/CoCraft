@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Composer } from "../components/Composer";
 import { InkRule, Stamp, Tape } from "../components/PaperProps";
 import { RoomPanel } from "../components/RoomPanel";
-import { Timeline } from "../components/Timeline";
+import { Timeline, type HighlightRequest } from "../components/Timeline";
 import { Ink } from "../ink";
 import { navigate } from "../lib/router";
 import { formatErrorMessage } from "../lib/validation";
@@ -103,6 +103,7 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
   const [mobileTab, setMobileTab] = useState<MobileTab>("stage");
   const [inDraftMode, setInDraftMode] = useState(false);
   const [chatUnreadMobile, setChatUnreadMobile] = useState(false);
+  const [highlightRequest, setHighlightRequest] = useState<HighlightRequest | null>(null);
 
   const timelineScrollRef = useRef<HTMLDivElement | null>(null);
   const isNearBottomRef = useRef(true);
@@ -114,6 +115,7 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
     setMobileTab("stage");
     setInDraftMode(false);
     setChatUnreadMobile(false);
+    setHighlightRequest(null);
     lastSeenMsgIdRef.current = null;
   }, [roomId]);
 
@@ -162,6 +164,19 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
     setPanelTab("invites");
     setPanelOpen(true);
   }, []);
+
+  const handleLocateSourceMessages = useCallback(
+    (messageIds: string[]) => {
+      if (messageIds.length === 0) return;
+      if (isDesktop) {
+        setShowChat(true);
+      } else {
+        setMobileTab("chat");
+      }
+      setHighlightRequest({ ids: messageIds, nonce: Date.now() });
+    },
+    [isDesktop],
+  );
 
   const handleOpenArtifactVersion = useCallback(
     (artifactId: string, versionN?: number) => {
@@ -428,7 +443,10 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
           role={role}
           me={me}
           artifactId={selectedId}
+          auto={auto}
+          messages={messages}
           onDraftModeChange={setInDraftMode}
+          onLocateSourceMessages={handleLocateSourceMessages}
         />
       ) : (
         <EmptyStage
@@ -460,6 +478,7 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
               hasMore={hasMore}
               loadingMore={loadingMore}
               hasStreamingAi={streamingAiMessage !== null}
+              highlightRequest={highlightRequest}
               scrollRef={timelineScrollRef}
               isNearBottomRef={isNearBottomRef}
               onLoadOlder={loadOlderMessages}

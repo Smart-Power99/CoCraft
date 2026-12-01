@@ -92,6 +92,43 @@
 .cs-sheet { max-width: 720px; margin-inline: auto; padding: 26px clamp(10px, 2.5vw, 26px) 36px; }
 .cs-sheet-inset { margin-inline: var(--cs-gutter) var(--cs-menu); }
 .cs-document-heading { margin-bottom: 20px; }
+.cs-auto-banner {
+  position: relative;
+  display: grid;
+  gap: 8px;
+  margin-bottom: 16px;
+  padding: 10px 12px 10px 22px;
+  background-color: var(--sticky, #f7e38a);
+  background-image: var(--paper-grain);
+  background-size: 160px 160px;
+  border: 1px solid var(--pencil-mark, #8e887f);
+  border-radius: 3px 6px 5px 4px;
+  box-shadow: var(--shadow-sticky, 0 4px 9px rgb(58 44 30 / .18));
+  transform: rotate(-.3deg);
+}
+.cs-auto-banner__text {
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 600;
+  color: var(--ink, #2a2420);
+}
+.cs-auto-banner__actions {
+  gap: 6px;
+}
+.cs-auto-banner__confirm {
+  display: grid;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--pencil-mark, #8e887f);
+}
+.cs-auto-banner__confirm-text {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink, #2a2420);
+}
+.cs-auto-working--toolbar {
+  padding: 4px 9px;
+}
 .cs-document-context { color: var(--pencil, #5a554e); font-size: 13px; }
 .cs-sheet h1, .cs-md h1 { font-size: clamp(24px, 3vw, 32px); line-height: 1.38; margin: 7px 0 0; font-weight: 750; }
 .cs-swipe { position: relative; display: inline; isolation: isolate; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
@@ -546,5 +583,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .cs-entry-flash .cs-block-body, .cs-entry-flash .cs-deleted, .cs-original, .cs-new-version, .cs-auto-working__dot { animation: none; }
+  .cs-auto-banner { transform: none; }
   .cs-button { transition: none; }
 }

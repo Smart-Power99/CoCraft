@@ -16,6 +16,11 @@ import type { AttachmentLike } from "./MessageAttachments";
 import { PendingMessageRow, UserMessageRow } from "./MessageBubble";
 import { Tape } from "./PaperProps";
 
+export type HighlightRequest = {
+  ids: string[];
+  nonce: number;
+};
+
 type TimelineProps = {
   roomId: string;
   ownerId: string;
@@ -27,6 +32,7 @@ type TimelineProps = {
   hasMore: boolean;
   loadingMore: boolean;
   hasStreamingAi: boolean;
+  highlightRequest?: HighlightRequest | null;
   scrollRef: RefObject<HTMLDivElement | null>;
   isNearBottomRef: RefObject<boolean>;
   onLoadOlder: () => Promise<boolean>;
@@ -68,6 +74,7 @@ export function Timeline({
   hasMore,
   loadingMore,
   hasStreamingAi,
+  highlightRequest,
   scrollRef,
   isNearBottomRef,
   onLoadOlder,
@@ -77,6 +84,7 @@ export function Timeline({
   onOpenArtifactVersion,
 }: TimelineProps) {
   const [showNewPill, setShowNewPill] = useState(false);
+  const [highlightedIds, setHighlightedIds] = useState<Set<string>>(() => new Set());
   const [lightbox, setLightbox] = useState<{
     images: AttachmentLike[];
     index: number;
@@ -86,11 +94,32 @@ export function Timeline({
   const prevLastKeyRef = useRef<string | null>(null);
   const prependingHeightRef = useRef<number | null>(null);
   const loadingOlderLockRef = useRef(false);
+  const handledHighlightNonceRef = useRef<number | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
+  const messagesRef = useRef(messages);
+  const hasMoreRef = useRef(hasMore);
+  messagesRef.current = messages;
+  hasMoreRef.current = hasMore;
 
   useEffect(() => {
     setLightbox(null);
     lightboxTriggerRef.current = null;
+    setHighlightedIds(new Set());
+    handledHighlightNonceRef.current = null;
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = null;
+    }
   }, [roomId]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const handleOpenImage = useCallback(
     (images: AttachmentLike[], index: number, trigger: HTMLButtonElement | null) => {
@@ -147,7 +176,11 @@ export function Timeline({
     if (prevRoomIdRef.current !== roomId) {
       prevRoomIdRef.current = roomId;
       prevLastKeyRef.current = lastKey;
-      scrollToBottom("auto");
+      const pendingLocate =
+        highlightRequest && handledHighlightNonceRef.current !== highlightRequest.nonce;
+      if (!pendingLocate) {
+        scrollToBottom("auto");
+      }
       return;
     }
 
@@ -163,7 +196,65 @@ export function Timeline({
         setShowNewPill(true);
       }
     }
-  }, [isNearBottomRef, lastKey, roomId, scrollRef, scrollToBottom]);
+  }, [highlightRequest, isNearBottomRef, lastKey, roomId, scrollRef, scrollToBottom]);
+
+  useEffect(() => {
+    if (!highlightRequest || highlightRequest.ids.length === 0) return;
+    if (handledHighlightNonceRef.current === highlightRequest.nonce) return;
+    handledHighlightNonceRef.current = highlightRequest.nonce;
+
+    let cancelled = false;
+    const ids = highlightRequest.ids;
+    const idSet = new Set(ids);
+
+    const locate = async () => {
+      let attempts = 0;
+      while (
+        !cancelled &&
+        !messagesRef.current.some((m) => idSet.has(m.id)) &&
+        hasMoreRef.current &&
+        attempts < 3
+      ) {
+        attempts += 1;
+        const loaded = await onLoadOlder();
+        if (!loaded) break;
+      }
+      if (cancelled) return;
+
+      window.requestAnimationFrame(() => {
+        if (cancelled) return;
+        const container = scrollRef.current;
+        if (!container) return;
+        const firstId = ids.find((id) => messagesRef.current.some((m) => m.id === id)) ?? ids[0];
+        const target = Array.from(
+          container.querySelectorAll<HTMLElement>("[data-message-id]"),
+        ).find((node) => node.dataset.messageId === firstId);
+        if (target) {
+          isNearBottomRef.current = false;
+          const reduceMotion =
+            typeof window.matchMedia === "function" &&
+            window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+          target.scrollIntoView({
+            behavior: reduceMotion ? "auto" : "smooth",
+            block: "center",
+          });
+        }
+        setHighlightedIds(new Set(ids));
+        if (highlightTimerRef.current !== null) {
+          window.clearTimeout(highlightTimerRef.current);
+        }
+        highlightTimerRef.current = window.setTimeout(() => {
+          highlightTimerRef.current = null;
+          setHighlightedIds(new Set());
+        }, 3200);
+      });
+    };
+
+    void locate();
+    return () => {
+      cancelled = true;
+    };
+  }, [highlightRequest, isNearBottomRef, onLoadOlder, scrollRef]);
 
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
@@ -221,8 +312,14 @@ export function Timeline({
             const showDivider = shouldShowDivider(msg, prev);
             const grouped = shouldGroupWithPrev(msg, prev, showDivider);
 
+            const isSourceHighlighted = highlightedIds.has(msg.id);
+
             return (
-              <div key={msg.id}>
+              <div
+                key={msg.id}
+                data-message-id={msg.id}
+                className={isSourceHighlighted ? "timeline-item timeline-item--source-highlight" : "timeline-item"}
+              >
                 {showDivider ? (
                   <div className="time-divider">
                     <span>{formatDividerTime(msg.createdAt)}</span>

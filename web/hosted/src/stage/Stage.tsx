@@ -1,6 +1,7 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Block, DiffEntry } from "../api/artifacts";
-import type { Role, UserRef } from "../api/types";
+import type { Message, Role, RoomAutoState, UserRef } from "../api/types";
+import { Tape } from "../components/PaperProps";
 import { MAX_BLOCKS, newBlockId, restoreBlock } from "./blocks";
 import { ConflictPanel } from "./ConflictPanel";
 import { OriginalNote, type NotePosition } from "./OriginalNote";
@@ -15,8 +16,45 @@ export type StageProps = {
   role: Role;
   me: UserRef;
   artifactId: string;
+  auto?: RoomAutoState;
+  messages?: Message[];
   onDraftModeChange?: (inDraft: boolean) => void;
+  onLocateSourceMessages?: (messageIds: string[]) => void;
 };
+
+function formatAutoSourceSummary(
+  sourceIds: string[] | undefined,
+  messages: Message[] | undefined,
+): string {
+  const ids = Array.isArray(sourceIds) ? sourceIds : [];
+  const count = ids.length;
+  if (count === 0) {
+    return "这一版是 AI 根据聊天自动整理的";
+  }
+  const msgById = new Map<string, Message>();
+  if (messages) {
+    for (const msg of messages) {
+      msgById.set(msg.id, msg);
+    }
+  }
+  const names: string[] = [];
+  const seen = new Set<string>();
+  for (const id of ids) {
+    const name = msgById.get(id)?.author?.name?.trim();
+    if (name && !seen.has(name)) {
+      seen.add(name);
+      names.push(name);
+    }
+  }
+  if (names.length === 0) {
+    return `这一版是 AI 根据 ${count} 条聊天整理的`;
+  }
+  const participants =
+    names.length <= 3
+      ? names.join("、")
+      : `${names.slice(0, 3).join("、")} 等 ${names.length} 人`;
+  return `这一版是 AI 根据 ${participants} 的 ${count} 条聊天整理的`;
+}
 
 type Artifact = ReturnType<typeof useArtifact>;
 
@@ -151,7 +189,16 @@ export function Stage(props: StageProps) {
   return <StageSurface key={JSON.stringify([props.roomId, props.artifactId])} {...props} />;
 }
 
-function StageSurface({ roomId, role, me, artifactId, onDraftModeChange }: StageProps) {
+function StageSurface({
+  roomId,
+  role,
+  me,
+  artifactId,
+  auto,
+  messages,
+  onDraftModeChange,
+  onLocateSourceMessages,
+}: StageProps) {
   const artifact = useArtifact(roomId, artifactId);
   const work = useStageDocument(artifactId, artifact);
   const { view, data, draft, showChanges } = artifact;
@@ -161,6 +208,8 @@ function StageSurface({ roomId, role, me, artifactId, onDraftModeChange }: Stage
   const [editingId, setEditingId] = useState<string | null>(null);
   const [insertAfter, setInsertAfter] = useState<string | null | undefined>(undefined);
   const [note, setNote] = useState<NotePosition | null>(null);
+  const [confirmUndoN, setConfirmUndoN] = useState<number | null>(null);
+  const [undoError, setUndoError] = useState<string | null>(null);
   const canEdit = role !== "viewer" && !!data && data.role !== "viewer";
   const draftView = view === "draft";
   const watchView = view.startsWith("draft:");
@@ -192,7 +241,40 @@ function StageSurface({ roomId, role, me, artifactId, onDraftModeChange }: Stage
     setEditingId(null);
     setInsertAfter(undefined);
     setNote(null);
+    setConfirmUndoN(null);
+    setUndoError(null);
   }, [view]);
+
+  const shownVersion = work.shownVersion;
+  const shownVersionId = shownVersion?.id ?? null;
+  useEffect(() => {
+    setConfirmUndoN(null);
+    setUndoError(null);
+  }, [shownVersionId]);
+
+  const autoVersion =
+    !draftView && !watchView && !conflict && shownVersion?.origin === "auto"
+      ? shownVersion
+      : null;
+  const autoSourceIds = useMemo(
+    () => (Array.isArray(autoVersion?.sourceMessages) ? autoVersion.sourceMessages : []),
+    [autoVersion?.sourceMessages],
+  );
+  const autoSourceSummary = useMemo(
+    () => (autoVersion ? formatAutoSourceSummary(autoSourceIds, messages) : ""),
+    [autoSourceIds, autoVersion, messages],
+  );
+  const autoWorking = auto?.status === "working";
+
+  async function handleConfirmUndo(versionN: number) {
+    setUndoError(null);
+    const result = await artifact.undo(versionN);
+    if (result.ok || result.conflict) {
+      setConfirmUndoN(null);
+    } else {
+      setUndoError(result.error);
+    }
+  }
 
   const fallbackFocus = useCallback(() => mainView.current, []);
   const openOriginal = (entry: DiffEntry, trigger: HTMLElement) =>
@@ -301,6 +383,12 @@ function StageSurface({ roomId, role, me, artifactId, onDraftModeChange }: Stage
           )}
         </div>
         <div className="cs-view-options">
+          {autoWorking && (
+            <span className="cs-auto-working cs-auto-working--toolbar" role="status" aria-live="polite">
+              <span className="cs-auto-working__dot" aria-hidden="true" />
+              <span>AI 正在根据聊天整理…</span>
+            </span>
+          )}
           <button
             type="button"
             className="cs-button cs-quiet cs-diff-toggle"
@@ -315,7 +403,7 @@ function StageSurface({ roomId, role, me, artifactId, onDraftModeChange }: Stage
       </header>
       {conflict ? (
         <ConflictPanel
-          key={`${conflict.action}:${conflict.head.id}:${conflict.blocks.map(({ blockId }) => blockId).join(",")}`}
+          key={`${conflict.action}:${conflict.action === "undo" ? conflict.versionN : ""}:${conflict.head.id}:${conflict.blocks.map(({ blockId }) => blockId).join(",")}`}
           conflict={conflict}
           disabled={!canEdit || !!artifact.action}
           working={!!artifact.action}
@@ -373,6 +461,70 @@ function StageSurface({ roomId, role, me, artifactId, onDraftModeChange }: Stage
                 )}
                 {data && !work.watchMissing && (
                   <>
+                    {autoVersion && (
+                      <aside className="cs-sheet-inset cs-auto-banner" aria-label="自动整理说明">
+                        <Tape position="left" />
+                        <p className="cs-auto-banner__text">{autoSourceSummary}</p>
+                        {confirmUndoN === autoVersion.n ? (
+                          <div className="cs-auto-banner__confirm">
+                            <p className="cs-auto-banner__confirm-text">
+                              撤回 v{autoVersion.n} 的改动？后续其他人的改动会保留。
+                            </p>
+                            <div className="cs-actions">
+                              <button
+                                type="button"
+                                className="cs-button cs-danger"
+                                disabled={!!artifact.action}
+                                onClick={() => void handleConfirmUndo(autoVersion.n)}
+                              >
+                                {artifact.action === "undo" ? "正在撤回…" : "确认撤回"}
+                              </button>
+                              <button
+                                type="button"
+                                className="cs-button cs-quiet"
+                                disabled={!!artifact.action}
+                                onClick={() => {
+                                  setConfirmUndoN(null);
+                                  setUndoError(null);
+                                }}
+                              >
+                                取消
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="cs-actions cs-auto-banner__actions">
+                            {autoSourceIds.length > 0 && onLocateSourceMessages && (
+                              <button
+                                type="button"
+                                className="cs-button"
+                                onClick={() => onLocateSourceMessages(autoSourceIds)}
+                              >
+                                看来源消息
+                              </button>
+                            )}
+                            {canEdit && autoVersion.n > 1 && (
+                              <button
+                                type="button"
+                                className="cs-button cs-danger"
+                                disabled={!!artifact.action}
+                                onClick={() => {
+                                  setUndoError(null);
+                                  setConfirmUndoN(autoVersion.n);
+                                }}
+                              >
+                                撤回这一版
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        {undoError && (
+                          <p className="cs-error" role="alert">
+                            {undoError}
+                          </p>
+                        )}
+                      </aside>
+                    )}
                     <div className="cs-sheet-inset cs-document-heading">
                       <p className="cs-document-context">
                         {watchView
@@ -473,8 +625,9 @@ function StageSurface({ roomId, role, me, artifactId, onDraftModeChange }: Stage
             {notice && (
               <aside className="cs-new-version" aria-live="polite">
                 <p>
-                  {authorName(notice.version.author, notice.version.authorKind)} 推了 v
-                  {notice.version.n}
+                  {notice.version.origin === "auto"
+                    ? `AI 根据聊天更新了 v${notice.version.n}`
+                    : `${authorName(notice.version.author, notice.version.authorKind, notice.version.origin)} 推了 v${notice.version.n}`}
                   {notice.version.message ? `：${notice.version.message}` : ""}
                 </p>
                 <button
