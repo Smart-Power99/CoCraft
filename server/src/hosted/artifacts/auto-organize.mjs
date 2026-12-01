@@ -1,8 +1,11 @@
 import { transaction } from "../db.mjs";
 import { quotaClock } from "../models.mjs";
-import { runBlockEditor } from "./ai-editor.mjs";
+import { runPatchEditor } from "./patch-editor.mjs";
 
-const editTimeout = 180_000;
+// 单请求整理通常 5–30 秒；网关偶尔瞬时报错，重试一次，避免这批消息要等下一条聊天才处理
+const attemptTimeout = 75_000;
+const attempts = 2;
+const retryDelay = 1500;
 
 function tooShort(batch) {
   let length = 0;
@@ -109,13 +112,14 @@ export function createAutoOrganizer({ db, config, messages, artifacts, locks, ev
       "成员用陈述语气说出的安排（如「明天去上海」「9 点虹桥站集合」「阿周订高铁票」）直接写进对应小节，括号注明是谁说的。",
       "只有商量或疑问语气（如「要不要…」「我觉得…可以吗」）、或不同成员的说法互相矛盾时，才写进「待定」，注明各自是谁提的。",
       // 实测：「改成后天去」被插成了新的一行，旧的「明天」还留着，文档里出现两个日期
-      "同一项信息只保留一份。新消息改变了已有的某一项（日期、地点、人数、预算等），用 replace_block 改那一块，其他块里出现的旧值也一并改掉；不要用 insert_block 再加一条，文档里不能出现互相矛盾的两个值。",
+      "同一项信息只保留一份。新消息改变了已有的某一项（日期、地点、人数、预算等），用 replace 改那一块，其他块里出现的旧值也一并改掉；不要再 insert 一条，文档里不能出现互相矛盾的两个值。",
       "无需在正文里复述历史（版本记录里有），也不要删除和新消息无关的内容。",
       "标题块只写小节名（如「## 时间」），具体内容写进标题下面的段落或列表块；改内容时改那个内容块，不要改标题块。",
       "文档保持简洁，按需要写时间、地点、人员、分工、预算、准备物品或待定。不要写开场白，不用 emoji。",
-      "闲聊、提问、玩笑和没有可记录结论的讨论用 no_change。完成编辑时用 finish 写一句话说明。",
+      "调用一次 submit 交回本轮全部改动，ops 按顺序执行；新插入的块可以用 id 起临时名（如 n1），后面的 insert 用它当 after。summary 用一句话说明改了什么。",
+      "闲聊、提问、玩笑和没有可记录结论的讨论只填 no_change。",
     ];
-    if (!target) system.push("有值得记录的信息时先用 create_doc 创建空白方案，再写入聊天中的信息。");
+    if (!target) system.push("还没有方案。有值得记录的信息时在 submit 里填 title，并用 insert 依次写入小节标题和内容，after 写 null 或前一块的临时名。");
     const lines = rows => rows.map(({ name, at, text }) => ({ name, at: dateFormat.format(new Date(at)), text }));
     return {
       system: system.join("\n"),
@@ -126,13 +130,23 @@ export function createAutoOrganizer({ db, config, messages, artifacts, locks, ev
     };
   }
 
+  async function edit(job, work) {
+    for (let attempt = 1; ; attempt++) {
+      const signal = AbortSignal.any([job.controller.signal, AbortSignal.timeout(attemptTimeout)]);
+      try {
+        return await runPatchEditor({ ...prompt(work), settings: defaultGateway, snapshot: work.target?.snapshot ?? null, signal });
+      } catch (error) {
+        if (attempt >= attempts || job.controller.signal.aborted || closed) throw error;
+        await new Promise(resolve => setTimeout(resolve, retryDelay).unref());
+        job.controller.signal.throwIfAborted();
+      }
+    }
+  }
+
   async function run(task, job, work, release) {
-    const signal = AbortSignal.any([job.controller.signal, AbortSignal.timeout(editTimeout)]);
     try {
-      const result = await runBlockEditor({
-        ...prompt(work), settings: defaultGateway, snapshot: work.target?.snapshot ?? null, signal, allowNoChange: true,
-      });
-      signal.throwIfAborted();
+      const result = await edit(job, work);
+      job.controller.signal.throwIfAborted();
       const timeline = transaction(db, () => {
         const room = readRoom.get(task.roomId);
         if (!room?.auto_organize || room.auto_seq !== work.room.auto_seq) return;

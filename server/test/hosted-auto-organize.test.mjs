@@ -56,7 +56,8 @@ function context(request, label) {
 
 const newTexts = request => context(request, "新消息").map(({ text }) => text);
 const autoEvent = (status, artifactId = null, enabled = true) => ({ event: "auto", data: { status, artifactId, enabled } });
-const noChange = request => request.tools(["no_change", { reason: "没有已明确的信息" }]);
+const noChange = request => request.tools(["submit", { no_change: "没有已明确的信息" }]);
+const insertTop = (title, text) => ["submit", { title, ops: [{ op: "insert", after: null, type: "paragraph", text }], summary: text }];
 
 test("静默期结束触发整理，预筛和 no_change 推进游标且不改方案", { timeout: 12_000 }, async t => {
   const { app, upstream, call, send, cursor, create } = await fixture(t, {
@@ -159,9 +160,7 @@ test("从聊天新建空白 v1 后提交自动版本，向全房间发送状态�
     assert.deepEqual(await stream.next(), autoEvent("working"));
   }
   request.chunk({ role: "assistant", reasoning_content: "这段思考不应该进入 SSE" });
-  request.tools(["create_doc", { title: "行程方案" }]);
-  (await upstream.next()).tools(["insert_block", { after: null, type: "paragraph", text: "明天去上海" }]);
-  (await upstream.next()).tools(["finish", { summary: "明天去上海" }]);
+  request.tools(insertTop("行程方案", "明天去上海"));
   const frame = await streams[0].next();
   assert.equal(frame.event, "message");
   assert.equal(frame.id, sent.seq + 1);
@@ -214,15 +213,17 @@ test("整理最新作品时遇到并发推送，保留人的冲突改动和 AI �
   const sent = success(await send("改为北门碰面，回来一起吃饭"), 201).message;
   const request = await upstream.next();
   assert.deepEqual(context(request, "当前方案"), { title: base.title, blocks: base.blocks });
-  assert.ok(request.body.tools.every(({ function: { name } }) => name !== "create_doc"));
+  // 单请求编辑：只有一个 submit 工具，一次交回全部改动
+  assert.deepEqual(request.body.tools.map(({ function: { name } }) => name), ["submit"]);
   assert.deepEqual((await detail()).auto, autoEvent("working", artifact.id).data);
   const human = { ...base.blocks[0], text: "# 在南门碰面" };
   success(await call(path + "/draft", "PUT", { baseVersionId: base.id, title: "小林定下的方案", blocks: [human] }));
   const { version: pushed } = success(await call(path + "/push", "POST", { expectedHead: base.id }), 201);
-  request.tools(["replace_block", { id: human.id, text: "# 在北门碰面" }],
-    ["set_title", { title: "AI 改的标题" }],
-    ["insert_block", { after: human.id, type: "paragraph", text: "回来一起吃饭" }]);
-  (await upstream.next()).tools(["finish", { summary: "改到北门，回来一起吃饭" }]);
+  request.tools(["submit", {
+    title: "AI 改的标题",
+    ops: [{ op: "replace", id: human.id, text: "# 在北门碰面" }, { op: "insert", after: human.id, type: "paragraph", text: "回来一起吃饭" }],
+    summary: "改到北门，回来一起吃饭",
+  }]);
   await eventually(() => cursor() === sent.seq);
   const { head } = success(await call(path));
   assert.equal(head.n, 3);
@@ -289,9 +290,7 @@ test("整理期间人工建档会成为写入目标，随后发的聊天单独�
   const started = await upstream.next();
   const { artifact, path, head: v1 } = await create("小林的周末方案");
   const later = success(await send("预算提高到了两百元"), 201).message;
-  started.tools(["create_doc", { title: "行程方案" }]);
-  (await upstream.next()).tools(["insert_block", { after: null, type: "paragraph", text: first.text }]);
-  (await upstream.next()).tools(["finish", { summary: first.text }]);
+  started.tools(insertTop("行程方案", first.text));
 
   const next = await upstream.next();
   assert.deepEqual(newTexts(next), [later.text]);
@@ -378,9 +377,22 @@ test("默认模型缺失时房间状态为 unavailable，也不会预先消耗�
   assert.equal(upstream.requestCount, 0);
 });
 
-test("上游失败将批次留给下次触发，日志不包含聊天和网关凭据", { timeout: 12_000 }, async t => {
+test("上游瞬时失败会重试一次并写入方案", { timeout: 12_000 }, async t => {
+  const { upstream, send, cursor, artifacts } = await fixture(t);
+  const sent = success(await send("明天去上海"), 201).message;
+  (await upstream.next()).reject();
+  const retried = await upstream.next();
+  assert.deepEqual(newTexts(retried), [sent.text]);
+  retried.tools(insertTop("行程方案", sent.text));
+  await eventually(() => cursor() === sent.seq);
+  assert.equal((await artifacts()).length, 1);
+  assert.equal(upstream.requestCount, 2);
+});
+
+test("上游连续失败将批次留给下次触发，日志不包含聊天和网关凭据", { timeout: 12_000 }, async t => {
   const { app, upstream, send, detail, cursor } = await fixture(t);
   const pending = success(await send("只用于上游失败测试的聊天"), 201).message;
+  (await upstream.next()).reject();
   (await upstream.next()).reject();
   await eventually(async () => (await detail()).auto.status === "idle" && app.stderr.includes("Hosted 自动整理未能完成"));
   assert.equal(cursor(), 0);
@@ -392,7 +404,7 @@ test("上游失败将批次留给下次触发，日志不包含聊天和网关�
   assert.deepEqual(newTexts(next), [pending.text, later.text]);
   noChange(next);
   await eventually(() => cursor() === later.seq);
-  assert.equal(upstream.requestCount, 2);
+  assert.equal(upstream.requestCount, 3);
 });
 
 test("开发假网关会跳过闲聊，并能从聊天创建和更新方案", { timeout: 12_000 }, async t => {
