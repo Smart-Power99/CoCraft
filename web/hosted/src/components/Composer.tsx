@@ -152,6 +152,11 @@ export function Composer({
     streamingAiMessage !== null &&
     (role === "owner" || streamingAiMessage.author?.id === me.id);
   const isStopping = streamingAiMessage !== null && stoppingId === streamingAiMessage.id;
+  const streamingAskerName = streamingAiMessage?.author?.name ?? "成员";
+  const isAiThinking =
+    streamingAiMessage !== null &&
+    streamingAiMessage.text.length === 0 &&
+    (streamingAiMessage.reasoning?.length ?? 0) > 0;
 
   return (
     <div className="composer-wrap">
@@ -163,7 +168,9 @@ export function Composer({
               <div className="ai-status-bar__left">
                 <span className="ai-status-dot" aria-hidden="true" />
                 <span className="ai-status-bar__text">
-                  AI 正在回复 {streamingAiMessage.author?.name ?? "成员"}
+                  {isAiThinking
+                    ? `AI 正在思考（回复 ${streamingAskerName}）`
+                    : `AI 正在回复 ${streamingAskerName}`}
                 </span>
               </div>
               {canStopAi ? (
