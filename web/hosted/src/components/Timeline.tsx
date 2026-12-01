@@ -2,11 +2,12 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type RefObject,
 } from "react";
-import type { Message, PendingMessage, Role, Skill } from "../api/types";
+import type { Message, PendingMessage, Role, RoomAutoState, Skill } from "../api/types";
 import { Ink } from "../ink";
 import { formatDividerTime, isSameDay } from "../lib/time";
 import type { UndoResult } from "../stage";
@@ -14,7 +15,7 @@ import { AiMessageBlock } from "./AiMessageBlock";
 import { Avatar } from "./Avatar";
 import { ImageLightbox } from "./ImageLightbox";
 import type { AttachmentLike } from "./MessageAttachments";
-import { PendingMessageRow, UserMessageRow } from "./MessageBubble";
+import { PendingMessageRow, UserMessageRow, type MessageAutoMark } from "./MessageBubble";
 import { Stamp, Tape } from "./PaperProps";
 
 export type HighlightRequest = {
@@ -33,6 +34,8 @@ type TimelineProps = {
   hasMore: boolean;
   loadingMore: boolean;
   hasStreamingAi: boolean;
+  auto?: RoomAutoState;
+  failedAutoMessageIds?: Set<string>;
   highlightRequest?: HighlightRequest | null;
   scrollRef: RefObject<HTMLDivElement | null>;
   isNearBottomRef: RefObject<boolean>;
@@ -205,6 +208,8 @@ export function Timeline({
   hasMore,
   loadingMore,
   hasStreamingAi,
+  auto,
+  failedAutoMessageIds,
   highlightRequest,
   scrollRef,
   isNearBottomRef,
@@ -411,6 +416,30 @@ export function Timeline({
     pendingMessages.length > 0 || messages.some((m) => m.kind === "user" || m.kind === "ai");
   const showEmptyRoomHint = !hasMore && !hasConversation;
 
+  const organizingMessageIds = useMemo(() => {
+    if (!auto || (auto.status !== "pending" && auto.status !== "working")) {
+      return new Set<string>();
+    }
+    return new Set(auto.messageIds);
+  }, [auto]);
+
+  const recordedByMessageId = useMemo(() => {
+    const map = new Map<string, { artifactId: string; versionN: number }>();
+    for (const msg of messages) {
+      if (msg.kind !== "system" || msg.event !== "artifact.auto" || !msg.data) continue;
+      const artifactId = typeof msg.data.artifactId === "string" ? msg.data.artifactId : null;
+      const versionN = typeof msg.data.n === "number" ? msg.data.n : null;
+      const ids = Array.isArray(msg.data.messageIds) ? msg.data.messageIds : [];
+      if (!artifactId || versionN === null) continue;
+      for (const id of ids) {
+        if (typeof id === "string" && id.length > 0) {
+          map.set(id, { artifactId, versionN });
+        }
+      }
+    }
+    return map;
+  }, [messages]);
+
   return (
     <div className="timeline-shell">
       <div
@@ -512,14 +541,37 @@ export function Timeline({
                     onRetry={onRetryAi}
                   />
                 ) : (
-                  <UserMessageRow
-                    message={msg}
-                    isSelf={msg.author?.id === myUserId}
-                    isOwnerAuthor={msg.author?.id === ownerId}
-                    grouped={grouped}
-                    skills={skills}
-                    onOpenImage={handleOpenImage}
-                  />
+                  (() => {
+                    let autoMark: MessageAutoMark | undefined;
+                    if (!msg.askAi) {
+                      if (organizingMessageIds.has(msg.id)) {
+                        autoMark = { kind: "organizing" };
+                      } else if (failedAutoMessageIds?.has(msg.id)) {
+                        autoMark = { kind: "failed" };
+                      } else {
+                        const recorded = recordedByMessageId.get(msg.id);
+                        if (recorded) {
+                          autoMark = {
+                            kind: "recorded",
+                            artifactId: recorded.artifactId,
+                            versionN: recorded.versionN,
+                          };
+                        }
+                      }
+                    }
+                    return (
+                      <UserMessageRow
+                        message={msg}
+                        isSelf={msg.author?.id === myUserId}
+                        isOwnerAuthor={msg.author?.id === ownerId}
+                        grouped={grouped}
+                        skills={skills}
+                        autoMark={autoMark}
+                        onOpenImage={handleOpenImage}
+                        onOpenArtifactVersion={onOpenArtifactVersion}
+                      />
+                    );
+                  })()
                 )}
               </div>
             );

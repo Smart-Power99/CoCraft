@@ -999,6 +999,86 @@
   word-break: break-word;
 }
 
+/* Auto-organize ink marks below chat bubbles (auto-live.md 1.4) */
+.timeline-item:has(.msg-row--has-mark) + .timeline-item .msg-row.is-grouped {
+  margin-top: 8px;
+}
+
+.msg-auto-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 1.45;
+  margin-top: 3px;
+  max-width: 100%;
+}
+
+.msg-auto-mark--organizing {
+  color: var(--pencil);
+  padding: 1px 2px;
+}
+
+.msg-auto-mark__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--marker);
+  flex-shrink: 0;
+  animation: msg-auto-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes msg-auto-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.msg-auto-mark--recorded {
+  min-width: 44px;
+  min-height: 44px;
+  margin: -8px 0 -10px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--you);
+  font-weight: 600;
+  border-radius: 6px;
+}
+
+.msg-auto-mark__pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border-bottom: 1.5px solid rgb(44 79 158 / 0.45);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.msg-auto-mark--recorded:hover .msg-auto-mark__pill {
+  background: var(--paper-shade);
+  color: var(--you-deep);
+}
+
+.msg-auto-mark--recorded-static {
+  color: var(--you);
+  font-weight: 600;
+  padding: 1px 2px;
+}
+
+.msg-auto-mark--failed {
+  color: var(--ink);
+  background: var(--sticky-pink);
+  border-left: 2.5px solid var(--red);
+  border-radius: 2px 4px 4px 2px;
+  padding: 2px 7px;
+  margin-top: 4px;
+}
+
 /* Ask-AI sticky tag above bubble (Section 3.4) */
 .ask-tag {
   display: inline-flex;
@@ -1512,7 +1592,12 @@
     transition: none;
   }
 
-  .timeline-item--source-highlight {
+  .timeline-item--source-highlight,
+  .msg-auto-mark__dot {
     animation: none;
+  }
+
+  .msg-auto-mark__pill {
+    transition: none;
   }
 }

@@ -17,13 +17,61 @@ type OpenImageHandler = (
   trigger: HTMLButtonElement | null,
 ) => void;
 
+export type MessageAutoMark =
+  | { kind: "organizing" }
+  | { kind: "recorded"; artifactId: string; versionN: number }
+  | { kind: "failed" };
+
+function MessageAutoMarkBadge({
+  mark,
+  onOpenArtifactVersion,
+}: {
+  mark: MessageAutoMark;
+  onOpenArtifactVersion?: (artifactId: string, versionN?: number, showChanges?: boolean) => void;
+}) {
+  if (mark.kind === "organizing") {
+    return (
+      <span className="msg-auto-mark msg-auto-mark--organizing" role="status">
+        <span className="msg-auto-mark__dot" aria-hidden="true" />
+        <span>整理中…</span>
+      </span>
+    );
+  }
+  if (mark.kind === "failed") {
+    return (
+      <span className="msg-auto-mark msg-auto-mark--failed" role="status">
+        没整理成功，下条消息会再试
+      </span>
+    );
+  }
+  if (onOpenArtifactVersion) {
+    return (
+      <button
+        type="button"
+        className="msg-auto-mark msg-auto-mark--recorded"
+        aria-label={`已记入 v${mark.versionN}，查看该版本改动`}
+        onClick={() => onOpenArtifactVersion(mark.artifactId, mark.versionN, true)}
+      >
+        <span className="msg-auto-mark__pill">已记入 v{mark.versionN}</span>
+      </button>
+    );
+  }
+  return (
+    <span className="msg-auto-mark msg-auto-mark--recorded-static">
+      已记入 v{mark.versionN}
+    </span>
+  );
+}
+
 type UserMessageRowProps = {
   message: Message;
   isSelf: boolean;
   isOwnerAuthor: boolean;
   grouped: boolean;
   skills: Skill[];
+  autoMark?: MessageAutoMark;
   onOpenImage?: OpenImageHandler;
+  onOpenArtifactVersion?: (artifactId: string, versionN?: number, showChanges?: boolean) => void;
 };
 
 export function UserMessageRow({
@@ -32,7 +80,9 @@ export function UserMessageRow({
   isOwnerAuthor,
   grouped,
   skills,
+  autoMark,
   onOpenImage,
+  onOpenArtifactVersion,
 }: UserMessageRowProps) {
   const askTag = message.askAi ? getAskAiTag(message.skill, skills) : null;
   const variant = hashBucket(message.id, 3);
@@ -41,7 +91,9 @@ export function UserMessageRow({
 
   if (isSelf) {
     return (
-      <div className={`msg-row msg-row--self${grouped ? " is-grouped" : ""}`}>
+      <div
+        className={`msg-row msg-row--self${grouped ? " is-grouped" : ""}${autoMark ? " msg-row--has-mark" : ""}`}
+      >
         <div className="msg-self-col">
           {askTag ? (
             <span className="ask-tag ink-host">
@@ -64,6 +116,12 @@ export function UserMessageRow({
               </div>
             ) : null}
           </div>
+          {autoMark ? (
+            <MessageAutoMarkBadge
+              mark={autoMark}
+              onOpenArtifactVersion={onOpenArtifactVersion}
+            />
+          ) : null}
         </div>
       </div>
     );
@@ -73,7 +131,9 @@ export function UserMessageRow({
   const authorId = message.author?.id ?? authorName;
 
   return (
-    <div className={`msg-row msg-row--other${grouped ? " is-grouped" : ""}`}>
+    <div
+      className={`msg-row msg-row--other${grouped ? " is-grouped" : ""}${autoMark ? " msg-row--has-mark" : ""}`}
+    >
       {grouped ? (
         <span className="msg-avatar-spacer" aria-hidden="true" />
       ) : (
@@ -110,6 +170,12 @@ export function UserMessageRow({
             </div>
           ) : null}
         </div>
+        {autoMark ? (
+          <MessageAutoMarkBadge
+            mark={autoMark}
+            onOpenArtifactVersion={onOpenArtifactVersion}
+          />
+        ) : null}
       </div>
     </div>
   );

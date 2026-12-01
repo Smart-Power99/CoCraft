@@ -60,6 +60,7 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
     role,
     auto,
     autoNoChangeNotice,
+    failedAutoMessageIds,
     members,
     messages,
     pendingMessages,
@@ -503,6 +504,8 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
               hasMore={hasMore}
               loadingMore={loadingMore}
               hasStreamingAi={streamingAiMessage !== null}
+              auto={auto}
+              failedAutoMessageIds={failedAutoMessageIds}
               highlightRequest={highlightRequest}
               scrollRef={timelineScrollRef}
               isNearBottomRef={isNearBottomRef}
