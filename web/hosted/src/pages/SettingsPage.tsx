@@ -33,6 +33,7 @@ export function SettingsPage({ isDesktop }: SettingsPageProps) {
   const [showKey, setShowKey] = useState(false);
   const [clearKey, setClearKey] = useState(false);
   const [chatModel, setChatModel] = useState(me?.model.own?.chatModel ?? "");
+  const [ownVision, setOwnVision] = useState(Boolean(me?.model.own?.vision));
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [checkingModels, setCheckingModels] = useState(false);
   const [modelBusy, setModelBusy] = useState(false);
@@ -47,6 +48,7 @@ export function SettingsPage({ isDesktop }: SettingsPageProps) {
     setSource(me.model.source);
     setBaseURL(me.model.own?.baseURL ?? "");
     setChatModel(me.model.own?.chatModel ?? "");
+    setOwnVision(Boolean(me.model.own?.vision));
   }, [me]);
 
   if (!me) return null;
@@ -182,6 +184,7 @@ export function SettingsPage({ isDesktop }: SettingsPageProps) {
               source: "own" as const,
               baseURL: baseURL.trim(),
               chatModel: chatModel.trim(),
+              vision: ownVision,
               ...(clearKey ? { apiKey: "" } : apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
             };
       const res = await api.updateModel(payload);
@@ -540,7 +543,12 @@ export function SettingsPage({ isDesktop }: SettingsPageProps) {
                               type="button"
                               className={`model-choice ink-host${chatModel === modelName ? " is-active" : ""}`}
                               aria-pressed={chatModel === modelName}
-                              onClick={() => setChatModel(modelName)}
+                              onClick={() => {
+                                setChatModel(modelName);
+                                if (modelName !== me.model.own?.chatModel) {
+                                  setOwnVision(false);
+                                }
+                              }}
                             >
                               <Ink seed={`model-${modelName}`} shape="rect" radius={6} className="ink-frame--ink" />
                               <span className="btn__label">{modelName}</span>
@@ -564,6 +572,22 @@ export function SettingsPage({ isDesktop }: SettingsPageProps) {
                             onChange={(e) => setChatModel(e.target.value)}
                           />
                         </span>
+                      </div>
+
+                      <div className="vision-check">
+                        <label className="vision-check__row" htmlFor="set-gw-vision">
+                          <input
+                            id="set-gw-vision"
+                            className="vision-check__box"
+                            type="checkbox"
+                            checked={ownVision}
+                            onChange={(e) => setOwnVision(e.target.checked)}
+                          />
+                          <span className="vision-check__text">这个模型支持看图</span>
+                        </label>
+                        <p className="field__hint">
+                          开启后，问 AI 时会把最近消息里的图片一起发给模型；如果所选模型不支持看图，请保持关闭。
+                        </p>
                       </div>
                     </div>
                   ) : null}
