@@ -2,6 +2,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { loadSkills } from "../shared/skills.mjs";
 import { createAi } from "./ai.mjs";
+import { createArtifactRoutes } from "./artifacts/routes.mjs";
 import { createAuth } from "./auth.mjs";
 import { readConfig } from "./config.mjs";
 import { openDatabase } from "./db.mjs";
@@ -40,7 +41,8 @@ export async function startHosted(config, log = console.log) {
     events = createEvents(messages, auth);
     ai = createAi({ db, config, rooms, messages, models, events, skills, storage });
     ai.recover();
-    const route = createRoutes({ auth, models, skills, rooms, invites, messages, events, ai, files, config, signal: shutdown.signal });
+    const routeArtifacts = createArtifactRoutes({ db, rooms, messages, events });
+    const route = createRoutes({ auth, models, skills, rooms, invites, messages, events, ai, files, routeArtifacts, config, signal: shutdown.signal });
     const server = createServer((req, res) => {
       const handling = route(req, res).catch(error => sendError(res, error));
       pending.add(handling);

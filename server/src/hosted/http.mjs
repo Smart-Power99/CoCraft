@@ -32,6 +32,9 @@ const errors = {
   not_streaming: [409, "这条回复已经结束"],
   cannot_retry: [409, "这条回复不能重试"],
   owner_cannot_leave: [409, "房主不能离开房间"],
+  head_changed: [409, "主线刚刚更新，请刷新后重试"],
+  no_draft: [404, "你还没有这份作品的草稿"],
+  not_implemented: [501, "此操作尚未实现"],
 };
 
 export function fail(code, message) {

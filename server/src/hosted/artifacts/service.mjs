@@ -1,0 +1,229 @@
+import { randomUUID } from "node:crypto";
+import { now, transaction } from "../db.mjs";
+import { fail } from "../http.mjs";
+import { userRef } from "../messages.mjs";
+import { requireWriter } from "../rooms.mjs";
+import { BlockError, blockHash, newBlockId, normalizeText, validateTitle } from "./blocks.mjs";
+import { blame, changedCount, describeChange, diffTrees } from "./diff.mjs";
+import { sameTree } from "./merge.mjs";
+import { createArtifactStore } from "./store.mjs";
+
+const maxHeadRetries = 3;
+const blameCacheLimit = 200;
+class HeadChanged extends Error {}
+
+const versionSummary = ({ tree, artifactId, ...summary }) => summary;
+
+function artifactTitle(value) {
+  try { return validateTitle(value); }
+  catch (error) {
+    if (error instanceof BlockError) fail("invalid_input", error.message);
+    throw error;
+  }
+}
+
+export function createArtifactService({ db, rooms, messages, events }) {
+  const store = createArtifactStore(db);
+  const blameCache = new Map();
+  const { blockOf } = store;
+
+  function access(artifactId, userId) {
+    const artifact = store.getArtifact(artifactId);
+    if (!artifact) fail("not_found", "没有找到这个作品");
+    return { artifact, room: rooms.requireMember(artifact.roomId, userId) };
+  }
+
+  function write(artifactId, user, work) {
+    return transaction(db, () => {
+      const { artifact, room } = access(artifactId, user.id);
+      requireWriter(room);
+      return work(artifact);
+    });
+  }
+
+  function writeHead(artifactId, user, work) {
+    for (let attempt = 0; ; attempt++) {
+      try { return write(artifactId, user, work); }
+      catch (error) {
+        if (!(error instanceof HeadChanged)) throw error;
+        if (attempt >= maxHeadRetries) fail("head_changed");
+      }
+    }
+  }
+
+  function blocksOf(tree) {
+    return tree.map(({ id, hash }) => ({ id, ...blockOf(hash) }));
+  }
+
+  function versionByNumber(artifact, n) {
+    const version = store.versionByNumber(artifact.id, n);
+    if (!version) fail("not_found", "没有找到这个版本");
+    return version;
+  }
+
+  function versionDetail(version) {
+    return { ...versionSummary(version), blocks: blocksOf(version.tree) };
+  }
+
+  function draftSummary(draft) {
+    const { userId, name, base, rev, updatedAt } = draft;
+    const { stats } = diffTrees({ from: base, to: draft, blockOf });
+    return { userId, name, baseN: base.n, rev, updatedAt, changed: changedCount(stats) };
+  }
+
+  function draftDetail(draft, summary = draftSummary(draft)) {
+    return { ...summary, baseVersionId: draft.base.id, title: draft.title, blocks: blocksOf(draft.tree) };
+  }
+
+  function requireDraft(artifact, userId, viewerId = userId) {
+    const draft = store.getDraft(artifact.id, userId);
+    if (!draft) {
+      if (userId === viewerId) fail("no_draft");
+      fail("not_found", "没有找到这份草稿");
+    }
+    return draft;
+  }
+
+  function headOf(artifact) {
+    return store.getVersion(artifact.headVersionId);
+  }
+
+  function commitVersion(artifact, parent, { title, tree }, user, { message, mergedFrom = null, revertedFrom = null }) {
+    const { entries, stats } = diffTrees({ from: parent, to: { title, tree }, blockOf });
+    const version = {
+      id: randomUUID(), artifactId: artifact.id, n: artifact.nextN, parentId: parent?.id ?? null, title, tree,
+      author: userRef(user.id, user.nickname), authorKind: "user", stats, merged: mergedFrom !== null,
+      message: message ?? (sameTree(parent?.tree ?? [], tree) ? "修改了标题" : describeChange({ entries, blockOf })),
+      revertedFrom, createdAt: now(),
+    };
+    store.addVersion(version, mergedFrom);
+    if (!store.swapHead(artifact, version)) throw new HeadChanged();
+    return versionSummary(version);
+  }
+
+  function versionEvent(artifact, version) {
+    const { id: versionId, n, message, author: by, authorKind, stats, merged } = version;
+    return messages.add(artifact.roomId, {
+      kind: "system", authorId: by.id, text: `${by.name} 推了 v${n}：${message}`,
+      event: "artifact.version", data: { artifactId: artifact.id, versionId, n, message, by, authorKind, stats, merged },
+    });
+  }
+
+  function reference(artifact, userId, ref) {
+    if (ref === "draft" || /^draft:[^/:]+$/.test(ref)) {
+      const draft = requireDraft(artifact, ref === "draft" ? userId : ref.slice(6), userId);
+      return { snapshot: draft, version: null, baseVersionId: draft.base.id };
+    }
+    if (/^proposal:[^/:]+$/.test(ref)) fail("not_found", "没有找到这个候选");
+    if (ref === "head") {
+      const version = headOf(artifact);
+      return { snapshot: version, version, baseVersionId: version.parentId };
+    }
+    const n = /^v[1-9]\d*$/.test(ref) ? Number(ref.slice(1)) : NaN;
+    if (!Number.isSafeInteger(n)) fail("invalid_input", "版本引用格式无效");
+    const version = versionByNumber(artifact, n);
+    return { snapshot: version, version, baseVersionId: version.parentId };
+  }
+
+  function blameFor(head) {
+    if (!blameCache.has(head.id)) {
+      const byBlock = blame({
+        headVersionId: head.id,
+        getVersion(id) {
+          const version = id === head.id ? head : store.getVersion(id);
+          if (version) return { ...version, authorId: version.author?.id ?? null };
+        },
+      });
+      if (blameCache.size === blameCacheLimit) blameCache.delete(blameCache.keys().next().value);
+      blameCache.set(head.id, byBlock);
+    }
+    return blameCache.get(head.id);
+  }
+
+  return {
+    access,
+    list: roomId => ({ artifacts: store.listArtifacts(roomId) }),
+    create(roomId, user, input) {
+      const { artifact, message } = transaction(db, () => {
+        requireWriter(rooms.requireMember(roomId, user.id));
+        if (input.source === "chat") fail("not_implemented", "暂未开放从聊天新建作品");
+        const title = artifactTitle(input.title);
+        const current = store.addArtifact(randomUUID(), roomId, title, user.id, now());
+        const heading = { type: "heading", text: normalizeText(`# ${title}`) };
+        const hash = blockHash(heading.type, heading.text);
+        store.addBlock({ ...heading, hash });
+        commitVersion(current, null, { title, tree: [{ id: newBlockId(), hash }] }, user, { message: "新建作品" });
+        const artifact = store.getSummary(current.id);
+        const by = artifact.createdBy;
+        const message = messages.add(roomId, {
+          kind: "system", authorId: user.id, text: `${by.name} 新建了作品「${title}」`,
+          event: "artifact.created", data: { artifact, by },
+        });
+        return { artifact, message };
+      });
+      events.message(message);
+      return { artifact, proposal: null };
+    },
+    detail({ artifact, room }, userId) {
+      const drafts = store.listDrafts(artifact.id);
+      const summaries = drafts.map(draftSummary);
+      const myIndex = drafts.findIndex(draft => draft.userId === userId);
+      return {
+        artifact: store.getSummary(artifact.id), head: versionDetail(headOf(artifact)),
+        myDraft: myIndex === -1 ? null : draftDetail(drafts[myIndex], summaries[myIndex]),
+        drafts: summaries, proposals: [], presence: [], role: room.role,
+      };
+    },
+    rename(artifactId, user, value) {
+      const { artifact, message } = writeHead(artifactId, user, current => {
+        const head = headOf(current);
+        const title = artifactTitle(value);
+        if (title === head.title) return { artifact: store.getSummary(current.id) };
+        const version = commitVersion(current, head, { title, tree: head.tree }, user, { message: "修改了标题" });
+        return { artifact: store.getSummary(current.id), message: versionEvent(current, version) };
+      });
+      events.message(message);
+      return { artifact };
+    },
+    pageVersions: ({ id }, before, limit) => store.pageVersions(id, before, limit),
+    versionDetail: (artifact, n) => ({ version: versionDetail(versionByNumber(artifact, n)) }),
+    diff(artifact, userId, fromRef, toRef) {
+      const to = reference(artifact, userId, toRef);
+      let from;
+      if (fromRef !== null) from = reference(artifact, userId, fromRef);
+      else if (to.baseVersionId) {
+        const version = store.getVersion(to.baseVersionId);
+        from = { snapshot: version, version };
+      }
+      return {
+        from: from?.version ? versionSummary(from.version) : null,
+        ...diffTrees({ from: from?.snapshot ?? null, to: to.snapshot, blockOf }),
+      };
+    },
+    blame(artifact) {
+      const head = headOf(artifact);
+      const byBlock = blameFor(head);
+      const users = new Map();
+      const blocks = head.tree.map(({ id }) => {
+        const { n, authorId, authorKind, at } = byBlock.get(id);
+        if (!users.has(authorId)) users.set(authorId, store.user(authorId));
+        return { id, author: users.get(authorId), authorKind, n, at };
+      });
+      return { n: head.n, blocks };
+    },
+    revert(artifactId, user, n) {
+      const { version, message } = writeHead(artifactId, user, artifact => {
+        const old = versionByNumber(artifact, n);
+        const version = commitVersion(artifact, headOf(artifact), old, user, { message: `回到 v${n}`, revertedFrom: n });
+        const by = version.author;
+        const message = messages.add(artifact.roomId, {
+          kind: "system", authorId: user.id, text: `${by.name} 回到了 v${n}（新版本 v${version.n}）`,
+          event: "artifact.reverted", data: { artifactId, versionId: version.id, n: version.n, toN: n, by },
+        });
+        return { version, message };
+      });
+      events.message(message);
+      return { version };
+    },
+  };
+}
