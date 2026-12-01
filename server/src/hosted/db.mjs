@@ -103,7 +103,7 @@ export function openDatabase(directory) {
     db.exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;");
     transaction(db, () => {
       const { user_version: version } = db.prepare("PRAGMA user_version").get();
-      if (version < 0 || version > 4) throw new Error("数据库版本高于当前服务支持的版本");
+      if (version < 0 || version > 5) throw new Error("数据库版本高于当前服务支持的版本");
       // The unique (room_id, rev) constraint supplies the replay index.
       if (version === 0) db.exec(schemaV1);
       if (version < 2) db.exec(`
@@ -116,12 +116,34 @@ export function openDatabase(directory) {
         && !db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'attachments'").get();
       if (version < 3 || needsImageRepair) db.exec(schemaV3);
       if (version < 4) migrateArtifacts(db);
+      if (version < 5) migrateAutoOrganize(db);
     });
     return db;
   } catch (error) {
     db.close();
     throw error;
   }
+}
+
+function migrateAutoOrganize(db) {
+  db.exec(`
+    ALTER TABLE rooms ADD COLUMN auto_organize INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE rooms ADD COLUMN auto_seq INTEGER NOT NULL DEFAULT 0;
+    UPDATE rooms SET auto_seq = seq;
+    ALTER TABLE versions ADD COLUMN origin TEXT;
+    ALTER TABLE versions ADD COLUMN source_messages TEXT;
+    UPDATE versions SET origin = CASE
+      WHEN parent_id IS NULL THEN 'create'
+      WHEN reverted_from IS NOT NULL THEN 'revert'
+      WHEN merged_from IS NOT NULL THEN 'merge'
+      ELSE 'push'
+    END;
+    CREATE TABLE auto_usage (
+      room_id TEXT NOT NULL, day TEXT NOT NULL, count INTEGER NOT NULL,
+      PRIMARY KEY (room_id, day)
+    );
+    PRAGMA user_version = 5;
+  `);
 }
 
 export const now = () => new Date().toISOString();

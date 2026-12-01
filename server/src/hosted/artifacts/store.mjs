@@ -8,7 +8,7 @@ const artifactSummary = `SELECT a.id, a.room_id, a.kind, a.title, a.updated_at,
   JOIN versions head ON head.id = a.head_version_id
   LEFT JOIN users author ON author.id = head.author_id`;
 const versionFields = `v.id, v.n, v.parent_id, v.title, v.author_kind, v.author_id, v.message,
-  v.stats, v.merged_from, v.reverted_from, v.created_at, author.nickname AS author_name`;
+  v.stats, v.merged_from, v.reverted_from, v.origin, v.source_messages, v.created_at, author.nickname AS author_name`;
 const fromVersions = "FROM versions v LEFT JOIN users author ON author.id = v.author_id";
 const selectDraft = `SELECT d.*, u.nickname AS name, b.n AS base_n, b.title AS base_title, b.tree AS base_tree
   FROM drafts d
@@ -33,7 +33,8 @@ function toVersion(row) {
     id: row.id, n: row.n, parentId: row.parent_id, title: row.title,
     author: userRef(row.author_id, row.author_name), authorKind: row.author_kind,
     message: row.message, stats: JSON.parse(row.stats), merged: row.merged_from !== null,
-    revertedFrom: row.reverted_from, createdAt: row.created_at,
+    revertedFrom: row.reverted_from, origin: row.origin, sourceMessages: JSON.parse(row.source_messages ?? "[]"),
+    createdAt: row.created_at,
   };
 }
 
@@ -61,8 +62,9 @@ export function createArtifactStore(db) {
     SET head_version_id = ?, next_n = next_n + 1, title = ?, updated_at = ?
     WHERE id = ? AND head_version_id IS ?`);
   const insertVersion = db.prepare(`INSERT INTO versions
-    (id, artifact_id, n, parent_id, merged_from, reverted_from, title, tree, author_kind, author_id, message, stats, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    (id, artifact_id, n, parent_id, merged_from, reverted_from, title, tree, author_kind, author_id, message, stats,
+      origin, source_messages, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const versionFieldsWithTree = `SELECT ${versionFields}, v.artifact_id, v.tree ${fromVersions}`;
   const findVersion = db.prepare(versionFieldsWithTree + " WHERE v.id = ?");
   const findVersionByNumber = db.prepare(versionFieldsWithTree + " WHERE v.artifact_id = ? AND v.n = ?");
@@ -89,9 +91,11 @@ export function createArtifactStore(db) {
       return findArtifact.get(id);
     },
     addVersion(version, mergedFrom) {
-      const { id, artifactId, n, parentId, revertedFrom, title, tree, authorKind, author, message, stats, createdAt } = version;
+      const { id, artifactId, n, parentId, revertedFrom, title, tree, authorKind, author, message, stats,
+        origin, sourceMessages, createdAt } = version;
       insertVersion.run(id, artifactId, n, parentId, mergedFrom, revertedFrom, title, JSON.stringify(tree), authorKind,
-        author?.id ?? null, message, JSON.stringify(stats), createdAt);
+        author?.id ?? null, message, JSON.stringify(stats), origin,
+        origin === "auto" ? JSON.stringify(sourceMessages) : null, createdAt);
     },
     swapHead(artifact, version) {
       return swapHead.run(version.id, version.title, version.createdAt, artifact.id, artifact.headVersionId).changes === 1;

@@ -31,7 +31,7 @@ test("首次设置只创建一个管理员，持久化的是密码哈希和会�
   assert.deepEqual((await app.call("/api/me", "GET", undefined, created.cookie)).data, { me });
 
   app.withDatabase(db => {
-    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 4);
+    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 5);
     const user = db.prepare("SELECT nickname_key, password_hash FROM users").get();
     assert.equal(user.nickname_key, "team");
     assert.match(user.password_hash, /^scrypt\$32768\$8\$1\$[A-Za-z0-9_-]{22}\$[A-Za-z0-9_-]{43}$/);

@@ -53,6 +53,8 @@ test("作品新建、改名、版本分页、回退与可重放的时间线", { 
   assert.deepEqual(detail, { artifact, head: v1, myDraft: null, drafts: [], proposals: [], presence: [], role: "owner" });
   assert.equal(v1.id, artifact.head.id);
   assert.equal(v1.parentId, null);
+  assert.equal(v1.origin, "create");
+  assert.deepEqual(v1.sourceMessages, []);
   assert.deepEqual(v1.stats, { added: 1, removed: 0, changed: 0 });
   assert.equal(v1.blocks.length, 1);
   const [heading] = v1.blocks;
@@ -73,6 +75,7 @@ test("作品新建、改名、版本分页、回退与可重放的时间线", { 
   });
   const { version: v2 } = success(await call(path + "/versions/2"));
   assert.equal(v2.parentId, v1.id);
+  assert.equal(v2.origin, "rename");
   assert.equal(v2.title, "新活动方案");
   assert.deepEqual(v2.blocks, v1.blocks);
   assert.deepEqual(success(await call(path, "PATCH", { title: " 新活动方案 " })), { artifact: renamed });
@@ -81,6 +84,7 @@ test("作品新建、改名、版本分页、回退与可重放的时间线", { 
   assert.equal(reverted.n, 3);
   assert.equal(reverted.parentId, v2.id);
   assert.equal(reverted.revertedFrom, 1);
+  assert.equal(reverted.origin, "revert");
   assert.equal(reverted.message, "回到 v1");
   assert.equal(reverted.title, v1.title);
   const revertFrame = await stream.next();
@@ -113,6 +117,38 @@ test("作品新建、改名、版本分页、回退与可重放的时间线", { 
   await replay.close();
 });
 
+test("版本 4 升级以房间当前序号为整理起点并回填版本来源", { timeout: 12_000 }, async t => {
+  const { app, room, call, create } = await roomFixture(t);
+  const { path } = await create();
+  const { head: v1 } = success(await call(path));
+  const { artifact: renamed } = success(await call(path, "PATCH", { title: "升级之前的方案" }));
+  success(await call(path + "/draft", "PUT", draftBody(v1, [...v1.blocks, paragraph("plan0001", "北门集合")])));
+  assert.equal(success(await call(path + "/push", "POST", { expectedHead: renamed.head.id }), 201).merged, true);
+  success(await call(path + "/revert", "POST", { n: 1 }), 201);
+  success(await call(room + "/messages", "POST", { clientId: "legacy-auto-text", text: "明天去上海" }), 201);
+  const { rev } = success(await call(room));
+
+  await app.stop();
+  app.withDatabase(db => db.exec(`
+    DROP TABLE auto_usage;
+    ALTER TABLE rooms DROP COLUMN auto_organize;
+    ALTER TABLE rooms DROP COLUMN auto_seq;
+    ALTER TABLE versions DROP COLUMN origin;
+    ALTER TABLE versions DROP COLUMN source_messages;
+    PRAGMA user_version = 4;
+  `));
+  await app.start();
+  app.withDatabase(db => {
+    const settings = db.prepare("SELECT auto_organize, auto_seq FROM rooms").get();
+    assert.equal(settings.auto_organize, 1);
+    assert.equal(settings.auto_seq, rev);
+    assert.equal(db.prepare("SELECT count(*) AS count FROM auto_usage").get().count, 0);
+  });
+  const { versions } = success(await call(path + "/versions"));
+  assert.deepEqual(versions.map(({ origin }) => origin), ["revert", "merge", "push", "create"]);
+  assert.ok(versions.every(({ sourceMessages }) => sourceMessages.length === 0));
+});
+
 test("两人改不同的块，第二次推送自动合并并保留作者归属", { timeout: 12_000 }, async t => {
   const { app, owner, room, call, join, create } = await roomFixture(t);
   const editor = await join("编辑");
@@ -131,8 +167,10 @@ test("两人改不同的块，第二次推送自动合并并保留作者归属",
   assert.equal(first.merged, false);
   assert.equal(first.version.parentId, base.id);
   assert.equal(first.version.message, "修改集合标题");
+  assert.equal(first.version.origin, "push");
   assert.equal(second.merged, true);
   assert.equal(second.version.merged, true);
+  assert.equal(second.version.origin, "merge");
   assert.equal(second.version.parentId, first.version.id);
   assert.deepEqual([first.version.n, second.version.n], [2, 3]);
   assert.deepEqual(second.version.stats, { added: 1, removed: 0, changed: 0 });

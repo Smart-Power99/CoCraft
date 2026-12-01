@@ -102,7 +102,7 @@ export function createArtifactService({ db, rooms, messages, events, presence })
     return store.getVersion(artifact.headVersionId);
   }
 
-  function commitVersion(artifact, parent, { title, tree }, user, { message, mergedFrom = null, revertedFrom = null }) {
+  function commitVersion(artifact, parent, { title, tree }, user, { origin, message, mergedFrom = null, revertedFrom = null }) {
     const { entries, stats } = diffTrees({ from: parent, to: { title, tree }, blockOf });
     if (!message) {
       message = sameTree(parent?.tree ?? [], tree) ? "修改了标题" : describeChange({ entries, blockOf });
@@ -111,7 +111,7 @@ export function createArtifactService({ db, rooms, messages, events, presence })
     const version = {
       id: randomUUID(), artifactId: artifact.id, n: artifact.nextN, parentId: parent?.id ?? null, title, tree,
       author: userRef(user.id, user.nickname), authorKind: "user", stats, merged: mergedFrom !== null,
-      message, revertedFrom, createdAt: now(),
+      message, revertedFrom, origin, sourceMessages: [], createdAt: now(),
     };
     store.addVersion(version, mergedFrom);
     if (!store.swapHead(artifact, version)) throw new HeadChanged();
@@ -185,7 +185,7 @@ export function createArtifactService({ db, rooms, messages, events, presence })
         const title = artifactTitle(input.title);
         const current = store.addArtifact(randomUUID(), roomId, title, user.id, now());
         const tree = saveBlocks([{ id: newBlockId(), type: "heading", text: `# ${title}` }]);
-        commitVersion(current, null, { title, tree }, user, { message: "新建作品" });
+        commitVersion(current, null, { title, tree }, user, { origin: "create", message: "新建作品" });
         const artifact = store.getSummary(current.id);
         const by = artifact.createdBy;
         const message = messages.add(roomId, {
@@ -212,7 +212,7 @@ export function createArtifactService({ db, rooms, messages, events, presence })
         const head = headOf(current);
         const title = artifactTitle(value);
         if (title === head.title) return { artifact: store.getSummary(current.id) };
-        const version = commitVersion(current, head, { title, tree: head.tree }, user, { message: "修改了标题" });
+        const version = commitVersion(current, head, { title, tree: head.tree }, user, { origin: "rename", message: "修改了标题" });
         return { artifact: store.getSummary(current.id), message: versionEvent(current, version) };
       });
       events.message(message);
@@ -247,7 +247,9 @@ export function createArtifactService({ db, rooms, messages, events, presence })
     revert(artifactId, user, n) {
       const { version, message } = writeHead(artifactId, user, artifact => {
         const old = versionByNumber(artifact, n);
-        const version = commitVersion(artifact, headOf(artifact), old, user, { message: `回到 v${n}`, revertedFrom: n });
+        const version = commitVersion(artifact, headOf(artifact), old, user, {
+          origin: "revert", message: `回到 v${n}`, revertedFrom: n,
+        });
         const by = version.author;
         const message = messages.add(artifact.roomId, {
           kind: "system", authorId: user.id, text: `${by.name} 回到了 v${n}（新版本 v${version.n}）`,
@@ -279,7 +281,9 @@ export function createArtifactService({ db, rooms, messages, events, presence })
       const { timeline, version, merged } = writeHead(artifactId, user, artifact => {
         const { draft, head, snapshot, merged } = mergeDraft(artifact, user.id, resolutions);
         if (snapshot.title === head.title && sameTree(snapshot.tree, head.tree)) fail("nothing_to_push");
-        const version = commitVersion(artifact, head, snapshot, user, { message, mergedFrom: merged ? draft.base.id : null });
+        const version = commitVersion(artifact, head, snapshot, user, {
+          origin: merged ? "merge" : "push", message, mergedFrom: merged ? draft.base.id : null,
+        });
         store.deleteDraft(artifactId, user.id);
         return { version, merged, timeline: versionEvent(artifact, version) };
       });
