@@ -62,6 +62,9 @@ const autoEvent = (status, overrides) => ({
   data: { status, artifactId: null, enabled: true, phase: null, messageIds: [], likely: false, startedAt: null, ...overrides },
 });
 const pendingEvent = (messageIds, likely) => autoEvent("pending", { phase: "waiting", messageIds, likely });
+const doneEvent = (messageIds, outcome, artifactId = null, versionId = null) => ({
+  event: "auto.done", data: { messageIds, outcome, artifactId, versionId },
+});
 const noChange = request => request.tools(["submit", { no_change: "没有已明确的信息" }]);
 const insertTop = (title, text) => ["submit", { title, ops: [{ op: "insert", after: null, type: "paragraph", text }], summary: text }];
 
@@ -95,11 +98,17 @@ test("自动整理默认停顿 1.5 秒、最长等待 10 秒、每日 150 次，
 });
 
 test("静默期结束触发整理，预筛和 no_change 推进游标且不改方案", { timeout: 12_000 }, async t => {
-  const { app, upstream, call, send, cursor, create } = await fixture(t, {
+  const { app, upstream, owner, room, call, send, detail, cursor, create } = await fixture(t, {
     WE_FAMILY_AUTO_IDLE_MS: "45", WE_FAMILY_AUTO_MAX_WAIT_MS: "60000",
   });
-  const { path } = await create("行程方案");
+  const { artifact, path } = await create("行程方案");
+  const { rev } = await detail();
+  const stream = await app.events(`${room}/events?after=${rev}`, owner.cookie);
+  assert.deepEqual(await stream.next(), { retry: 3000 });
   const short = success(await send("好　嗯🙂"), 201).message;
+  assert.equal((await stream.next()).data.id, short.id);
+  assert.deepEqual(await stream.next(), pendingEvent([short.id], false));
+  assert.deepEqual(await stream.next(), autoEvent("idle"));
   await eventually(() => cursor() === short.seq);
   assert.equal(upstream.requestCount, 0);
   assert.equal(app.withDatabase(db => db.prepare("SELECT count(*) AS count FROM auto_usage").get().count), 0);
@@ -113,9 +122,17 @@ test("静默期结束触发整理，预筛和 no_change 推进游标且不改方
   assert.equal(background.text, short.text);
   assert.equal(background.name, "小林");
   assert.match(background.at, /\d{2}:\d{2}:\d{2}/);
+  const reading = await readingEvent(detail, [sent.id], artifact.id);
+  assert.equal((await stream.next()).data.id, sent.id);
+  assert.deepEqual(await stream.next(), pendingEvent([sent.id], true));
+  assert.deepEqual(await stream.next(), reading);
   noChange(request);
+  assert.deepEqual(await stream.next(), autoEvent("working", { ...reading.data, phase: "writing" }));
+  assert.deepEqual(await stream.next(), doneEvent([sent.id], "no_change"));
+  assert.deepEqual(await stream.next(), autoEvent("idle"));
   await eventually(() => cursor() === sent.seq);
   assert.deepEqual(success(await call(path + "/versions")).versions.map(({ n }) => n), [1]);
+  await stream.close();
 });
 
 test("自动整理的模型和推理强度配置只用于自动整理请求", { timeout: 12_000 }, async t => {
@@ -243,7 +260,10 @@ test("从聊天新建空白 v1 后提交自动版本，向全房间发送状态�
   assert.equal(frame.data.reasoning, "");
   assert.equal(frame.data.text, "AI 根据聊天新建了方案「行程方案」");
   assert.deepEqual(await streams[1].next(), frame);
-  for (const stream of streams) assert.deepEqual(await stream.next(), autoEvent("idle"));
+  for (const stream of streams) {
+    assert.deepEqual(await stream.next(), doneEvent([sent.id], "changed", frame.data.data.artifactId, frame.data.data.versionId));
+    assert.deepEqual(await stream.next(), autoEvent("idle"));
+  }
 
   const [artifact] = await artifacts();
   const path = `/api/artifacts/${artifact.id}`;
@@ -399,6 +419,7 @@ test("仅房主能切换自动整理，关闭取消正在整理的批次", { tim
   assert.equal(switchedOff.data.event, "room.auto_organize_changed");
   assert.equal(switchedOff.data.text, "小林 关闭了自动整理");
   assert.deepEqual(switchedOff.data.data, { by: { id: owner.data.me.id, name: "小林" }, autoOrganize: false });
+  assert.deepEqual(await stream.next(), doneEvent([sent.id], "cancelled"));
   assert.deepEqual(await stream.next(), autoEvent("idle", { enabled: false }));
   await bounded(running.closed, "关闭开关后上游仍未结束");
   assert.deepEqual((await detail()).auto, autoEvent("idle", { enabled: false }).data);
@@ -423,10 +444,15 @@ test("仅房主能切换自动整理，关闭取消正在整理的批次", { tim
 });
 
 test("重启不主动补跑，下一条普通消息会和上次未完成的批次一起整理", { timeout: 12_000 }, async t => {
-  const { app, upstream, send, detail, cursor } = await fixture(t);
+  const { app, upstream, owner, room, send, detail, cursor } = await fixture(t);
   const pending = success(await send("先定下集合地点"), 201).message;
   const interrupted = await upstream.next();
-  await app.stop();
+  const stream = await app.events(`${room}/events?after=${pending.rev}`, owner.cookie);
+  assert.deepEqual(await stream.next(), { retry: 3000 });
+  const stopping = app.stop();
+  assert.deepEqual(await stream.next(), doneEvent([pending.id], "cancelled"));
+  await stopping;
+  await stream.close();
   await bounded(interrupted.closed, "重启后上游仍未结束");
   await app.start();
   assert.deepEqual((await detail()).auto, autoEvent("idle").data);
@@ -464,10 +490,15 @@ test("上游瞬时失败会重试一次并写入方案", { timeout: 12_000 }, as
 });
 
 test("上游连续失败将批次留给下次触发，日志不包含聊天和网关凭据", { timeout: 12_000 }, async t => {
-  const { app, upstream, send, detail, cursor } = await fixture(t);
+  const { app, upstream, owner, room, send, detail, cursor } = await fixture(t);
   const pending = success(await send("只用于上游失败测试的聊天"), 201).message;
+  const failed = await upstream.next();
+  const stream = await app.events(`${room}/events?after=${pending.rev}`, owner.cookie);
+  assert.deepEqual(await stream.next(), { retry: 3000 });
+  failed.reject();
   (await upstream.next()).reject();
-  (await upstream.next()).reject();
+  assert.deepEqual(await stream.next(), doneEvent([pending.id], "failed"));
+  assert.deepEqual(await stream.next(), autoEvent("idle"));
   await eventually(async () => (await detail()).auto.status === "idle" && app.stderr.includes("Hosted 自动整理未能完成"));
   assert.equal(cursor(), 0);
   for (const privateValue of [pending.text, upstream.env.WE_FAMILY_DEFAULT_GATEWAY_KEY, "private-upstream-error-fixture"]) {
@@ -479,6 +510,7 @@ test("上游连续失败将批次留给下次触发，日志不包含聊天和�
   noChange(next);
   await eventually(() => cursor() === later.seq);
   assert.equal(upstream.requestCount, 3);
+  await stream.close();
 });
 
 test("开发假网关会跳过闲聊，并能从聊天创建和更新方案", { timeout: 12_000 }, async t => {

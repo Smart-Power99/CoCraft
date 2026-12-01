@@ -164,6 +164,22 @@ export function createAutoOrganizer({ db, config, messages, artifacts, locks, ev
     }
   }
 
+  function finish(task, job, outcome, timeline) {
+    if (job.finished) return;
+    job.finished = true;
+    const { artifactId = null, versionId = null } = timeline?.data ?? {};
+    events.message(timeline);
+    events.instant(task.roomId, "auto.done", { messageIds: job.messageIds, outcome, artifactId, versionId });
+  }
+
+  function cancel(task) {
+    const job = task.job;
+    if (!job || job.finished) return;
+    job.controller.abort();
+    // During shutdown the room streams close before the SDK finishes draining.
+    finish(task, job, "cancelled");
+  }
+
   async function run(task, job, work, release) {
     const publishPhase = () => publish(task, stateOf(work.room, task, clock.dayAt(Date.now())));
     try {
@@ -174,20 +190,24 @@ export function createAutoOrganizer({ db, config, messages, artifacts, locks, ev
         publishPhase();
       });
       job.controller.signal.throwIfAborted();
-      const timeline = transaction(db, () => {
+      const committed = transaction(db, () => {
         const room = readRoom.get(task.roomId);
         if (!room?.auto_organize || room.auto_seq !== work.room.auto_seq) return;
-        const message = result.changed
+        const timeline = result.changed
           ? artifacts.commitAuto(room, work.target, result, job.messageIds)
           : undefined;
         advance.run(work.endSeq, room.id);
-        return message;
+        return { timeline };
       });
-      events.message(timeline);
+      if (committed) finish(task, job, committed.timeline ? "changed" : "no_change", committed.timeline);
+      else finish(task, job, "cancelled");
     } catch {
       // Upstream errors may contain prompt text or credentials. Leave the batch
       // available for the next chat trigger without continuously retrying it.
-      if (!job.controller.signal.aborted) console.error("Hosted 自动整理未能完成");
+      if (!job.controller.signal.aborted) {
+        console.error("Hosted 自动整理未能完成");
+        finish(task, job, "failed");
+      }
     } finally {
       task.job = null;
       release();
@@ -275,7 +295,7 @@ export function createAutoOrganizer({ db, config, messages, artifacts, locks, ev
       waiting.delete(task);
       clearTimeout(task.timer);
       task.timer = null;
-      task.job?.controller.abort();
+      cancel(task);
       tick(task);
     },
     async close() {
@@ -286,7 +306,7 @@ export function createAutoOrganizer({ db, config, messages, artifacts, locks, ev
       for (const task of tasks.values()) {
         clearTimeout(task.timer);
         if (task.job) {
-          task.job.controller.abort();
+          cancel(task);
           running.push(task.job.done);
         }
       }
