@@ -2,6 +2,8 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import type { Block, DiffEntry } from "../api/artifacts";
 import type { Message, Role, RoomAutoState, UserRef } from "../api/types";
 import { Tape } from "../components/PaperProps";
+import type { AutoNoChangeNotice } from "../state/useRoom";
+import { AutoLiveNote, AutoNoChangeNote, AutoSkeleton } from "./AutoLiveNote";
 import { MAX_BLOCKS, newBlockId, restoreBlock } from "./blocks";
 import { ConflictPanel } from "./ConflictPanel";
 import { OriginalNote, type NotePosition } from "./OriginalNote";
@@ -17,6 +19,7 @@ export type StageProps = {
   me: UserRef;
   artifactId: string;
   auto?: RoomAutoState;
+  autoNoChangeNotice?: AutoNoChangeNotice | null;
   messages?: Message[];
   onDraftModeChange?: (inDraft: boolean) => void;
   onLocateSourceMessages?: (messageIds: string[]) => void;
@@ -195,6 +198,7 @@ function StageSurface({
   me,
   artifactId,
   auto,
+  autoNoChangeNotice,
   messages,
   onDraftModeChange,
   onLocateSourceMessages,
@@ -264,7 +268,17 @@ function StageSurface({
     () => (autoVersion ? formatAutoSourceSummary(autoSourceIds, messages) : ""),
     [autoSourceIds, autoVersion, messages],
   );
-  const autoWorking = auto?.status === "working";
+  const autoActive = auto?.status === "pending" || auto?.status === "working";
+  const autoTargetsHere = !auto?.artifactId || auto.artifactId === artifactId;
+  const showAutoPlaceholder =
+    !conflict &&
+    view === "head" &&
+    autoActive &&
+    autoTargetsHere &&
+    !!auto?.likely &&
+    (auto?.messageIds.length ?? 0) > 0;
+  const showNoChangeNote = !conflict && view === "head" && !showAutoPlaceholder && !!autoNoChangeNotice;
+  const showToolbarWatching = autoActive && !showAutoPlaceholder;
 
   async function handleConfirmUndo(versionN: number) {
     setUndoError(null);
@@ -383,10 +397,10 @@ function StageSurface({
           )}
         </div>
         <div className="cs-view-options">
-          {autoWorking && (
-            <span className="cs-auto-working cs-auto-working--toolbar" role="status" aria-live="polite">
-              <span className="cs-auto-working__dot" aria-hidden="true" />
-              <span>AI 正在根据聊天整理…</span>
+          {showToolbarWatching && (
+            <span className="cs-auto-watching" role="status" aria-live="polite">
+              <span className="cs-auto-watching__dot" aria-hidden="true" />
+              <span>AI 在看新消息</span>
             </span>
           )}
           <button
@@ -461,7 +475,13 @@ function StageSurface({
                 )}
                 {data && !work.watchMissing && (
                   <>
-                    {autoVersion && (
+                    {showAutoPlaceholder && auto && (
+                      <AutoLiveNote auto={auto} messages={messages} inset />
+                    )}
+                    {showNoChangeNote && autoNoChangeNotice && (
+                      <AutoNoChangeNote notice={autoNoChangeNotice} inset />
+                    )}
+                    {autoVersion && !showAutoPlaceholder && (
                       <aside className="cs-sheet-inset cs-auto-banner" aria-label="自动整理说明">
                         <Tape position="left" />
                         <p className="cs-auto-banner__text">{autoSourceSummary}</p>
@@ -618,6 +638,7 @@ function StageSurface({
                         );
                       })}
                     </div>
+                    {showAutoPlaceholder && <AutoSkeleton inset />}
                   </>
                 )}
               </div>

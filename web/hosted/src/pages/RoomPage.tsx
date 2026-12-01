@@ -59,6 +59,7 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
     room,
     role,
     auto,
+    autoNoChangeNotice,
     members,
     messages,
     pendingMessages,
@@ -465,6 +466,7 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
           me={me}
           artifactId={selectedId}
           auto={auto}
+          autoNoChangeNotice={autoNoChangeNotice}
           messages={messages}
           onDraftModeChange={setInDraftMode}
           onLocateSourceMessages={handleLocateSourceMessages}
@@ -473,6 +475,8 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
         <EmptyStage
           role={role}
           auto={auto}
+          autoNoChangeNotice={autoNoChangeNotice}
+          messages={messages}
           loading={artifactsLoading}
           error={artifactsError}
           onRetry={() => void reloadArtifacts()}
