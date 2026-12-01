@@ -9,12 +9,13 @@ import {
 import type { Message, PendingMessage, Role, Skill } from "../api/types";
 import { Ink } from "../ink";
 import { formatDividerTime, isSameDay } from "../lib/time";
+import type { UndoResult } from "../stage";
 import { AiMessageBlock } from "./AiMessageBlock";
 import { Avatar } from "./Avatar";
 import { ImageLightbox } from "./ImageLightbox";
 import type { AttachmentLike } from "./MessageAttachments";
 import { PendingMessageRow, UserMessageRow } from "./MessageBubble";
-import { Tape } from "./PaperProps";
+import { Stamp, Tape } from "./PaperProps";
 
 export type HighlightRequest = {
   ids: string[];
@@ -39,7 +40,8 @@ type TimelineProps = {
   onRetryPending: (clientId: string) => void;
   onRetryAi: (messageId: string) => Promise<void>;
   onOpenInvites: () => void;
-  onOpenArtifactVersion?: (artifactId: string, versionN?: number) => void;
+  onOpenArtifactVersion?: (artifactId: string, versionN?: number, showChanges?: boolean) => void;
+  onUndoArtifactVersion?: (artifactId: string, versionN: number) => Promise<UndoResult>;
 };
 
 const FIVE_MINUTES = 5 * 60 * 1000;
@@ -63,6 +65,135 @@ function shouldGroupWithPrev(curr: Message, prev: Message | null, hasDivider: bo
   return diff >= 0 && diff < THREE_MINUTES;
 }
 
+function ArtifactAutoCard({
+  message,
+  myRole,
+  onOpenArtifactVersion,
+  onUndoArtifactVersion,
+}: {
+  message: Message;
+  myRole: Role;
+  onOpenArtifactVersion?: (artifactId: string, versionN?: number, showChanges?: boolean) => void;
+  onUndoArtifactVersion?: (artifactId: string, versionN: number) => Promise<UndoResult>;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const [undoing, setUndoing] = useState(false);
+  const [undone, setUndone] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const data = message.data ?? {};
+  const artifactId = typeof data.artifactId === "string" ? data.artifactId : null;
+  const versionN = typeof data.n === "number" ? data.n : undefined;
+  const summary = typeof data.summary === "string" ? data.summary : "";
+  const created = Boolean(data.created);
+  const text =
+    message.text.trim() ||
+    (created
+      ? "AI 根据聊天新建了方案"
+      : versionN !== undefined
+        ? `AI 根据聊天更新了方案 v${versionN}${summary ? `：${summary}` : ""}`
+        : "AI 根据聊天更新了方案");
+
+  const canUndo =
+    myRole !== "viewer" &&
+    !!artifactId &&
+    versionN !== undefined &&
+    versionN > 1 &&
+    !created &&
+    !!onUndoArtifactVersion;
+
+  async function handleConfirmUndo() {
+    if (!artifactId || versionN === undefined || !onUndoArtifactVersion || undoing) return;
+    setError(null);
+    setUndoing(true);
+    try {
+      const result = await onUndoArtifactVersion(artifactId, versionN);
+      if (result.ok) {
+        setConfirming(false);
+        setUndone(true);
+      } else if (result.conflict) {
+        setConfirming(false);
+      } else {
+        setError(result.error);
+      }
+    } finally {
+      setUndoing(false);
+    }
+  }
+
+  return (
+    <div className="artifact-event-card artifact-event-card--auto">
+      <div className="artifact-event-card__head">
+        <Stamp variant="ai" seed={`auto-card-${message.id}`}>
+          AI
+        </Stamp>
+        <span className="artifact-event-card__text">{text}</span>
+      </div>
+      {confirming ? (
+        <div className="artifact-event-card__confirm">
+          <p className="artifact-event-card__confirm-text">
+            撤回 v{versionN} 的改动？后续其他人的改动会保留。
+          </p>
+          <div className="artifact-event-card__actions">
+            <button
+              type="button"
+              className="artifact-event-card__btn artifact-event-card__btn--danger"
+              disabled={undoing}
+              onClick={() => void handleConfirmUndo()}
+            >
+              {undoing ? "撤回中…" : "确认撤回"}
+            </button>
+            <button
+              type="button"
+              className="artifact-event-card__btn artifact-event-card__btn--quiet"
+              disabled={undoing}
+              onClick={() => {
+                setConfirming(false);
+                setError(null);
+              }}
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="artifact-event-card__actions">
+          {artifactId && onOpenArtifactVersion ? (
+            <button
+              type="button"
+              className="artifact-event-card__btn"
+              onClick={() => onOpenArtifactVersion(artifactId, versionN, true)}
+            >
+              看改动
+            </button>
+          ) : null}
+          {canUndo && !undone ? (
+            <button
+              type="button"
+              className="artifact-event-card__btn artifact-event-card__btn--danger"
+              onClick={() => {
+                setError(null);
+                setConfirming(true);
+              }}
+            >
+              撤回
+            </button>
+          ) : undone ? (
+            <span className="artifact-event-card__status" role="status">
+              已撤回
+            </span>
+          ) : null}
+        </div>
+      )}
+      {error ? (
+        <p className="artifact-event-card__error" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export function Timeline({
   roomId,
   ownerId,
@@ -82,6 +213,7 @@ export function Timeline({
   onRetryAi,
   onOpenInvites,
   onOpenArtifactVersion,
+  onUndoArtifactVersion,
 }: TimelineProps) {
   const [showNewPill, setShowNewPill] = useState(false);
   const [highlightedIds, setHighlightedIds] = useState<Set<string>>(() => new Set());
@@ -327,9 +459,16 @@ export function Timeline({
                 ) : null}
 
                 {msg.kind === "system" ? (
-                  msg.event === "artifact.created" ||
-                  msg.event === "artifact.version" ||
-                  msg.event === "artifact.reverted" ? (
+                  msg.event === "artifact.auto" ? (
+                    <ArtifactAutoCard
+                      message={msg}
+                      myRole={myRole}
+                      onOpenArtifactVersion={onOpenArtifactVersion}
+                      onUndoArtifactVersion={onUndoArtifactVersion}
+                    />
+                  ) : msg.event === "artifact.created" ||
+                    msg.event === "artifact.version" ||
+                    msg.event === "artifact.reverted" ? (
                     (() => {
                       const createdArtifact = msg.data?.artifact as { id?: string } | undefined;
                       const artifactId =

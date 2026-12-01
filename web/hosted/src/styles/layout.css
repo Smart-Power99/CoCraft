@@ -445,6 +445,84 @@
   color: var(--ink);
 }
 
+.artifact-event-card--auto {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 9px 11px;
+}
+
+.artifact-event-card__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.artifact-event-card__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.artifact-event-card__btn--danger {
+  border-color: var(--red);
+  color: var(--ink);
+}
+
+.artifact-event-card__btn--danger:hover:not(:disabled) {
+  background: var(--sticky-pink);
+  color: var(--ink);
+}
+
+.artifact-event-card__btn--quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-soft);
+}
+
+.artifact-event-card__btn--quiet:hover:not(:disabled) {
+  background: var(--paper-shade);
+  color: var(--ink);
+}
+
+.artifact-event-card__btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.artifact-event-card__confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--pencil-mark);
+}
+
+.artifact-event-card__confirm-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.artifact-event-card__status {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--pencil);
+}
+
+.artifact-event-card__error {
+  margin: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--red);
+  border-radius: 4px;
+  background: var(--slip);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
 /* Room list (Section 3.3: yellow notepad + blue rules + highlighter active) */
 .room-list-block {
   display: flex;

@@ -12,9 +12,11 @@ import {
   openArtifactView,
   PresenceAvatars,
   Stage,
+  undoArtifactVersion,
   useArtifact,
   useRoomArtifacts,
   VersionRail,
+  type UndoResult,
 } from "../stage";
 import { useApp } from "../state/AppContext";
 import { useRoom } from "../state/useRoom";
@@ -179,12 +181,31 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
   );
 
   const handleOpenArtifactVersion = useCallback(
-    (artifactId: string, versionN?: number) => {
+    (artifactId: string, versionN?: number, showChanges?: boolean) => {
       selectArtifact(artifactId);
-      openArtifactView(roomId, artifactId, versionN ? `version:${versionN}` : "head", !!versionN);
+      openArtifactView(
+        roomId,
+        artifactId,
+        versionN ? `version:${versionN}` : "head",
+        showChanges ?? !!versionN,
+      );
       if (!isDesktop) {
         setMobileTab("stage");
       }
+    },
+    [isDesktop, roomId, selectArtifact],
+  );
+
+  const handleUndoArtifactVersion = useCallback(
+    async (artifactId: string, versionN: number): Promise<UndoResult> => {
+      const result = await undoArtifactVersion(roomId, artifactId, versionN);
+      if (!result.ok && result.conflict) {
+        selectArtifact(artifactId);
+        if (!isDesktop) {
+          setMobileTab("stage");
+        }
+      }
+      return result;
     },
     [isDesktop, roomId, selectArtifact],
   );
@@ -486,6 +507,7 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
               onRetryAi={handleRetryAi}
               onOpenInvites={openInvites}
               onOpenArtifactVersion={handleOpenArtifactVersion}
+              onUndoArtifactVersion={handleUndoArtifactVersion}
             />
           </>
         )}
