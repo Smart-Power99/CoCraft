@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readConfig } from "../src/hosted/config.mjs";
 import { applyPatch, runPatchEditor } from "../src/hosted/artifacts/patch-editor.mjs";
-import { testSecret } from "./hosted-helpers.mjs";
+import { bounded, testSecret } from "./hosted-helpers.mjs";
 import { fakeUpstream } from "./hosted-upstream.mjs";
 
 const heading = { id: "heading1", type: "heading", text: "## 时间" };
@@ -56,6 +56,27 @@ test("no_change、空操作和没有实际改动都不产生新版本", () => {
   assert.equal(applyPatch(null, { no_change: "还没有结论" }).changed, false);
 });
 
+test("预览可指定块 id，光标指向临时名对应的块或标题拆出的正文", () => {
+  const reserved = { ...date, id: "P0000001" };
+  let typingId;
+  function preview(ops) {
+    let sequence = 0;
+    return applyPatch({ ...snapshot, blocks: [heading, reserved] }, { ops }, {
+      newId: () => `P${String(++sequence).padStart(7, "0")}`,
+      onTypingId: id => { typingId = id; },
+    });
+  }
+
+  const insert = { op: "insert", id: "n1", type: "heading", text: "## 集合\n虹桥站" };
+  const { blocks } = preview([insert]);
+  assert.deepEqual(blocks.map(({ id }) => id), ["P0000002", "P0000003", heading.id, reserved.id]);
+  assert.equal(typingId, "P0000003");
+  preview([insert, { op: "replace", id: "n1", text: "## 交通" }]);
+  assert.equal(typingId, "P0000002");
+  preview([insert, { op: "delete", id: reserved.id }]);
+  assert.equal(typingId, null);
+});
+
 function edit(upstream, options = {}) {
   const { defaultGateway: settings } = readConfig({ ...upstream.env, WE_FAMILY_SECRET: testSecret });
   return runPatchEditor({
@@ -79,13 +100,36 @@ test("一次请求只带 submit 工具，参数不完全合法时也按原始输
   assert.equal(upstream.requestCount, 1);
 });
 
+test("submit 的参数还没收完时即可解析，阶段只切换一次", { timeout: 10_000 }, async t => {
+  const upstream = await fakeUpstream(t);
+  const firstPartial = Promise.withResolvers();
+  const phases = [];
+  const result = edit(upstream, {
+    onPhase: phase => phases.push(phase),
+    onPartial: patch => firstPartial.resolve(patch),
+  });
+  const request = await upstream.next();
+  request.chunk({ reasoning_content: "比对当前安排。" });
+  request.chunk({ reasoning_content: "准备更新日期。" });
+  request.toolInput('{"ops":[{"op":"replace","id":"date0001","text":"12 月', "submit");
+  assert.deepEqual(await bounded(firstPartial.promise, "未收到半截参数"), {
+    ops: [{ op: "replace", id: date.id, text: "12 月" }],
+  });
+  request.toolInput(' 3 日"}]}');
+  request.done("tool_calls");
+  assert.equal((await result).blocks[1].text, "12 月 3 日");
+  assert.deepEqual(phases, ["thinking", "writing"]);
+});
+
 test("模型直接在正文里写 JSON 也认；什么都没交回时报错", { timeout: 10_000 }, async t => {
   const upstream = await fakeUpstream(t);
-  const fromText = edit(upstream);
+  const phases = [];
+  const fromText = edit(upstream, { onPhase: phase => phases.push(phase) });
   const first = await upstream.next();
   first.write('```json\n{"ops":[{"op":"replace","id":"date0001","text":"12 月 3 日"}]}\n```');
   first.done();
   assert.equal((await fromText).blocks[1].text, "12 月 3 日");
+  assert.deepEqual(phases, ["writing"]);
 
   const empty = edit(upstream);
   const second = await upstream.next();

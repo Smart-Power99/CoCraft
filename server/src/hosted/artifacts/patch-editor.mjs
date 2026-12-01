@@ -1,4 +1,4 @@
-import { streamText, tool } from "ai";
+import { parsePartialJson, streamText, tool } from "ai";
 import { z } from "zod";
 import { createChatModel } from "../gateway.mjs";
 import { describeEdit, hasChanges, isTopAlias, singleLine, splitHeading } from "./ai-editor.mjs";
@@ -45,7 +45,7 @@ function blockType(type, text) {
 const clip = (text, max) => Array.from(text.trim()).slice(0, max).join("");
 
 // 把模型交回的 patch 应用到工作副本上，返回和 runBlockEditor 相同的结构
-export function applyPatch(snapshot, patch) {
+export function applyPatch(snapshot, patch, { newId = newBlockId, onTypingId } = {}) {
   const original = snapshot
     ? { title: validateTitle(snapshot.title), blocks: validateBlocks(snapshot.blocks) }
     : { title: "", blocks: [] };
@@ -54,11 +54,12 @@ export function applyPatch(snapshot, patch) {
   if (!ops.length) return noChange(original, reason);
 
   let title = original.title;
+  let typingId = null;
   const blocks = [...original.blocks];
   const used = new Set(blocks.map(({ id }) => id));
   const fresh = () => {
-    let id = newBlockId();
-    while (used.has(id)) id = newBlockId();
+    let id = newId();
+    while (used.has(id)) id = newId();
     used.add(id);
     return id;
   };
@@ -68,6 +69,7 @@ export function applyPatch(snapshot, patch) {
   const indexOf = id => blocks.findIndex(block => block.id === id);
 
   for (const raw of ops) {
+    typingId = null;
     const op = opAliases[String(raw.op ?? "").trim().toLowerCase()] ?? (raw.id == null ? "insert" : "replace");
     const text = typeof raw.text === "string" ? clip(raw.text, LIMITS.maxText) : "";
     if (op === "delete") {
@@ -79,16 +81,20 @@ export function applyPatch(snapshot, patch) {
       const index = raw.id == null ? -1 : indexOf(resolve(raw.id));
       // 找不到目标时当作新增，信息不丢
       if (index === -1) {
-        if (text) insert({ ...raw, after: undefined, id: undefined }, text, "$end");
+        if (text) typingId = insert({ ...raw, after: undefined, id: undefined }, text, "$end");
         continue;
       }
       if (!text) continue;
       const heading = splitHeading(blocks[index].type, text);
       blocks[index] = { ...blocks[index], text: heading.text };
-      if (heading.body) blocks.splice(index + 1, 0, { id: fresh(), type: "paragraph", text: heading.body });
+      typingId = blocks[index].id;
+      if (heading.body) {
+        typingId = fresh();
+        blocks.splice(index + 1, 0, { id: typingId, type: "paragraph", text: heading.body });
+      }
       continue;
     }
-    if (text) insert(raw, text);
+    if (text) typingId = insert(raw, text);
   }
 
   function insert(raw, text, forced) {
@@ -116,6 +122,7 @@ export function applyPatch(snapshot, patch) {
     for (const [key, id] of tails) if (id === previous) tails.set(key, last);
     tails.set(anchor, last);
     if (raw.id != null && String(raw.id).trim()) names.set(String(raw.id).trim(), id);
+    return last;
   }
 
   if (typeof patch.title === "string" && patch.title.trim()) title = validateTitle(clip(patch.title, LIMITS.maxTitle));
@@ -124,6 +131,7 @@ export function applyPatch(snapshot, patch) {
     title = heading ? clip(heading.text.replace(/^#+\s*/, ""), LIMITS.maxTitle) : "方案";
   }
   const after = { title, blocks: validateBlocks(blocks) };
+  onTypingId?.(typingId);
   const changed = snapshot ? hasChanges(original, after) : after.blocks.length > 0;
   if (!changed) return noChange(original, reason);
   let summary = "";
@@ -145,7 +153,7 @@ function parseText(text) {
   catch { return null; }
 }
 
-export async function runPatchEditor({ settings, snapshot, system, messages, signal, onReasoning, reasoningEffort, onPhase }) {
+export async function runPatchEditor({ settings, snapshot, system, messages, signal, reasoningEffort, onReasoning, onPhase, onPartial }) {
   const description = snapshot
     ? "一次交回对方案的全部改动；不需要修改时只填 no_change"
     : "目前还没有方案。有值得记录的信息时填 title 并用 insert 写入内容；没有时只填 no_change";
@@ -161,6 +169,8 @@ export async function runPatchEditor({ settings, snapshot, system, messages, sig
   let failed = false;
   let patch;
   let text = "";
+  let submitId;
+  let input = "";
   let phase;
   const advancePhase = next => {
     if (phase === next || phase === "writing") return;
@@ -178,7 +188,15 @@ export async function runPatchEditor({ settings, snapshot, system, messages, sig
       advancePhase("writing");
       text += part.text;
     }
-    if (part.type === "tool-input-delta" && part.delta) advancePhase("writing");
+    if (part.type === "tool-input-start" && part.toolName === "submit") submitId ??= part.id;
+    if (part.type === "tool-input-delta" && part.delta) {
+      advancePhase("writing");
+      if (onPartial && part.id === submitId) {
+        input += part.delta;
+        const { value } = await parsePartialJson(input);
+        if (!signal?.aborted && value && typeof value === "object" && !Array.isArray(value)) onPartial(value);
+      }
+    }
     // 参数不完全符合 schema 的调用也会带着原始输入到这里，交给 applyPatch 宽容处理
     if (part.type === "tool-call" && part.toolName === "submit" && patch === undefined) {
       patch = typeof part.input === "string" ? parseText(part.input) : part.input;

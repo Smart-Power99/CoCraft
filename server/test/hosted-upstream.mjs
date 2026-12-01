@@ -30,6 +30,10 @@ export async function fakeUpstream(t) {
     const request = {
       body, chunk, closed, receivedAt: Date.now(),
       write(text) { chunk({ role: "assistant", content: text }); },
+      toolInput(delta, name) {
+        const start = name ? { id: `call-${requestNumber}-0`, type: "function" } : {};
+        chunk({ tool_calls: [{ index: 0, ...start, function: { name, arguments: delta } }] });
+      },
       tools(...calls) {
         chunk({ role: "assistant", tool_calls: calls.map(([name, args], index) => ({
           index, id: `call-${requestNumber}-${index}`, type: "function",
