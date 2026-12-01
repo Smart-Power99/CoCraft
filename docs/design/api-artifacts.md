@@ -1,6 +1,6 @@
 # CoCraft 接口契约 · C 阶段（作品与版本）
 
-在 [api.md](api.md) 的基础上扩展。通用约定、错误格式、鉴权和来源校验都和 api.md 第 1 节相同。设计说明见 [c-artifacts.md](c-artifacts.md) 和 [auto-organize.md](auto-organize.md)。
+在 [api.md](api.md) 的基础上扩展。通用约定、错误格式、鉴权和来源校验都和 api.md 第 1 节相同。设计说明见 [c-artifacts.md](c-artifacts.md)、[auto-organize.md](auto-organize.md) 和 [auto-live.md](auto-live.md)。
 
 ## 1. 数据结构
 
@@ -80,6 +80,28 @@ type RoomAuto = {
   enabled: boolean;
   status: "idle" | "pending" | "working" | "unavailable" | "limit";
   artifactId: string | null;  // working 时已知的目标作品 id，其余情况为 null
+  phase: "waiting" | "reading" | "thinking" | "writing" | null;
+  messageIds: string[];       // 待整理或正在整理的普通消息 id，按 seq 排列
+  likely: boolean;            // messageIds 中是否有消息满足即时提示规则
+  startedAt: string | null;   // working 开始的 ISO 时间
+};
+
+type AutoDone = {
+  messageIds: string[];
+  outcome: "changed" | "no_change" | "failed" | "cancelled";
+  artifactId: string | null;
+  versionId: string | null;
+};
+
+type AutoPreview = {
+  artifactId: string | null;
+  baseVersionId: string | null;
+  title: string;
+  blocks: Block[];
+  newIds: string[];
+  changedIds: string[];
+  removedIds: string[];
+  typingId: string | null;
 };
 ```
 
@@ -118,7 +140,17 @@ type RoomAuto = {
 | `GET /api/rooms/:id` | — | 房间详情增加 `auto: RoomAuto` |
 | `PATCH /api/rooms/:id` | `{ name?, autoOrganize?: boolean }`，至少提供一项，仅房主可调用 | `{ room }`。开关变更时产生 `room.auto_organize_changed` 时间线消息和 `auto` 即时事件 |
 
-`pending` 表示等待凑够一批消息或等待房间 AI 空闲。`working` 表示自动整理已开始，若正在创建第一份方案，`artifactId` 为 `null`。缺少默认模型时状态为 `unavailable`。当前自然日额度用完时状态为 `limit`，自然日按 `WE_FAMILY_TIMEZONE` 计算。
+- `pending` 对应 `phase: "waiting"`，表示等待凑够一批消息或等待房间 AI 空闲。`startedAt` 为 `null`。
+- `working` 使用当前批次的 `messageIds` 和 `likely`。期间收到的新消息排入下一批。`reading` 等待模型首段输出，`thinking` 表示模型正在思考，`writing` 表示已收到改动参数或正文。若模型直接输出改动，阶段可以从 `reading` 直接进入 `writing`。
+- `idle`、`unavailable` 和 `limit` 的 `phase`、`artifactId`、`startedAt` 均为 `null`，`messageIds` 为 `[]`，`likely` 为 `false`。缺少默认模型时状态为 `unavailable`。当前自然日额度用完时状态为 `limit`，自然日按 `WE_FAMILY_TIMEZONE` 计算。
+- `likely` 只供界面判断是否显示整理占位。模型仍会处理通过长度预筛的批次。
+
+| 自动整理配置 | 默认值 | 用途 |
+| --- | --- | --- |
+| `WE_FAMILY_AUTO_IDLE_MS` | `1500` | 最后一条未整理消息之后的静默时间，单位为毫秒 |
+| `WE_FAMILY_AUTO_MAX_WAIT_MS` | `10000` | 第一条未整理消息的最长等待时间，单位为毫秒 |
+| `WE_FAMILY_AUTO_DAILY_LIMIT` | `150` | 每个房间每天的整理次数，设为 `0` 时停用 |
+| `WE_FAMILY_AUTO_REASONING_EFFORT` | 空 | 可设为 `low`、`medium` 或 `high`，仅自动整理的请求带上 `reasoning_effort` |
 
 ### 作品
 
@@ -211,18 +243,24 @@ diff 的 `ref` 可以是以下几种：
 | event | data | 发给谁 |
 | --- | --- | --- |
 | `presence` | `Presence`，或者 `{ userId, activity: "gone" }` | 房间所有人 |
-| `auto` | `RoomAuto`，状态变化时发送 | 房间所有人 |
+| `auto` | `RoomAuto`，普通消息保存后即时发送，阶段和状态变化时也发送 | 房间所有人 |
+| `auto.done` | `AutoDone`，每轮实际发起模型请求的整理结束时发送一次 | 房间所有人 |
+| `auto.preview` | `AutoPreview`，`writing` 阶段每 150 毫秒最多发送一帧 | 房间所有人 |
 | `draft` | `{ artifactId, userId, rev, baseN, changed }` | 房间所有人 |
 | `proposal` | `{ artifactId, proposal: Proposal }` | 房间所有人 |
 | `proposal.delta` / `proposal.reasoning` | `{ artifactId, id, text }`，追加文本 | 房间所有人 |
 | `console` | `{ artifactId, message: ConsoleMessage }` | 只发给本人 |
 | `console.delta` / `console.reasoning` | `{ artifactId, id, text }`，追加文本 | 只发给本人 |
 
+`auto.done` 的 `changed` 结果带有提交的 `artifactId` 和 `versionId`，在 `artifact.auto` 时间线消息之后到达。`no_change` 表示整理结束且主线没有新版本。`failed` 表示重试后仍失败，批次保留到下次整理。`cancelled` 表示本轮被关闭开关或服务停机打断。这三种结果的版本和作品 ID 均为 `null`。
+
+`auto.preview` 的 `blocks` 是基于 `baseVersionId` 得出的完整块列表。新建方案时 `artifactId` 和 `baseVersionId` 均为 `null`。`newIds`、`changedIds`、`removedIds` 对应预览相对基线的新增、修改和删除块。新增块的临时 ID 以 `P` 开头，后跟七位数字。`typingId` 是最后一个操作正在写入的块，若无写入则为 `null`。收到正式版本的 `artifact.auto` 消息或 `auto.done` 后清除预览。
+
 - **连接建立时的快照**：除了 B 阶段的 snapshot，如果有正在进行的操作台回复或候选生成，也各发一次，带上当前的全文：
   - 操作台：`event: console`。
   - 候选：`event: proposal`。
 
-客户端初次进入或重连时通过房间详情获取 `auto`。当前新增的 SSE 事件包括 `artifact.*` 和 `room.auto_organize_changed` 时间线消息，以及 `auto`、`presence` 和 `draft` 即时事件。候选和操作台的 SSE 事件及快照随对应端点开放。
+客户端初次进入或重连时通过房间详情获取 `auto`。候选和操作台的 SSE 事件及快照随对应端点开放。
 
 ## 5. 客户端要点
 

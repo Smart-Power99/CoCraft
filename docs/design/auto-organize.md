@@ -1,7 +1,7 @@
 # 自动整理：从聊天里提取信息，自动改方案
 
 > 设计：Opus 5.5　后端：GPT-6.2 Sol　前端：Gemini 4 Neon
-> 基于 [c-artifacts.md](c-artifacts.md) 和 [api-artifacts.md](api-artifacts.md) 扩展。
+> 基于 [c-artifacts.md](c-artifacts.md) 和 [api-artifacts.md](api-artifacts.md) 扩展。即时反馈与预览见 [auto-live.md](auto-live.md)。
 
 ## 1. 要做成什么
 
@@ -36,7 +36,7 @@
 - `WE_FAMILY_AUTO_REASONING_EFFORT` 可设置为 `low`、`medium` 或 `high`，让自动整理请求带上 `reasoning_effort`。默认留空。
 - 额度按实际启动的模型任务计次。服务运行时，用完额度后收到的批次会等到次日再处理。额度设为 `0` 时自动整理停止运行。
 - 默认模型没有配置时，自动整理不运行，房间的 `auto.status` 为 `unavailable`。
-- **思考过程不推送**。只推送状态，表示 AI 正在整理，见第 6 节。
+- 模型思考阶段用 `auto.phase` 表示，预览来自模型输出的改动参数。详见 [auto-live.md](auto-live.md)。
 
 ## 4. AI 编辑器
 
@@ -138,9 +138,8 @@ text: "AI 根据聊天更新了「行程方案」v5：明天去上海"
 - `PATCH /api/rooms/:id { autoOrganize: boolean }`：只有房主可以修改。修改后写一条 system 消息：「小林 关闭了自动整理」或「小林 打开了自动整理」。
   - 房主也可以在同一次请求中传 `name`。响应为 `{ room }`。开关变化时，system 消息的 `event` 为 `room.auto_organize_changed`，`data` 为 `{ by, autoOrganize }`。
   - 关闭时取消当前整理，并从重新打开后的普通消息开始整理。
-- `GET /api/rooms/:id` 新增 `auto: { enabled, status: "idle" | "pending" | "working" | "unavailable" | "limit", artifactId: string | null }`。
-  - `artifactId` 在 `working` 且已知目标作品时返回作品 id，其余情况为 `null`。
-- 新增即时 SSE 事件 `auto`，data 和上面的 auto 相同，发给房间所有人，状态变化时推送。
+- `GET /api/rooms/:id` 返回 `auto: RoomAuto`。`artifactId` 在 `working` 且已知目标作品时返回作品 id，其余情况为 `null`。
+- 即时 SSE 通过 `auto`、`auto.preview` 和 `auto.done` 向房间成员推送状态、预览和结果。字段见 [api-artifacts.md](api-artifacts.md)。
 - 版本数据增加字段：`VersionSummary.origin: "push" | "merge" | "revert" | "undo" | "auto" | "create" | "rename"`，以及 `sourceMessages: string[]`（只有 auto 版本才有值）。
 
 ## 8. 数据迁移（user_version 5）
@@ -161,7 +160,7 @@ CREATE TABLE auto_usage (room_id TEXT NOT NULL, day TEXT NOT NULL, count INTEGER
 - **舞台**：
   - 查看 auto 版本时（包括新版本刚到来时），默认打开「显示改动」，对比它的父版本，用红色标出，点击可以看原来的内容。这个能力已有，需要确认它对版本视图同样生效。
   - 舞台顶部贴一张便签：「这一版是 AI 根据 小林、阿周 的 3 条聊天整理的」，以及「看来源消息」（聊天栏滚动到这几条消息并高亮）和「撤回这一版」。
-- **状态**：`auto.status` 为 working 时，舞台顶栏显示「AI 正在根据聊天整理…」，带呼吸圆点；为 pending 时不显示，避免打扰；为 limit 时，在设置里提示"今天的自动整理次数用完了"。
+- **状态**：舞台和聊天按 [auto-live.md](auto-live.md) 展示整理占位、阶段和预览。`auto.status` 为 `limit` 时，在设置里提示「今天的自动整理次数用完了」。
 - **设置**：在房间的成员与邀请面板里，加一个房主可以操作的开关「自动整理聊天」，说明文字为「大家聊到的时间、地点、分工等，会被 AI 自动写进方案；改动可以查看和撤回」。默认模型不可用时，开关禁用并说明原因。
 - 版本列表：auto 版本加一个印章「自动整理」，undo 版本加「撤回」。
 
