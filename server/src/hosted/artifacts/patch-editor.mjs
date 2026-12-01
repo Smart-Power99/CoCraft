@@ -39,7 +39,7 @@ function blockType(type, text) {
   const name = typeof type === "string" ? type.trim().toLowerCase() : "";
   if (BLOCK_TYPES.includes(name)) return name;
   if (typeAliases[name]) return typeAliases[name];
-  return /^#{1,3} /.test(text.trim()) ? "heading" : "paragraph";
+  return /^#{1,3}\s/.test(text.trim()) ? "heading" : "paragraph";
 }
 
 const clip = (text, max) => Array.from(text.trim()).slice(0, max).join("");
@@ -67,11 +67,14 @@ export function applyPatch(snapshot, patch, { newId = newBlockId, onTypingId } =
   const tails = new Map();       // 插入位置 → 该位置最近插入的块，保证同一位置的多块按顺序排列
   const resolve = ref => names.get(String(ref).trim()) ?? String(ref).trim();
   const indexOf = id => blocks.findIndex(block => block.id === id);
+  const originalIds = new Set(blocks.map(({ id }) => id));
 
   for (const raw of ops) {
     typingId = null;
     const op = opAliases[String(raw.op ?? "").trim().toLowerCase()] ?? (raw.id == null ? "insert" : "replace");
-    const text = typeof raw.text === "string" ? clip(raw.text, LIMITS.maxText) : "";
+    let text = typeof raw.text === "string" ? clip(raw.text, LIMITS.maxText) : "";
+    // 只有 # 的文本没有内容（流式参数里常见：标题名还没写出来）
+    if (/^#+$/.test(text)) text = "";
     if (op === "delete") {
       const index = raw.id == null ? -1 : indexOf(resolve(raw.id));
       if (index !== -1) blocks.splice(index, 1);
@@ -109,6 +112,11 @@ export function applyPatch(snapshot, patch, { newId = newBlockId, onTypingId } =
       // 引用了不存在的块：追加到末尾
       if (found === -1) anchor = "$end";
       index = found === -1 ? blocks.length : found + 1;
+    }
+    // 实测（glm-5.3-flash）：模型把「集合」插在「## 地点」正下方，再把新小节「## 分工」接在它后面，
+    // 原来「地点」下的「上海」就被挤到了文档末尾。新小节标题不能切开已有小节的正文：顺延到正文之后。
+    if (type === "heading" && anchor !== "$top") {
+      while (index < blocks.length && blocks[index].type !== "heading" && originalIds.has(blocks[index].id)) index++;
     }
     const heading = splitHeading(type, text);
     const id = fresh();

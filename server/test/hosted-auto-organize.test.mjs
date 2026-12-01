@@ -80,7 +80,7 @@ test("即时提示按去空白后的字数、数字、时间词和安排词判�
   for (const text of ["明天去上海", "编号为42", "九　点可以", "半 天以后", "原价两元", "星期六可以", "大后天也行", "月底合适吗", "我们AA吧", "计划取消吧"]) {
     assert.equal(likelyRelevant(text), true, text);
   }
-  for (const text of ["", "去 上海", "去 😊😀", "两　元", "一言为定", "大家早上好", "天气真不错"]) {
+  for (const text of ["", "去 上海", "去 😊😀", "两　元", "一言为定", "大家早上好", "天气真不错", "哈哈今天好累"]) {
     assert.equal(likelyRelevant(text), false, text);
   }
 });
@@ -326,14 +326,14 @@ test("边写边预览节流并合并最新参数，块 id 稳定且正式提交�
   assert.deepEqual(await stream.next(), pendingEvent([sent.id], true));
   assert.deepEqual(await stream.next(), reading);
 
-  // 只收到半个标题前缀时，无法应用预览，但已经进入 writing。
-  request.toolInput('{"ops":[{"op":"delete","id":"removed1"},{"op":"replace","id":"heading1","text":"#', "submit");
+  // 块 id 只收到一半时，还对不上任何块，不发预览，但已经进入 writing。
+  request.toolInput('{"ops":[{"op":"delete","id":"remov', "submit");
   const writing = autoEvent("working", { ...reading.data, phase: "writing" });
   assert.deepEqual(await stream.next(), writing);
   assert.deepEqual((await detail()).auto, writing.data);
 
   const burstAt = performance.now();
-  request.toolInput(' 新行程"},{"op":"insert","after":null,"type":"paragraph","text":"高铁');
+  request.toolInput('ed1"},{"op":"replace","id":"heading1","text":"# 新行程"},{"op":"insert","after":null,"type":"paragraph","text":"高铁');
   request.toolInput("虹桥");
   request.toolInput("站集合");
   const preview = text => ({

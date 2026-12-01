@@ -47,6 +47,25 @@ test("已有方案：原地改日期，不认识的 replace 当作新增，不�
   assert.deepEqual(snapshot.blocks, [heading, date]);
 });
 
+test("新小节不会切开已有小节的正文；只有 # 的半截标题不写入", () => {
+  // glm-5.3-flash 实测：集合插在「## 地点」正下方，新小节接在它后面，原来的「上海」被挤到末尾
+  const place = { id: "place001", type: "heading", text: "## 地点" };
+  const city = { id: "city0001", type: "paragraph", text: "上海（小林）" };
+  const result = applyPatch({ title: "上海之行", blocks: [heading, date, place, city] }, {
+    ops: [
+      { op: "insert", after: place.id, id: "n1", type: "paragraph", text: "9 点虹桥站集合" },
+      { op: "insert", after: "n1", id: "n2", type: "heading", text: "## 分工" },
+      { op: "insert", after: "n2", type: "paragraph", text: "阿周订高铁票" },
+      { op: "insert", after: date.id, text: "##" },
+    ],
+  });
+  assert.deepEqual(shape(result), [
+    ["heading", "## 时间"], ["paragraph", "12 月 2 日（小林）"],
+    ["heading", "## 地点"], ["paragraph", "9 点虹桥站集合"], ["paragraph", "上海（小林）"],
+    ["heading", "## 分工"], ["paragraph", "阿周订高铁票"],
+  ]);
+});
+
 test("no_change、空操作和没有实际改动都不产生新版本", () => {
   assert.deepEqual(applyPatch(snapshot, { no_change: "只是闲聊" }), {
     changed: false, ...snapshot, summary: "", noChangeReason: "只是闲聊",
