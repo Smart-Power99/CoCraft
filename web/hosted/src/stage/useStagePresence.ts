@@ -3,14 +3,15 @@ import { artifactsApi, type Presence, type PresenceInput, type StageView } from 
 
 const HEARTBEAT = 15_000;
 const EXPIRY = 45_000;
-const REPORT_INTERVAL = 650;
+const RATE_WINDOW_MS = 1_100;
+const RATE_MAX_REQUESTS = 2;
 
 type Reporter = {
   report: (update: PresenceInput) => void;
   cancel: () => void;
 };
 
-// Share one throttled reporter per room so artifact switches and rapid focus changes stay under 2 req/s.
+// Share one 2-req/window reporter per room so rapid switches stay within server rate limits (2/s).
 const reporters = new Map<string, Reporter>();
 
 function getPresenceReporter(roomId: string): Reporter {
@@ -19,18 +20,27 @@ function getPresenceReporter(roomId: string): Reporter {
 
   let pending: PresenceInput | null = null;
   let running = false;
-  let lastSent = -Infinity;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const sentAt: number[] = [];
+
+  function nextAllowedAt(now: number): number {
+    while (sentAt.length > 0 && now - sentAt[0]! >= RATE_WINDOW_MS) {
+      sentAt.shift();
+    }
+    if (sentAt.length < RATE_MAX_REQUESTS) return now;
+    return sentAt[0]! + RATE_WINDOW_MS;
+  }
 
   function schedule() {
     clearTimeout(timer);
     if (!pending || running || document.visibilityState !== "visible") return;
+    const delay = Math.max(0, nextAllowedAt(Date.now()) - Date.now());
     timer = setTimeout(() => {
       const update = pending;
       if (!update || document.visibilityState !== "visible") return;
       pending = null;
       running = true;
-      lastSent = Date.now();
+      sentAt.push(Date.now());
       void artifactsApi
         .postPresence(roomId, update)
         .catch(() => undefined)
@@ -38,7 +48,7 @@ function getPresenceReporter(roomId: string): Reporter {
           running = false;
           schedule();
         });
-    }, Math.max(0, lastSent + REPORT_INTERVAL - Date.now()));
+    }, delay);
   }
 
   const reporter: Reporter = {
