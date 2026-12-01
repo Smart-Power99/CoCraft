@@ -500,6 +500,8 @@
 .cs-rail-row:is(:hover, [aria-pressed="true"]) .cs-version-detail { color: var(--ink-soft, #4a423b); }
 .cs-version-detail > time { flex: none; }
 .cs-stamp { font-size: 12px; line-height: 1.15; padding: 1px 4px; border: 1px solid currentColor; border-radius: 3px 5px 3px 4px; color: var(--you-deep, #1f3b7a); transform: rotate(-3deg); }
+.cs-stamp--auto { color: var(--red, #c2412d); }
+.cs-stamp--undo { color: var(--ink-soft, #4a423b); }
 .cs-rail-revert { padding: 0 8px 10px; font-size: 13px; }
 .cs-rail-revert > p { margin: 0 0 6px; }
 .cs-rail-revert .cs-actions { gap: 4px; }

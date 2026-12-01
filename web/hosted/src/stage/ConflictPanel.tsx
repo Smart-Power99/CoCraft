@@ -24,13 +24,27 @@ function ConflictText({ block }: { block: Block | null }) {
 
 type ConflictBlockProps = {
   conflict: Conflict;
-  theirs: string;
+  mineLabel: string;
+  theirsLabel: string;
+  baseLabel: string;
+  chooseMineLabel: string;
+  chooseTheirsLabel: string;
   choice?: Resolution;
   disabled: boolean;
   onChoose: (choice: Resolution) => void;
 };
 
-function ConflictBlock({ conflict, theirs, choice, disabled, onChoose }: ConflictBlockProps) {
+function ConflictBlock({
+  conflict,
+  mineLabel,
+  theirsLabel,
+  baseLabel,
+  chooseMineLabel,
+  chooseTheirsLabel,
+  choice,
+  disabled,
+  onChoose,
+}: ConflictBlockProps) {
   const defaultType = conflict.mine?.type ?? conflict.theirs?.type ?? conflict.base?.type ?? "paragraph";
   const [custom, setCustom] = useState<MergeText | null>(null);
 
@@ -48,11 +62,11 @@ function ConflictBlock({ conflict, theirs, choice, disabled, onChoose }: Conflic
   return (
     <article className="cs-conflict-row" data-stage-conflict={conflict.blockId}>
       <div className="cs-conflict-pair">
-        <ConflictPaper name="我的" block={conflict.mine} />
-        <ConflictPaper name={theirs} block={conflict.theirs} />
+        <ConflictPaper name={mineLabel} block={conflict.mine} />
+        <ConflictPaper name={theirsLabel} block={conflict.theirs} />
       </div>
       <details className="cs-conflict-base">
-        <summary>原来的</summary>
+        <summary>{baseLabel}</summary>
         <ConflictText block={conflict.base} />
       </details>
       <div className="cs-actions">
@@ -63,7 +77,7 @@ function ConflictBlock({ conflict, theirs, choice, disabled, onChoose }: Conflic
           disabled={disabled}
           onClick={() => onChoose("mine")}
         >
-          用我的
+          {chooseMineLabel}
         </button>
         <button
           type="button"
@@ -72,7 +86,7 @@ function ConflictBlock({ conflict, theirs, choice, disabled, onChoose }: Conflic
           disabled={disabled}
           onClick={() => onChoose("theirs")}
         >
-          用他的
+          {chooseTheirsLabel}
         </button>
         <button
           type="button"
@@ -128,15 +142,34 @@ type Props = {
 export function ConflictPanel({ conflict, disabled, working, error, onSubmit, onReturn }: Props) {
   const [choices, setChoices] = useState<Resolutions>({});
   const unresolved = conflict.blocks.filter(({ blockId }) => !choices[blockId]).length;
-  const theirs = `${authorName(conflict.head.author, conflict.head.authorKind)} 的（v${conflict.head.n}）`;
+  const isUndo = conflict.action === "undo";
+  const theirs = `${authorName(conflict.head.author, conflict.head.authorKind, conflict.head.origin)} 的（v${conflict.head.n}）`;
+  const heading = isUndo ? `撤回 v${conflict.versionN} 时有冲突` : "别人刚改过这里";
+  const mineLabel = isUndo ? `撤回 v${conflict.versionN} 后` : "我的";
+  const baseLabel = isUndo ? `v${conflict.versionN} 的内容` : "原来的";
+  const chooseMineLabel = isUndo ? "用撤回后的" : "用我的";
+  const chooseTheirsLabel = isUndo ? "保留当前主线" : "用他的";
+  const submitLabel = working
+    ? "处理中…"
+    : isUndo
+      ? "确认撤回"
+      : conflict.action === "rebase"
+        ? "合并主线"
+        : "推上去";
+  const returnLabel = isUndo ? "取消撤回" : "回到我的草稿";
 
   return (
     <>
       <div className="cs-stage-scroll">
         <section className="cs-sheet cs-conflict" aria-label="处理改动冲突">
           <h1>
-            <span className="cs-swipe">别人刚改过这里</span>
+            <span className="cs-swipe">{heading}</span>
           </h1>
+          {isUndo && (
+            <p className="cs-caption">
+              撤回 v{conflict.versionN} 和当前主线 v{conflict.head.n} 改到了同一块，请逐块选择保留哪一份。
+            </p>
+          )}
           <p className="cs-conflict-progress" aria-live="polite">
             {unresolved ? `还有 ${unresolved} 处要处理` : "改动都已处理"}
           </p>
@@ -144,7 +177,11 @@ export function ConflictPanel({ conflict, disabled, working, error, onSubmit, on
             <ConflictBlock
               key={block.blockId}
               conflict={block}
-              theirs={theirs}
+              mineLabel={mineLabel}
+              theirsLabel={theirs}
+              baseLabel={baseLabel}
+              chooseMineLabel={chooseMineLabel}
+              chooseTheirsLabel={chooseTheirsLabel}
               choice={choices[block.blockId]}
               disabled={disabled}
               onChoose={(choice) =>
@@ -168,10 +205,10 @@ export function ConflictPanel({ conflict, disabled, working, error, onSubmit, on
               disabled={disabled || unresolved > 0}
               onClick={() => onSubmit(choices)}
             >
-              {working ? "处理中…" : conflict.action === "rebase" ? "合并主线" : "推上去"}
+              {submitLabel}
             </button>
             <button type="button" className="cs-button" disabled={working} onClick={onReturn}>
-              回到我的草稿
+              {returnLabel}
             </button>
           </div>
         </div>

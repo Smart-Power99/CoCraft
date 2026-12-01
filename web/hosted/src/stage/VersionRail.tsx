@@ -153,7 +153,12 @@ function VersionRailSurface({ roomId, artifactId, role, me, onOpenStage }: Versi
             <ol className="cs-rail-list">
               {history.versions.map((version) => {
                 const selected = view === `version:${version.n}`;
-                const author = authorName(version.author, version.authorKind);
+                const author = authorName(version.author, version.authorKind, version.origin);
+                const isAuto = version.origin === "auto";
+                const isUndo = version.origin === "undo";
+                const isMerged = version.merged || version.origin === "merge";
+                const isReverted = version.revertedFrom !== null;
+                const hasStamps = isAuto || isUndo || isMerged || isReverted;
                 return (
                   <li key={version.id}>
                     <button
@@ -175,10 +180,12 @@ function VersionRailSurface({ roomId, artifactId, role, me, onOpenStage }: Versi
                           {formatRoomListTime(version.createdAt)}
                         </time>
                       </span>
-                      {(version.merged || version.revertedFrom !== null) && (
+                      {hasStamps && (
                         <span className="cs-version-stamps">
-                          {version.merged && <span className="cs-stamp">合并</span>}
-                          {version.revertedFrom !== null && (
+                          {isAuto && <span className="cs-stamp cs-stamp--auto">自动整理</span>}
+                          {isUndo && <span className="cs-stamp cs-stamp--undo">撤回</span>}
+                          {isMerged && <span className="cs-stamp">合并</span>}
+                          {isReverted && (
                             <span className="cs-stamp">回到 v{version.revertedFrom}</span>
                           )}
                         </span>
