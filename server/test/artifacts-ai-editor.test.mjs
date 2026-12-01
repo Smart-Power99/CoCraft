@@ -62,15 +62,29 @@ test("新方案先创建后编辑，no_change 会丢弃未提交的工作副本"
   assert.deepEqual(await result, { changed: false, title: "", blocks: [], summary: "", noChangeReason: "仍在讨论" });
 });
 
-test("块编辑最多走八步，缺少 finish 时保留已校验的编辑和末段文字摘要", { timeout: 10_000 }, async t => {
+test("块编辑最多走八步，缺少 finish 时按实际改动生成说明，不用模型的过渡语", { timeout: 10_000 }, async t => {
   const upstream = await fakeUpstream(t);
   const result = edit(upstream);
   const first = await upstream.next();
-  first.write("字".repeat(61));
+  first.write("I'll update the plan first.");
   first.tools(["delete_block", { id: paragraph.id }]);
   for (let n = 2; n <= 8; n++) (await upstream.next()).tools(["set_title", { title: `行程方案 ${n}` }]);
   assert.deepEqual(await result, {
-    changed: true, title: "行程方案 8", blocks: [heading], summary: "字".repeat(60), noChangeReason: null,
+    changed: true, title: "行程方案 8", blocks: [heading], summary: "删了 1 块", noChangeReason: null,
   });
   assert.equal(upstream.requestCount, 8);
+});
+
+test("缺少 finish 时，改了内容说明改了哪块，只改标题说明新标题", { timeout: 10_000 }, async t => {
+  const changed = await fakeUpstream(t);
+  const edited = edit(changed);
+  (await changed.next()).tools(["replace_block", { id: paragraph.id, text: "西门见" }]);
+  (await changed.next()).done();
+  assert.equal((await edited).summary, "改了「西门见」");
+
+  const renamed = await fakeUpstream(t);
+  const titled = edit(renamed);
+  (await renamed.next()).tools(["set_title", { title: "上海行程" }]);
+  (await renamed.next()).done();
+  assert.equal((await titled).summary, "把标题改为「上海行程」");
 });

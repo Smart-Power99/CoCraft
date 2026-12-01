@@ -1,7 +1,8 @@
 import { isStepCount, streamText, tool } from "ai";
 import { z } from "zod";
 import { createChatModel } from "../gateway.mjs";
-import { BLOCK_TYPES, BlockError, newBlockId, validateBlocks, validateTitle } from "./blocks.mjs";
+import { BLOCK_TYPES, BlockError, blockHash, newBlockId, validateBlocks, validateTitle } from "./blocks.mjs";
+import { describeChange, diffTrees } from "./diff.mjs";
 
 const blockIdInput = z.object({ id: z.string() });
 const textInput = z.string();
@@ -119,5 +120,23 @@ export async function runBlockEditor({ settings, snapshot, system, messages, sig
     })
     : blocks.length > 0);
   if (!changed) return { changed: false, ...original, summary: "", noChangeReason: outcome?.reason ?? "方案没有变化" };
-  return { changed: true, title, blocks, summary: outcome?.summary ?? (lastText || "更新了方案"), noChangeReason: null };
+  // 模型没调 finish 时，按实际改动生成说明（如「改了「时间」等 2 块」），不用空泛的「更新了方案」
+  const summary = outcome?.summary ?? (describeEdit(original, { title, blocks }) || lastText || "更新了方案");
+  return { changed: true, title, blocks, summary, noChangeReason: null };
+}
+
+function describeEdit(before, after) {
+  const byHash = new Map();
+  const snapshot = ({ title, blocks }) => ({
+    title,
+    tree: blocks.map(block => {
+      const hash = blockHash(block.type, block.text);
+      byHash.set(hash, block);
+      return { id: block.id, hash };
+    }),
+  });
+  const blockOf = hash => byHash.get(hash);
+  const { entries } = diffTrees({ from: before.blocks.length ? snapshot(before) : null, to: snapshot(after), blockOf });
+  const text = describeChange({ entries, blockOf });
+  return text === "没有块改动" ? (after.title !== before.title ? `把标题改为「${after.title}」` : "") : text;
 }
