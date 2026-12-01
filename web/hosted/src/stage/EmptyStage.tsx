@@ -103,7 +103,7 @@ export function EmptyStage({
                   <h1 className="cs-ghost-title">
                     <span className="cs-swipe">{previewTitle}</span>
                   </h1>
-                ) : !previewTitle && autoPreview.blocks.length === 0 ? (
+                ) : !previewTitle ? (
                   <div className="cs-ghost-title-skel" aria-hidden="true" />
                 ) : null
               ) : (
