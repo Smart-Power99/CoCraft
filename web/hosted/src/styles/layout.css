@@ -873,7 +873,11 @@
 }
 
 .ai-reasoning__caret {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
+  font-size: 18px;
   line-height: 1;
   transition: transform 140ms ease;
 }
