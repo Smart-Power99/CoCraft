@@ -20,7 +20,7 @@ function queryInteger(value, field, min = 0, max = Number.MAX_SAFE_INTEGER) {
   return number;
 }
 
-export function createRoomRoutes({ auth, rooms, invites, messages, events, models, ai }) {
+export function createRoomRoutes({ auth, rooms, invites, messages, events, models, ai, content }) {
   return async function route({ path, url, req, res, body, authenticate, network }) {
     const { method } = req;
     if (path === "/api/rooms") {
@@ -62,6 +62,9 @@ export function createRoomRoutes({ auth, rooms, invites, messages, events, model
       return { ...identity, room: rooms.requireMember(roomId, identity.user.id) };
     };
     const initial = access();
+    if (initial.room.private_chat && action !== undefined &&
+      !["messages", "events", "read"].includes(action) && !/^ai\/[^/]+\/(stop|retry)$/.test(action)) fail("not_found");
+    if (initial.room.private_chat && action === undefined && method !== "GET") fail("not_found");
     // A request can pause while reading its body. Mutations call access again
     // immediately before touching room state.
     if (action === undefined) {
@@ -142,6 +145,7 @@ export function createRoomRoutes({ auth, rooms, invites, messages, events, model
       invites.revoke(room, user.id, inviteId);
       return res.writeHead(204).end();
     }
+    if (!initial.room.private_chat) return content(action, { req, res, body, access, initial });
     fail("not_found");
   };
 }

@@ -96,6 +96,103 @@ const deltaOf = (stream, id) => waitFor(stream, frame => frame.event === "delta"
 const finalOf = (stream, id) => waitFor(stream, frame => frame.event === "message"
   && frame.data.id === id && frame.data.status !== "streaming");
 
+test("个人对话隔离，聊天笔记和作品操作复用身份、权限与事件流", { timeout: 15_000 }, async t => {
+  const upstream = await fakeUpstream(t);
+  const app = await hosted(t, upstream.env);
+  await app.start();
+  const owner = await app.setup("小林");
+  const room = await createRoom(app, owner, "设计讨论");
+  const viewer = await register(app, await createInvite(app, room, owner, "viewer"), "小周");
+  function get(path, person = owner) { return app.call(path, "GET", undefined, person.cookie); }
+  function post(path, input, person = owner) { return app.call(path, "POST", input, person.cookie); }
+
+  const { chat } = (await post("/api/me/chats", {})).data;
+  const chatPath = "/api/rooms/" + chat.id;
+  assert.equal((await get(chatPath)).data.room.privateChat, true);
+  expectError(await get(chatPath, viewer), 404, "not_found");
+  expectError(await post(chatPath + "/invites", { role: "editor", expiresIn: "7d" }), 404, "not_found");
+  assert.deepEqual((await get("/api/me/chats", viewer)).data.chats, []);
+  assert.equal((await get("/api/rooms")).data.rooms.length, 1);
+  const privateStream = await subscribe(app, chatPath, owner, 0);
+  const greeting = await post(chatPath + "/messages", { clientId: "private-question", text: "我的私人问题" });
+  assert.equal(greeting.status, 201, JSON.stringify(greeting.data));
+  const personalModel = await upstream.next();
+  assert.match(personalModel.body.messages[0].content, /个人对话/);
+  assert.deepEqual(personalModel.body.messages.at(-1), { role: "user", content: "我的私人问题" });
+  personalModel.write("私下回复");
+  personalModel.done();
+  assert.equal((await finalOf(privateStream, greeting.data.aiMessage.id)).data.text, "私下回复");
+  assert.equal((await get("/api/me/chats")).data.chats[0].name, "我的私人问题");
+  await privateStream.close();
+
+  const decision = (await post(room + "/messages", { clientId: "confirm-size", text: "沿用原尺寸" })).data.message;
+  const source = (await post(room + "/messages", { clientId: "blue-cover", text: "封面改成蓝色" })).data.message;
+  assert.equal((await post(room + "/confirmations", { messageId: decision.id })).status, 204);
+  assert.deepEqual((await get(room + "/operations", viewer)).data.operations, []);
+  expectError(await post(room + "/notes", { clientId: "viewer-note" }, viewer), 403, "forbidden");
+  const stream = await subscribe(app, room, viewer, (await get(room)).data.rev);
+  assert.equal((await post(room + "/notes", { clientId: "update-note" })).status, 202);
+  const notesRequest = await upstream.next();
+  assert.match(notesRequest.body.messages[0].content, /已确认事项由系统单独显示/);
+  assert.ok(!JSON.stringify(notesRequest.body.messages).includes("我的私人问题"));
+  notesRequest.write(`## 待办\n\n- 封面改成蓝色 [[#${source.seq}]]\n\n## 待确认问题\n\n- 蓝色选哪种？`);
+  notesRequest.done();
+  await waitFor(stream, frame => frame.event === "message" && frame.data.purpose === "notes" && frame.data.status === "done");
+  const notes = (await get(room + "/notes", viewer)).data;
+  assert.deepEqual(notes.confirmed, [{ id: decision.id, text: "沿用原尺寸", work: false }]);
+  assert.deepEqual(notes.note.sources, [{ id: source.id, author: "小林", text: source.text }]);
+  assert.match(notes.note.text, /待办[\s\S]*封面改成蓝色/);
+  assert.deepEqual((await get(room + "/operations")).data.operations, []);
+
+  async function finishOperation(input, output) {
+    assert.equal((await post(room + "/operations", input)).status, 202);
+    const request = await upstream.next();
+    const { operations: [running] } = (await get(room + "/operations", viewer)).data;
+    assert.equal(running.status, "streaming");
+    assert.equal((await post(room + "/operations", input)).status, 200);
+    if (output) { request.write(output); request.done(); }
+    else request.reject();
+    await finalOf(stream, running.id);
+    return { operation: (await get(room + "/operations")).data.operations[0],
+      input: JSON.parse(request.body.messages.at(-1).content) };
+  }
+
+  const initial = { clientId: "initial-work", text: "制作原稿" };
+  expectError(await post(room + "/operations", initial, viewer), 403, "forbidden");
+  const first = (await finishOperation(initial, "# 原稿")).operation;
+  assert.equal(first.kind, "generate");
+  const change = { clientId: "revise-cover", text: source.text, baseId: first.resultId, sourceId: source.id };
+  const revision = await finishOperation(change, "# 蓝色封面");
+  assert.equal(revision.operation.kind, "revise");
+  assert.equal(revision.operation.sourceId, source.id);
+  assert.deepEqual(revision.input, { request: source.text, source: source.text, version: "# 原稿" });
+  const workPath = room + "/works/" + revision.operation.resultId;
+  assert.deepEqual((await get(workPath, viewer)).data, {
+    id: revision.operation.resultId, title: source.text, text: "# 蓝色封面", baseId: first.resultId, adopted: false,
+  });
+  assert.equal((await get(room + "/source/" + source.id, viewer)).data.id, source.id);
+  const failed = (await finishOperation({ clientId: "failure-mode", text: "上游失败" }, null)).operation;
+  assert.equal(failed.status, "failed");
+  assert.match(failed.error, /HTTP 401/);
+  expectError(await post(room + "/confirmations", { messageId: revision.operation.resultId }, viewer), 403, "forbidden");
+  assert.equal((await post(room + "/confirmations", { messageId: first.resultId })).status, 204);
+  assert.equal((await post(room + "/confirmations", { messageId: revision.operation.resultId })).status, 204);
+  assert.equal((await get(room + "/works/" + first.resultId)).data.adopted, false);
+  assert.equal((await get(workPath)).data.adopted, true);
+  const exported = await post(room + "/export", {}, viewer);
+  assert.match(exported.data.content, /蓝色封面/);
+  assert.doesNotMatch(exported.data.content, /原稿/);
+  assert.equal((await get(room + "/operations")).data.operations[0].kind, "export");
+  const visible = (await get(room)).data.messages;
+  assert.ok(visible.some(message => message.id === source.id));
+  assert.ok(visible.every(message => !message.purpose));
+  await stream.close();
+  await app.stop();
+  await app.start();
+  assert.equal((await get(workPath)).data.adopted, true);
+  assert.equal((await get(chatPath)).data.messages.at(-1).text, "私下回复");
+});
+
 test("AI 组装房间历史和指定技能，向所有成员合并推送文本，重连带快照", { timeout: 15_000 }, async t => {
   const up = await fakeUpstream(t);
   const app = await hosted(t, up.env);

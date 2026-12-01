@@ -1,5 +1,6 @@
 import {
   ApiError,
+  type ChatSummary,
   type Invite,
   type InvitePreview,
   type Me,
@@ -8,6 +9,9 @@ import {
   type RoomDetail,
   type RoomSnapshotResponse,
   type RoomSummary,
+  type RoomNotes,
+  type RoomOperation,
+  type RoomWork,
   type Skill,
   type UpdateModelPayload,
 } from "./types";
@@ -142,6 +146,46 @@ export const api = {
 
   getRoom(id: string, signal?: AbortSignal): Promise<RoomSnapshotResponse> {
     return request(`/api/rooms/${encodeURIComponent(id)}`, { signal });
+  },
+
+  getChats(signal?: AbortSignal): Promise<{ chats: ChatSummary[] }> {
+    return request("/api/me/chats", { signal });
+  },
+
+  createChat(): Promise<{ chat: ChatSummary }> {
+    return request("/api/me/chats", { method: "POST" });
+  },
+
+  getOperations(id: string, signal: AbortSignal): Promise<{ operations: RoomOperation[] }> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/operations`, { signal });
+  },
+
+  startOperation(id: string, body: { clientId: string; text: string; sourceId?: string; baseId?: string }) {
+    return request(`/api/rooms/${encodeURIComponent(id)}/operations`, { method: "POST", body });
+  },
+
+  getNotes(id: string, signal: AbortSignal): Promise<RoomNotes> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/notes`, { signal });
+  },
+
+  updateNotes(id: string, clientId: string) {
+    return request(`/api/rooms/${encodeURIComponent(id)}/notes`, { method: "POST", body: { clientId } });
+  },
+
+  getSource(id: string, messageId: string, signal: AbortSignal): Promise<Message> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/source/${encodeURIComponent(messageId)}`, { signal });
+  },
+
+  getWork(id: string, messageId: string, signal: AbortSignal): Promise<RoomWork> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/works/${encodeURIComponent(messageId)}`, { signal });
+  },
+
+  confirm(id: string, messageId: string): Promise<void> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/confirmations`, { method: "POST", body: { messageId } });
+  },
+
+  exportConfirmed(id: string): Promise<{ content: string }> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/export`, { method: "POST" });
   },
 
   renameRoom(id: string, name: string): Promise<{ room: RoomDetail }> {

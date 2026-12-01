@@ -30,6 +30,8 @@ function AppShell() {
       const next =
         route.name === "room"
           ? `/rooms/${encodeURIComponent(route.roomId)}`
+          : route.name === "chat"
+            ? `/chats/${encodeURIComponent(route.roomId)}`
           : route.name === "settings"
             ? "/settings"
             : null;
@@ -62,6 +64,7 @@ function AppShell() {
     );
   } else if (isDesktop) {
     const activeRoomId = route.name === "room" ? route.roomId : null;
+    const activeChatId = route.name === "chat" ? route.roomId : null;
     content = (
       <div className="shell-desktop">
         <aside className="rail" aria-label="房间导航">
@@ -78,7 +81,7 @@ function AppShell() {
             </a>
           </div>
           <div className="rail__body">
-            <RoomList activeRoomId={activeRoomId} />
+            <RoomList activeRoomId={activeRoomId} activeChatId={activeChatId} />
           </div>
           <div className="rail__foot">
             <div className="rail__me">
@@ -96,8 +99,8 @@ function AppShell() {
         </aside>
 
         <main className="shell-main">
-          {route.name === "room" ? (
-            <RoomPage roomId={route.roomId} isDesktop />
+          {route.name === "room" || route.name === "chat" ? (
+            <RoomPage key={route.roomId} roomId={route.roomId} isDesktop />
           ) : route.name === "settings" ? (
             <SettingsPage isDesktop />
           ) : (
@@ -108,8 +111,8 @@ function AppShell() {
     );
   } else {
     // Mobile (< 1024px)
-    if (route.name === "room") {
-      content = <RoomPage roomId={route.roomId} isDesktop={false} />;
+    if (route.name === "room" || route.name === "chat") {
+      content = <RoomPage key={route.roomId} roomId={route.roomId} isDesktop={false} />;
     } else if (route.name === "settings") {
       content = <SettingsPage isDesktop={false} />;
     } else {

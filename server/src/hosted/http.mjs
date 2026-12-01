@@ -19,7 +19,7 @@ const errors = {
   invite_expired: [410, "邀请链接已过期"],
   invite_revoked: [410, "邀请链接已被撤销"],
   room_full: [409, "房间人数已满"],
-  ai_busy: [409, "房间里 AI 正在回复上一条"],
+  ai_busy: [409, "AI 正在处理上一项请求，请稍后再试"],
   ai_capacity: [503, "全站 AI 任务已满，请稍后再试"],
   model_not_configured: [422, "请先填写个人网关地址和对话模型"],
   default_model_unavailable: [422, "管理员还没有配置默认模型"],

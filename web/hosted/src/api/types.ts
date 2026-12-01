@@ -52,6 +52,26 @@ export type RoomDetail = {
   name: string;
   ownerId: string;
   createdAt: string;
+  privateChat?: boolean;
+};
+
+export type ChatSummary = { id: string; name: string };
+export type RoomOperation = {
+  id: string;
+  kind: "generate" | "revise" | "adopt" | "export";
+  status: AiStatus;
+  text: string;
+  author: string;
+  error: string | null;
+  sourceId: string | null;
+  baseId: string | null;
+  resultId: string | null;
+};
+export type RoomWork = { id: string; title: string; text: string; baseId: string | null; adopted: boolean };
+export type RoomNotes = {
+  latest: { status: AiStatus; error: string | null } | null;
+  note: { text: string; sources: { id: string; author: string; text: string }[] } | null;
+  confirmed: { id: string; text: string; work: boolean }[];
 };
 
 export type Member = {
@@ -67,7 +87,10 @@ export type SystemEvent =
   | "member.joined"
   | "member.left"
   | "member.removed"
-  | "member.role_changed";
+  | "member.role_changed"
+  | "work.adopted"
+  | "work.exported"
+  | "notes.confirmed";
 
 export type AiStatus = "streaming" | "done" | "stopped" | "failed";
 
@@ -90,6 +113,7 @@ export type Message = {
   stoppedBy: UserRef | null;
   event: SystemEvent | null;
   data: Record<string, unknown> | null;
+  purpose?: "operation" | "notes";
 };
 
 export type Invite = {

@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../api/client";
-import { isApiError, type RoomSummary } from "../api/types";
+import { isApiError, type ChatSummary, type RoomSummary } from "../api/types";
 import { navigate } from "../lib/router";
 import { formatRoomListTime } from "../lib/time";
 import { formatErrorMessage, validateRoomName } from "../lib/validation";
@@ -8,6 +8,7 @@ import { useApp } from "../state/AppContext";
 
 type RoomListProps = {
   activeRoomId?: string | null;
+  activeChatId?: string | null;
 };
 
 function formatRoomPreview(last: RoomSummary["lastMessage"]): string {
@@ -21,12 +22,38 @@ function formatRoomPreview(last: RoomSummary["lastMessage"]): string {
   return `${last.authorName}：${last.preview}`;
 }
 
-export function RoomList({ activeRoomId }: RoomListProps) {
+export function RoomList({ activeRoomId, activeChatId }: RoomListProps) {
   const { rooms, roomsLoading, roomsLoaded, refreshRooms, handleUnauthenticated } = useApp();
   const [creating, setCreating] = useState(false);
   const [roomName, setRoomName] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
+  const [chats, setChats] = useState<ChatSummary[]>([]);
+  const [startingChat, setStartingChat] = useState(false);
+  const [chatError, setChatError] = useState("");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api.getChats(controller.signal).then(result => setChats(result.chats)).catch(error => {
+      if (!controller.signal.aborted) setChatError(formatErrorMessage(error));
+    });
+    return () => controller.abort();
+  }, [activeRoomId, activeChatId]);
+
+  async function startChat() {
+    setStartingChat(true);
+    setChatError("");
+    try {
+      const { chat } = await api.createChat();
+      setChats(current => [chat, ...current]);
+      navigate(`/chats/${encodeURIComponent(chat.id)}`);
+    } catch (error) {
+      if (isApiError(error) && error.status === 401) handleUnauthenticated(true);
+      else setChatError(formatErrorMessage(error));
+    } finally {
+      setStartingChat(false);
+    }
+  }
 
   async function handleCreateRoom(e: FormEvent) {
     e.preventDefault();
@@ -112,6 +139,9 @@ export function RoomList({ activeRoomId }: RoomListProps) {
             新建房间
           </button>
         )}
+        <button type="button" className="btn btn--ghost btn--full private-chat-start" disabled={startingChat}
+          onClick={() => void startChat()}>新对话</button>
+        {chatError ? <p role="alert" className="room-create__err">{chatError}</p> : null}
       </div>
 
       {!roomsLoaded && roomsLoading ? (
@@ -155,6 +185,18 @@ export function RoomList({ activeRoomId }: RoomListProps) {
           })}
         </ul>
       )}
+      {chats.length ? <div className="private-chat-nav">
+        <ul className="room-list" aria-label="个人对话">
+          {chats.map(chat => <li key={chat.id}>
+            <a href={`/chats/${encodeURIComponent(chat.id)}`}
+              className={`room-row${activeChatId === chat.id ? " is-active" : ""}`}
+              aria-current={activeChatId === chat.id ? "page" : undefined}
+              onClick={event => { event.preventDefault(); navigate(`/chats/${encodeURIComponent(chat.id)}`); }}>
+              <span className="room-row__name">{chat.name}</span>
+            </a>
+          </li>)}
+        </ul>
+      </div> : null}
     </div>
   );
 }
