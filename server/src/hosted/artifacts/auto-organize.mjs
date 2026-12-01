@@ -12,7 +12,8 @@ const previewInterval = 150;
 const minimumTextLength = 4;
 const withoutWhitespace = text => text.replace(/\s/g, "");
 const quantities = /[0-9]|[一二三四五六七八九十两半][点号日月天人个元块位张晚]/u;
-const timeWords = /今天|明天|后天|今晚|明早|(?:周|星期)[一二三四五六日天]|下周|这周|月底|上午|下午|晚上|中午/u;
+// 「今天」常出现在闲聊里（「哈哈今天好累」），真正的安排一般还会带上「去」「定了」等词
+const timeWords = /明天|后天|今晚|明早|(?:周|星期)[一二三四五六日天]|下周|这周|月底|上午|下午|晚上|中午/u;
 const planWords = /去|到|集合|见面|出发|回来|住|订|买|带|负责|分工|预算|费用|AA|改成|换成|改到|推迟|提前|取消|定了|确定/u;
 
 export function likelyRelevant(text) {
