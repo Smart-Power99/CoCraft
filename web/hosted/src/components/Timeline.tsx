@@ -105,9 +105,7 @@ export function Timeline({
     const trigger = lightboxTriggerRef.current;
     lightboxTriggerRef.current = null;
     if (trigger && trigger.isConnected) {
-      window.requestAnimationFrame(() => {
-        if (trigger.isConnected) trigger.focus();
-      });
+      trigger.focus();
     }
   }, []);
 
