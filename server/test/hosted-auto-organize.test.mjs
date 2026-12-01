@@ -3,8 +3,9 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fakeKey, fakeModel, startFakeLiteLLM } from "../scripts/fake-litellm.mjs";
 import { likelyRelevant } from "../src/hosted/artifacts/auto-organize.mjs";
+import { readConfig } from "../src/hosted/config.mjs";
 import { quotaClock } from "../src/hosted/models.mjs";
-import { bounded, createInvite, createRoom, expectError, hosted, register } from "./hosted-helpers.mjs";
+import { bounded, createInvite, createRoom, expectError, hosted, register, testSecret } from "./hosted-helpers.mjs";
 import { fakeUpstream } from "./hosted-upstream.mjs";
 
 function success(result, status = 200) {
@@ -69,6 +70,18 @@ test("即时提示按去空白后的字数、数字、时间词和安排词判�
   }
 });
 
+test("自动整理默认停顿 1.5 秒、最长等待 10 秒、每日 150 次，推理强度选填", () => {
+  const env = { WE_FAMILY_SECRET: testSecret };
+  const { autoIdleMs, autoMaxWaitMs, autoDailyLimit, autoReasoningEffort } = readConfig(env);
+  assert.deepEqual({ autoIdleMs, autoMaxWaitMs, autoDailyLimit, autoReasoningEffort }, {
+    autoIdleMs: 1500, autoMaxWaitMs: 10000, autoDailyLimit: 150, autoReasoningEffort: "",
+  });
+  for (const value of ["", "low", "medium", "high"]) {
+    assert.equal(readConfig({ ...env, WE_FAMILY_AUTO_REASONING_EFFORT: value }).autoReasoningEffort, value);
+  }
+  assert.throws(() => readConfig({ ...env, WE_FAMILY_AUTO_REASONING_EFFORT: "invalid" }), /WE_FAMILY_AUTO_REASONING_EFFORT/);
+});
+
 test("静默期结束触发整理，预筛和 no_change 推进游标且不改方案", { timeout: 12_000 }, async t => {
   const { app, upstream, call, send, cursor, create } = await fixture(t, {
     WE_FAMILY_AUTO_IDLE_MS: "45", WE_FAMILY_AUTO_MAX_WAIT_MS: "60000",
@@ -82,6 +95,7 @@ test("静默期结束触发整理，预筛和 no_change 推进游标且不改方
   const sent = success(await send("大家有什么想去的地方？"), 201).message;
   const request = await upstream.next();
   assert.ok(request.receivedAt - Date.parse(sent.createdAt) >= 45);
+  assert.equal(Object.hasOwn(request.body, "reasoning_effort"), false);
   assert.deepEqual(newTexts(request), [sent.text]);
   const [background] = context(request, "已整理的聊天背景");
   assert.equal(background.text, short.text);
@@ -92,17 +106,21 @@ test("静默期结束触发整理，预筛和 no_change 推进游标且不改方
   assert.deepEqual(success(await call(path + "/versions")).versions.map(({ n }) => n), [1]);
 });
 
-test("设置了 WE_FAMILY_AUTO_MODEL 时自动整理用它，问 AI 仍用默认对话模型", { timeout: 12_000 }, async t => {
-  const { upstream, send, cursor } = await fixture(t, { WE_FAMILY_AUTO_MODEL: "fast-organizer" });
+test("自动整理的模型和推理强度配置只用于自动整理请求", { timeout: 12_000 }, async t => {
+  const { upstream, send, cursor } = await fixture(t, {
+    WE_FAMILY_AUTO_MODEL: "fast-organizer", WE_FAMILY_AUTO_REASONING_EFFORT: "low",
+  });
   const message = success(await send("周六九点南门集合"), 201).message;
   const request = await upstream.next();
   assert.equal(request.body.model, "fast-organizer");
+  assert.equal(request.body.reasoning_effort, "low");
   noChange(request);
   await eventually(() => cursor() === message.seq);
 
   success(await send("帮我看看还缺什么", { askAi: true }), 201);
   const ask = await upstream.next();
   assert.notEqual(ask.body.model, "fast-organizer");
+  assert.equal(Object.hasOwn(ask.body, "reasoning_effort"), false);
   ask.done();
 });
 

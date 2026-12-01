@@ -20,8 +20,8 @@
 - **只看普通消息**：kind 为 user 且 askAi 为 false。问 AI 的消息、AI 的回答、system 消息都不触发。
 - 每个房间记录一个整理位置 `auto_seq`，表示整理到了哪条消息。每次整理处理 `seq > auto_seq` 的普通消息，处理完后把 auto_seq 推进到这批消息里最大的 seq，即使结论是"不改"也要推进。
 - **防抖**，三个条件满足任意一个就开始整理：
-  - 最后一条消息之后 3 秒内没有新消息。
-  - 第一条未整理的消息已经等了 15 秒。
+  - 最后一条消息之后 1.5 秒内没有新消息。
+  - 第一条未整理的消息已经等了 10 秒。
   - 未整理的消息已经攒到 6 条。
   - 三项阈值可以分别用 `WE_FAMILY_AUTO_IDLE_MS`、`WE_FAMILY_AUTO_MAX_WAIT_MS` 和 `WE_FAMILY_AUTO_BATCH_SIZE` 覆盖。
 - **预筛**：一批消息去掉空白后，正文总共不到 4 个字（例如"好""嗯嗯"），就直接推进 auto_seq，不调用模型。
@@ -32,7 +32,8 @@
 ## 3. 模型和费用
 
 - 使用管理员的**默认模型**，不扣任何个人的额度。
-- 每个房间每天最多自动整理 `WE_FAMILY_AUTO_DAILY_LIMIT` 次（默认 60 次），按 `WE_FAMILY_TIMEZONE` 的自然日计算；用完就停止，第二天恢复。
+- 每个房间每天最多自动整理 `WE_FAMILY_AUTO_DAILY_LIMIT` 次（默认 150 次），按 `WE_FAMILY_TIMEZONE` 的自然日计算；用完就停止，第二天恢复。
+- `WE_FAMILY_AUTO_REASONING_EFFORT` 可设置为 `low`、`medium` 或 `high`，让自动整理请求带上 `reasoning_effort`。默认留空。
 - 额度按实际启动的模型任务计次。服务运行时，用完额度后收到的批次会等到次日再处理。额度设为 `0` 时自动整理停止运行。
 - 默认模型没有配置时，自动整理不运行，房间的 `auto.status` 为 `unavailable`。
 - **思考过程不推送**。只推送状态，表示 AI 正在整理，见第 6 节。

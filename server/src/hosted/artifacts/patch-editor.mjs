@@ -145,7 +145,7 @@ function parseText(text) {
   catch { return null; }
 }
 
-export async function runPatchEditor({ settings, snapshot, system, messages, signal, onReasoning }) {
+export async function runPatchEditor({ settings, snapshot, system, messages, signal, onReasoning, reasoningEffort }) {
   const description = snapshot
     ? "一次交回对方案的全部改动；不需要修改时只填 no_change"
     : "目前还没有方案。有值得记录的信息时填 title 并用 insert 写入内容；没有时只填 no_change";
@@ -153,6 +153,7 @@ export async function runPatchEditor({ settings, snapshot, system, messages, sig
     model: createChatModel(settings), system,
     messages: [{ role: "user", content: `当前方案（JSON）\n${JSON.stringify(snapshot ? { title: snapshot.title, blocks: snapshot.blocks } : null)}` }, ...messages],
     tools: { submit: tool({ description, inputSchema: submitSchema }) },
+    providerOptions: reasoningEffort ? { litellm: { reasoningEffort } } : undefined,
     abortSignal: signal, maxRetries: 0,
     // Provider errors can contain the request body and gateway credentials.
     onError: () => {}, telemetry: { isEnabled: false },

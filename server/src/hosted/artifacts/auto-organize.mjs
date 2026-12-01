@@ -29,7 +29,7 @@ function tooShort(batch) {
 }
 
 export function createAutoOrganizer({ db, config, messages, artifacts, locks, events }) {
-  const { autoDailyLimit, autoIdleMs, autoMaxWaitMs, autoBatchSize, timeZone } = config;
+  const { autoDailyLimit, autoIdleMs, autoMaxWaitMs, autoBatchSize, autoReasoningEffort, timeZone } = config;
   // 用 WE_FAMILY_AUTO_MODEL 指定的模型（同一个默认网关），没设时用默认对话模型
   const defaultGateway = config.autoGateway ?? config.defaultGateway;
   const clock = quotaClock(timeZone);
@@ -146,7 +146,10 @@ export function createAutoOrganizer({ db, config, messages, artifacts, locks, ev
     for (let attempt = 1; ; attempt++) {
       const signal = AbortSignal.any([job.controller.signal, AbortSignal.timeout(attemptTimeout)]);
       try {
-        return await runPatchEditor({ ...prompt(work), settings: defaultGateway, snapshot: work.target?.snapshot ?? null, signal });
+        return await runPatchEditor({
+          ...prompt(work), settings: defaultGateway, snapshot: work.target?.snapshot ?? null,
+          signal, reasoningEffort: autoReasoningEffort,
+        });
       } catch (error) {
         if (attempt >= attempts || job.controller.signal.aborted || closed) throw error;
         await new Promise(resolve => setTimeout(resolve, retryDelay).unref());
