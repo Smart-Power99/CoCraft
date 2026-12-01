@@ -388,10 +388,9 @@
   display: flex;
   flex-direction: column;
   position: relative;
-  overflow: hidden;
 }
 
-.room-center > .tape--top {
+.room-page--mobile .room-center > .tape--top {
   top: -5px;
 }
 

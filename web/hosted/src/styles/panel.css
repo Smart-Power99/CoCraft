@@ -427,7 +427,7 @@ html[data-keyboard="open"] .composer {
 
 .panel__top-row {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
@@ -744,7 +744,6 @@ html[data-keyboard="open"] .composer {
 
 .shell-main .settings-page {
   height: 100%;
-  overflow: hidden;
 }
 
 .settings-scroll {

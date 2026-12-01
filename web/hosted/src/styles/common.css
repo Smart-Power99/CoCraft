@@ -27,6 +27,13 @@
   color: var(--pencil-mark);
 }
 
+.entry-card > .ink-frame,
+.settings-card > .ink-frame,
+.ai-block > .ink-frame,
+.interception__card > .ink-frame {
+  opacity: 0.62;
+}
+
 .ink-frame--you-deep {
   color: var(--you-deep);
 }
