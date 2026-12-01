@@ -463,6 +463,7 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
           onOpenArtifactVersion={handleOpenArtifactVersion}
         />
         <Composer
+          roomId={room.id}
           me={me}
           role={role}
           skills={skills}
