@@ -29,6 +29,7 @@ const environment = common.extend({
   WE_FAMILY_ROOM_MAX_MEMBERS: integer(10, 1),
   WE_FAMILY_PRESENCE_TTL_MS: integer(45_000, 1, 2_147_483_647),
   WE_FAMILY_AI_CONCURRENCY: integer(4, 1),
+  WE_FAMILY_AUTO_MODEL: z.string().trim().default(""),
   WE_FAMILY_AUTO_DAILY_LIMIT: integer(60),
   WE_FAMILY_AUTO_IDLE_MS: integer(12_000, 1, 2_147_483_647),
   WE_FAMILY_AUTO_MAX_WAIT_MS: integer(45_000, 1, 2_147_483_647),
@@ -95,6 +96,10 @@ function defaultGateway(env) {
   return baseURL && apiKey && chatModel ? { baseURL, apiKey, chatModel, vision: env.WE_FAMILY_DEFAULT_VISION } : null;
 }
 
+function autoGateway(gateway, model) {
+  return gateway && model ? { ...gateway, chatModel: model } : gateway;
+}
+
 function storageConfig(driver, env) {
   if (driver === "local") return { driver };
   const vars = parseEnv(s3Environment, env);
@@ -124,6 +129,8 @@ export function readConfig(env = process.env) {
     trustProxy: vars.WE_FAMILY_TRUST_PROXY,
     setupCode: vars.WE_FAMILY_SETUP_CODE,
     defaultGateway: defaultGateway(vars),
+    // 自动整理在后台跑，可以单独换一个更快的模型；不设就用默认对话模型
+    autoGateway: autoGateway(defaultGateway(vars), vars.WE_FAMILY_AUTO_MODEL),
     dailyLimit: vars.WE_FAMILY_DAILY_LIMIT,
     dailyTotalLimit: vars.WE_FAMILY_DAILY_TOTAL_LIMIT,
     userGatewayAllowed: vars.WE_FAMILY_ALLOW_USER_GATEWAY,

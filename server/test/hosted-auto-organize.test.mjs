@@ -81,6 +81,20 @@ test("静默期结束触发整理，预筛和 no_change 推进游标且不改方
   assert.deepEqual(success(await call(path + "/versions")).versions.map(({ n }) => n), [1]);
 });
 
+test("设置了 WE_FAMILY_AUTO_MODEL 时自动整理用它，问 AI 仍用默认对话模型", { timeout: 12_000 }, async t => {
+  const { upstream, send, cursor } = await fixture(t, { WE_FAMILY_AUTO_MODEL: "fast-organizer" });
+  const message = success(await send("周六九点南门集合"), 201).message;
+  const request = await upstream.next();
+  assert.equal(request.body.model, "fast-organizer");
+  noChange(request);
+  await eventually(() => cursor() === message.seq);
+
+  success(await send("帮我看看还缺什么", { askAi: true }), 201);
+  const ask = await upstream.next();
+  assert.notEqual(ask.body.model, "fast-organizer");
+  ask.done();
+});
+
 test("首条消息到最长等待时间立即整理", { timeout: 12_000 }, async t => {
   const { upstream, send, cursor } = await fixture(t, { WE_FAMILY_AUTO_IDLE_MS: "60000", WE_FAMILY_AUTO_MAX_WAIT_MS: "55" });
   const message = success(await send("预算共计两百元"), 201).message;

@@ -14,7 +14,9 @@ function tooShort(batch) {
 }
 
 export function createAutoOrganizer({ db, config, messages, artifacts, locks, events }) {
-  const { defaultGateway, autoDailyLimit, autoIdleMs, autoMaxWaitMs, autoBatchSize, timeZone } = config;
+  const { autoDailyLimit, autoIdleMs, autoMaxWaitMs, autoBatchSize, timeZone } = config;
+  // 用 WE_FAMILY_AUTO_MODEL 指定的模型（同一个默认网关），没设时用默认对话模型
+  const defaultGateway = config.autoGateway ?? config.defaultGateway;
   const clock = quotaClock(timeZone);
   const dateFormat = new Intl.DateTimeFormat("zh-CN", { timeZone, dateStyle: "medium", timeStyle: "medium", hourCycle: "h23" });
   const readRoom = db.prepare("SELECT id, name, owner_id, auto_organize, auto_seq FROM rooms WHERE id = ?");
