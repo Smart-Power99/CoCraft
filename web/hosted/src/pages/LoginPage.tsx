@@ -101,7 +101,9 @@ export function LoginPage({ next }: LoginPageProps) {
             </button>
           </form>
 
-          <p className="entry-foot">没有账号？请向房间里的人要一条邀请链接。</p>
+          <p className="entry-foot">
+            这里不开放注册。新成员的账号在打开邀请链接时创建：已有成员进入房间，点右上角的「邀请」生成链接，发给你即可。
+          </p>
         </section>
       </div>
     </main>

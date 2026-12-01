@@ -147,6 +147,30 @@
   color: var(--pine);
 }
 
+.topbar__actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.topbar__invite-btn {
+  flex-shrink: 0;
+  min-height: 36px;
+  margin: 4px 0;
+  padding: 0 12px;
+  border: 1px solid var(--pine-line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--pine);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.topbar__invite-btn:hover {
+  background: var(--pine-tint);
+}
+
 /* Room list */
 .room-list-block {
   display: flex;

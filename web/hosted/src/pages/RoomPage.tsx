@@ -122,17 +122,25 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
         </div>
 
         {room && !revoked ? (
-          <button
-            type="button"
-            className="topbar__members-btn"
-            aria-expanded={panelOpen}
-            onClick={() => {
-              setPanelTab("members");
-              setPanelOpen((prev) => !prev);
-            }}
-          >
-            成员 {members.length}
-          </button>
+          <div className="topbar__actions">
+            {role && role !== "viewer" ? (
+              // 邀请是把人拉进房间的唯一途径，必须在顶栏直接可见，不能藏在成员面板的标签里
+              <button type="button" className="topbar__invite-btn" onClick={openInvites}>
+                邀请
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="topbar__members-btn"
+              aria-expanded={panelOpen}
+              onClick={() => {
+                setPanelTab("members");
+                setPanelOpen((prev) => !prev);
+              }}
+            >
+              成员 {members.length}
+            </button>
+          </div>
         ) : null}
       </header>
 
