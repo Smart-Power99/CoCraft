@@ -5,6 +5,21 @@ export type UserRef = {
   name: string;
 };
 
+export type ImageMediaType = "image/jpeg" | "image/png" | "image/webp" | "image/gif";
+
+export type FileRef = {
+  id: string;
+  mediaType: ImageMediaType;
+  size: number;
+  width: number;
+  height: number;
+  url: string;
+};
+
+export type PendingAttachment = FileRef & {
+  previewUrl?: string;
+};
+
 export type Me = {
   id: string;
   name: string;
@@ -12,11 +27,13 @@ export type Me = {
   model: {
     source: "default" | "own";
     defaultAvailable: boolean;
+    vision: boolean;
     userGatewayAllowed: boolean;
     own: {
       baseURL: string;
       chatModel: string;
       hasApiKey: boolean;
+      vision: boolean;
     } | null;
     quota: {
       used: number;
@@ -81,6 +98,7 @@ export type Message = {
   rev: number;
   kind: "user" | "ai" | "system";
   text: string;
+  attachments: FileRef[];
   reasoning: string;
   reasoningMs: number | null;
   createdAt: string;
@@ -136,11 +154,13 @@ export type UpdateModelPayload =
       baseURL: string;
       chatModel: string;
       apiKey?: string;
+      vision?: boolean;
     };
 
 export type PendingMessage = {
   clientId: string;
   text: string;
+  attachments: PendingAttachment[];
   askAi: boolean;
   skill: string | null;
   createdAt: string;

@@ -6,6 +6,7 @@ import {
   type ApiError,
   type Member,
   type Message,
+  type PendingAttachment,
   type PendingMessage,
   type Role,
   type RoomDetail,
@@ -28,15 +29,30 @@ export type SendResult =
   | {
       ok: false;
       networkError: false;
-      restoreDraft: { text: string; askAi: boolean; skill: string | null };
+      restoreDraft: {
+        text: string;
+        askAi: boolean;
+        skill: string | null;
+        attachments: PendingAttachment[];
+      };
       error: ApiError;
     };
 
 const BACKOFF_MS = [1000, 2000, 4000, 8000];
 
+function revokeAttachmentPreviews(attachments: PendingAttachment[] | undefined) {
+  if (!attachments) return;
+  for (const item of attachments) {
+    if (item.previewUrl && item.previewUrl.startsWith("blob:")) {
+      URL.revokeObjectURL(item.previewUrl);
+    }
+  }
+}
+
 function normalizeMessage(m: Message): Message {
   return {
     ...m,
+    attachments: Array.isArray(m.attachments) ? m.attachments : [],
     reasoning: typeof m.reasoning === "string" ? m.reasoning : "",
     reasoningMs: typeof m.reasoningMs === "number" ? m.reasoningMs : null,
   };
@@ -115,8 +131,10 @@ export function useRoom(roomId: string) {
 
   const esRef = useRef<EventSource | null>(null);
   const lastRevRef = useRef(0);
+  const roomIdRef = useRef(roomId);
   const roomRef = useRef<RoomDetail | null>(null);
   const meRef = useRef(me);
+  const pendingAttachmentsRef = useRef<Map<string, PendingAttachment[]>>(new Map());
   const connectionStatusRef = useRef<ConnectionStatus>("connected");
   const disconnectTimerRef = useRef<number | null>(null);
   const reconnectedTimerRef = useRef<number | null>(null);
@@ -129,8 +147,25 @@ export function useRoom(roomId: string) {
   const lastReportedReadSeqRef = useRef(0);
   const readDebounceTimerRef = useRef<number | null>(null);
 
+  roomIdRef.current = roomId;
   roomRef.current = room;
   meRef.current = me;
+
+  const releasePendingPreviews = useCallback((clientId: string, revoke: boolean) => {
+    const list = pendingAttachmentsRef.current.get(clientId);
+    if (!list) return;
+    pendingAttachmentsRef.current.delete(clientId);
+    if (revoke) {
+      revokeAttachmentPreviews(list);
+    }
+  }, []);
+
+  const clearAllPendingPreviews = useCallback(() => {
+    for (const list of pendingAttachmentsRef.current.values()) {
+      revokeAttachmentPreviews(list);
+    }
+    pendingAttachmentsRef.current.clear();
+  }, []);
 
   const setConnStatus = useCallback((next: ConnectionStatus) => {
     connectionStatusRef.current = next;
@@ -167,11 +202,12 @@ export function useRoom(roomId: string) {
       clearTimers();
       setRevoked({ reason, roomName: roomName ?? roomRef.current?.name });
       setMessages([]);
+      clearAllPendingPreviews();
       setPendingMessages([]);
       setConnStatus("connected");
       void refreshRooms();
     },
-    [clearTimers, closeStream, refreshRooms, setConnStatus],
+    [clearAllPendingPreviews, clearTimers, closeStream, refreshRooms, setConnStatus],
   );
 
   const syncRoomMeta = useCallback(async () => {
@@ -298,6 +334,7 @@ export function useRoom(roomId: string) {
 
       setMessages((prev) => upsertMessage(prev, msg));
       if (msg.clientId) {
+        releasePendingPreviews(msg.clientId, true);
         setPendingMessages((prev) => prev.filter((p) => p.clientId !== msg.clientId));
       }
 
@@ -496,6 +533,7 @@ export function useRoom(roomId: string) {
     enterRevoked,
     probeAfterClosed,
     refreshMe,
+    releasePendingPreviews,
     roomId,
     scheduleRefreshRooms,
     setConnStatus,
@@ -508,6 +546,7 @@ export function useRoom(roomId: string) {
     const gen = ++loadGenRef.current;
     closeStream();
     clearTimers();
+    clearAllPendingPreviews();
     revokedRef.current = false;
     leavingSelfRef.current = false;
     lastReportedReadSeqRef.current = 0;
@@ -516,6 +555,7 @@ export function useRoom(roomId: string) {
     setLoading(true);
     setLoadError(null);
     setRevoked(null);
+    setPendingMessages([]);
     setConnStatus("connected");
     setStoppingId(null);
 
@@ -551,6 +591,7 @@ export function useRoom(roomId: string) {
       }
     }
   }, [
+    clearAllPendingPreviews,
     clearTimers,
     closeStream,
     connectStream,
@@ -613,12 +654,13 @@ export function useRoom(roomId: string) {
       window.removeEventListener("online", onOnline);
       closeStream();
       clearTimers();
+      clearAllPendingPreviews();
       if (readDebounceTimerRef.current !== null) {
         window.clearTimeout(readDebounceTimerRef.current);
         readDebounceTimerRef.current = null;
       }
     };
-  }, [announce, clearTimers, closeStream, loadRoom, setConnStatus]);
+  }, [announce, clearAllPendingPreviews, clearTimers, closeStream, loadRoom, setConnStatus]);
 
   // Report read position debounced 1s whenever visible and latest seq advances
   const latestSeq = messages.length > 0 ? messages[messages.length - 1]!.seq : 0;
@@ -670,15 +712,23 @@ export function useRoom(roomId: string) {
       text: string,
       askAi: boolean,
       skill: string | null,
+      attachments: PendingAttachment[],
+      handoffOnPreconditionError: boolean,
     ): Promise<SendResult> => {
+      const targetRoomId = roomId;
+      const attachmentIds = attachments.map((item) => item.id);
       try {
-        const res = await api.postRoomMessage(roomId, {
+        const res = await api.postRoomMessage(targetRoomId, {
           clientId,
           text,
+          attachments: attachmentIds.length > 0 ? attachmentIds : undefined,
           askAi: askAi || undefined,
           skill: askAi ? (skill ?? "auto") : undefined,
         });
-        if (!mountedRef.current) return { ok: true };
+        releasePendingPreviews(clientId, true);
+        if (!mountedRef.current || roomIdRef.current !== targetRoomId) {
+          return { ok: true };
+        }
         setPendingMessages((prev) => prev.filter((p) => p.clientId !== clientId));
         setMessages((prev) => {
           let next = upsertMessage(prev, res.message);
@@ -693,7 +743,10 @@ export function useRoom(roomId: string) {
         scheduleRefreshRooms();
         return { ok: true };
       } catch (err) {
-        if (!mountedRef.current) return { ok: false, networkError: true };
+        if (!mountedRef.current || roomIdRef.current !== targetRoomId) {
+          releasePendingPreviews(clientId, true);
+          return { ok: false, networkError: true };
+        }
         if (isApiError(err)) {
           if (err.code === "network_error") {
             setPendingMessages((prev) =>
@@ -703,12 +756,13 @@ export function useRoom(roomId: string) {
             return { ok: false, networkError: true };
           }
           if (err.status === 401) {
+            releasePendingPreviews(clientId, true);
             setPendingMessages((prev) => prev.filter((p) => p.clientId !== clientId));
             handleUnauthenticated(true);
             return {
               ok: false,
               networkError: false,
-              restoreDraft: { text, askAi, skill },
+              restoreDraft: { text, askAi, skill, attachments: [] },
               error: err,
             };
           }
@@ -717,7 +771,7 @@ export function useRoom(roomId: string) {
             return {
               ok: false,
               networkError: false,
-              restoreDraft: { text, askAi, skill },
+              restoreDraft: { text, askAi, skill, attachments: [] },
               error: err,
             };
           }
@@ -731,11 +785,17 @@ export function useRoom(roomId: string) {
           ) {
             void refreshMe();
           }
+          releasePendingPreviews(clientId, !handoffOnPreconditionError);
           setPendingMessages((prev) => prev.filter((p) => p.clientId !== clientId));
           return {
             ok: false,
             networkError: false,
-            restoreDraft: { text, askAi, skill },
+            restoreDraft: {
+              text,
+              askAi,
+              skill,
+              attachments: handoffOnPreconditionError ? attachments : [],
+            },
             error: err,
           };
         }
@@ -751,6 +811,7 @@ export function useRoom(roomId: string) {
       enterRevoked,
       handleUnauthenticated,
       refreshMe,
+      releasePendingPreviews,
       reportGlobalQuotaExhausted,
       roomId,
       scheduleRefreshRooms,
@@ -758,18 +819,27 @@ export function useRoom(roomId: string) {
   );
 
   const sendMessage = useCallback(
-    async (text: string, askAi: boolean, skill: string | null): Promise<SendResult> => {
+    async (
+      text: string,
+      askAi: boolean,
+      skill: string | null,
+      attachments: PendingAttachment[] = [],
+    ): Promise<SendResult> => {
       const clientId = generateClientId();
+      if (attachments.length > 0) {
+        pendingAttachmentsRef.current.set(clientId, attachments);
+      }
       const pending: PendingMessage = {
         clientId,
         text,
+        attachments,
         askAi,
         skill: askAi ? (skill ?? "auto") : null,
         createdAt: new Date().toISOString(),
         state: "sending",
       };
       setPendingMessages((prev) => [...prev, pending]);
-      return submitMessageWithClientId(clientId, text, askAi, skill);
+      return submitMessageWithClientId(clientId, text, askAi, skill, attachments, true);
     },
     [submitMessageWithClientId],
   );
@@ -781,7 +851,14 @@ export function useRoom(roomId: string) {
       setPendingMessages((prev) =>
         prev.map((p) => (p.clientId === clientId ? { ...p, state: "sending" } : p)),
       );
-      return submitMessageWithClientId(target.clientId, target.text, target.askAi, target.skill);
+      return submitMessageWithClientId(
+        target.clientId,
+        target.text,
+        target.askAi,
+        target.skill,
+        target.attachments,
+        false,
+      );
     },
     [pendingMessages, submitMessageWithClientId],
   );
