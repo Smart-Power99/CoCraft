@@ -42,7 +42,7 @@ type Presence = {
 };
 
 type Proposal = {
-  id: string; artifactId: string; number: number;   // number 是房间内的候选编号，例如 #3
+  id: string; artifactId: string; number: number;   // number 是作品内的候选编号，例如 #3
   requestedBy: UserRef; request: string;
   status: "queued" | "working" | "ready" | "adopted" | "discarded" | "failed";
   baseN: number | null;
