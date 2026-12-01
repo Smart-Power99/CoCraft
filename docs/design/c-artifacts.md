@@ -190,7 +190,7 @@ POST push { expectedHead, message?, resolutions? }
 ```
 
 - `expectedHead` 是客户端看到的主线版本 id，只用来判断"合并之前要不要先提示用户"。它不一致时不会直接失败，仍然按第 2 步执行。
-- `message` 是可选的。不传时，服务端按改动自动生成，例如"改了「时间安排」等 2 块"：取改动块中第一个标题块或第一块的前 12 个字。
+- `message` 是可选的。不传时，服务端按改动自动生成。只有标题变化时使用「改了标题」。有块改动时见 3.3。
 
 ### 3.2 三方合并（纯函数，重点测试）
 
@@ -233,13 +233,16 @@ type Conflict = {
 ### 3.3 比较
 
 ```ts
-diff(fromTree, toTree) → {
-  blocks: Array<{ id; status: "added" | "removed" | "changed" | "moved" | "same"; from: Block | null; to: Block | null }>,
+diffTrees({ from, to, blockOf }) → {
+  entries: Array<{ id; status: "added" | "removed" | "changed" | "moved" | "same"; from: Block | null; to: Block | null }>,
   stats: { added, removed, changed }
 }
 ```
 
-- 输出按 toTree 的顺序排列，删除的块插在它原来位置附近。
+- `from` 和 `to` 是快照。`from` 为 `null` 时，目标版本的块均为新增。
+- 输出按 `to.tree` 的顺序排列。删除块按 `from.tree` 的顺序插到各自的前驱块后面，开头的删除块放在最前面。
+- 对两边共有的块 id 求最长公共子序列（LCS）。有多个等长结果时优先匹配目标版本中靠前的块。内容相同且在 LCS 外的块标记为 `moved`，内容发生变化的块标记为 `changed`。统计只包含 `added`、`removed` 和 `changed`。
+- 变更说明只涉及块。纯新增、纯删除和纯移动用数量描述。有内容修改或同时增删时，取改动块中的第一个标题块并去掉标题前缀，否则取第一块的前 12 个字。修改和新增用新内容，删除用旧内容。
 - 块内的逐字比较由**前端**完成：后端返回两边的全文，前端用一个不超过 80 行的 LCS 或 Myers 实现，中文按字符比较，英文按词比较。
 
 ## 4. 权限
