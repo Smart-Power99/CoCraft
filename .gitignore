@@ -6,6 +6,9 @@ release/
 .DS_Store
 .env
 .env.*
+!.env.example
+/data/
+/data-dev/
 *.sqlite*
 *.log
 .taste-skill/

@@ -66,6 +66,8 @@ server/test/
 
 `server/package.json` 增加脚本 `dev:hosted`（运行 `node scripts/dev-hosted.mjs`），根目录 `package.json` 增加 `dev:hosted`，转发到 server。
 
+实现将房间、邀请、消息持久化和房间路由分成各自的模块，集中管理事务和计数器。单独的 `gateway.mjs` 负责公网地址校验，便于对连接时的 DNS 检查做离线测试。
+
 ## 3. 前端结构
 
 `web/` 里放两个互相独立的应用：
@@ -148,9 +150,16 @@ messages(
 );
 usage_daily(user_id TEXT NOT NULL, day TEXT NOT NULL, count INTEGER NOT NULL,
   PRIMARY KEY (user_id, day));
+ai_pending_usage(
+  message_id TEXT PRIMARY KEY REFERENCES messages(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  day TEXT NOT NULL, has_text INTEGER NOT NULL DEFAULT 0
+);
 ```
 
 需要的索引：`messages(room_id, rev)`、`members(user_id)`、`invites(room_id)`、`sessions(user_id)`。
+
+`ai_pending_usage` 记录使用默认模型且尚未结束的回复扣费人、扣费日期和是否已收到首段文本。首段文本到达时只更新一次标记。增量文本仍只保存在内存中，不分配 rev。
 
 ### seq 与 rev（核心）
 
@@ -161,7 +170,7 @@ usage_daily(user_id TEXT NOT NULL, day TEXT NOT NULL, count INTEGER NOT NULL,
 
 这样房间里所有可见的变化共用一个全序。重连时补发"rev N 之后变过的所有消息"，离线期间完成的 AI 回复也会补上。不需要单独的事件表。
 
-成员变化（加入、离开、被移除、角色变化）和改房间名，都以 `kind = 'system'` 消息的形式写入时间线。客户端看到这类消息后，重新拉取成员列表。
+成员变化（加入、离开、被移除、角色变化）和改房间名，都以 `kind = 'system'` 消息的形式写入时间线。客户端看到这类消息后，重新拉取成员列表。改名接口返回与房间详情相同的 `room` 元数据。
 
 ## 5. 认证、权限与安全
 
@@ -198,17 +207,19 @@ usage_daily(user_id TEXT NOT NULL, day TEXT NOT NULL, count INTEGER NOT NULL,
 
 **加密**：使用 AES-256-GCM。密钥由 `WE_FAMILY_SECRET` 经 HKDF-SHA256 派生，网关密钥和邀请 token 用不同的 info 参数，分别是 `gateway-key-v1` 和 `invite-token-v1`。密文格式为 `v1.<iv>.<tag>.<ciphertext>`，各段都是 base64url。更换 SECRET 后，已保存的个人密钥无法解密，用户需要重新填写；部署文档要写明这一点。
 
+更换 SECRET 后，邀请列表略过不能解密的旧链接。已经分享的链接仍可通过哈希匹配，保留原有效期与撤销状态。
+
 **用户网关的 SSRF 防护**（重要）：服务器会替用户去请求用户填写的网关地址，所以必须防止有人借此访问服务器所在的内网。
 
 - 地址只能用 https，不能带用户名密码、查询参数或片段，路径规范化到 `/v1`（复用 `parseGatewayURL` 的逻辑，但去掉对本机 http 的放行）。
 - 请求通过 undici 的 `Agent({ connect: { lookup } })` 发出。lookup 在解析 DNS 之后检查地址，拒绝回环、私有、链路本地、CGNAT（100.64/10）、组播、保留地址和 0.0.0.0，包括 IPv6 和 IPv4 映射地址。在连接时检查，可以防住 DNS 重绑定。同时设置 `redirect: "error"`。
 - 超时：读取模型目录 8 秒，对话 180 秒。
 - 管理员配置的默认网关视为可信，允许 http 和内网地址，不经过这层防护，通常是 `http://litellm:4000/v1`。
-- 更换网关地址时必须重新填写密钥（沿用现有规则）。
+- 已保存密钥时，更换网关地址须重新填写密钥或传空字符串清除，沿用 local 模式的规则。
 
 **限流**：在进程内存里计数。
 
-- 登录、注册、首次设置：同一 IP 和同一 nickname_key 各自每 10 分钟最多 10 次。
+- 登录、注册、首次设置共用计数。同一 IP 和同一 nickname_key 各自每 10 分钟最多 10 次。
 - 发消息：每人每个房间每分钟 20 条。
 - 生成邀请：每人每小时 30 次。
 - SSE：每个用户最多同时保持 6 条连接。
@@ -256,17 +267,17 @@ usage_daily(user_id TEXT NOT NULL, day TEXT NOT NULL, count INTEGER NOT NULL,
 | 情况 | 结果 |
 | --- | --- |
 | 正常完成 | 写入全文，status 为 `done` |
-| 有文本但被停止 | status 为 `stopped`，记录 `stopped_by`，保留已生成的文本 |
+| 被停止 | status 为 `stopped`，记录 `stopped_by`，保留已生成的文本；在首段文本前停止时正文为空 |
 | 出错或超时 | status 为 `failed`；`error_code` 为 `gateway_error`、`timeout` 或 `model_error`；`error_message` 是中文说明，不包含密钥；已生成的部分文本保留 |
 | 正常结束但没有任何文本 | status 为 `failed`，`error_code` 为 `empty_reply` |
 
-用默认模型时，如果失败发生在**还没有产生任何文本之前**，退还这次的额度。
+用默认模型时，如果失败发生在**还没有产生任何文本之前**，按原扣费日期退还这次的额度。主动停止计入额度。
 
-**服务重启**：启动时把所有 `streaming` 状态的消息改为 `failed`，`error_code` 为 `interrupted`（"服务重启，回复中断"），并分配新的 rev。
+**服务重启**：启动时把所有 `streaming` 状态的消息改为 `failed`，`error_code` 为 `interrupted`（"服务重启，回复中断"），并分配新的 rev。根据 `ai_pending_usage` 的标记退还尚未收到首段文本的默认模型额度。
 
 **停止**：`POST …/ai/:id/stop`。消息不在生成中时返回 409 `not_streaming`；然后检查权限，再中止生成。接口返回 202，最终状态通过 SSE 推送。
 
-**重试**：只能对 `failed` 或 `stopped` 的 AI 消息重试。前置条件和提问时相同（是否有回复在生成、模型、额度），额度算在**发起重试的人**身上。重试会新建一条 AI 消息，`reply_to` 指向原来的触发消息，技能也沿用原来的。
+**重试**：只能对 `failed` 或 `stopped` 的 AI 消息重试。前置条件和提问时相同（是否有回复在生成、模型、额度），模型设置和额度均使用**发起重试的人**的账号。重试会新建一条 AI 消息，`reply_to` 指向原来的触发消息，作者和技能沿用原来的。
 
 ## 7. 实时事件（SSE）
 

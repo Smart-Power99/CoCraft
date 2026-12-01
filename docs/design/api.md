@@ -50,6 +50,7 @@
 | `not_streaming` | 409 | 这条回复已经结束 |
 | `cannot_retry` | 409 | 这条回复不能重试 |
 | `owner_cannot_leave` | 409 | 房主不能离开房间 |
+| `internal_error` | 500 | 服务暂时无法处理请求 |
 
 ### 字段限制
 
@@ -170,6 +171,8 @@ system 消息的 `data` 字段：
 | `POST /api/me/model/check` | `{ baseURL, apiKey? }` | `{ models: string[] }`。不传 apiKey 并且地址和已保存的相同时，使用已保存的密钥 |
 | `GET /api/skills` | — | `{ skills: Skill[] }` |
 
+登录、邀请注册和首次设置共用限流计数。已有个人网关密钥时，修改地址须提供 `apiKey`，可显式传 `""` 清空密钥。
+
 ### 房间
 
 | 方法和路径 | 请求 | 响应 |
@@ -177,12 +180,14 @@ system 消息的 `data` 字段：
 | `GET /api/rooms` | — | `{ rooms: RoomSummary[] }`，按 updatedAt 从新到旧排列 |
 | `POST /api/rooms` | `{ name }` | 201 `{ room: RoomSummary }`；创建者成为房主，并写入一条 `room.created` 消息 |
 | `GET /api/rooms/:id` | — | `{ room: { id, name, ownerId, createdAt }, role, members: Member[], messages: Message[], hasMore, rev }`。messages 是最近 50 条，按 seq 从旧到新排列；正在生成的 AI 消息带有当前已生成的文本；`rev` 是房间当前的计数器 |
-| `PATCH /api/rooms/:id` | `{ name }` | `{ room }`，只有房主可以操作 |
+| `PATCH /api/rooms/:id` | `{ name }` | `{ room: { id, name, ownerId, createdAt } }`，只有房主可以操作 |
 | `GET /api/rooms/:id/messages?before=<seq>&limit=<1..100>` | — | `{ messages: Message[], hasMore }`，按 seq 从旧到新排列；limit 默认 50 |
 | `POST /api/rooms/:id/messages` | `{ clientId, text, askAi?: boolean, skill?: string }` | 201 `{ message, aiMessage: Message \| null }`。skill 只在 askAi 为 true 时有效，默认是 `"auto"`。**同一用户在同一房间重复提交相同的 clientId 时**，返回 200 和已有的那条消息，`aiMessage` 为 null |
 | `POST /api/rooms/:id/read` | `{ seq }` | 204，把已读位置推进到 seq |
 | `POST /api/rooms/:id/ai/:messageId/stop` | `{}` | 202 `{}`，最终结果通过 SSE 推送 |
 | `POST /api/rooms/:id/ai/:messageId/retry` | `{}` | 201 `{ aiMessage }` |
+
+在首段文本到达前停止回复时，`status` 仍为 `stopped`，`text` 为空。主动停止计入默认模型额度；失败（包括服务重启中断）且尚未收到文本时，退还原扣费日期的额度。重试使用操作者的模型设置和额度，新消息沿用原提问人、`replyTo` 和技能。
 
 ### 成员
 
@@ -201,6 +206,8 @@ system 消息的 `data` 字段：
 | `GET /api/invites/:token` | — | `{ invite: InvitePreview }`，不需要登录；token 不存在时返回 404 `invite_invalid` |
 | `POST /api/invites/:token/accept` | `{}` | `{ roomId }`，需要已登录 |
 | `POST /api/invites/:token/register` | `{ nickname, password }` | 201 `{ roomId, me }`，同时设置会话 cookie |
+
+服务器更换加密密钥后，邀请列表略过无法解密的旧链接。已经分享的旧链接仍按原有效期与撤销状态处理。
 
 ## 4. 实时事件 `GET /api/rooms/:id/events`（SSE）
 
