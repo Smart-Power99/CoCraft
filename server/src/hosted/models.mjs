@@ -47,6 +47,13 @@ export function createModels(db, config) {
   const personUsage = db.prepare("SELECT count FROM usage_daily WHERE user_id = ? AND day = ?");
   const used = (userId, day) => personUsage.get(userId, day)?.count ?? 0;
   const readUser = db.prepare("SELECT * FROM users WHERE id = ?");
+  const totalUsage = db.prepare("SELECT coalesce(sum(count), 0) AS total FROM usage_daily WHERE day = ?");
+  const charge = db.prepare(`INSERT INTO usage_daily (user_id, day, count) VALUES (?, ?, 1)
+    ON CONFLICT(user_id, day) DO UPDATE SET count = count + 1`);
+  const pendingUsage = db.prepare("INSERT INTO ai_pending_usage (message_id, user_id, day) VALUES (?, ?, ?)");
+  const markText = db.prepare("UPDATE ai_pending_usage SET has_text = 1 WHERE message_id = ?");
+  const removePending = db.prepare("DELETE FROM ai_pending_usage WHERE message_id = ? RETURNING user_id, day, has_text");
+  const refund = db.prepare("UPDATE usage_daily SET count = count - 1 WHERE user_id = ? AND day = ? AND count > 0");
 
   function allowGateway() {
     if (!config.userGatewayAllowed) fail("user_gateway_disabled");
@@ -100,6 +107,34 @@ export function createModels(db, config) {
       } catch {
         fail("gateway_unreachable");
       }
+    },
+    selectForReply(user) {
+      if (user.model_source === "own") {
+        allowGateway();
+        if (!user.gateway_url || !user.gateway_model) fail("model_not_configured");
+        let apiKey = "";
+        if (user.gateway_key_enc) {
+          try { apiKey = keys.decrypt(user.gateway_key_enc); }
+          catch { fail("model_not_configured", "个人网关的密钥已失效，请在设置里重新填写"); }
+        }
+        return { baseURL: user.gateway_url, apiKey, chatModel: user.gateway_model, fetch: userGateway.fetch };
+      }
+      if (!config.defaultGateway) fail("default_model_unavailable");
+      const day = clock.dayAt(Date.now());
+      const count = used(user.id, day);
+      if (count >= config.dailyLimit) fail("quota_exceeded", `今天的默认模型额度已用完（${count}/${config.dailyLimit}）`);
+      if (config.dailyTotalLimit && totalUsage.get(day).total >= config.dailyTotalLimit) fail("quota_exceeded_global");
+      return { ...config.defaultGateway, usage: { userId: user.id, day } };
+    },
+    reserve(messageId, { usage }) {
+      if (!usage) return;
+      charge.run(usage.userId, usage.day);
+      pendingUsage.run(messageId, usage.userId, usage.day);
+    },
+    markText: messageId => markText.run(messageId),
+    settle(messageId, failed) {
+      const pending = removePending.get(messageId);
+      if (failed && pending && !pending.has_text) refund.run(pending.user_id, pending.day);
     },
   };
 }

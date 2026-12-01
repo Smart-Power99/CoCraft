@@ -37,7 +37,7 @@ export async function hosted(t, extraEnv = {}, entry = sourceEntry) {
   const webDir = join(dir, "web");
   const skillsDir = join(dir, "skills");
   const database = join(dataDir, "hosted.sqlite");
-  let child, exited, base, output;
+  let child, exited, base, output, stderr;
   t.after(async () => {
     try { await stop(); }
     finally { await rm(dir, { recursive: true, force: true }); }
@@ -54,7 +54,7 @@ export async function hosted(t, extraEnv = {}, entry = sourceEntry) {
 
   async function start() {
     output = [];
-    let stderr = "";
+    stderr = "";
     child = spawn(process.execPath, [entry], { env, stdio: ["ignore", "pipe", "pipe"] });
     exited = once(child, "exit");
     child.stderr.setEncoding("utf8").on("data", part => { stderr += part; });
@@ -149,6 +149,7 @@ export async function hosted(t, extraEnv = {}, entry = sourceEntry) {
     call, setup, start, stop, events, webDir, skillsDir, database, env,
     get address() { return base; },
     get output() { return output; },
+    get stderr() { return stderr; },
     withDatabase(run) {
       const db = new DatabaseSync(database);
       try { return run(db); }

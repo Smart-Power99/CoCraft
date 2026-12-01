@@ -31,6 +31,13 @@ export function createMessages(db) {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const page = db.prepare(`${selectMessage} WHERE m.room_id = ? AND m.seq < ? ORDER BY m.seq DESC LIMIT ?`);
   const replay = db.prepare(`${selectMessage} WHERE m.room_id = ? AND m.rev > ? ORDER BY m.rev LIMIT ?`);
+  const byClientId = db.prepare(`${selectMessage} WHERE m.room_id = ? AND m.author_id = ? AND m.client_id = ?`);
+  const history = db.prepare(`SELECT m.id, m.kind, m.text, u.nickname AS author_name
+    FROM messages m LEFT JOIN users u ON u.id = m.author_id
+    WHERE m.room_id = ? AND m.seq <= ? AND (m.kind = 'user' OR (m.kind = 'ai' AND m.status IN ('done', 'stopped')))
+    ORDER BY m.seq DESC LIMIT 40`);
+  const finish = db.prepare(`UPDATE messages SET rev = ?, text = ?, status = ?, error_code = ?, error_message = ?,
+    stopped_by = ?, updated_at = ? WHERE id = ?`);
 
   function get(roomId, id) {
     const row = lookup.get(roomId, id);
@@ -39,6 +46,13 @@ export function createMessages(db) {
 
   return {
     get,
+    existing(roomId, userId, clientId) {
+      const row = byClientId.get(roomId, userId, clientId);
+      return row ? toMessage(row) : null;
+    },
+    history: (roomId, throughSeq) => history.all(roomId, throughSeq),
+    streaming: () => db.prepare("SELECT id, room_id, text FROM messages WHERE status = 'streaming' ORDER BY room_id, seq").all(),
+    isStreaming: roomId => Boolean(db.prepare("SELECT 1 FROM messages WHERE room_id = ? AND status = 'streaming' LIMIT 1").get(roomId)),
     // All callers insert within the same transaction as the associated mutation.
     add(roomId, {
       kind, authorId, text = "", clientId = null, askAi = false, skill = null,
@@ -49,6 +63,12 @@ export function createMessages(db) {
       const { seq } = advance.get(time, roomId);
       insert.run(id, roomId, seq, seq, kind, authorId, text, clientId, Number(askAi),
         skill, replyTo, status, event, data ? JSON.stringify(data) : null, time, time);
+      return get(roomId, id);
+    },
+    finish(roomId, id, { text, status, error = null, stoppedBy = null }) {
+      const time = now();
+      const { seq: rev } = advance.get(time, roomId);
+      finish.run(rev, text, status, error?.code ?? null, error?.message ?? null, stoppedBy, time, id);
       return get(roomId, id);
     },
     page(roomId, before = Number.MAX_SAFE_INTEGER, limit = 50) {

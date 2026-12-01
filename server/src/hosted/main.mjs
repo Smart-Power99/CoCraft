@@ -1,6 +1,7 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { loadSkills } from "../shared/skills.mjs";
+import { createAi } from "./ai.mjs";
 import { createAuth } from "./auth.mjs";
 import { readConfig } from "./config.mjs";
 import { openDatabase } from "./db.mjs";
@@ -20,11 +21,12 @@ function displayAddress(host, port) {
 
 export async function startHosted(config, log = console.log) {
   process.umask(0o077);
+  globalThis.AI_SDK_LOG_WARNINGS = false;
   const skills = await loadSkills(config.skillsDir);
   const db = openDatabase(config.dataDir);
   const shutdown = new AbortController();
   const pending = new Set();
-  let models, events;
+  let models, events, ai;
   try {
     const auth = createAuth(db, config, log);
     models = createModels(db, config);
@@ -32,7 +34,9 @@ export async function startHosted(config, log = console.log) {
     const rooms = createRooms(db, messages);
     const invites = createInvites(db, config, auth, rooms);
     events = createEvents(messages, auth);
-    const route = createRoutes({ auth, models, skills, rooms, invites, messages, events, config, signal: shutdown.signal });
+    ai = createAi({ db, config, rooms, messages, models, events, skills });
+    ai.recover();
+    const route = createRoutes({ auth, models, skills, rooms, invites, messages, events, ai, config, signal: shutdown.signal });
     const server = createServer((req, res) => {
       const handling = route(req, res).catch(error => sendError(res, error));
       pending.add(handling);
@@ -54,6 +58,7 @@ export async function startHosted(config, log = console.log) {
           server.closeAllConnections();
           await stopped;
           await Promise.allSettled(pending);
+          await ai.close();
           await models.close();
           db.close();
         })();
@@ -62,6 +67,7 @@ export async function startHosted(config, log = console.log) {
     };
   } catch (error) {
     events?.close();
+    await ai?.close();
     await models?.close();
     db.close();
     throw error;

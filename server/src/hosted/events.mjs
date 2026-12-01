@@ -70,7 +70,11 @@ export function createEvents(messages, auth) {
       add(byUser, user.id, connection);
       res.once("close", () => detach(connection));
       // A synchronous replay and registration leaves no gap for live mutations.
-      for (const message of replay) send(connection, frame("message", message, message.rev));
+      const liveText = new Map(snapshots.map(({ id, text }) => [id, text]));
+      for (const message of replay) {
+        const text = liveText.get(message.id);
+        send(connection, frame("message", text === undefined ? message : { ...message, text }, message.rev));
+      }
       for (const snapshot of snapshots) {
         connection.snapshotLengths.set(snapshot.id, snapshot.text.length);
         send(connection, frame("snapshot", snapshot));
@@ -89,7 +93,7 @@ export function createEvents(messages, auth) {
     delta(roomId, id, text, offset) {
       for (const connection of byRoom.get(roomId) ?? []) {
         const known = connection.snapshotLengths.get(id) ?? 0;
-        // A snapshot may already include some bytes of the next merged delta.
+        // A snapshot may already include part of the next merged delta.
         const remainder = text.slice(Math.max(0, known - offset));
         if (known <= offset + text.length) connection.snapshotLengths.delete(id);
         if (remainder) send(connection, frame("delta", { id, text: remainder }));

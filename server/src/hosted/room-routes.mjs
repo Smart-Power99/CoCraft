@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { json } from "../shared/http.mjs";
+import { postInput } from "./ai.mjs";
 import { credentialsInput } from "./auth.mjs";
 import { fail } from "./http.mjs";
 
@@ -18,7 +19,7 @@ function queryInteger(value, field, min = 0, max = Number.MAX_SAFE_INTEGER) {
   return number;
 }
 
-export function createRoomRoutes({ auth, rooms, invites, messages, events, models }) {
+export function createRoomRoutes({ auth, rooms, invites, messages, events, models, ai }) {
   return async function route({ path, url, req, res, body, authenticate, network }) {
     const { method } = req;
     if (path === "/api/rooms") {
@@ -66,7 +67,7 @@ export function createRoomRoutes({ auth, rooms, invites, messages, events, model
       if (method === "GET") {
         const { id, name, owner_id: ownerId, created_at: createdAt, role, seq: rev } = initial.room;
         return json(res, 200, {
-          room: { id, name, ownerId, createdAt }, role, members: rooms.members(id), ...messages.page(id), rev,
+          room: { id, name, ownerId, createdAt }, role, members: rooms.members(id), ...ai.page(messages.page(id)), rev,
         });
       }
       if (method === "PATCH") {
@@ -77,10 +78,18 @@ export function createRoomRoutes({ auth, rooms, invites, messages, events, model
         return json(res, 200, { room: renamed.room });
       }
     }
-    if (action === "messages" && method === "GET") {
-      const before = queryInteger(url.searchParams.get("before") ?? Number.MAX_SAFE_INTEGER, "before", 1);
-      const limit = queryInteger(url.searchParams.get("limit") ?? "50", "limit", 1, 100);
-      return json(res, 200, messages.page(roomId, before, limit));
+    if (action === "messages") {
+      if (method === "GET") {
+        const before = queryInteger(url.searchParams.get("before") ?? Number.MAX_SAFE_INTEGER, "before", 1);
+        const limit = queryInteger(url.searchParams.get("limit") ?? "50", "limit", 1, 100);
+        return json(res, 200, ai.page(messages.page(roomId, before, limit)));
+      }
+      if (method === "POST") {
+        const input = await body(postInput);
+        const { room, user } = access();
+        const { duplicate, message, aiMessage } = ai.post(room, user, input);
+        return json(res, duplicate ? 200 : 201, { message, aiMessage });
+      }
     }
     if (action === "read" && method === "POST") {
       const input = await body(readInput);
@@ -90,7 +99,16 @@ export function createRoomRoutes({ auth, rooms, invites, messages, events, model
     }
     if (action === "events" && method === "GET") {
       const after = queryInteger(req.headers["last-event-id"] || (url.searchParams.get("after") ?? "0"), "after");
-      return events.subscribe(roomId, initial, res, after);
+      return events.subscribe(roomId, initial, res, after, ai.snapshots(roomId));
+    }
+    const reply = action?.match(/^ai\/([^/]+)\/(stop|retry)$/);
+    if (reply && method === "POST") {
+      await body(emptyInput);
+      const { room, user } = access();
+      const [, id, operation] = reply;
+      if (operation === "retry") return json(res, 201, { aiMessage: ai.retry(room, user, id) });
+      ai.stop(room, user, id);
+      return json(res, 202, {});
     }
     if (action === "invites") {
       if (method === "GET") return json(res, 200, { invites: invites.list(initial.room, initial.user.id) });
