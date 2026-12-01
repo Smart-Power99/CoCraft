@@ -20,7 +20,7 @@ function queryInteger(value, field, min = 0, max = Number.MAX_SAFE_INTEGER) {
   return number;
 }
 
-export function createRoomRoutes({ auth, rooms, invites, messages, events, models, ai }) {
+export function createRoomRoutes({ auth, rooms, invites, messages, events, models, ai, files }) {
   return async function route({ path, url, req, res, body, authenticate, network }) {
     const { method } = req;
     if (path === "/api/rooms") {
@@ -64,6 +64,10 @@ export function createRoomRoutes({ auth, rooms, invites, messages, events, model
     const initial = access();
     // A request can pause while reading its body. Mutations call access again
     // immediately before touching room state.
+    if (action === "uploads" && method === "POST") {
+      const file = await files.upload(req, initial, access);
+      return json(res, 201, { file });
+    }
     if (action === undefined) {
       if (method === "GET") {
         const { id, role, seq: rev } = initial.room;

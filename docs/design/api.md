@@ -4,9 +4,9 @@
 
 ## 1. 约定
 
-- 所有接口都在 `/api` 下，请求和响应都是 UTF-8 JSON。时间使用 ISO 8601 格式的 UTC 字符串，ID 是 UUID 字符串。
+- 所有接口都在 `/api` 下。上传请求和图片读取响应使用原始图片字节，其他请求和响应使用 UTF-8 JSON。时间使用 ISO 8601 格式的 UTC 字符串，ID 是 UUID 字符串。
 - 鉴权靠 HttpOnly cookie `cocraft_session`。前端用 `fetch` 发请求即可，同源请求会自动带上 cookie。
-- **写请求**（POST/PUT/PATCH/DELETE）必须带 `Content-Type: application/json` 和一个 JSON 请求体，没有参数时传 `{}`。浏览器会自动带上 `Origin` 头，服务端据此校验来源。
+- **写请求**（POST/PUT/PATCH/DELETE）都要通过 `Origin` 校验。图片上传使用对应的图片 `Content-Type`，其他写请求使用 `application/json`，没有参数时传 `{}`。
 - 请求成功时返回 2xx。204 没有响应体。
 - 请求失败时，返回 HTTP 状态码和下面的结构：
 
@@ -25,6 +25,8 @@
 | `not_member` ★ | 403 | 已不是房间成员（被移出或已离开），显示"已不在房间"的拦截页 |
 | `not_found` ★ | 404 | 资源不存在；房间不存在时也显示拦截页 |
 | `invalid_input` | 400 | 参数校验没通过，message 会说明是哪一项 |
+| `upload_too_large` | 413 | 图片体积超过上传上限 |
+| `unsupported_media_type` | 415 | 图片格式不受支持，或与声明的类型不一致 |
 | `bad_origin` | 403 | 请求来源无效 |
 | `rate_limited` | 429 | 操作太频繁 |
 | `setup_done` | 409 | 已经完成首次设置，前端跳转到登录页 |
@@ -67,6 +69,13 @@
 ```ts
 type Role = "owner" | "editor" | "viewer";          // 界面显示：房主 / 编辑 / 只读
 type UserRef = { id: string; name: string };
+
+type FileRef = {
+  id: string; mediaType: "image/jpeg" | "image/png" | "image/webp" | "image/gif";
+  size: number;                            // 清理元数据后的字节数
+  width: number; height: number;          // 像素
+  url: string;                             // "/api/files/<id>"，同源访问
+};
 
 type Me = {
   id: string; name: string; isAdmin: boolean;
@@ -194,6 +203,17 @@ system 消息的 `data` 字段：
 主动停止计入默认模型额度。失败（包括服务重启中断）时，思考和文本片段都未收到才退还原扣费日期的额度。重试使用操作者的模型设置和额度，新消息沿用原提问人、`replyTo` 和技能。
 
 `skill: "auto"` 时，技能正文总长不超过 6,000 个字符会将所有技能的名称、说明和正文放入同一次模型请求。总长超过上限时，模型可先调用 `load_skill` 读取选中的技能，再生成回复。
+
+### 图片
+
+| 方法和路径 | 请求 | 响应 |
+| --- | --- | --- |
+| `POST /api/rooms/:id/uploads` | 图片原始字节，`Content-Type` 与图片格式一致 | 201 `{ file: FileRef }`，仅房主和编辑可以上传 |
+| `GET /api/files/:id` | 同源会话 cookie，可带 `If-None-Match` | 200 原始图片字节，或 304，响应体为空 |
+
+单张图片默认上限为 10 MiB，宽高各最多 16,384 像素。每人每天最多成功上传 200 张，按服务配置的时区计算。每人在所有房间中同时最多保留 20 张已上传、未发送的图片。超过任一数量上限返回 429 `rate_limited`。未发送的图片超过 24 小时后由后台任务清理。
+
+读取时必须是文件所在房间的当前成员。未发送的图片只有上传者可以读取。权限校验先于 ETag 判断。响应包含图片的 `Content-Type`、`Content-Disposition: inline`、`X-Content-Type-Options: nosniff`、带引号的 SHA-256 `ETag` 和 `Cache-Control: private, no-cache`，使浏览器每次复用缓存时都复验成员权限。
 
 ### 成员
 

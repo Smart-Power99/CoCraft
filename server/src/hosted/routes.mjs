@@ -11,9 +11,9 @@ const nicknameInput = z.object({ nickname: z.string() });
 const passwordInput = z.object({ currentPassword: z.string(), newPassword: z.string() });
 const emptyInput = z.object({});
 
-export function createRoutes({ auth, models, skills, config, signal, rooms, invites, messages, events, ai }) {
+export function createRoutes({ auth, models, skills, config, signal, rooms, invites, messages, events, ai, files }) {
   const serveStatic = createStatic(config.webDir);
-  const routeRooms = createRoomRoutes({ auth, rooms, invites, messages, events, models, ai });
+  const routeRooms = createRoomRoutes({ auth, rooms, invites, messages, events, models, ai, files });
   const catalog = Array.from(skills.values(), ({ slug, name, description }) => ({ slug, name, description }));
 
   return async function route(req, res) {
@@ -26,7 +26,8 @@ export function createRoutes({ auth, models, skills, config, signal, rooms, invi
     const isWrite = method !== "GET" && method !== "HEAD";
     const network = requestNetwork(req, config, isApi && isWrite);
     if (!isApi) return serveStatic(req, res, path);
-    if (isWrite) requireJson(req);
+    const isImageUpload = method === "POST" && /^\/api\/rooms\/[^/]+\/uploads$/.test(path);
+    if (isWrite && !isImageUpload) requireJson(req);
 
     const me = user => ({ me: models.me(user) });
     const authenticate = () => auth.require(req, res, network);
@@ -82,6 +83,8 @@ export function createRoutes({ auth, models, skills, config, signal, rooms, invi
       authenticate();
       return json(res, 200, { skills: catalog });
     }
+    const fileId = path.match(/^\/api\/files\/([^/]+)$/)?.[1];
+    if (fileId && method === "GET") return files.read(req, res, fileId, authenticate);
     if (path === "/api/rooms" || path.startsWith("/api/rooms/") || path.startsWith("/api/invites/")) {
       return routeRooms({ path, url, req, res, body, authenticate, network });
     }

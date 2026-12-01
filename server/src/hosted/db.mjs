@@ -66,6 +66,25 @@ const schemaV1 = `
   CREATE INDEX sessions_by_user ON sessions(user_id);
 `;
 
+const schemaV3 = `
+  ALTER TABLE messages ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE users ADD COLUMN gateway_vision INTEGER NOT NULL DEFAULT 0 CHECK (gateway_vision IN (0, 1));
+  CREATE TABLE files (
+    id TEXT PRIMARY KEY, room_id TEXT NOT NULL REFERENCES rooms(id),
+    uploader_id TEXT NOT NULL REFERENCES users(id), storage_key TEXT NOT NULL,
+    media_type TEXT NOT NULL, size INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL,
+    sha256 TEXT NOT NULL, message_id TEXT REFERENCES messages(id), created_at TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'ready' CHECK (state IN ('uploading', 'ready', 'deleting'))
+  );
+  CREATE INDEX files_by_uploader ON files(uploader_id) WHERE message_id IS NULL AND state = 'ready';
+  CREATE INDEX files_pending ON files(state, created_at) WHERE message_id IS NULL;
+  CREATE TABLE upload_usage_daily (
+    uploader_id TEXT NOT NULL REFERENCES users(id), day TEXT NOT NULL, count INTEGER NOT NULL,
+    PRIMARY KEY (uploader_id, day)
+  );
+  PRAGMA user_version = 3;
+`;
+
 export function transaction(db, work) {
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -85,15 +104,16 @@ export function openDatabase(directory) {
     db.exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;");
     transaction(db, () => {
       const { user_version: version } = db.prepare("PRAGMA user_version").get();
-      if (version === 2) return;
+      if (version === 3) return;
+      if (version < 0 || version > 3) throw new Error("数据库版本高于当前服务支持的版本");
       // The unique (room_id, rev) constraint supplies the replay index.
       if (version === 0) db.exec(schemaV1);
-      else if (version !== 1) throw new Error("数据库版本高于当前服务支持的版本");
-      db.exec(`
+      if (version < 2) db.exec(`
         ALTER TABLE messages ADD COLUMN reasoning TEXT NOT NULL DEFAULT '';
         ALTER TABLE messages ADD COLUMN reasoning_ms INTEGER;
         PRAGMA user_version = 2;
       `);
+      db.exec(schemaV3);
     });
     return db;
   } catch (error) {

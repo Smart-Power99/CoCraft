@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { readConfig } from "../src/hosted/config.mjs";
 import { signS3Request } from "../src/hosted/s3.mjs";
 import { createStorage, StorageStartupError } from "../src/hosted/storage.mjs";
-import { testSecret } from "./hosted-helpers.mjs";
+import { hosted, testSecret } from "./hosted-helpers.mjs";
 
 const key = "rooms/room-123/file-456";
 const bytes = Buffer.from("GIF89a");
@@ -116,4 +116,11 @@ test("S3 使用路径式签名请求检查桶、读写和删除，启动错误�
   });
   headStatus = 404;
   await assert.rejects(createStorage(config), { message: /存储桶不存在/ });
+  const app = await hosted(t, {
+    WE_FAMILY_STORAGE: "s3", WE_FAMILY_S3_ENDPOINT: config.storage.endpoint, WE_FAMILY_S3_BUCKET: "cocraft",
+    WE_FAMILY_S3_ACCESS_KEY: accessKey, WE_FAMILY_S3_SECRET_KEY: secretKey,
+  });
+  await assert.rejects(app.start(), { message: /无法启动 Hosted 服务，S3 存储桶不存在/ });
+  assert.ok(!app.stderr.includes(accessKey) && !app.stderr.includes(secretKey));
+  assert.ok(!app.output.some(line => line.includes("已启动")));
 });

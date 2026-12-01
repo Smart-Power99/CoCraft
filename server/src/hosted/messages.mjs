@@ -3,6 +3,13 @@ import { now } from "./db.mjs";
 
 export const userRef = (id, name) => id ? { id, name } : null;
 
+export function toFileRef(row) {
+  return {
+    id: row.id, mediaType: row.media_type, size: row.size, width: row.width, height: row.height,
+    url: `/api/files/${row.id}`,
+  };
+}
+
 function toMessage(row) {
   return {
     id: row.id, roomId: row.room_id, seq: row.seq, rev: row.rev, kind: row.kind,

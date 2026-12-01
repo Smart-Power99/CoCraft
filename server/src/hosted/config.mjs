@@ -29,6 +29,7 @@ const environment = common.extend({
   WE_FAMILY_AI_CONCURRENCY: integer(4, 1),
   WE_FAMILY_TIMEZONE: z.string().trim().min(1).default("Asia/Shanghai"),
   WE_FAMILY_STORAGE: z.enum(["local", "s3"]).default("local"),
+  WE_FAMILY_UPLOAD_MAX_BYTES: integer(10 * 1024 * 1024, 1),
 });
 const s3Environment = z.object({
   WE_FAMILY_S3_ENDPOINT: z.string().trim().refine(value => {
@@ -124,5 +125,6 @@ export function readConfig(env = process.env) {
     aiConcurrency: vars.WE_FAMILY_AI_CONCURRENCY,
     timeZone,
     storage: storageConfig(vars.WE_FAMILY_STORAGE, env),
+    uploadMaxBytes: vars.WE_FAMILY_UPLOAD_MAX_BYTES,
   };
 }

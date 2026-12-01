@@ -6,12 +6,14 @@ import { createAuth } from "./auth.mjs";
 import { readConfig } from "./config.mjs";
 import { openDatabase } from "./db.mjs";
 import { createEvents } from "./events.mjs";
+import { createFileRoutes } from "./file-routes.mjs";
 import { sendError } from "./http.mjs";
 import { createInvites } from "./invites.mjs";
 import { createMessages } from "./messages.mjs";
 import { createModels } from "./models.mjs";
 import { createRooms } from "./rooms.mjs";
 import { createRoutes } from "./routes.mjs";
+import { createStorage, StorageStartupError } from "./storage.mjs";
 
 function displayAddress(host, port) {
   if (host === "0.0.0.0") host = "127.0.0.1";
@@ -22,21 +24,23 @@ function displayAddress(host, port) {
 export async function startHosted(config, log = console.log) {
   process.umask(0o077);
   globalThis.AI_SDK_LOG_WARNINGS = false;
+  const storage = await createStorage(config);
   const skills = await loadSkills(config.skillsDir);
   const db = openDatabase(config.dataDir);
   const shutdown = new AbortController();
   const pending = new Set();
-  let models, events, ai;
+  let models, events, ai, files;
   try {
     const auth = createAuth(db, config, log);
     models = createModels(db, config);
     const messages = createMessages(db);
     const rooms = createRooms(db, messages);
+    files = createFileRoutes({ db, config, storage, rooms, signal: shutdown.signal });
     const invites = createInvites(db, config, auth, rooms);
     events = createEvents(messages, auth);
     ai = createAi({ db, config, rooms, messages, models, events, skills });
     ai.recover();
-    const route = createRoutes({ auth, models, skills, rooms, invites, messages, events, ai, config, signal: shutdown.signal });
+    const route = createRoutes({ auth, models, skills, rooms, invites, messages, events, ai, files, config, signal: shutdown.signal });
     const server = createServer((req, res) => {
       const handling = route(req, res).catch(error => sendError(res, error));
       pending.add(handling);
@@ -59,6 +63,7 @@ export async function startHosted(config, log = console.log) {
           await stopped;
           await Promise.allSettled(pending);
           await ai.close();
+          await files.close();
           await models.close();
           db.close();
         })();
@@ -66,8 +71,10 @@ export async function startHosted(config, log = console.log) {
       },
     };
   } catch (error) {
+    shutdown.abort();
     events?.close();
     await ai?.close();
+    await files?.close();
     await models?.close();
     db.close();
     throw error;
@@ -91,7 +98,8 @@ export async function runHosted() {
     process.once("SIGTERM", stop);
     process.once("SIGINT", stop);
   } catch (error) {
-    console.error(error.code === "EADDRINUSE" ? "Hosted 服务端口已被占用" : "无法启动 Hosted 服务，请检查数据目录、技能目录和监听配置");
+    console.error(error instanceof StorageStartupError ? error.message
+      : error.code === "EADDRINUSE" ? "Hosted 服务端口已被占用" : "无法启动 Hosted 服务，请检查数据目录、技能目录和监听配置");
     process.exitCode = 1;
   }
 }
