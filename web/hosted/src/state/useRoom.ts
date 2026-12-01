@@ -98,6 +98,7 @@ export function useRoom(roomId: string) {
   const leavingSelfRef = useRef(false);
   const revokedRef = useRef(false);
   const mountedRef = useRef(true);
+  const loadGenRef = useRef(0);
   const lastReportedReadSeqRef = useRef(0);
   const readDebounceTimerRef = useRef<number | null>(null);
 
@@ -133,6 +134,7 @@ export function useRoom(roomId: string) {
 
   const enterRevoked = useCallback(
     (reason: RevokedState["reason"], roomName?: string) => {
+      if (revokedRef.current) return;
       revokedRef.current = true;
       closeStream();
       clearTimers();
@@ -313,11 +315,23 @@ export function useRoom(roomId: string) {
             );
           }
           void syncRoomMeta();
-        } else if (
-          msg.event === "member.joined" ||
-          msg.event === "member.left" ||
-          msg.event === "member.removed"
-        ) {
+        } else if (msg.event === "member.removed") {
+          const targetUser = msg.data?.user as { id?: string } | undefined;
+          if (targetUser?.id === meRef.current?.id) {
+            enterRevoked("removed");
+            return;
+          }
+          void syncRoomMeta();
+        } else if (msg.event === "member.left") {
+          const targetUser = msg.data?.user as { id?: string } | undefined;
+          if (targetUser?.id === meRef.current?.id) {
+            if (!leavingSelfRef.current) {
+              enterRevoked("left");
+            }
+            return;
+          }
+          void syncRoomMeta();
+        } else if (msg.event === "member.joined") {
           void syncRoomMeta();
         }
       }
@@ -417,6 +431,7 @@ export function useRoom(roomId: string) {
   connectStreamRef.current = connectStream;
 
   const loadRoom = useCallback(async () => {
+    const gen = ++loadGenRef.current;
     closeStream();
     clearTimers();
     revokedRef.current = false;
@@ -432,7 +447,7 @@ export function useRoom(roomId: string) {
 
     try {
       const snap = await api.getRoom(roomId);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || loadGenRef.current !== gen) return;
       setRoom(snap.room);
       setRole(snap.role);
       setMembers(snap.members);
@@ -445,7 +460,7 @@ export function useRoom(roomId: string) {
       connectStream();
       void refreshRooms();
     } catch (err) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || loadGenRef.current !== gen) return;
       setLoading(false);
       if (isApiError(err)) {
         if (err.status === 401) {
@@ -490,11 +505,38 @@ export function useRoom(roomId: string) {
         connectStreamRef.current();
       }
     };
+    const onOffline = () => {
+      if (!mountedRef.current || revokedRef.current || !roomRef.current) return;
+      if (connectionStatusRef.current !== "reconnecting" && disconnectTimerRef.current === null) {
+        disconnectTimerRef.current = window.setTimeout(() => {
+          disconnectTimerRef.current = null;
+          if (!mountedRef.current || revokedRef.current) return;
+          setConnStatus("reconnecting");
+          announce("连接断开了，正在重连");
+        }, 1500);
+      }
+    };
+
+    const onOnline = () => {
+      if (!mountedRef.current || revokedRef.current || !roomRef.current) return;
+      if (reconnectTimerRef.current !== null) {
+        window.clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+      backoffIndexRef.current = 0;
+      connectStreamRef.current();
+    };
+
     document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("online", onOnline);
 
     return () => {
       mountedRef.current = false;
+      loadGenRef.current += 1;
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
       closeStream();
       clearTimers();
       if (readDebounceTimerRef.current !== null) {
@@ -502,7 +544,7 @@ export function useRoom(roomId: string) {
         readDebounceTimerRef.current = null;
       }
     };
-  }, [clearTimers, closeStream, loadRoom]);
+  }, [announce, clearTimers, closeStream, loadRoom, setConnStatus]);
 
   // Report read position debounced 1s whenever visible and latest seq advances
   const latestSeq = messages.length > 0 ? messages[messages.length - 1]!.seq : 0;

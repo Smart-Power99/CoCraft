@@ -150,7 +150,9 @@ export function Timeline({
     }
   }, [hasMore, isNearBottomRef, loadingMore, onLoadOlder, scrollRef, showNewPill]);
 
-  const isEmpty = messages.length === 0 && pendingMessages.length === 0;
+  const hasConversation =
+    pendingMessages.length > 0 || messages.some((m) => m.kind === "user" || m.kind === "ai");
+  const showEmptyRoomHint = !hasMore && !hasConversation;
 
   return (
     <div className="timeline-shell">
@@ -180,7 +182,50 @@ export function Timeline({
             </div>
           ) : null}
 
-          {isEmpty ? (
+          {messages.map((msg, idx) => {
+            const prev = idx > 0 ? messages[idx - 1]! : null;
+            const showDivider = shouldShowDivider(msg, prev);
+            const grouped = shouldGroupWithPrev(msg, prev, showDivider);
+
+            return (
+              <div key={msg.id}>
+                {showDivider ? (
+                  <div className="time-divider">{formatDividerTime(msg.createdAt)}</div>
+                ) : null}
+
+                {msg.kind === "system" ? (
+                  <div className="system-event">{msg.text}</div>
+                ) : msg.kind === "ai" ? (
+                  <AiMessageBlock
+                    message={msg}
+                    skills={skills}
+                    canRetry={myRole === "owner" || msg.author?.id === myUserId}
+                    hasStreamingAi={hasStreamingAi}
+                    onRetry={onRetryAi}
+                  />
+                ) : (
+                  <UserMessageRow
+                    message={msg}
+                    isSelf={msg.author?.id === myUserId}
+                    isOwnerAuthor={msg.author?.id === ownerId}
+                    grouped={grouped}
+                    skills={skills}
+                  />
+                )}
+              </div>
+            );
+          })}
+
+          {pendingMessages.map((pending) => (
+            <PendingMessageRow
+              key={pending.clientId}
+              pending={pending}
+              skills={skills}
+              onRetry={onRetryPending}
+            />
+          ))}
+
+          {showEmptyRoomHint ? (
             <div className="empty-room">
               <p className="empty-room__line">房间建好了，还没有人说话。</p>
               {myRole !== "viewer" ? (
@@ -196,52 +241,7 @@ export function Timeline({
                 </p>
               ) : null}
             </div>
-          ) : (
-            <>
-              {messages.map((msg, idx) => {
-                const prev = idx > 0 ? messages[idx - 1]! : null;
-                const showDivider = shouldShowDivider(msg, prev);
-                const grouped = shouldGroupWithPrev(msg, prev, showDivider);
-
-                return (
-                  <div key={msg.id}>
-                    {showDivider ? (
-                      <div className="time-divider">{formatDividerTime(msg.createdAt)}</div>
-                    ) : null}
-
-                    {msg.kind === "system" ? (
-                      <div className="system-event">{msg.text}</div>
-                    ) : msg.kind === "ai" ? (
-                      <AiMessageBlock
-                        message={msg}
-                        skills={skills}
-                        canRetry={myRole === "owner" || msg.author?.id === myUserId}
-                        hasStreamingAi={hasStreamingAi}
-                        onRetry={onRetryAi}
-                      />
-                    ) : (
-                      <UserMessageRow
-                        message={msg}
-                        isSelf={msg.author?.id === myUserId}
-                        isOwnerAuthor={msg.author?.id === ownerId}
-                        grouped={grouped}
-                        skills={skills}
-                      />
-                    )}
-                  </div>
-                );
-              })}
-
-              {pendingMessages.map((pending) => (
-                <PendingMessageRow
-                  key={pending.clientId}
-                  pending={pending}
-                  skills={skills}
-                  onRetry={onRetryPending}
-                />
-              ))}
-            </>
-          )}
+          ) : null}
         </div>
       </div>
 

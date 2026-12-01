@@ -21,6 +21,11 @@ export default defineConfig({
               upstream.setHeader("Origin", new URL(api).origin);
             }
           });
+          proxy.on("proxyRes", (proxyRes, _req, res) => {
+            proxyRes.on("aborted", () => {
+              if (!res.writableEnded) res.end();
+            });
+          });
         },
       },
     },

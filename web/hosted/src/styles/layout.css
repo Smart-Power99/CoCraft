@@ -576,6 +576,7 @@
 .ai-block__title {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   flex-shrink: 0;
   color: var(--ink-2);
 }
@@ -598,6 +599,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
+  gap: 4px;
   min-width: 0;
   color: var(--muted);
 }

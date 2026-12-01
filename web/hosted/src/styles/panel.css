@@ -129,6 +129,7 @@ html[data-keyboard="open"] .viewer-bar {
   font-weight: 500;
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
 }
 
