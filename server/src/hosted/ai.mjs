@@ -126,14 +126,14 @@ export const postInput = z.object({
   skill: z.string().optional(),
 });
 
-export function createAi({ db, config, rooms, messages, models, events, skills, storage }) {
+export function createAi({ db, locks, rooms, messages, models, events, skills, storage }) {
   const active = new Map();
   const skillOptions = skillInstructions(skills);
   const takePost = rateLimit(20, 60_000);
 
   function verifyReply(room, user, skill) {
-    if (active.has(room.id) || messages.isStreaming(room.id)) fail("ai_busy");
-    if (active.size >= config.aiConcurrency) fail("ai_capacity");
+    if (locks.has(room.id) || messages.isStreaming(room.id)) fail("ai_busy");
+    if (locks.full) fail("ai_capacity");
     const settings = models.selectForReply(user);
     if (skill !== "auto" && !skills.has(skill)) fail("invalid_input", "没有找到这个技能");
     return settings;
@@ -292,15 +292,18 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
     } finally {
       clearTimeout(job.timer);
       active.delete(room.id);
+      job.release();
     }
   }
 
   function start(room, trigger, assistant, settings) {
     events.message(assistant);
+    // Verification, reservation and start run without yielding to another task.
+    const release = locks.acquire(room.id);
     const job = {
       id: assistant.id, roomId: room.id, text: "", reasoning: "", reasoningMs: null,
       sent: { text: 0, reasoning: 0 }, timer: null,
-      controller: new AbortController(), stoppedBy: null, interrupted: false,
+      controller: new AbortController(), stoppedBy: null, interrupted: false, release,
     };
     active.set(room.id, job);
     job.done = generate(job, room, trigger, settings);

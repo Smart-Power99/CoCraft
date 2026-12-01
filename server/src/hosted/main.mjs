@@ -1,6 +1,7 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { loadSkills } from "../shared/skills.mjs";
+import { createAiLocks } from "./ai-locks.mjs";
 import { createAi } from "./ai.mjs";
 import { createArtifactRoutes } from "./artifacts/routes.mjs";
 import { createAuth } from "./auth.mjs";
@@ -40,7 +41,8 @@ export async function startHosted(config, log = console.log) {
     files = createFileRoutes({ db, config, storage, rooms, signal });
     const invites = createInvites(db, config, auth, rooms);
     events = createEvents(messages, auth);
-    ai = createAi({ db, config, rooms, messages, models, events, skills, storage });
+    const locks = createAiLocks(config.aiConcurrency);
+    ai = createAi({ db, locks, rooms, messages, models, events, skills, storage });
     ai.recover();
     const routeArtifacts = createArtifactRoutes({ db, rooms, messages, events, signal, presenceTtlMs: config.presenceTtlMs });
     const route = createRoutes({ auth, models, skills, rooms, invites, messages, events, ai, files, routeArtifacts, config, signal });
