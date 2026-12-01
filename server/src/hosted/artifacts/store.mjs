@@ -52,8 +52,9 @@ function toDraft(row) {
 }
 
 export function createArtifactStore(db) {
-  const findArtifact = db.prepare(`SELECT id, room_id AS roomId, head_version_id AS headVersionId, next_n AS nextN
-    FROM artifacts WHERE id = ?`);
+  const artifactFields = `SELECT id, room_id AS roomId, head_version_id AS headVersionId, next_n AS nextN FROM artifacts`;
+  const findArtifact = db.prepare(artifactFields + " WHERE id = ?");
+  const latestDoc = db.prepare(artifactFields + " WHERE room_id = ? AND kind = 'doc' ORDER BY updated_at DESC, rowid DESC LIMIT 1");
   const findSummary = db.prepare(artifactSummary + " WHERE a.id = ?");
   const listArtifacts = db.prepare(artifactSummary + " WHERE a.room_id = ? ORDER BY a.updated_at DESC, a.rowid DESC");
   const insertArtifact = db.prepare(`INSERT INTO artifacts (id, room_id, title, created_by, created_at, updated_at)
@@ -84,6 +85,7 @@ export function createArtifactStore(db) {
 
   return {
     getArtifact: id => findArtifact.get(id),
+    latestDoc: roomId => latestDoc.get(roomId),
     getSummary: id => toArtifact(findSummary.get(id)),
     listArtifacts: roomId => listArtifacts.all(roomId).map(toArtifact),
     addArtifact(id, roomId, title, userId, at) {

@@ -6,6 +6,8 @@ import { fail } from "./http.mjs";
 import { roomDetail } from "./rooms.mjs";
 
 const roomInput = z.object({ name: z.string() });
+const roomPatch = z.object({ name: z.string().optional(), autoOrganize: z.boolean().optional() })
+  .refine(({ name, autoOrganize }) => name !== undefined || autoOrganize !== undefined);
 const role = z.enum(["editor", "viewer"]);
 const roleInput = z.object({ role });
 const inviteInput = roleInput.extend({ expiresIn: z.enum(["1d", "7d", "30d"]) });
@@ -20,7 +22,7 @@ function queryInteger(value, field, min = 0, max = Number.MAX_SAFE_INTEGER) {
   return number;
 }
 
-export function createRoomRoutes({ auth, rooms, invites, messages, events, models, ai, files }) {
+export function createRoomRoutes({ auth, rooms, invites, messages, events, models, ai, auto, files }) {
   return async function route({ path, url, req, res, body, authenticate, network }) {
     const { method } = req;
     if (path === "/api/rooms") {
@@ -79,14 +81,15 @@ export function createRoomRoutes({ auth, rooms, invites, messages, events, model
         const { id, role, seq: rev } = initial.room;
         return json(res, 200, {
           room: roomDetail(initial.room), role, members: rooms.members(id), ...ai.page(messages.page(id)), rev,
+          auto: auto.status(initial.room),
         });
       }
       if (method === "PATCH") {
-        const input = await body(roomInput);
-        const { room, user } = access();
-        const renamed = rooms.rename(room, user, input.name);
-        events.message(renamed.message);
-        return json(res, 200, { room: renamed.room });
+        const input = await body(roomPatch);
+        const updated = rooms.update(roomId, authenticate().user, input);
+        for (const message of updated.timeline) events.message(message);
+        if (updated.autoChanged) auto.settingsChanged(roomId);
+        return json(res, 200, { room: updated.room });
       }
     }
     if (action === "messages") {
@@ -99,6 +102,7 @@ export function createRoomRoutes({ auth, rooms, invites, messages, events, model
         const input = await body(postInput);
         const { room, user } = access();
         const { duplicate, message, aiMessage } = ai.post(room, user, input);
+        if (!duplicate && !message.askAi) auto.notify(room);
         return json(res, duplicate ? 200 : 201, { message, aiMessage });
       }
     }

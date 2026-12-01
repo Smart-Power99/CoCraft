@@ -1,0 +1,363 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { quotaClock } from "../src/hosted/models.mjs";
+import { bounded, createInvite, createRoom, expectError, hosted, register } from "./hosted-helpers.mjs";
+import { fakeUpstream } from "./hosted-upstream.mjs";
+
+function success(result, status = 200) {
+  assert.equal(result.status, status, JSON.stringify(result.data));
+  return result.data;
+}
+
+async function fixture(t, env = {}) {
+  const upstream = await fakeUpstream(t);
+  const app = await hosted(t, {
+    ...upstream.env, WE_FAMILY_AUTO_DAILY_LIMIT: "60", WE_FAMILY_AUTO_IDLE_MS: "40", WE_FAMILY_AUTO_MAX_WAIT_MS: "100",
+    ...env,
+  });
+  await app.start();
+  const owner = await app.setup("小林");
+  const room = await createRoom(app, owner, "出游筹备");
+  const roomId = room.split("/").at(-1);
+  const call = (path, method, body, person = owner) => app.call(path, method, body, person.cookie);
+  let nextId = 0;
+  const send = (text, extra = {}) => call(room + "/messages", "POST", {
+    clientId: `auto-chat-${++nextId}`, text, ...extra,
+  });
+  const detail = async () => success(await call(room));
+  const cursor = () => app.withDatabase(db => db.prepare("SELECT auto_seq FROM rooms WHERE id = ?").get(roomId).auto_seq);
+  const artifacts = async () => success(await call(room + "/artifacts")).artifacts;
+  const create = async title => {
+    const { artifact } = success(await call(room + "/artifacts", "POST", { title, source: "empty" }), 201);
+    const path = `/api/artifacts/${artifact.id}`;
+    return { artifact, path, head: success(await call(path)).head };
+  };
+  return { upstream, app, owner, room, roomId, call, send, detail, cursor, artifacts, create };
+}
+
+async function eventually(check) {
+  const end = performance.now() + 3500;
+  while (performance.now() < end) {
+    if (await check()) return;
+    await delay(10);
+  }
+  assert.fail("未在时限内观察到自动整理结果");
+}
+
+function context(request, label) {
+  const prefix = `${label}（JSON）\n`;
+  const content = request.body.messages.find(({ role, content }) =>
+    role === "user" && typeof content === "string" && content.startsWith(prefix))?.content;
+  assert.ok(content, `缺少 ${label}`);
+  return JSON.parse(content.slice(prefix.length));
+}
+
+const newTexts = request => context(request, "新消息").map(({ text }) => text);
+const autoEvent = (status, artifactId = null, enabled = true) => ({ event: "auto", data: { status, artifactId, enabled } });
+const noChange = request => request.tools(["no_change", { reason: "没有已明确的信息" }]);
+
+test("静默期结束触发整理，预筛和 no_change 推进游标且不改方案", { timeout: 12_000 }, async t => {
+  const { app, upstream, call, send, cursor, create } = await fixture(t, {
+    WE_FAMILY_AUTO_IDLE_MS: "45", WE_FAMILY_AUTO_MAX_WAIT_MS: "60000",
+  });
+  const { path } = await create("行程方案");
+  const short = success(await send("好　嗯🙂"), 201).message;
+  await eventually(() => cursor() === short.seq);
+  assert.equal(upstream.requestCount, 0);
+  assert.equal(app.withDatabase(db => db.prepare("SELECT count(*) AS count FROM auto_usage").get().count), 0);
+
+  const sent = success(await send("大家有什么想去的地方？"), 201).message;
+  const request = await upstream.next();
+  assert.ok(request.receivedAt - Date.parse(sent.createdAt) >= 45);
+  assert.deepEqual(newTexts(request), [sent.text]);
+  const [background] = context(request, "已整理的聊天背景");
+  assert.equal(background.text, short.text);
+  assert.equal(background.name, "小林");
+  assert.match(background.at, /\d{2}:\d{2}:\d{2}/);
+  noChange(request);
+  await eventually(() => cursor() === sent.seq);
+  assert.deepEqual(success(await call(path + "/versions")).versions.map(({ n }) => n), [1]);
+});
+
+test("首条消息到最长等待时间立即整理", { timeout: 12_000 }, async t => {
+  const { upstream, send, cursor } = await fixture(t, { WE_FAMILY_AUTO_IDLE_MS: "60000", WE_FAMILY_AUTO_MAX_WAIT_MS: "55" });
+  const message = success(await send("预算共计两百元"), 201).message;
+  const request = await upstream.next();
+  assert.ok(request.receivedAt - Date.parse(message.createdAt) >= 55);
+  assert.deepEqual(newTexts(request), [message.text]);
+  noChange(request);
+  await eventually(() => cursor() === message.seq);
+});
+
+test("第六条普通消息触发整理，问 AI 期间排队且问答不会进入批次", { timeout: 12_000 }, async t => {
+  const { upstream, send, detail, cursor } = await fixture(t, {
+    WE_FAMILY_AUTO_IDLE_MS: "60000", WE_FAMILY_AUTO_MAX_WAIT_MS: "60000", WE_FAMILY_AI_CONCURRENCY: "1",
+  });
+  success(await send("请 AI 整理备选安排", { askAi: true }), 201);
+  const chat = await upstream.next();
+  assert.equal(chat.body.tools, undefined);
+  const sent = [];
+  for (let i = 1; i <= 5; i++) sent.push(success(await send(`周末分工安排 ${i}`), 201).message);
+  const duplicate = success(await send("重试第一条", { clientId: sent[0].clientId }), 200);
+  assert.equal(duplicate.message.id, sent[0].id);
+  chat.write("可以先讨论备选安排。");
+  chat.done();
+  await eventually(async () => (await detail()).messages.find(({ kind }) => kind === "ai")?.status === "done");
+  await delay(60);
+  assert.equal(upstream.requestCount, 1);
+  assert.equal(cursor(), 0);
+
+  success(await send("继续问 AI", { askAi: true }), 201);
+  const busy = await upstream.next();
+  sent.push(success(await send("最后一项由小林带水"), 201).message);
+  await delay(60);
+  assert.equal(upstream.requestCount, 2);
+  assert.deepEqual((await detail()).auto, autoEvent("pending").data);
+  busy.write("收到。");
+  busy.done();
+  const automatic = await upstream.next();
+  assert.deepEqual(newTexts(automatic), sent.map(({ text }) => text));
+  expectError(await send("整理时问 AI", { askAi: true }), 409, "ai_busy");
+  noChange(automatic);
+  await eventually(() => cursor() === sent.at(-1).seq);
+  assert.equal(upstream.requestCount, 3);
+});
+
+test("从聊天新建空白 v1 后提交自动版本，向全房间发送状态和时间线", { timeout: 12_000 }, async t => {
+  const { app, upstream, owner, room, call, send, detail, cursor, artifacts } = await fixture(t, { WE_FAMILY_DAILY_LIMIT: "0" });
+  const viewer = await register(app, await createInvite(app, room, owner, "viewer"), "阿周");
+  const { rev, auto } = await detail();
+  assert.deepEqual(auto, autoEvent("idle").data);
+  const streams = await Promise.all([owner, viewer].map(person => app.events(`${room}/events?after=${rev}`, person.cookie)));
+  for (const stream of streams) assert.deepEqual(await stream.next(), { retry: 3000 });
+
+  const sent = success(await send("明天去上海"), 201).message;
+  const request = await upstream.next();
+  assert.deepEqual(context(request, "当前方案"), null);
+  assert.deepEqual(newTexts(request), [sent.text]);
+  assert.deepEqual(await artifacts(), []);
+  assert.deepEqual((await detail()).auto, autoEvent("working").data);
+  for (const stream of streams) {
+    assert.deepEqual(await stream.next(), { event: "message", id: sent.rev, data: sent });
+    assert.deepEqual(await stream.next(), autoEvent("pending"));
+    assert.deepEqual(await stream.next(), autoEvent("working"));
+  }
+  request.chunk({ role: "assistant", reasoning_content: "这段思考不应该进入 SSE" });
+  request.tools(["create_doc", { title: "行程方案" }]);
+  (await upstream.next()).tools(["insert_block", { after: null, type: "paragraph", text: "明天去上海" }]);
+  (await upstream.next()).tools(["finish", { summary: "明天去上海" }]);
+  const frame = await streams[0].next();
+  assert.equal(frame.event, "message");
+  assert.equal(frame.id, sent.seq + 1);
+  assert.equal(frame.data.event, "artifact.auto");
+  assert.equal(frame.data.kind, "system");
+  assert.equal(frame.data.author, null);
+  assert.equal(frame.data.reasoning, "");
+  assert.equal(frame.data.text, "AI 根据聊天新建了方案「行程方案」");
+  assert.deepEqual(await streams[1].next(), frame);
+  for (const stream of streams) assert.deepEqual(await stream.next(), autoEvent("idle"));
+
+  const [artifact] = await artifacts();
+  const path = `/api/artifacts/${artifact.id}`;
+  const { head } = success(await call(path));
+  const v1 = success(await call(path + "/versions/1")).version;
+  assert.deepEqual(v1.blocks, []);
+  assert.equal(v1.origin, "create");
+  assert.deepEqual(v1.sourceMessages, []);
+  assert.deepEqual(artifact.createdBy, { id: owner.data.me.id, name: "小林" });
+  assert.equal(head.parentId, v1.id);
+  assert.equal(head.authorKind, "ai");
+  assert.equal(head.author, null);
+  assert.equal(head.origin, "auto");
+  assert.equal(head.message, "明天去上海");
+  assert.deepEqual(head.sourceMessages, [sent.id]);
+  assert.deepEqual(head.blocks.map(({ text }) => text), ["明天去上海"]);
+  assert.equal(head.n, 2);
+  assert.equal(cursor(), sent.seq);
+  assert.deepEqual(frame.data.data, {
+    artifactId: artifact.id, versionId: head.id, n: 2, summary: head.message,
+    stats: { added: 1, removed: 0, changed: 0 }, messageIds: [sent.id], created: true,
+  });
+
+  const replay = await app.events(`${room}/events?after=${sent.rev}`, viewer.cookie);
+  assert.deepEqual(await replay.next(), { retry: 3000 });
+  assert.deepEqual(await replay.next(), frame);
+  const { version: undone } = success(await call(path + "/versions/2/undo", "POST", {}), 201);
+  assert.equal(undone.message, "撤回 v2（AI 自动整理）");
+  assert.equal(undone.origin, "undo");
+  assert.deepEqual(success(await call(path)).head.blocks, []);
+  assert.equal((await replay.next()).data.event, "artifact.version");
+  assert.equal(success(await call("/api/me")).me.model.quota.used, 0);
+  await Promise.all([...streams, replay].map(stream => stream.close()));
+});
+
+test("整理最新作品时遇到并发推送，保留人的冲突改动和 AI 的独立改动", { timeout: 12_000 }, async t => {
+  const { app, upstream, send, detail, cursor, create, call } = await fixture(t);
+  const older = await create("旧方案");
+  const { artifact, path, head: base } = await create("当前方案");
+  const sent = success(await send("改为北门碰面，回来一起吃饭"), 201).message;
+  const request = await upstream.next();
+  assert.deepEqual(context(request, "当前方案"), { title: base.title, blocks: base.blocks });
+  assert.ok(request.body.tools.every(({ function: { name } }) => name !== "create_doc"));
+  assert.deepEqual((await detail()).auto, autoEvent("working", artifact.id).data);
+  const human = { ...base.blocks[0], text: "# 在南门碰面" };
+  success(await call(path + "/draft", "PUT", { baseVersionId: base.id, title: "小林定下的方案", blocks: [human] }));
+  const { version: pushed } = success(await call(path + "/push", "POST", { expectedHead: base.id }), 201);
+  request.tools(["replace_block", { id: human.id, text: "# 在北门碰面" }],
+    ["set_title", { title: "AI 改的标题" }],
+    ["insert_block", { after: human.id, type: "paragraph", text: "回来一起吃饭" }]);
+  (await upstream.next()).tools(["finish", { summary: "改到北门，回来一起吃饭" }]);
+  await eventually(() => cursor() === sent.seq);
+  const { head } = success(await call(path));
+  assert.equal(head.n, 3);
+  assert.equal(head.parentId, pushed.id);
+  assert.equal(head.merged, true);
+  assert.equal(head.title, pushed.title);
+  assert.equal(head.origin, "auto");
+  assert.deepEqual(head.sourceMessages, [sent.id]);
+  assert.deepEqual(head.blocks[0], human);
+  assert.equal(head.blocks[1].text, "回来一起吃饭");
+  assert.equal(head.message, "新增 1 块");
+  assert.equal(success(await call(older.path)).head.n, 1);
+  assert.equal(app.withDatabase(db => db.prepare("SELECT count(*) AS count FROM blocks WHERE text = ?").get("# 在北门碰面").count), 0);
+  const timeline = (await detail()).messages.at(-1);
+  assert.equal(timeline.event, "artifact.auto");
+  assert.equal(timeline.text, "AI 根据聊天更新了「小林定下的方案」v3：新增 1 块");
+  assert.deepEqual(timeline.data, {
+    artifactId: artifact.id, versionId: head.id, n: 3, summary: head.message,
+    stats: { added: 1, removed: 0, changed: 0 }, messageIds: [sent.id], created: false,
+  });
+});
+
+test("每日额度按房间和时区统计，额度用尽后保留未处理的消息", { timeout: 12_000 }, async t => {
+  const timeZone = "Pacific/Auckland";
+  const clock = quotaClock(timeZone);
+  const { app, upstream, owner, roomId, send, detail, cursor, call } = await fixture(t, {
+    WE_FAMILY_TIMEZONE: timeZone, WE_FAMILY_AUTO_DAILY_LIMIT: "1", WE_FAMILY_DAILY_LIMIT: "0",
+  });
+  const first = success(await send("明天早上出发"), 201).message;
+  const request = await upstream.next();
+  noChange(request);
+  await eventually(() => cursor() === first.seq);
+  assert.deepEqual((await detail()).auto, autoEvent("limit").data);
+  app.withDatabase(db => {
+    const usage = db.prepare("SELECT day, count FROM auto_usage WHERE room_id = ?").get(roomId);
+    assert.equal(usage.day, clock.dayAt(request.receivedAt));
+    assert.equal(usage.count, 1);
+  });
+
+  const pending = success(await send("预算提高到了两百元"), 201).message;
+  await delay(120);
+  assert.equal(upstream.requestCount, 1);
+  assert.equal(cursor(), first.seq);
+  const other = await createRoom(app, owner, "另一个房间");
+  success(await call(other + "/messages", "POST", { clientId: "second-room-chat", text: "五点到南门" }), 201);
+  const otherRequest = await upstream.next();
+  assert.deepEqual(newTexts(otherRequest), ["五点到南门"]);
+  noChange(otherRequest);
+
+  // Make the recorded usage belong to a past local day without real-time waiting until midnight.
+  app.withDatabase(db => db.prepare("UPDATE auto_usage SET day = ? WHERE room_id = ?").run(clock.dayAt(Date.now() - 172_800_000), roomId));
+  const resumed = success(await send("小林负责买票"), 201).message;
+  const newDay = await upstream.next();
+  assert.deepEqual(newTexts(newDay), [pending.text, resumed.text]);
+  noChange(newDay);
+  await eventually(() => cursor() === resumed.seq);
+  assert.equal(success(await call("/api/me")).me.model.quota.used, 0);
+});
+
+test("整理期间人工建档会成为写入目标，随后发的聊天单独处理", { timeout: 12_000 }, async t => {
+  const { upstream, call, send, detail, cursor, artifacts, create } = await fixture(t);
+  const first = success(await send("明天去上海"), 201).message;
+  const started = await upstream.next();
+  const { artifact, path, head: v1 } = await create("小林的周末方案");
+  const later = success(await send("预算提高到了两百元"), 201).message;
+  started.tools(["create_doc", { title: "行程方案" }]);
+  (await upstream.next()).tools(["insert_block", { after: null, type: "paragraph", text: first.text }]);
+  (await upstream.next()).tools(["finish", { summary: first.text }]);
+
+  const next = await upstream.next();
+  assert.deepEqual(newTexts(next), [later.text]);
+  assert.equal(cursor(), first.seq);
+  assert.deepEqual((await artifacts()).map(({ id }) => id), [artifact.id]);
+  const { head } = success(await call(path));
+  assert.equal(head.title, v1.title);
+  assert.equal(head.parentId, v1.id);
+  assert.equal(head.origin, "auto");
+  assert.deepEqual(head.sourceMessages, [first.id]);
+  assert.ok(head.blocks.some(block => block.text === first.text));
+  assert.ok(head.blocks.some(block => block.id === v1.blocks[0].id));
+  const timeline = (await detail()).messages.find(({ event }) => event === "artifact.auto");
+  assert.equal(timeline.data.created, false);
+  assert.deepEqual(timeline.data.messageIds, [first.id]);
+  noChange(next);
+  await eventually(() => cursor() === later.seq);
+});
+
+test("仅房主能切换自动整理，关闭取消正在整理的批次", { timeout: 12_000 }, async t => {
+  const { app, upstream, owner, room, call, send, detail, cursor, artifacts } = await fixture(t);
+  const editor = await register(app, await createInvite(app, room, owner), "阿周");
+  expectError(await call(room, "PATCH", { autoOrganize: false }, editor), 403, "forbidden");
+  expectError(await call(room, "PATCH", { autoOrganize: "false" }), 400, "invalid_input");
+  const sent = success(await send("明天去上海"), 201).message;
+  const running = await upstream.next();
+  const stream = await app.events(`${room}/events?after=${sent.rev}`, editor.cookie);
+  assert.deepEqual(await stream.next(), { retry: 3000 });
+  success(await call(room, "PATCH", { autoOrganize: false }));
+  const switchedOff = await stream.next();
+  assert.equal(switchedOff.event, "message");
+  assert.equal(switchedOff.data.event, "room.auto_organize_changed");
+  assert.equal(switchedOff.data.text, "小林 关闭了自动整理");
+  assert.deepEqual(switchedOff.data.data, { by: { id: owner.data.me.id, name: "小林" }, autoOrganize: false });
+  assert.deepEqual(await stream.next(), autoEvent("idle", null, false));
+  await bounded(running.closed, "关闭开关后上游仍未结束");
+  assert.deepEqual((await detail()).auto, autoEvent("idle", null, false).data);
+  const ignored = success(await send("关闭时聊了十点集合"), 201).message;
+  await delay(120);
+  assert.deepEqual(await artifacts(), []);
+  assert.equal(cursor(), sent.seq);
+  assert.equal(upstream.requestCount, 1);
+  assert.equal((await stream.next()).data.id, ignored.id);
+
+  success(await call(room, "PATCH", { autoOrganize: true }));
+  const switchedOn = await stream.next();
+  assert.equal(switchedOn.data.text, "小林 打开了自动整理");
+  assert.deepEqual(await stream.next(), autoEvent("idle"));
+  const resumed = success(await send("重新开始讨论分工"), 201).message;
+  const next = await upstream.next();
+  assert.deepEqual(newTexts(next), [resumed.text]);
+  noChange(next);
+  await eventually(() => cursor() === resumed.seq);
+  assert.equal(upstream.requestCount, 2);
+  await stream.close();
+});
+
+test("重启不主动补跑，下一条普通消息会和上次未完成的批次一起整理", { timeout: 12_000 }, async t => {
+  const { app, upstream, send, detail, cursor } = await fixture(t);
+  const pending = success(await send("先定下集合地点"), 201).message;
+  const interrupted = await upstream.next();
+  await app.stop();
+  await bounded(interrupted.closed, "重启后上游仍未结束");
+  await app.start();
+  assert.deepEqual((await detail()).auto, autoEvent("idle").data);
+  await delay(120);
+  assert.equal(upstream.requestCount, 1);
+  assert.equal(cursor(), 0);
+  const later = success(await send("决定在北门集合"), 201).message;
+  const resumed = await upstream.next();
+  assert.deepEqual(newTexts(resumed), [pending.text, later.text]);
+  noChange(resumed);
+  await eventually(() => cursor() === later.seq);
+});
+
+test("默认模型缺失时房间状态为 unavailable，也不会预先消耗聊天", { timeout: 12_000 }, async t => {
+  const { upstream, send, detail, cursor, artifacts } = await fixture(t, { WE_FAMILY_DEFAULT_CHAT_MODEL: "" });
+  assert.deepEqual((await detail()).auto, autoEvent("unavailable").data);
+  success(await send("明天去上海"), 201);
+  await delay(120);
+  assert.deepEqual((await detail()).auto, autoEvent("unavailable").data);
+  assert.deepEqual(await artifacts(), []);
+  assert.equal(cursor(), 0);
+  assert.equal(upstream.requestCount, 0);
+});

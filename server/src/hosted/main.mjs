@@ -3,7 +3,10 @@ import { createServer } from "node:http";
 import { loadSkills } from "../shared/skills.mjs";
 import { createAiLocks } from "./ai-locks.mjs";
 import { createAi } from "./ai.mjs";
+import { createAutoOrganizer } from "./artifacts/auto-organize.mjs";
+import { createPresence } from "./artifacts/presence.mjs";
 import { createArtifactRoutes } from "./artifacts/routes.mjs";
+import { createArtifactService } from "./artifacts/service.mjs";
 import { createAuth } from "./auth.mjs";
 import { readConfig } from "./config.mjs";
 import { openDatabase } from "./db.mjs";
@@ -32,7 +35,7 @@ export async function startHosted(config, log = console.log) {
   const shutdown = new AbortController();
   const signal = shutdown.signal;
   const pending = new Set();
-  let models, events, ai, files;
+  let models, events, ai, auto, files;
   try {
     const auth = createAuth(db, config, log);
     models = createModels(db, config);
@@ -44,8 +47,11 @@ export async function startHosted(config, log = console.log) {
     const locks = createAiLocks(config.aiConcurrency);
     ai = createAi({ db, locks, rooms, messages, models, events, skills, storage });
     ai.recover();
-    const routeArtifacts = createArtifactRoutes({ db, rooms, messages, events, signal, presenceTtlMs: config.presenceTtlMs });
-    const route = createRoutes({ auth, models, skills, rooms, invites, messages, events, ai, files, routeArtifacts, config, signal });
+    const presence = createPresence({ rooms, events, signal, ttlMs: config.presenceTtlMs });
+    const artifacts = createArtifactService({ db, rooms, messages, events, presence });
+    auto = createAutoOrganizer({ db, config, messages, artifacts, locks, events });
+    const routeArtifacts = createArtifactRoutes({ rooms, artifacts });
+    const route = createRoutes({ auth, models, skills, rooms, invites, messages, events, ai, auto, files, routeArtifacts, config, signal });
     const server = createServer((req, res) => {
       const handling = route(req, res).catch(error => sendError(res, error));
       pending.add(handling);
@@ -62,12 +68,13 @@ export async function startHosted(config, log = console.log) {
       stop() {
         closing ??= (async () => {
           shutdown.abort();
+          const autoStopped = auto.close();
           events.close();
           const stopped = new Promise(resolve => server.close(resolve));
           server.closeAllConnections();
           await stopped;
           await Promise.allSettled(pending);
-          await ai.close();
+          await Promise.all([ai.close(), autoStopped]);
           await files.close();
           await models.close();
           db.close();
@@ -78,7 +85,7 @@ export async function startHosted(config, log = console.log) {
   } catch (error) {
     shutdown.abort();
     events?.close();
-    await ai?.close();
+    await Promise.all([ai?.close(), auto?.close()]);
     await files?.close();
     await models?.close();
     db.close();

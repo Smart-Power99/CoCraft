@@ -57,6 +57,8 @@ export function createRooms(db, messages) {
   const getMember = db.prepare(memberInfo + " AND m.user_id = ?");
   const listMembers = db.prepare(memberInfo + " ORDER BY CASE m.role WHEN 'owner' THEN 0 ELSE 1 END, m.joined_at, m.user_id");
   const insertMember = db.prepare("INSERT INTO members (room_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)");
+  const rename = db.prepare("UPDATE rooms SET name = ? WHERE id = ?");
+  const switchAuto = db.prepare("UPDATE rooms SET auto_organize = ?, auto_seq = seq WHERE id = ?");
 
   function requireMember(roomId, userId) {
     const room = membership.get(userId, roomId);
@@ -92,15 +94,26 @@ export function createRooms(db, messages) {
         return { room: toSummary(oneSummary.get(user.id, id)), message };
       });
     },
-    rename(room, user, value) {
-      requireOwner(room);
-      const name = roomName(value);
-      if (name === room.name) return { room: roomDetail(room) };
+    update(roomId, user, input) {
       return transaction(db, () => {
-        db.prepare("UPDATE rooms SET name = ? WHERE id = ?").run(name, room.id);
+        const room = requireMember(roomId, user.id);
+        requireOwner(room);
+        const name = input.name === undefined ? room.name : roomName(input.name);
+        const { autoOrganize } = input;
+        const autoChanged = autoOrganize !== undefined && autoOrganize !== Boolean(room.auto_organize);
         const by = userRef(user.id, user.nickname);
-        const message = system(room.id, by, "room.renamed", `${by.name} 将房间改名为「${name}」`, { by, name });
-        return { room: roomDetail({ ...room, name }), message };
+        const timeline = [];
+        if (name !== room.name) {
+          rename.run(name, roomId);
+          timeline.push(system(roomId, by, "room.renamed", `${by.name} 将房间改名为「${name}」`, { by, name }));
+        }
+        if (autoChanged) {
+          // A settings change starts a new boundary for automatic edits.
+          switchAuto.run(Number(autoOrganize), roomId);
+          const action = autoOrganize ? "打开" : "关闭";
+          timeline.push(system(roomId, by, "room.auto_organize_changed", `${by.name} ${action}了自动整理`, { by, autoOrganize }));
+        }
+        return { room: roomDetail({ ...room, name }), timeline, autoChanged };
       });
     },
     markRead(room, userId, seq) {

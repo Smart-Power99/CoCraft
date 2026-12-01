@@ -54,6 +54,13 @@ export function createMessages(db) {
     FROM messages m LEFT JOIN users u ON u.id = m.author_id
     WHERE m.room_id = ? AND m.seq <= ? AND (m.kind = 'user' OR (m.kind = 'ai' AND m.status IN ('done', 'stopped')))
     ORDER BY m.seq DESC LIMIT 40`);
+  const ordinaryChat = "m.room_id = ? AND m.kind = 'user' AND m.ask_ai = 0";
+  const autoChat = `SELECT m.id, m.seq, m.text, m.created_at AS at, u.nickname AS name
+    FROM messages m LEFT JOIN users u ON u.id = m.author_id WHERE ${ordinaryChat}`;
+  const autoHistory = db.prepare(autoChat + " AND m.seq <= ? ORDER BY m.seq DESC LIMIT 20");
+  const autoBatch = db.prepare(autoChat + " AND m.seq > ? ORDER BY m.seq");
+  const autoWindow = db.prepare(`SELECT count(*) AS count, min(m.created_at) AS firstAt, max(m.created_at) AS lastAt
+    FROM messages m WHERE ${ordinaryChat} AND m.seq > ?`);
   const finish = db.prepare(`UPDATE messages SET rev = ?, text = ?, reasoning = ?, reasoning_ms = ?,
     status = ?, error_code = ?, error_message = ?, stopped_by = ?, updated_at = ? WHERE id = ?`);
 
@@ -77,6 +84,9 @@ export function createMessages(db) {
       return count === 1 ? "[图片]" : `[${count} 张图片]`;
     },
     history: (roomId, throughSeq) => history.all(roomId, throughSeq).map(row => ({ ...row, attachments: attachmentsOf(row) })),
+    autoHistory: (roomId, throughSeq) => autoHistory.all(roomId, throughSeq).reverse(),
+    autoBatch: (roomId, afterSeq) => autoBatch.all(roomId, afterSeq),
+    autoWindow: (roomId, afterSeq) => autoWindow.get(roomId, afterSeq),
     streaming: () => db.prepare(`SELECT id, room_id, text, reasoning, reasoning_ms FROM messages
       WHERE status = 'streaming' ORDER BY room_id, seq`).all(),
     isStreaming: roomId => Boolean(db.prepare("SELECT 1 FROM messages WHERE room_id = ? AND status = 'streaming' LIMIT 1").get(roomId)),

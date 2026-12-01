@@ -49,6 +49,8 @@ export async function hosted(t, extraEnv = {}, entry = sourceEntry) {
     WE_FAMILY_MODE: "hosted",
     HOST: "127.0.0.1", PORT: "0",
     WE_FAMILY_DATA_DIR: dataDir, WE_FAMILY_WEB_DIR: webDir, WE_FAMILY_SKILLS_DIR: skillsDir,
+    // Only tests exercising automatic edits opt in to background model calls.
+    WE_FAMILY_AUTO_DAILY_LIMIT: "0",
     WE_FAMILY_SECRET: testSecret, WE_FAMILY_SETUP_CODE: setupCode, ...extraEnv,
   };
 

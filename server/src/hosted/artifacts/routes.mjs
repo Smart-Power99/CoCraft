@@ -3,8 +3,7 @@ import { json } from "../../shared/http.mjs";
 import { fail, payload } from "../http.mjs";
 import { requireWriter } from "../rooms.mjs";
 import { isBlockId } from "./blocks.mjs";
-import { createPresence } from "./presence.mjs";
-import { createArtifactService, versionMessageLimit } from "./service.mjs";
+import { versionMessageLimit } from "./service.mjs";
 
 const titleInput = z.object({ title: z.string() });
 const createInput = titleInput.extend({ source: z.enum(["empty", "chat"]) });
@@ -35,10 +34,7 @@ function positiveInteger(value, field, max = Number.MAX_SAFE_INTEGER) {
   return n;
 }
 
-export function createArtifactRoutes({ db, rooms, messages, events, presenceTtlMs, signal }) {
-  const presence = createPresence({ rooms, events, signal, ttlMs: presenceTtlMs });
-  const artifacts = createArtifactService({ db, rooms, messages, events, presence });
-
+export function createArtifactRoutes({ rooms, artifacts }) {
   return async function route({ path, url, req, res, body, authenticate }) {
     const { method } = req;
     const { user } = authenticate();

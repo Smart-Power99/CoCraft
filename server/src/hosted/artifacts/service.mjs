@@ -61,10 +61,10 @@ export function createArtifactService({ db, rooms, messages, events, presence })
     return tree.map(({ id, hash }) => ({ id, ...blockOf(hash) }));
   }
 
-  function saveBlocks(blocks) {
+  function saveBlocks(blocks, addBlock = store.addBlock) {
     return validateBlocks(blocks).map(({ id, type, text }) => {
       const hash = blockHash(type, text);
-      store.addBlock({ hash, type, text });
+      addBlock({ hash, type, text });
       return { id, hash };
     });
   }
@@ -102,7 +102,9 @@ export function createArtifactService({ db, rooms, messages, events, presence })
     return store.getVersion(artifact.headVersionId);
   }
 
-  function commitVersion(artifact, parent, { title, tree }, user, { origin, message, mergedFrom = null, revertedFrom = null }) {
+  function commitVersion(artifact, parent, { title, tree }, user, {
+    origin, message, authorKind = "user", sourceMessages = [], mergedFrom = null, revertedFrom = null,
+  }) {
     const { entries, stats } = diffTrees({ from: parent, to: { title, tree }, blockOf });
     if (!message) {
       message = sameTree(parent?.tree ?? [], tree) ? "修改了标题" : describeChange({ entries, blockOf });
@@ -110,8 +112,8 @@ export function createArtifactService({ db, rooms, messages, events, presence })
     }
     const version = {
       id: randomUUID(), artifactId: artifact.id, n: artifact.nextN, parentId: parent?.id ?? null, title, tree,
-      author: userRef(user.id, user.nickname), authorKind: "user", stats, merged: mergedFrom !== null,
-      message, revertedFrom, origin, sourceMessages: [], createdAt: now(),
+      author: userRef(user?.id, user?.nickname), authorKind, stats, merged: mergedFrom !== null,
+      message, revertedFrom, origin, sourceMessages, createdAt: now(),
     };
     store.addVersion(version, mergedFrom);
     if (!store.swapHead(artifact, version)) throw new HeadChanged();
@@ -183,6 +185,54 @@ export function createArtifactService({ db, rooms, messages, events, presence })
   return {
     access,
     list: roomId => ({ artifacts: store.listArtifacts(roomId) }),
+    autoTarget(roomId) {
+      const artifact = store.latestDoc(roomId);
+      if (!artifact) return null;
+      const { id, title, tree } = headOf(artifact);
+      return { artifactId: artifact.id, versionId: id, snapshot: { title, blocks: blocksOf(tree) } };
+    },
+    // Called inside the same transaction that advances the chat cursor.
+    commitAuto(room, target, { title, blocks, summary }, messageIds) {
+      let artifact = target ? store.getArtifact(target.artifactId) : store.latestDoc(room.id);
+      const created = !artifact;
+      if (created) {
+        artifact = store.addArtifact(randomUUID(), room.id, title, room.owner_id, now());
+        commitVersion(artifact, null, { title, tree: [] }, null, { origin: "create", authorKind: "ai", message: "新建作品" });
+        artifact = store.getArtifact(artifact.id);
+      }
+      const head = headOf(artifact);
+      const proposed = new Map();
+      let snapshot = { title, tree: saveBlocks(blocks, block => proposed.set(block.hash, block)) };
+      let mergedFrom = null;
+      if (!created && target?.versionId !== head.id) {
+        // A manually created document also takes precedence over a planned create_doc.
+        const base = target ? store.getVersion(target.versionId) : { title: "", tree: [] };
+        const merged = merge3({ base, ours: snapshot, theirs: head, blockOf: hash => proposed.get(hash) ?? blockOf(hash) });
+        if (merged.tree.length > LIMITS.maxBlocks) throw new BlockError(`作品最多包含 ${LIMITS.maxBlocks} 块`);
+        // merge3's result already takes theirs for unresolved conflicts.
+        // Derive the summary from landed changes if the model described edits we dropped.
+        if (merged.conflicts.length || (title !== base.title && title !== merged.title)) summary = undefined;
+        snapshot = merged;
+        mergedFrom = target?.versionId ?? null;
+      }
+      if (snapshot.title === head.title && sameTree(snapshot.tree, head.tree)) return;
+      for (const { hash } of snapshot.tree) {
+        const block = proposed.get(hash);
+        if (block) store.addBlock(block);
+      }
+      const version = commitVersion(artifact, head, snapshot, null, {
+        origin: "auto", authorKind: "ai", message: summary, sourceMessages: messageIds, mergedFrom,
+      });
+      return messages.add(room.id, {
+        kind: "system", authorId: null, event: "artifact.auto",
+        text: created ? `AI 根据聊天新建了方案「${version.title}」`
+          : `AI 根据聊天更新了「${version.title}」v${version.n}：${version.message}`,
+        data: {
+          artifactId: artifact.id, versionId: version.id, n: version.n, summary: version.message,
+          stats: version.stats, messageIds, created,
+        },
+      });
+    },
     create(roomId, user, input) {
       const { artifact, message } = transaction(db, () => {
         requireWriter(rooms.requireMember(roomId, user.id));

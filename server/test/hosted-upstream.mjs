@@ -28,7 +28,7 @@ export async function fakeUpstream(t) {
       }) + "\n\n");
     };
     const request = {
-      body, chunk, closed,
+      body, chunk, closed, receivedAt: Date.now(),
       write(text) { chunk({ role: "assistant", content: text }); },
       tools(...calls) {
         chunk({ role: "assistant", tool_calls: calls.map(([name, args], index) => ({
