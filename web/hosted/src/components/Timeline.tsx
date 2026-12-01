@@ -1,0 +1,259 @@
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
+import type { Message, PendingMessage, Role, Skill } from "../api/types";
+import { formatDividerTime, isSameDay } from "../lib/time";
+import { AiMessageBlock } from "./AiMessageBlock";
+import { PendingMessageRow, UserMessageRow } from "./MessageBubble";
+
+type TimelineProps = {
+  roomId: string;
+  ownerId: string;
+  myUserId: string;
+  myRole: Role;
+  messages: Message[];
+  pendingMessages: PendingMessage[];
+  skills: Skill[];
+  hasMore: boolean;
+  loadingMore: boolean;
+  hasStreamingAi: boolean;
+  scrollRef: RefObject<HTMLDivElement | null>;
+  isNearBottomRef: RefObject<boolean>;
+  onLoadOlder: () => Promise<boolean>;
+  onRetryPending: (clientId: string) => void;
+  onRetryAi: (messageId: string) => Promise<void>;
+  onOpenInvites: () => void;
+};
+
+const FIVE_MINUTES = 5 * 60 * 1000;
+const THREE_MINUTES = 3 * 60 * 1000;
+const NEAR_BOTTOM_PX = 80;
+
+function shouldShowDivider(curr: Message, prev: Message | null): boolean {
+  if (!prev) return true;
+  const currDate = new Date(curr.createdAt);
+  const prevDate = new Date(prev.createdAt);
+  if (Number.isNaN(currDate.getTime()) || Number.isNaN(prevDate.getTime())) return false;
+  if (!isSameDay(currDate, prevDate)) return true;
+  return currDate.getTime() - prevDate.getTime() >= FIVE_MINUTES;
+}
+
+function shouldGroupWithPrev(curr: Message, prev: Message | null, hasDivider: boolean): boolean {
+  if (hasDivider || !prev) return false;
+  if (curr.kind !== "user" || prev.kind !== "user") return false;
+  if (!curr.author?.id || curr.author.id !== prev.author?.id) return false;
+  const diff = new Date(curr.createdAt).getTime() - new Date(prev.createdAt).getTime();
+  return diff >= 0 && diff < THREE_MINUTES;
+}
+
+export function Timeline({
+  roomId,
+  ownerId,
+  myUserId,
+  myRole,
+  messages,
+  pendingMessages,
+  skills,
+  hasMore,
+  loadingMore,
+  hasStreamingAi,
+  scrollRef,
+  isNearBottomRef,
+  onLoadOlder,
+  onRetryPending,
+  onRetryAi,
+  onOpenInvites,
+}: TimelineProps) {
+  const [showNewPill, setShowNewPill] = useState(false);
+  const prevRoomIdRef = useRef<string | null>(null);
+  const prevLastKeyRef = useRef<string | null>(null);
+  const prependingHeightRef = useRef<number | null>(null);
+  const loadingOlderLockRef = useRef(false);
+
+  const scrollToBottom = useCallback(
+    (behavior: ScrollBehavior = "auto") => {
+      const el = scrollRef.current;
+      if (!el) return;
+      el.scrollTo({ top: el.scrollHeight, behavior });
+      isNearBottomRef.current = true;
+      setShowNewPill(false);
+    },
+    [isNearBottomRef, scrollRef],
+  );
+
+  // Restore scroll offset when prepending older messages
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (el && prependingHeightRef.current !== null) {
+      const delta = el.scrollHeight - prependingHeightRef.current;
+      el.scrollTop += delta;
+      prependingHeightRef.current = null;
+    }
+  }, [messages, scrollRef]);
+
+  // Initial scroll to bottom on room entry, or auto-follow on new/streaming content
+  const lastServerMsg = messages.length > 0 ? messages[messages.length - 1] : null;
+  const lastPendingMsg =
+    pendingMessages.length > 0 ? pendingMessages[pendingMessages.length - 1] : null;
+  const lastKey = lastPendingMsg
+    ? `p:${lastPendingMsg.clientId}`
+    : lastServerMsg
+      ? `m:${lastServerMsg.id}:${lastServerMsg.rev}:${lastServerMsg.text.length}`
+      : "empty";
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+
+    if (prevRoomIdRef.current !== roomId) {
+      prevRoomIdRef.current = roomId;
+      prevLastKeyRef.current = lastKey;
+      scrollToBottom("auto");
+      return;
+    }
+
+    if (prevLastKeyRef.current !== lastKey) {
+      const prevWasDifferentMessage =
+        prevLastKeyRef.current !== null &&
+        prevLastKeyRef.current.split(":")[1] !== lastKey.split(":")[1];
+      prevLastKeyRef.current = lastKey;
+
+      if (isNearBottomRef.current) {
+        scrollToBottom("auto");
+      } else if (prevWasDifferentMessage) {
+        setShowNewPill(true);
+      }
+    }
+  }, [isNearBottomRef, lastKey, roomId, scrollRef, scrollToBottom]);
+
+  const handleScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distanceFromBottom <= NEAR_BOTTOM_PX;
+    isNearBottomRef.current = nearBottom;
+    if (nearBottom && showNewPill) {
+      setShowNewPill(false);
+    }
+
+    if (el.scrollTop <= 48 && hasMore && !loadingMore && !loadingOlderLockRef.current) {
+      loadingOlderLockRef.current = true;
+      prependingHeightRef.current = el.scrollHeight;
+      void onLoadOlder().finally(() => {
+        loadingOlderLockRef.current = false;
+      });
+    }
+  }, [hasMore, isNearBottomRef, loadingMore, onLoadOlder, scrollRef, showNewPill]);
+
+  const hasConversation =
+    pendingMessages.length > 0 || messages.some((m) => m.kind === "user" || m.kind === "ai");
+  const showEmptyRoomHint = !hasMore && !hasConversation;
+
+  return (
+    <div className="timeline-shell">
+      <div
+        ref={scrollRef}
+        className="timeline"
+        onScroll={handleScroll}
+        role="log"
+        aria-label="房间消息"
+      >
+        <div className="timeline__inner">
+          {loadingMore ? (
+            <p className="timeline__older-status">加载更早的消息…</p>
+          ) : hasMore ? (
+            <div className="timeline__older-wrap">
+              <button
+                type="button"
+                className="btn-link btn-link--compact"
+                onClick={() => {
+                  const el = scrollRef.current;
+                  if (el) prependingHeightRef.current = el.scrollHeight;
+                  void onLoadOlder();
+                }}
+              >
+                加载更早的消息
+              </button>
+            </div>
+          ) : null}
+
+          {messages.map((msg, idx) => {
+            const prev = idx > 0 ? messages[idx - 1]! : null;
+            const showDivider = shouldShowDivider(msg, prev);
+            const grouped = shouldGroupWithPrev(msg, prev, showDivider);
+
+            return (
+              <div key={msg.id}>
+                {showDivider ? (
+                  <div className="time-divider">{formatDividerTime(msg.createdAt)}</div>
+                ) : null}
+
+                {msg.kind === "system" ? (
+                  <div className="system-event">{msg.text}</div>
+                ) : msg.kind === "ai" ? (
+                  <AiMessageBlock
+                    message={msg}
+                    skills={skills}
+                    canRetry={myRole === "owner" || msg.author?.id === myUserId}
+                    hasStreamingAi={hasStreamingAi}
+                    onRetry={onRetryAi}
+                  />
+                ) : (
+                  <UserMessageRow
+                    message={msg}
+                    isSelf={msg.author?.id === myUserId}
+                    isOwnerAuthor={msg.author?.id === ownerId}
+                    grouped={grouped}
+                    skills={skills}
+                  />
+                )}
+              </div>
+            );
+          })}
+
+          {pendingMessages.map((pending) => (
+            <PendingMessageRow
+              key={pending.clientId}
+              pending={pending}
+              skills={skills}
+              onRetry={onRetryPending}
+            />
+          ))}
+
+          {showEmptyRoomHint ? (
+            <div className="empty-room">
+              <p className="empty-room__line">房间建好了，还没有人说话。</p>
+              {myRole !== "viewer" ? (
+                <p className="empty-room__line">
+                  先把邀请链接发给要一起商量的人。
+                  <button
+                    type="button"
+                    className="btn-link btn-link--compact"
+                    onClick={onOpenInvites}
+                  >
+                    邀请
+                  </button>
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      {showNewPill ? (
+        <button
+          type="button"
+          className="new-msg-pill"
+          onClick={() => scrollToBottom("smooth")}
+        >
+          有新消息 ↓
+        </button>
+      ) : null}
+    </div>
+  );
+}

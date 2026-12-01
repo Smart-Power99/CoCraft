@@ -1,0 +1,261 @@
+import {
+  ApiError,
+  type Invite,
+  type InvitePreview,
+  type Me,
+  type Member,
+  type Message,
+  type RoomDetail,
+  type RoomSnapshotResponse,
+  type RoomSummary,
+  type Skill,
+  type UpdateModelPayload,
+} from "./types";
+
+type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+type RequestOptions = {
+  method?: HttpMethod;
+  body?: unknown;
+  signal?: AbortSignal;
+};
+
+async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const method = options.method ?? "GET";
+  const isWrite = method !== "GET";
+  const headers: Record<string, string> = {};
+  if (isWrite) {
+    headers["Content-Type"] = "application/json";
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method,
+      headers,
+      credentials: "same-origin",
+      signal: options.signal,
+      body: isWrite ? JSON.stringify(options.body ?? {}) : undefined,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw err;
+    }
+    throw new ApiError(0, "network_error", "网络连接失败，请检查网络后重试。");
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
+  const contentType = response.headers.get("content-type") ?? "";
+  let parsed: unknown = null;
+  if (contentType.includes("application/json")) {
+    try {
+      parsed = await response.json();
+    } catch {
+      parsed = null;
+    }
+  }
+
+  if (!response.ok) {
+    const errObj =
+      parsed &&
+      typeof parsed === "object" &&
+      "error" in parsed &&
+      parsed.error &&
+      typeof parsed.error === "object"
+        ? (parsed.error as { code?: unknown; message?: unknown })
+        : null;
+    const code = typeof errObj?.code === "string" ? errObj.code : `http_${response.status}`;
+    const message =
+      typeof errObj?.message === "string" && errObj.message.trim()
+        ? errObj.message
+        : defaultMessageForStatus(response.status);
+    throw new ApiError(response.status, code, message);
+  }
+
+  return parsed as T;
+}
+
+function defaultMessageForStatus(status: number): string {
+  if (status === 401) return "登录已过期，请重新登录。";
+  if (status === 403) return "当前没有权限执行这个操作。";
+  if (status === 404) return "找不到对应的内容。";
+  if (status === 429) return "操作太频繁，请稍后再试。";
+  if (status >= 500) return "服务器暂时出错，请稍后再试。";
+  return `请求失败（HTTP ${status}）。`;
+}
+
+export const api = {
+  getHealth(): Promise<{ ok: boolean }> {
+    return request("/api/health");
+  },
+
+  getSetup(): Promise<{ needsSetup: boolean }> {
+    return request("/api/setup");
+  },
+
+  postSetup(payload: { code: string; nickname: string; password: string }): Promise<{ me: Me }> {
+    return request("/api/setup", { method: "POST", body: payload });
+  },
+
+  login(payload: { nickname: string; password: string }): Promise<{ me: Me }> {
+    return request("/api/session", { method: "POST", body: payload });
+  },
+
+  logout(): Promise<void> {
+    return request("/api/session", { method: "DELETE", body: {} });
+  },
+
+  getMe(): Promise<{ me: Me }> {
+    return request("/api/me");
+  },
+
+  updateNickname(nickname: string): Promise<{ me: Me }> {
+    return request("/api/me", { method: "PATCH", body: { nickname } });
+  },
+
+  updatePassword(payload: { currentPassword: string; newPassword: string }): Promise<void> {
+    return request("/api/me/password", { method: "PUT", body: payload });
+  },
+
+  updateModel(payload: UpdateModelPayload): Promise<{ me: Me }> {
+    return request("/api/me/model", { method: "PUT", body: payload });
+  },
+
+  checkModel(payload: { baseURL: string; apiKey?: string }): Promise<{ models: string[] }> {
+    return request("/api/me/model/check", { method: "POST", body: payload });
+  },
+
+  getSkills(): Promise<{ skills: Skill[] }> {
+    return request("/api/skills");
+  },
+
+  getRooms(): Promise<{ rooms: RoomSummary[] }> {
+    return request("/api/rooms");
+  },
+
+  createRoom(name: string): Promise<{ room: RoomSummary }> {
+    return request("/api/rooms", { method: "POST", body: { name } });
+  },
+
+  getRoom(id: string, signal?: AbortSignal): Promise<RoomSnapshotResponse> {
+    return request(`/api/rooms/${encodeURIComponent(id)}`, { signal });
+  },
+
+  renameRoom(id: string, name: string): Promise<{ room: RoomDetail }> {
+    return request(`/api/rooms/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: { name },
+    });
+  },
+
+  getRoomMessages(
+    id: string,
+    before: number,
+    limit = 50,
+  ): Promise<{ messages: Message[]; hasMore: boolean }> {
+    const query = new URLSearchParams({
+      before: String(before),
+      limit: String(limit),
+    });
+    return request(`/api/rooms/${encodeURIComponent(id)}/messages?${query.toString()}`);
+  },
+
+  postRoomMessage(
+    id: string,
+    payload: {
+      clientId: string;
+      text: string;
+      askAi?: boolean;
+      skill?: string;
+    },
+  ): Promise<{ message: Message; aiMessage: Message | null }> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/messages`, {
+      method: "POST",
+      body: payload,
+    });
+  },
+
+  markRoomRead(id: string, seq: number): Promise<void> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/read`, {
+      method: "POST",
+      body: { seq },
+    });
+  },
+
+  stopAi(roomId: string, messageId: string): Promise<Record<string, never>> {
+    return request(
+      `/api/rooms/${encodeURIComponent(roomId)}/ai/${encodeURIComponent(messageId)}/stop`,
+      { method: "POST", body: {} },
+    );
+  },
+
+  retryAi(roomId: string, messageId: string): Promise<{ aiMessage: Message }> {
+    return request(
+      `/api/rooms/${encodeURIComponent(roomId)}/ai/${encodeURIComponent(messageId)}/retry`,
+      { method: "POST", body: {} },
+    );
+  },
+
+  updateMemberRole(
+    roomId: string,
+    userId: string,
+    role: "editor" | "viewer",
+  ): Promise<{ member: Member }> {
+    return request(
+      `/api/rooms/${encodeURIComponent(roomId)}/members/${encodeURIComponent(userId)}`,
+      { method: "PATCH", body: { role } },
+    );
+  },
+
+  removeMember(roomId: string, userId: string): Promise<void> {
+    return request(
+      `/api/rooms/${encodeURIComponent(roomId)}/members/${encodeURIComponent(userId)}`,
+      { method: "DELETE", body: {} },
+    );
+  },
+
+  getRoomInvites(roomId: string): Promise<{ invites: Invite[] }> {
+    return request(`/api/rooms/${encodeURIComponent(roomId)}/invites`);
+  },
+
+  createRoomInvite(
+    roomId: string,
+    payload: { role: "editor" | "viewer"; expiresIn: "1d" | "7d" | "30d" },
+  ): Promise<{ invite: Invite }> {
+    return request(`/api/rooms/${encodeURIComponent(roomId)}/invites`, {
+      method: "POST",
+      body: payload,
+    });
+  },
+
+  revokeRoomInvite(roomId: string, inviteId: string): Promise<void> {
+    return request(
+      `/api/rooms/${encodeURIComponent(roomId)}/invites/${encodeURIComponent(inviteId)}`,
+      { method: "DELETE", body: {} },
+    );
+  },
+
+  getInvitePreview(token: string): Promise<{ invite: InvitePreview }> {
+    return request(`/api/invites/${encodeURIComponent(token)}`);
+  },
+
+  acceptInvite(token: string): Promise<{ roomId: string }> {
+    return request(`/api/invites/${encodeURIComponent(token)}/accept`, {
+      method: "POST",
+      body: {},
+    });
+  },
+
+  registerViaInvite(
+    token: string,
+    payload: { nickname: string; password: string },
+  ): Promise<{ roomId: string; me: Me }> {
+    return request(`/api/invites/${encodeURIComponent(token)}/register`, {
+      method: "POST",
+      body: payload,
+    });
+  },
+};

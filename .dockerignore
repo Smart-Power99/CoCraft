@@ -1,0 +1,13 @@
+.git
+.env
+.env.*
+**/.DS_Store
+**/node_modules
+**/dist
+**/dist-hosted
+**/*.sqlite*
+**/*.log
+data
+data-dev
+build
+release

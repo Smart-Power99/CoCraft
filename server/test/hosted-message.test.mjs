@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createInvite, createRoom, expectError, hosted, register } from "./hosted-helpers.mjs";
+
+test("三人并发发送 60 条消息，seq 连续，三条 SSE 顺序相同且可断点重放", { timeout: 15_000 }, async t => {
+  const app = await hosted(t);
+  await app.start();
+  const owner = await app.setup();
+  const room = await createRoom(app, owner);
+  const invite = await createInvite(app, room, owner);
+  const people = [owner, await register(app, invite, "成员甲"), await register(app, invite, "成员乙")];
+  const streams = await Promise.all(people.map(person => app.events(room + "/events?after=3", person.cookie)));
+  for (const stream of streams) assert.deepEqual(await stream.next(), { retry: 3000 });
+  const calls = people.flatMap((person, user) => Array.from({ length: 20 }, (_, index) => app.call(room + "/messages", "POST",
+    { clientId: `message-${index}`, text: `成员${user} 消息${index}` }, person.cookie)));
+  const results = await Promise.all(calls);
+  for (const result of results) {
+    assert.equal(result.status, 201, JSON.stringify(result.data));
+    assert.equal(result.data.aiMessage, null);
+    assert.equal(result.data.message.seq, result.data.message.rev);
+  }
+  const readAll = async stream => {
+    const frames = [];
+    for (let index = 0; index < 60; index++) frames.push(await stream.next());
+    return frames;
+  };
+  const [timeline, second, third] = await Promise.all(streams.map(readAll));
+  assert.deepEqual(second, timeline);
+  assert.deepEqual(third, timeline);
+  assert.deepEqual(timeline.map(frame => frame.id), Array.from({ length: 60 }, (_, index) => index + 4));
+  assert.ok(timeline.every(frame => frame.event === "message" && frame.data.seq === frame.id));
+  assert.equal(new Set(timeline.map(({ data }) => data.id)).size, 60);
+
+  await streams[1].close();
+  const replay = await app.events(room + "/events?after=0", people[1].cookie, { "Last-Event-ID": "58" });
+  assert.deepEqual(await replay.next(), { retry: 3000 });
+  for (const frame of timeline.slice(-5)) assert.deepEqual(await replay.next(), frame);
+  const original = results[0].data.message;
+  const duplicate = await app.call(room + "/messages", "POST", { clientId: original.clientId, text: "重复提交" }, owner.cookie);
+  assert.equal(duplicate.status, 200);
+  assert.deepEqual(duplicate.data, { message: original, aiMessage: null });
+  expectError(await app.call(room + "/messages", "POST", { clientId: "message-20", text: "超过限额" }, owner.cookie),
+    429, "rate_limited");
+  const current = await app.call(room, "GET", undefined, owner.cookie);
+  assert.equal(current.data.rev, 63);
+  assert.equal(current.data.hasMore, true);
+  assert.equal(current.data.messages.length, 50);
+  const history = await app.call(room + "/messages?before=14&limit=100", "GET", undefined, owner.cookie);
+  assert.equal(history.data.hasMore, false);
+  assert.deepEqual(history.data.messages.map(({ seq }) => seq), Array.from({ length: 13 }, (_, index) => index + 1));
+  await Promise.all([streams[0].close(), streams[2].close(), replay.close()]);
+});
+
+test("只读成员可以查看和标记已读；写入受角色、字段限制和模型前置条件约束", { timeout: 12_000 }, async t => {
+  const app = await hosted(t);
+  await app.start();
+  const owner = await app.setup();
+  const room = await createRoom(app, owner);
+  const viewer = await register(app, await createInvite(app, room, owner, "viewer"), "访客");
+  const input = { clientId: "room-message-1", text: "示例" };
+  expectError(await app.call(room + "/messages", "POST", input, viewer.cookie), 403, "forbidden");
+  expectError(await app.call(room + "/messages", "POST", { ...input, askAi: true }, owner.cookie), 422, "default_model_unavailable");
+  expectError(await app.call(room + "/messages", "POST", { ...input, text: " " }, owner.cookie), 400, "invalid_input");
+  expectError(await app.call(room + "/messages", "POST", { ...input, text: "🎉".repeat(4001) }, owner.cookie), 400, "invalid_input");
+  assert.equal((await app.call(room, "GET", undefined, owner.cookie)).data.rev, 2);
+  const sent = await app.call(room + "/messages", "POST",
+    { ...input, text: "  第一行\n" + "字".repeat(100) + "  ", skill: "ignored" }, owner.cookie);
+  assert.equal(sent.status, 201);
+  assert.equal(sent.data.message.text, "第一行\n" + "字".repeat(100));
+  assert.equal(sent.data.message.skill, null);
+  const detail = await app.call(room, "GET", undefined, viewer.cookie);
+  assert.equal(detail.data.role, "viewer");
+  assert.deepEqual(detail.data.messages.at(-1), sent.data.message);
+  const summary = async () => (await app.call("/api/rooms", "GET", undefined, viewer.cookie)).data.rooms[0];
+  assert.equal((await summary()).unread, true);
+  assert.equal((await summary()).lastMessage.preview, "第一行 " + "字".repeat(76));
+  assert.equal((await app.call(room + "/read", "POST", { seq: 3 }, viewer.cookie)).status, 204);
+  assert.equal((await app.call(room + "/read", "POST", { seq: 1 }, viewer.cookie)).status, 204);
+  assert.equal((await summary()).unread, false);
+  assert.equal((await app.call(room + "/members/" + viewer.data.me.id, "DELETE", {}, owner.cookie)).status, 204);
+  expectError(await app.call(room + "/messages", "POST", input, viewer.cookie), 403, "not_member");
+});

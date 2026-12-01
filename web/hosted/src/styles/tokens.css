@@ -1,0 +1,120 @@
+:root {
+  /* 表面 */
+  --canvas: #eef1ec;
+  --surface: #ffffff;
+  --rail: #eceee8;
+  --hover: #e6eae2;
+  --self: #e1ece4;
+  --self-line: #c6d8cb;
+
+  /* 文字 */
+  --ink: #1f2521;
+  --ink-2: #48514a;
+  --muted: #5d665e;
+  --ai-head: #f6f8f5;
+
+  /* 线条 */
+  --line: #d9ddd5;
+  --line-strong: #8a928b;
+
+  /* 品牌色 */
+  --pine: #254e3e;
+  --pine-hover: #1d3f31;
+  --pine-tint: #e1ece4;
+  --pine-line: #9bb5a6;
+  --send-dark: #2a332e;
+
+  /* 语义色 */
+  --danger: #a1382a;
+  --danger-bg: #fbeeec;
+  --danger-line: #e2b9b2;
+  --warn: #8a5314;
+  --warn-bg: #fcf4e4;
+  --warn-line: #e3cc9c;
+
+  /* 头像（5 组低饱和色，按用户 id 哈希取） */
+  --av1-bg: #dfeae3;
+  --av1-fg: #1e4435;
+  --av2-bg: #e0e7ef;
+  --av2-fg: #264263;
+  --av3-bg: #f0e3dc;
+  --av3-fg: #6e331f;
+  --av4-bg: #efe9d5;
+  --av4-fg: #5e4612;
+  --av5-bg: #eae2ec;
+  --av5-fg: #52325c;
+
+  /* 字体 */
+  --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* 动态视口兜底（由 viewport.ts 维护） */
+  --app-height: 100dvh;
+  --app-offset-top: 0px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+a {
+  color: var(--pine);
+}
+
+:focus-visible {
+  outline: 2px solid var(--pine);
+  outline-offset: 2px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { defaultGateway } from "./litellm.mjs";
+import { defaultGateway } from "../shared/litellm.mjs";
 
 export function createStore(directory) {
   mkdirSync(directory, {recursive: true, mode: 0o700});

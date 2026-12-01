@@ -1,0 +1,250 @@
+# CoCraft hosted API 契约 v1
+
+前端和后端都以这份文档为准。要改动接口，先改这份文档。背景说明见 [h5-rooms.md](h5-rooms.md)。
+
+## 1. 约定
+
+- 所有接口都在 `/api` 下，请求和响应都是 UTF-8 JSON。时间使用 ISO 8601 格式的 UTC 字符串，ID 是 UUID 字符串。
+- 鉴权靠 HttpOnly cookie `cocraft_session`。前端用 `fetch` 发请求即可，同源请求会自动带上 cookie。
+- **写请求**（POST/PUT/PATCH/DELETE）必须带 `Content-Type: application/json` 和一个 JSON 请求体，没有参数时传 `{}`。浏览器会自动带上 `Origin` 头，服务端据此校验来源。
+- 请求成功时返回 2xx。204 没有响应体。
+- 请求失败时，返回 HTTP 状态码和下面的结构：
+
+```json
+{ "error": { "code": "quota_exceeded", "message": "今日默认模型额度已用完（30/30）" } }
+```
+
+前端默认直接显示 `message`。下表中标注 ★ 的错误码，前端要做专门的处理。
+
+### 错误码
+
+| code | 状态码 | 含义 |
+| --- | --- | --- |
+| `unauthenticated` ★ | 401 | 未登录或会话已过期，跳转到登录页，登录后回到原页面 |
+| `forbidden` | 403 | 当前角色不允许这个操作 |
+| `not_member` ★ | 403 | 已不是房间成员（被移出或已离开），显示"已不在房间"的拦截页 |
+| `not_found` ★ | 404 | 资源不存在；房间不存在时也显示拦截页 |
+| `invalid_input` | 400 | 参数校验没通过，message 会说明是哪一项 |
+| `bad_origin` | 403 | 请求来源无效 |
+| `rate_limited` | 429 | 操作太频繁 |
+| `setup_done` | 409 | 已经完成首次设置，前端跳转到登录页 |
+| `setup_code_invalid` | 403 | 设置码不对 |
+| `nickname_taken` | 409 | 昵称已被占用 |
+| `nickname_reserved` | 400 | 这个昵称不能使用 |
+| `bad_credentials` | 401 | 昵称或密码不对（两种情况返回相同的提示） |
+| `password_incorrect` | 403 | 修改密码时，当前密码不对 |
+| `invite_invalid` ★ | 404 | 邀请链接无效 |
+| `invite_expired` ★ | 410 | 邀请链接已过期 |
+| `invite_revoked` ★ | 410 | 邀请链接已被撤销 |
+| `room_full` ★ | 409 | 房间人数已满 |
+| `ai_busy` ★ | 409 | 房间里 AI 正在回复上一条 |
+| `ai_capacity` | 503 | 全站 AI 任务已满，稍后再试 |
+| `model_not_configured` ★ | 422 | 选了自己的网关，但地址或模型没有填完整 |
+| `default_model_unavailable` ★ | 422 | 管理员还没有配置默认模型 |
+| `quota_exceeded` ★ | 429 | 今天的个人额度用完了 |
+| `quota_exceeded_global` ★ | 429 | 全站今天的总额度用完了 |
+| `user_gateway_disabled` | 403 | 管理员关闭了自定义网关 |
+| `gateway_url_invalid` | 400 | 网关地址必须是 https 公网地址 |
+| `gateway_key_required` | 400 | 换了网关地址，需要重新填写密钥 |
+| `gateway_unreachable` | 502 | 无法读取网关的模型列表 |
+| `not_streaming` | 409 | 这条回复已经结束 |
+| `cannot_retry` | 409 | 这条回复不能重试 |
+| `owner_cannot_leave` | 409 | 房主不能离开房间 |
+| `internal_error` | 500 | 服务暂时无法处理请求 |
+
+### 字段限制
+
+| 字段 | 限制 |
+| --- | --- |
+| 昵称 | 1–20 个字符，去掉首尾空格并做 NFKC 规范化后计算；不能包含控制字符和 `@` |
+| 密码 | 8–128 个字符 |
+| 房间名 | 1–40 个字符 |
+| 消息正文 | 去掉首尾空格后 1–4000 个字符 |
+| `clientId` | 8–64 个字符，只能包含 `[A-Za-z0-9_-]` |
+
+## 2. 数据结构（TypeScript）
+
+```ts
+type Role = "owner" | "editor" | "viewer";          // 界面显示：房主 / 编辑 / 只读
+type UserRef = { id: string; name: string };
+
+type Me = {
+  id: string; name: string; isAdmin: boolean;
+  model: {
+    source: "default" | "own";
+    defaultAvailable: boolean;          // 管理员是否已配置默认模型
+    userGatewayAllowed: boolean;        // 是否允许填写自己的网关
+    own: { baseURL: string; chatModel: string; hasApiKey: boolean } | null;
+    quota: { used: number; limit: number; resetsAt: string };  // 今天的默认模型用量
+  };
+};
+
+type Skill = { slug: string; name: string; description: string };
+
+type RoomSummary = {
+  id: string; name: string; role: Role; memberCount: number;
+  lastMessage: {
+    kind: "user" | "ai" | "system";
+    authorName: string | null;          // ai 消息为 "AI"；system 消息为 null
+    preview: string;                    // 服务端截断到 80 个字符，并把换行替换为空格
+    createdAt: string;
+  } | null;
+  updatedAt: string;
+  unread: boolean;                      // 有别人发的、自己还没读到的 user 或 ai 消息
+};
+
+type Member = { id: string; name: string; role: Role; joinedAt: string };
+
+type SystemEvent =
+  | "room.created" | "room.renamed"
+  | "member.joined" | "member.left" | "member.removed" | "member.role_changed";
+
+type Message = {
+  id: string; roomId: string;
+  seq: number;                          // 创建顺序，按它排序
+  rev: number;                          // 最后一次变化的顺序号
+  kind: "user" | "ai" | "system";
+  text: string;                         // ai 消息生成中时，是目前已有的文本；system 消息是服务端拼好的中文，例如"阿周 加入了房间"
+  createdAt: string; updatedAt: string;
+  author: UserRef | null;               // user：发言人；ai：提问人；system：触发人（可能为 null）
+  clientId: string | null;              // 仅 user 消息
+  askAi: boolean;                       // 仅 user 消息：是否点名 AI
+  skill: string | null;                 // "auto" | 技能 slug | null
+  replyTo: string | null;               // 仅 ai 消息：触发它的 user 消息 id
+  status: "streaming" | "done" | "stopped" | "failed" | null;   // 仅 ai 消息
+  error: { code: string; message: string } | null;            // 仅失败的 ai 消息
+  stoppedBy: UserRef | null;            // 仅被停止的 ai 消息
+  event: SystemEvent | null;            // 仅 system 消息
+  data: Record<string, unknown> | null; // 仅 system 消息，见下表
+};
+
+type Invite = {
+  id: string; role: "editor" | "viewer";
+  path: string;                         // "/invite/<token>"，前端用 location.origin 拼出完整链接
+  createdBy: UserRef; createdAt: string; expiresAt: string; uses: number;
+};
+
+type InvitePreview = {
+  status: "valid" | "expired" | "revoked" | "full";
+  room: { name: string; memberCount: number };
+  inviter: string;                      // 邀请人昵称
+  role: "editor" | "viewer";
+  expiresAt: string;
+  alreadyMember: boolean;               // 已登录且已经是成员时为 true
+  roomId: string | null;                // 只有 alreadyMember 为 true 时才有值
+};
+```
+
+system 消息的 `data` 字段：
+
+| event | data |
+| --- | --- |
+| `room.created` | `{ by }` |
+| `room.renamed` | `{ by, name }` |
+| `member.joined` | `{ user, invitedBy, role }` |
+| `member.left` | `{ user }` |
+| `member.removed` | `{ user, by }` |
+| `member.role_changed` | `{ user, by, role }` |
+
+其中 `by`、`user` 和 `invitedBy` 都是 UserRef；`invitedBy` 可以为 null。
+
+## 3. 接口
+
+### 健康检查与首次设置
+
+| 方法和路径 | 请求 | 响应 |
+| --- | --- | --- |
+| `GET /api/health` | — | `{ ok: true }`，不需要登录 |
+| `GET /api/setup` | — | `{ needsSetup: boolean }`，不需要登录 |
+| `POST /api/setup` | `{ code, nickname, password }` | 201 `{ me }`，同时设置会话 cookie |
+
+### 会话与个人
+
+| 方法和路径 | 请求 | 响应 |
+| --- | --- | --- |
+| `POST /api/session` | `{ nickname, password }` | `{ me }`，同时设置会话 cookie |
+| `DELETE /api/session` | `{}` | 204，清除 cookie |
+| `GET /api/me` | — | `{ me }`；未登录时返回 401 |
+| `PATCH /api/me` | `{ nickname }` | `{ me }`（新昵称也是新的登录名） |
+| `PUT /api/me/password` | `{ currentPassword, newPassword }` | 204；该用户的其他会话全部失效 |
+| `PUT /api/me/model` | `{ source: "default" }`，或者 `{ source: "own", baseURL, chatModel, apiKey? }` | `{ me }`。`apiKey` 不传表示保留原密钥，传 `""` 表示清除 |
+| `POST /api/me/model/check` | `{ baseURL, apiKey? }` | `{ models: string[] }`。不传 apiKey 并且地址和已保存的相同时，使用已保存的密钥 |
+| `GET /api/skills` | — | `{ skills: Skill[] }` |
+
+登录、邀请注册和首次设置共用限流计数。已有个人网关密钥时，修改地址须提供 `apiKey`，可显式传 `""` 清空密钥。
+
+### 房间
+
+| 方法和路径 | 请求 | 响应 |
+| --- | --- | --- |
+| `GET /api/rooms` | — | `{ rooms: RoomSummary[] }`，按 updatedAt 从新到旧排列 |
+| `POST /api/rooms` | `{ name }` | 201 `{ room: RoomSummary }`；创建者成为房主，并写入一条 `room.created` 消息 |
+| `GET /api/rooms/:id` | — | `{ room: { id, name, ownerId, createdAt }, role, members: Member[], messages: Message[], hasMore, rev }`。messages 是最近 50 条，按 seq 从旧到新排列；正在生成的 AI 消息带有当前已生成的文本；`rev` 是房间当前的计数器 |
+| `PATCH /api/rooms/:id` | `{ name }` | `{ room: { id, name, ownerId, createdAt } }`，只有房主可以操作 |
+| `GET /api/rooms/:id/messages?before=<seq>&limit=<1..100>` | — | `{ messages: Message[], hasMore }`，按 seq 从旧到新排列；limit 默认 50 |
+| `POST /api/rooms/:id/messages` | `{ clientId, text, askAi?: boolean, skill?: string }` | 201 `{ message, aiMessage: Message \| null }`。skill 只在 askAi 为 true 时有效，默认是 `"auto"`。**同一用户在同一房间重复提交相同的 clientId 时**，返回 200 和已有的那条消息，`aiMessage` 为 null |
+| `POST /api/rooms/:id/read` | `{ seq }` | 204，把已读位置推进到 seq |
+| `POST /api/rooms/:id/ai/:messageId/stop` | `{}` | 202 `{}`，最终结果通过 SSE 推送 |
+| `POST /api/rooms/:id/ai/:messageId/retry` | `{}` | 201 `{ aiMessage }` |
+
+在首段文本到达前停止回复时，`status` 仍为 `stopped`，`text` 为空。主动停止计入默认模型额度；失败（包括服务重启中断）且尚未收到文本时，退还原扣费日期的额度。重试使用操作者的模型设置和额度，新消息沿用原提问人、`replyTo` 和技能。
+
+### 成员
+
+| 方法和路径 | 请求 | 响应 |
+| --- | --- | --- |
+| `PATCH /api/rooms/:id/members/:userId` | `{ role: "editor" \| "viewer" }` | `{ member }`，只有房主可以操作，不能修改房主自己 |
+| `DELETE /api/rooms/:id/members/:userId` | `{}` | 204。房主可以移除别人；非房主传入自己的 id，表示离开房间 |
+
+### 邀请
+
+| 方法和路径 | 请求 | 响应 |
+| --- | --- | --- |
+| `GET /api/rooms/:id/invites` | — | `{ invites: Invite[] }`，只返回未过期、未撤销的邀请。房主能看到全部；编辑只能看到自己生成的；只读成员返回 403 |
+| `POST /api/rooms/:id/invites` | `{ role: "editor" \| "viewer", expiresIn: "1d" \| "7d" \| "30d" }` | 201 `{ invite }` |
+| `DELETE /api/rooms/:id/invites/:inviteId` | `{}` | 204，撤销邀请 |
+| `GET /api/invites/:token` | — | `{ invite: InvitePreview }`，不需要登录；token 不存在时返回 404 `invite_invalid` |
+| `POST /api/invites/:token/accept` | `{}` | `{ roomId }`，需要已登录 |
+| `POST /api/invites/:token/register` | `{ nickname, password }` | 201 `{ roomId, me }`，同时设置会话 cookie |
+
+服务器更换加密密钥后，邀请列表略过无法解密的旧链接。已经分享的旧链接仍按原有效期与撤销状态处理。
+
+## 4. 实时事件 `GET /api/rooms/:id/events`（SSE）
+
+- **起点**：优先使用请求头 `Last-Event-ID`（浏览器自动重连时会带上）；没有时使用查询参数 `?after=<rev>`；都没有就从 0 开始。
+- **响应头**：`Content-Type: text/event-stream; charset=utf-8`、`Cache-Control: no-store`、`X-Accel-Buffering: no`。
+- **鉴权失败或不是成员**：返回普通的 JSON 错误（401/403/404），不会建立事件流。
+
+连接建立后的发送顺序：
+
+1. `retry: 3000`
+2. **补发**：rev 大于起点的消息按 rev 顺序逐条发送。每条格式为 `id: <rev>`、`event: message`、`data: <Message JSON>`。如果需要补发的消息超过 500 条，改为只发送一条 `event: reset`，然后断开连接。
+3. **快照**：对房间里每条正在生成的 AI 消息，发送 `event: snapshot`，`data: { "id": "...", "text": "目前已生成的全文" }`，不带 id 行。
+4. **实时事件**：
+
+| event | 带 id 行 | data | 含义 |
+| --- | --- | --- | --- |
+| `message` | 是，值为 rev | Message | 消息新增或变化，客户端按 id 新增或覆盖 |
+| `delta` | 否 | `{ id, text }` | 给正在生成的 AI 消息**追加**一段文本 |
+| `snapshot` | 否 | `{ id, text }` | 用这段文本**替换**正在生成的 AI 消息的当前文本 |
+| `revoked` | 否 | `{ reason: "removed" \| "left" }` | 当前用户被移出或已离开房间，服务端随后断开 |
+| `reset` | 否 | `{ reason }` | 客户端落后太多，需要重新 GET 房间 |
+| 注释 `: ping` | — | — | 每 20 秒发送一次的心跳 |
+
+### 客户端处理流程（规范）
+
+1. 调用 `GET /api/rooms/:id`，渲染页面，令 `lastRev = rev`。
+2. 建立连接：`new EventSource('/api/rooms/' + id + '/events?after=' + lastRev)`。
+3. 收到 `message`：按 id 新增或覆盖消息。如果本地有一条待确认消息的 clientId 与之相同，就用这条消息替换它。然后令 `lastRev = max(lastRev, Number(event.lastEventId))`。
+4. 收到 `delta`：如果对应消息处于 streaming 状态，就把文本追加上去；如果找不到这条消息，忽略即可，后面会有 snapshot。收到 `snapshot`：直接覆盖文本。
+5. 收到 `revoked`：关闭连接，显示"已不在房间"的拦截页。收到 `reset`：关闭连接，回到第 1 步。
+6. 断线时：EventSource 会自动重连并带上 Last-Event-ID。如果超过 1.5 秒仍未恢复连接，显示"连接已断开，正在重连…"。如果 `readyState` 变为 CLOSED（服务端返回了非 200），调用 `GET /api/rooms/:id` 判断原因：401 跳转登录页；403 或 404 显示拦截页；其他情况按 1、2、4、8 秒（最长 8 秒）退避，然后带上 `after=lastRev` 重新建立连接。页面从后台切回前台、而连接已经关闭时，立即重连。
+7. 离开房间页面时，关闭 EventSource。
+
+## 5. 发送消息（前端规范）
+
+1. 生成 `clientId`。HTTP 下没有 `crypto.randomUUID`，用 `crypto.getRandomValues` 生成 16 个字节，再转成 hex。
+2. 先在时间线末尾显示一条"发送中"的本地消息，然后调用 `POST /api/rooms/:id/messages`。
+3. 请求成功：用返回的 message 替换本地消息。如果 SSE 已经先送到了同一条消息，就按 clientId 去重。
+4. 网络错误：本地消息标记为"发送失败，点按重试"，重试时**使用同一个 clientId**。
+5. 前置条件错误（`ai_busy`、`quota_exceeded`、`model_not_configured` 等）：移除本地消息，把文字放回输入框，并在输入区上方显示错误和对应的下一步操作。

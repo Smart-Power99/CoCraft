@@ -1,0 +1,2561 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CoCraft 线上 H5 版 UI 设计稿（独立提案）</title>
+<style>
+  :root {
+    /* 纸张与表面 */
+    --bg-board: #E5E1D7;
+    --bg-canvas: #F4F1EA;
+    --bg-surface: #FCFBF8;
+    --bg-paper-ai: #FAF7F0;
+    --bg-self: #E3ECE5;
+    --bg-subtle: #EAE6DC;
+    --bg-rail: #ECE9E0;
+
+    /* 墨色与文字 */
+    --ink-primary: #1F2622;
+    --ink-secondary: #4B554E;
+    --ink-muted: #5C655D;
+    --ink-inverse: #FAF9F5;
+
+    /* 边框与细线 */
+    --border-subtle: #DFDAD0;
+    --border-strong: #C4BEB2;
+    --border-ai: #DDD7C9;
+    --border-self: #C7D8CB;
+
+    /* 品牌与语义 */
+    --pine: #254E3E;
+    --pine-hover: #1D3F31;
+    --pine-tint: #E6EFE9;
+    --pine-border: #9BB5A6;
+
+    --terracotta: #A1382A;
+    --terracotta-bg: #FDF4F2;
+    --terracotta-border: #DFB4AD;
+
+    --ochre: #8A5314;
+    --ochre-bg: #FCF6E8;
+    --ochre-border: #DFC89A;
+
+    /* 成员姓氏印章（低饱和矿物色） */
+    --stamp-1-bg: #DFEAE3; --stamp-1-fg: #1E4435; /* 林 - 松青 */
+    --stamp-2-bg: #E0E7EF; --stamp-2-fg: #264263; /* 周 - 靛青 */
+    --stamp-3-bg: #F0E3DC; --stamp-3-fg: #6E331F; /* 琪 - 赭陶 */
+    --stamp-4-bg: #EFE9D5; --stamp-4-fg: #5E4612; /* 陈 - 姜黄 */
+    --stamp-5-bg: #EAE2EC; --stamp-5-fg: #52325C; /* 苏 - 梅紫 */
+
+    /* 字体栈（零外部字体） */
+    --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Helvetica Neue", sans-serif;
+    --font-serif: Georgia, "Songti SC", "STSong", serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+    --shadow-board-frame: 0 14px 36px rgba(31, 38, 34, 0.12), 0 1px 3px rgba(31, 38, 34, 0.08);
+    --shadow-sheet: 0 -8px 24px rgba(31, 38, 34, 0.10);
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg-board);
+    color: var(--ink-primary);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ===== 设计画板外壳（非 App 本体） ===== */
+  .board-nav {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    background: rgba(244, 241, 234, 0.96);
+    border-bottom: 1px solid var(--border-strong);
+    padding: 12px 28px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .board-title {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .board-title h1 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  .board-title p {
+    margin: 0;
+    font-size: 12px;
+    color: var(--ink-muted);
+  }
+  .board-links {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .board-links a {
+    color: var(--ink-secondary);
+    text-decoration: none;
+    font-size: 13px;
+    padding: 6px 11px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    background: var(--bg-surface);
+  }
+  .board-links a:hover {
+    border-color: var(--pine);
+    color: var(--pine);
+  }
+
+  .board-wrap {
+    padding: 28px 28px 64px;
+    max-width: 1780px;
+    margin: 0 auto;
+  }
+
+  /* 色板与隐喻说明条 */
+  .spec-strip {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
+    padding: 16px 20px;
+    margin-bottom: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    flex-wrap: wrap;
+  }
+  .spec-lead {
+    max-width: 560px;
+  }
+  .spec-lead strong {
+    display: block;
+    font-size: 15px;
+    color: var(--pine);
+    margin-bottom: 4px;
+  }
+  .spec-lead span {
+    font-size: 13px;
+    color: var(--ink-secondary);
+  }
+  .swatches {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .swatch {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    color: var(--ink-secondary);
+    background: var(--bg-canvas);
+    padding: 5px 9px 5px 6px;
+    border-radius: 6px;
+    border: 1px solid var(--border-subtle);
+  }
+  .swatch i {
+    display: inline-block;
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    border: 1px solid rgba(31, 38, 34, 0.14);
+  }
+  .swatch code {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--ink-muted);
+  }
+
+  .section-block {
+    margin-bottom: 44px;
+    scroll-margin-top: 76px;
+  }
+  .section-head {
+    margin-bottom: 16px;
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .section-head h2 {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 600;
+    color: var(--ink-primary);
+  }
+  .section-head span {
+    font-size: 13px;
+    color: var(--ink-muted);
+  }
+
+  .artboard-row {
+    display: flex;
+    gap: 24px;
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  .artboard-unit {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .artboard-label {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink-secondary);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .artboard-num {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    background: var(--ink-primary);
+    color: var(--ink-inverse);
+    padding: 1px 6px;
+    border-radius: 4px;
+  }
+
+  /* 390×844 手机画框 */
+  .phone-frame {
+    width: 390px;
+    height: 844px;
+    background: var(--bg-canvas);
+    border: 1px solid #BDB7AA;
+    border-radius: 26px;
+    box-shadow: var(--shadow-board-frame);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    flex-shrink: 0;
+  }
+
+  /* 1180×760 电脑画框 */
+  .desktop-frame {
+    width: min(100%, 1220px);
+    height: 760px;
+    background: var(--bg-canvas);
+    border: 1px solid #BDB7AA;
+    border-radius: 12px;
+    box-shadow: var(--shadow-board-frame);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .browser-chrome {
+    height: 36px;
+    background: #E2DED3;
+    border-bottom: 1px solid var(--border-strong);
+    display: flex;
+    align-items: center;
+    padding: 0 14px;
+    gap: 12px;
+    flex: none;
+  }
+  .chrome-dots {
+    display: flex;
+    gap: 6px;
+  }
+  .chrome-dots span {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #C5BFB3;
+  }
+  .chrome-url {
+    flex: 1;
+    max-width: 460px;
+    margin: 0 auto;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    padding: 3px 10px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--ink-muted);
+    text-align: center;
+  }
+
+  /* 手机顶部模拟状态栏（极简，示意安全区） */
+  .status-bar {
+    height: 30px;
+    background: var(--bg-surface);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 18px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ink-muted);
+    font-variant-numeric: tabular-nums;
+    flex: none;
+  }
+  .status-bar.canvas-bg {
+    background: var(--bg-canvas);
+  }
+  .home-indicator {
+    height: 18px;
+    background: var(--bg-surface);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+  }
+  .home-indicator.canvas-bg { background: var(--bg-canvas); }
+  .home-indicator.subtle-bg { background: var(--bg-subtle); }
+  .home-indicator::after {
+    content: "";
+    width: 118px;
+    height: 4px;
+    border-radius: 99px;
+    background: #C6C0B4;
+  }
+
+  /* ===== 应用通用原语（直接对应生产 CSS） ===== */
+  .seal {
+    display: inline-grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 7px;
+    background: var(--pine);
+    color: var(--ink-inverse);
+    font-family: var(--font-serif);
+    font-style: italic;
+    font-weight: 700;
+    font-size: 21px;
+    line-height: 1;
+    flex: none;
+    letter-spacing: -0.03em;
+  }
+  .seal-sm {
+    width: 20px;
+    height: 20px;
+    border-radius: 4px;
+    font-size: 13px;
+  }
+  .seal-lg {
+    width: 40px;
+    height: 40px;
+    border-radius: 9px;
+    font-size: 27px;
+  }
+
+  .stamp {
+    display: inline-grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    flex: none;
+    user-select: none;
+  }
+  .stamp-md { width: 34px; height: 34px; font-size: 14px; }
+  .stamp-1 { background: var(--stamp-1-bg); color: var(--stamp-1-fg); }
+  .stamp-2 { background: var(--stamp-2-bg); color: var(--stamp-2-fg); }
+  .stamp-3 { background: var(--stamp-3-bg); color: var(--stamp-3-fg); }
+  .stamp-4 { background: var(--stamp-4-bg); color: var(--stamp-4-fg); }
+  .stamp-5 { background: var(--stamp-5-bg); color: var(--stamp-5-fg); }
+
+  /* 按钮与触控区 ≥44px */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 0 16px;
+    border-radius: 8px;
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    border: 1px solid transparent;
+    cursor: pointer;
+    text-decoration: none;
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+  .btn-block { width: 100%; }
+  .btn-primary {
+    background: var(--pine);
+    color: var(--ink-inverse);
+  }
+  .btn-ink {
+    background: #28312C;
+    color: var(--ink-inverse);
+  }
+  .btn-secondary {
+    background: var(--bg-surface);
+    color: var(--ink-primary);
+    border-color: var(--border-strong);
+  }
+  .btn-subtle {
+    background: var(--bg-subtle);
+    color: var(--ink-primary);
+  }
+  .btn-danger-outline {
+    background: var(--bg-surface);
+    color: var(--terracotta);
+    border-color: var(--terracotta-border);
+  }
+  .btn-danger {
+    background: var(--terracotta);
+    color: var(--ink-inverse);
+  }
+  .btn-sm {
+    min-height: 36px;
+    padding: 0 11px;
+    font-size: 13px;
+    border-radius: 6px;
+  }
+  .btn-icon {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border-radius: 8px;
+    background: transparent;
+    border: 0;
+    color: var(--ink-primary);
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+  }
+
+  /* 表单控件（字号严格 16px 防 iOS 缩放） */
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .field label {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--ink-secondary);
+  }
+  .input {
+    width: 100%;
+    min-height: 44px;
+    padding: 10px 12px;
+    font-family: inherit;
+    font-size: 16px;
+    color: var(--ink-primary);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    outline: none;
+  }
+  .input.mono {
+    font-family: var(--font-mono);
+    font-size: 13px;
+  }
+  .input-hint {
+    font-size: 12px;
+    color: var(--ink-muted);
+    margin: 0;
+  }
+
+  /* 徽章 */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.4;
+  }
+  .badge-pine { background: var(--pine-tint); color: var(--pine); }
+  .badge-muted { background: var(--bg-subtle); color: var(--ink-secondary); }
+  .badge-danger { background: var(--terracotta-bg); color: var(--terracotta); border: 1px solid var(--terracotta-border); }
+
+  /* ===== 入口卡片页（管理员创建 / 登录 / 邀请） ===== */
+  .auth-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 26px 16px 24px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+  .brand-lockup {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 22px;
+    text-align: center;
+  }
+  .brand-name {
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+  .brand-sub {
+    font-size: 13px;
+    color: var(--ink-muted);
+  }
+  .paper-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+    padding: 20px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .card-title {
+    margin: 0;
+    font-size: 19px;
+    font-weight: 600;
+    line-height: 1.35;
+  }
+  .card-desc {
+    margin: -8px 0 0;
+    font-size: 13px;
+    color: var(--ink-secondary);
+    line-height: 1.6;
+  }
+  .auth-foot {
+    margin-top: 16px;
+    text-align: center;
+    font-size: 12px;
+    color: var(--ink-muted);
+    line-height: 1.6;
+    padding: 0 8px;
+  }
+
+  /* 邀请抬头盒 */
+  .invite-header-box {
+    background: var(--bg-paper-ai);
+    border: 1px solid var(--border-ai);
+    border-left: 3px solid var(--pine);
+    border-radius: 2px 8px 8px 2px;
+    padding: 13px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .invite-inviter {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--ink-secondary);
+  }
+  .invite-room-name {
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--ink-primary);
+    margin: 0;
+  }
+  .seg-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    padding: 3px;
+    background: var(--bg-subtle);
+    border-radius: 8px;
+  }
+  .seg-tab {
+    min-height: 38px;
+    display: grid;
+    place-items: center;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--ink-secondary);
+    border-radius: 6px;
+  }
+  .seg-tab.active {
+    background: var(--bg-surface);
+    color: var(--pine);
+    font-weight: 600;
+    border: 1px solid var(--border-subtle);
+  }
+
+  /* ===== 顶部应用栏 ===== */
+  .topbar {
+    height: 54px;
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 0 8px 0 12px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+  }
+  .topbar-home {
+    padding: 0 10px 0 16px;
+    justify-content: space-between;
+  }
+  .topbar-brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+  .topbar-title {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .member-entry {
+    min-height: 40px;
+    padding: 0 10px;
+    border-radius: 7px;
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--ink-primary);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex: none;
+  }
+
+  /* ===== 全局横幅 ===== */
+  .banner {
+    padding: 9px 14px;
+    font-size: 13px;
+    line-height: 1.45;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+    border-bottom: 1px solid transparent;
+  }
+  .banner-ochre {
+    background: var(--ochre-bg);
+    color: var(--ochre);
+    border-bottom-color: var(--ochre-border);
+  }
+  .banner-terracotta {
+    background: var(--terracotta-bg);
+    color: var(--terracotta);
+    border-bottom-color: var(--terracotta-border);
+  }
+  .banner-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+    flex: none;
+  }
+  .banner a {
+    color: inherit;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  /* ===== 房间列表 ===== */
+  .rooms-scroll {
+    flex: 1;
+    overflow-y: auto;
+    padding: 14px 16px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .new-room-panel {
+    background: var(--bg-surface);
+    border: 1px solid var(--pine-border);
+    border-radius: 10px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .new-room-panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--pine);
+  }
+  .new-room-row {
+    display: flex;
+    gap: 8px;
+  }
+  .room-list {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .room-item {
+    padding: 13px 14px;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .room-item:last-child { border-bottom: 0; }
+  .room-item.active {
+    background: var(--pine-tint);
+  }
+  .room-item-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .room-item-name {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--ink-primary);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .room-item-name span.trunc {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .room-item-time {
+    font-size: 12px;
+    color: var(--ink-muted);
+    font-variant-numeric: tabular-nums;
+    flex: none;
+  }
+  .room-item-bottom {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .room-item-preview {
+    font-size: 13px;
+    color: var(--ink-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .room-item-meta {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex: none;
+    font-size: 12px;
+    color: var(--ink-muted);
+  }
+  .unread-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--pine);
+  }
+
+  /* ===== 消息时间线 ===== */
+  .timeline {
+    flex: 1;
+    overflow-y: auto;
+    padding: 14px 14px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .sys-event {
+    text-align: center;
+    font-size: 12px;
+    color: var(--ink-muted);
+    padding: 2px 10px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* 人类消息 */
+  .msg-row {
+    display: flex;
+    gap: 9px;
+    align-items: flex-start;
+  }
+  .msg-row.self {
+    justify-content: flex-end;
+  }
+  .msg-col {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-width: 82%;
+    min-width: 0;
+  }
+  .msg-row.self .msg-col {
+    align-items: flex-end;
+    max-width: 84%;
+  }
+  .msg-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--ink-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .msg-author {
+    font-weight: 600;
+    color: var(--ink-secondary);
+  }
+  .bubble {
+    padding: 9px 12px;
+    font-size: 15px;
+    line-height: 1.65;
+    overflow-wrap: anywhere;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    border-radius: 4px 12px 12px 12px;
+    color: var(--ink-primary);
+  }
+  .msg-row.self .bubble {
+    background: var(--bg-self);
+    border-color: var(--border-self);
+    border-radius: 12px 4px 12px 12px;
+  }
+  .ai-call-tag {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--pine);
+    background: rgba(37, 78, 62, 0.09);
+    padding: 1px 6px;
+    border-radius: 4px;
+    margin-bottom: 5px;
+  }
+
+  /* ===== AI 通栏活页稿笺（核心去 AI 味设计） ===== */
+  .ai-folio {
+    width: 100%;
+    background: var(--bg-paper-ai);
+    border: 1px solid var(--border-ai);
+    border-left: 3px solid var(--pine);
+    border-radius: 2px 8px 8px 2px;
+    overflow: hidden;
+  }
+  .ai-folio-head {
+    padding: 8px 12px;
+    border-bottom: 1px dashed var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .ai-folio-id {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--ink-primary);
+    font-weight: 600;
+    min-width: 0;
+  }
+  .ai-skill-bracket {
+    font-weight: 500;
+    color: var(--pine);
+  }
+  .ai-folio-meta {
+    color: var(--ink-muted);
+    font-variant-numeric: tabular-nums;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+  }
+  .ai-folio-body {
+    padding: 11px 13px 13px;
+    font-size: 14.5px;
+    line-height: 1.72;
+    color: var(--ink-primary);
+  }
+  .ai-folio-body p { margin: 0 0 8px; }
+  .ai-folio-body p:last-child { margin-bottom: 0; }
+  .ai-folio-body h4 {
+    margin: 10px 0 5px;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--pine);
+  }
+  .ai-folio-body h4:first-child { margin-top: 0; }
+  .ai-folio-body ul {
+    margin: 0 0 8px;
+    padding-left: 18px;
+  }
+  .ai-folio-body li { margin-bottom: 3px; }
+  .folio-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    margin: 6px 0 9px;
+    line-height: 1.45;
+  }
+  .folio-table th, .folio-table td {
+    text-align: left;
+    padding: 6px 7px;
+    border-bottom: 1px solid var(--border-subtle);
+    vertical-align: top;
+  }
+  .folio-table th {
+    background: #F0ECE1;
+    color: var(--ink-secondary);
+    font-weight: 600;
+    font-size: 12px;
+  }
+  .folio-quote {
+    margin: 8px 0 0;
+    padding: 7px 10px;
+    background: #F2EEE4;
+    border-left: 2px solid var(--pine-border);
+    font-size: 13px;
+    color: var(--ink-secondary);
+    line-height: 1.55;
+  }
+  .ai-folio-foot {
+    padding: 7px 12px;
+    border-top: 1px dashed var(--border-subtle);
+    font-size: 12px;
+    color: var(--ink-muted);
+    background: #F5F1E7;
+  }
+
+  /* 静默墨色竖线光标 */
+  .ink-caret {
+    display: inline-block;
+    width: 2px;
+    height: 14px;
+    background: var(--pine);
+    vertical-align: -2px;
+    margin-left: 2px;
+    animation: caret-blink 1.05s steps(2, start) infinite;
+  }
+  @keyframes caret-blink {
+    0%, 49% { opacity: 1; }
+    50%, 100% { opacity: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ink-caret { animation: none; }
+  }
+
+  /* AI 失败稿笺 */
+  .ai-folio.error {
+    background: var(--terracotta-bg);
+    border-color: var(--terracotta-border);
+    border-left-color: var(--terracotta);
+  }
+  .ai-folio.error .ai-folio-head {
+    border-bottom-color: #EAD0CB;
+    color: var(--terracotta);
+  }
+  .ai-folio.error .ai-folio-id {
+    color: var(--terracotta);
+  }
+  .error-actions {
+    margin-top: 10px;
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  /* ===== 底部输入区 ===== */
+  .stop-bar {
+    background: var(--pine-tint);
+    border-top: 1px solid var(--pine-border);
+    padding: 6px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 13px;
+    color: var(--pine);
+    flex: none;
+  }
+  .composer-dock {
+    background: var(--bg-surface);
+    border-top: 1px solid var(--border-subtle);
+    padding: 8px 12px 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex: none;
+  }
+  .composer-dock.ai-active {
+    border-top-color: var(--pine-border);
+    background: #F9FBF9;
+  }
+  .composer-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .ai-toggle {
+    min-height: 36px;
+    padding: 0 11px;
+    border-radius: 7px;
+    font-size: 13px;
+    font-weight: 500;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-canvas);
+    color: var(--ink-secondary);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+  }
+  .ai-toggle.on {
+    background: var(--pine-tint);
+    border-color: var(--pine);
+    color: var(--pine);
+    font-weight: 600;
+  }
+  .ai-toggle.disabled {
+    opacity: 0.52;
+  }
+  .composer-mode-note {
+    font-size: 12px;
+    color: var(--ink-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .skill-strip {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+  .skill-pill {
+    flex: none;
+    min-height: 32px;
+    padding: 0 10px;
+    border-radius: 6px;
+    font-size: 12.5px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    color: var(--ink-secondary);
+    display: inline-flex;
+    align-items: center;
+  }
+  .skill-pill.selected {
+    background: var(--pine);
+    border-color: var(--pine);
+    color: var(--ink-inverse);
+    font-weight: 500;
+  }
+  .skill-desc {
+    font-size: 12px;
+    color: var(--pine);
+    margin: -3px 0 0 2px;
+  }
+  .composer-row {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+  }
+  .composer-box {
+    flex: 1;
+    min-height: 44px;
+    padding: 9px 11px;
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    background: var(--bg-surface);
+    font-size: 15px;
+    line-height: 1.45;
+    color: var(--ink-primary);
+  }
+  .composer-box.placeholder {
+    color: var(--ink-muted);
+  }
+  .composer-dock.ai-active .composer-box {
+    border-color: var(--pine-border);
+  }
+
+  /* 只读底栏 */
+  .readonly-bar {
+    background: var(--bg-subtle);
+    border-top: 1px solid var(--border-subtle);
+    padding: 13px 16px 8px;
+    text-align: center;
+    font-size: 13px;
+    color: var(--ink-secondary);
+    flex: none;
+  }
+
+  /* ===== 手机底部抽屉（成员与邀请） ===== */
+  .sheet-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(31, 38, 34, 0.34);
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    z-index: 10;
+  }
+  .bottom-sheet {
+    background: var(--bg-surface);
+    border-radius: 16px 16px 0 0;
+    box-shadow: var(--shadow-sheet);
+    max-height: 92%;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .sheet-grab {
+    width: 36px;
+    height: 4px;
+    border-radius: 99px;
+    background: var(--border-strong);
+    margin: 9px auto 2px;
+    flex: none;
+  }
+  .sheet-head {
+    padding: 6px 10px 10px 16px;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex: none;
+  }
+  .sheet-head h3 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+  }
+  .sheet-body {
+    overflow-y: auto;
+    padding: 12px 16px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .panel-sec-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-muted);
+    margin: 0 0 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .member-list {
+    border: 1px solid var(--border-subtle);
+    border-radius: 9px;
+    overflow: hidden;
+    background: var(--bg-surface);
+  }
+  .member-row {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .member-row:last-child { border-bottom: 0; }
+  .member-info {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+  }
+  .member-name {
+    font-size: 14px;
+    font-weight: 500;
+  }
+  .inline-confirm {
+    background: var(--terracotta-bg);
+    border-bottom: 1px solid var(--terracotta-border);
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .inline-confirm p {
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--terracotta);
+    line-height: 1.5;
+  }
+  .inline-confirm-btns {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+  }
+
+  .invite-gen-box {
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    border-radius: 9px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .opt-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--ink-secondary);
+  }
+  .opt-pills {
+    display: flex;
+    gap: 5px;
+  }
+  .opt-pill {
+    padding: 5px 10px;
+    border-radius: 6px;
+    font-size: 12.5px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-surface);
+    color: var(--ink-secondary);
+  }
+  .opt-pill.on {
+    background: var(--pine-tint);
+    border-color: var(--pine);
+    color: var(--pine);
+    font-weight: 600;
+  }
+  .link-card {
+    border: 1px solid var(--border-subtle);
+    border-radius: 9px;
+    padding: 10px 12px;
+    background: var(--bg-surface);
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .link-url {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--ink-primary);
+    background: var(--bg-canvas);
+    padding: 7px 9px;
+    border-radius: 6px;
+    border: 1px solid var(--border-subtle);
+    overflow-wrap: anywhere;
+  }
+  .link-url.selected-fallback {
+    border-color: var(--ochre-border);
+    background: var(--ochre-bg);
+    color: var(--ink-primary);
+  }
+  .link-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--ink-muted);
+  }
+  .link-actions {
+    display: flex;
+    gap: 8px;
+  }
+
+  /* ===== 我的设置 ===== */
+  .settings-scroll {
+    flex: 1;
+    overflow-y: auto;
+    padding: 14px 16px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .set-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .set-card h3 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ink-primary);
+  }
+  .radio-card {
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    padding: 11px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    background: var(--bg-canvas);
+  }
+  .radio-card.selected {
+    background: var(--bg-surface);
+    border-color: var(--pine);
+  }
+  .radio-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .radio-dot {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    border: 2px solid var(--border-strong);
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+  }
+  .radio-card.selected .radio-dot {
+    border-color: var(--pine);
+  }
+  .radio-card.selected .radio-dot::after {
+    content: "";
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--pine);
+  }
+  .quota-meter {
+    height: 7px;
+    background: var(--bg-subtle);
+    border-radius: 4px;
+    overflow: hidden;
+  }
+  .quota-fill {
+    height: 100%;
+    background: var(--pine);
+    border-radius: 4px;
+  }
+  .http-warn {
+    background: var(--ochre-bg);
+    border: 1px solid var(--ochre-border);
+    border-left: 3px solid var(--ochre);
+    border-radius: 2px 6px 6px 2px;
+    padding: 9px 11px;
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: var(--ochre);
+  }
+
+  /* ===== 空房间 / 被移出房间 ===== */
+  .center-state {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 20px 18px;
+  }
+  .empty-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+    padding: 22px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .empty-card h3 {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 600;
+  }
+  .empty-card p {
+    margin: 0;
+    font-size: 14px;
+    color: var(--ink-secondary);
+    line-height: 1.65;
+  }
+
+  /* ===== 电脑端三栏布局 ===== */
+  .desktop-app {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 256px minmax(0, 1fr) 316px;
+  }
+  .desk-rail {
+    background: var(--bg-rail);
+    border-right: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .desk-rail-head {
+    padding: 16px 14px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .desk-rail-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 6px 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .desk-room {
+    padding: 10px 11px;
+    border-radius: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .desk-room.active {
+    background: var(--pine-tint);
+    border: 1px solid #C6D8CC;
+  }
+  .desk-rail-foot {
+    padding: 10px 12px;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: #E7E3D9;
+  }
+  .desk-main {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: var(--bg-canvas);
+  }
+  .desk-reading {
+    width: min(100%, 660px);
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 13px;
+  }
+  .desk-composer-wrap {
+    width: min(100%, 688px);
+    margin: 0 auto;
+    padding: 0 14px 14px;
+  }
+  .desk-composer-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--pine-border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .desk-drawer {
+    background: var(--bg-surface);
+    border-left: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  /* 极简内联 SVG 尺寸 */
+  svg.ico {
+    width: 18px;
+    height: 18px;
+    stroke: currentColor;
+    stroke-width: 1.7;
+    fill: none;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    flex: none;
+  }
+</style>
+</head>
+<body>
+
+<nav class="board-nav" aria-label="设计画板目录">
+  <div class="board-title">
+    <span class="seal" aria-hidden="true">c</span>
+    <div>
+      <h1>CoCraft 线上 H5 界面设计稿（独立提案）</h1>
+      <p>参照隐喻：圆桌筹备工作本与活页稿笺 · 零外部字体/图片 CDN · 手机 390×844 与桌面宽屏全状态</p>
+    </div>
+  </div>
+  <div class="board-links">
+    <a href="#sec-entry">1. 入口与邀请</a>
+    <a href="#sec-core">2. 核心房间协作</a>
+    <a href="#sec-states">3. 设置与全部状态</a>
+    <a href="#sec-desktop">4. 电脑端宽屏</a>
+  </div>
+</nav>
+
+<main class="board-wrap">
+  <section class="spec-strip" aria-label="视觉系统摘要">
+    <div class="spec-lead">
+      <strong>去 AI 味核心策略：版面拓扑分离 × 纸本装订语言</strong>
+      <span>人类成员采用左右紧凑对话气泡与低饱和矿物色姓氏印章；AI「协作者」无机器人、无闪光渐变，以通栏道林暖白「活页稿笺」与左侧 3px 松绿装订脊一眼区分。</span>
+    </div>
+    <div class="swatches">
+      <div class="swatch"><i style="background:#F4F1EA"></i>宣纸画布 <code>#F4F1EA</code></div>
+      <div class="swatch"><i style="background:#FCFBF8"></i>象牙纸面 <code>#FCFBF8</code></div>
+      <div class="swatch"><i style="background:#FAF7F0"></i>AI 稿笺 <code>#FAF7F0</code></div>
+      <div class="swatch"><i style="background:#E3ECE5"></i>己方松雾 <code>#E3ECE5</code></div>
+      <div class="swatch"><i style="background:#254E3E"></i>松绿主色 <code>#254E3E</code></div>
+      <div class="swatch"><i style="background:#8A5314"></i>琥珀警告 <code>#8A5314</code></div>
+      <div class="swatch"><i style="background:#A1382A"></i>陶土警示 <code>#A1382A</code></div>
+    </div>
+  </section>
+
+  <!-- ================================================================ -->
+  <!-- 第一排：入口与邀请流程（390×844）                                   -->
+  <!-- ================================================================ -->
+  <section class="section-block" id="sec-entry">
+    <div class="section-head">
+      <h2>一、首次部署、登录与邀请落地页</h2>
+      <span>390 × 844 手机画框 · 仅通过邀请链接加入，无公开注册</span>
+    </div>
+
+    <div class="artboard-row">
+      <!-- 01 管理员创建 -->
+      <div class="artboard-unit">
+        <div class="artboard-label"><span class="artboard-num">01</span> 首次部署 · 创建管理员</div>
+        <div class="phone-frame">
+          <div class="status-bar canvas-bg"><span>14:05</span><span>5G · 92%</span></div>
+          <div class="auth-body">
+            <div class="brand-lockup">
+              <span class="seal seal-lg" aria-hidden="true">c</span>
+              <div class="brand-name">CoCraft</div>
+              <div class="brand-sub">多人与协作者共同筹划的工作本</div>
+            </div>
+
+            <div class="paper-card">
+              <h2 class="card-title">创建首位管理员</h2>
+              <p class="card-desc">这台服务器刚完成部署，尚未建立账号。创建管理员后，你可以新建房间并生成邀请链接给同伴。</p>
+
+              <div class="field">
+                <label>管理员昵称</label>
+                <div class="input">小林</div>
+                <p class="input-hint">将作为你在房间里的显示名，可随时在设置中修改。</p>
+              </div>
+              <div class="field">
+                <label>登录密码</label>
+                <div class="input">••••••••••</div>
+              </div>
+              <div class="field">
+                <label>确认密码</label>
+                <div class="input">••••••••••</div>
+              </div>
+
+              <button class="btn btn-primary btn-block" type="button">创建管理员并进入</button>
+            </div>
+
+            <p class="auth-foot">当前访问地址：192.168.1.42:3000<br>初始化完成后将关闭此页面，不开放公开注册。</p>
+          </div>
+          <div class="home-indicator canvas-bg"></div>
+        </div>
+      </div>
+
+      <!-- 02 登录页 -->
+      <div class="artboard-unit">
+        <div class="artboard-label"><span class="artboard-num">02</span> 登录页</div>
+        <div class="phone-frame">
+          <div class="status-bar canvas-bg"><span>14:06</span><span>5G · 92%</span></div>
+          <div class="auth-body">
+            <div class="brand-lockup">
+              <span class="seal seal-lg" aria-hidden="true">c</span>
+              <div class="brand-name">CoCraft</div>
+              <div class="brand-sub">和同伴一起筹划与整理</div>
+            </div>
+
+            <div class="paper-card">
+              <h2 class="card-title">登录账号</h2>
+
+              <div class="field">
+                <label>昵称或账号</label>
+                <div class="input">小林</div>
+              </div>
+              <div class="field">
+                <label>密码</label>
+                <div class="input">••••••••••</div>
+              </div>
+
+              <button class="btn btn-primary btn-block" type="button">登录</button>
+            </div>
+
+            <p class="auth-foot">CoCraft 不开放公开注册。<br>如果你还没有账号，请打开同伴发来的房间邀请链接直接加入。</p>
+          </div>
+          <div class="home-indicator canvas-bg"></div>
+        </div>
+      </div>
+
+      <!-- 03 邀请落地页（正常态） -->
+      <div class="artboard-unit">
+        <div class="artboard-label"><span class="artboard-num">03</span> 邀请落地页 · 正常加入</div>
+        <div class="phone-frame">
+          <div class="status-bar canvas-bg"><span>14:08</span><span>微信内置浏览器</span></div>
+          <div class="auth-body">
+            <div class="brand-lockup" style="margin-bottom: 14px;">
+              <span class="seal" aria-hidden="true">c</span>
+              <div class="brand-name" style="font-size:17px;">CoCraft</div>
+            </div>
+
+            <div class="paper-card">
+              <div class="invite-header-box">
+                <div class="invite-inviter">
+                  <span class="stamp stamp-1" style="width:22px;height:22px;font-size:11px;">林</span>
+                  <span><strong>小林</strong> 邀请你加入房间</span>
+                </div>
+                <h2 class="invite-room-name">周末奥森野餐筹备</h2>
+                <div><span class="badge badge-pine">编辑权限 · 可发言和邀请同伴</span></div>
+              </div>
+
+              <div class="seg-tabs" role="tablist">
+                <div class="seg-tab active">新成员加入</div>
+                <div class="seg-tab">已有账号登录</div>
+              </div>
+
+              <div class="field">
+                <label>你在房间里的昵称</label>
+                <div class="input">美琪</div>
+              </div>
+              <div class="field">
+                <label>设置登录密码</label>
+                <div class="input">••••••••</div>
+                <p class="input-hint">至少 8 位，方便下次从手机或电脑继续参与讨论。</p>
+              </div>
+
+              <button class="btn btn-primary btn-block" type="button">加入「周末奥森野餐筹备」</button>
+            </div>
+
+            <p class="auth-foot">加入后可查看本房间已有的讨论记录与协作者整理稿。</p>
+          </div>
+          <div class="home-indicator canvas-bg"></div>
+        </div>
+      </div>
+
+      <!-- 04 邀请落地页（失效态） -->
+      <div class="artboard-unit">
+        <div class="artboard-label"><span class="artboard-num">04</span> 邀请落地页 · 链接已失效</div>
+        <div class="phone-frame">
+          <div class="status-bar canvas-bg"><span>14:09</span><span>微信内置浏览器</span></div>
+          <div class="auth-body">
+            <div class="brand-lockup" style="margin-bottom: 18px;">
+              <span class="seal" aria-hidden="true">c</span>
+              <div class="brand-name" style="font-size:17px;">CoCraft</div>
+            </div>
+
+            <div class="paper-card">
+              <div><span class="badge badge-danger">链接已失效</span></div>
+              <h2 class="card-title">这条邀请链接无法再使用</h2>
+              <p class="card-desc">链接可能已经超过有效期、达到使用次数上限，或被房间成员主动撤销。请联系发给你链接的同伴重新生成一条。</p>
+
+              <div style="border-top:1px solid var(--border-subtle); padding-top:14px; display:flex; flex-direction:column; gap:10px;">
+                <p style="margin:0; font-size:13px; color:var(--ink-muted);">如果你之前已经加入过此 CoCraft 服务：</p>
+                <button class="btn btn-secondary btn-block" type="button">已有账号，直接登录</button>
+              </div>
+            </div>
+          </div>
+          <div class="home-indicator canvas-bg"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================================================================ -->
+  <!-- 第二排：核心房间协作流程（390×844）                                 -->
+  <!-- ================================================================ -->
+  <section class="section-block" id="sec-core">
+    <div class="section-head">
+      <h2>二、房间列表、房间讨论、问 AI 流式落笔与成员邀请面板</h2>
+      <span>390 × 844 手机画框 · 小林、阿周、美琪筹备周末野餐真实对话</span>
+    </div>
+
+    <div class="artboard-row">
+      <!-- 05 房间列表（首页） -->
+      <div class="artboard-unit">
+        <div class="artboard-label"><span class="artboard-num">05</span> 房间列表（首页）+ 新建房间</div>
+        <div class="phone-frame">
+          <div class="status-bar"><span>14:24</span><span>5G · 90%</span></div>
+          <header class="topbar topbar-home">
+            <div class="topbar-brand">
+              <span class="seal" style="width:28px;height:28px;font-size:18px;" aria-hidden="true">c</span>
+              <span>CoCraft</span>
+            </div>
+            <button class="btn-icon" type="button" aria-label="我的设置" style="width:auto;padding:0 6px;gap:6px;display:inline-flex;">
+              <span class="stamp stamp-1">林</span>
+              <span style="font-size:13px;color:var(--ink-secondary);font-weight:500;">设置</span>
+            </button>
+          </header>
+
+          <div class="rooms-scroll">
+            <div class="new-room-panel">
+              <div class="new-room-panel-head">
+                <span>新建一个共享房间</span>
+                <span style="font-weight:400;color:var(--ink-muted);">取消</span>
+              </div>
+              <div class="new-room-row">
+                <div class="input" style="min-height:40px;padding:8px 10px;font-size:15px;">清明杭州茶山徒步</div>
+                <button class="btn btn-primary" type="button" style="min-height:40px;padding:0 14px;">创建</button>
+              </div>
+            </div>
+
+            <div class="room-list">
+              <div class="room-item active">
+                <div class="room-item-top">
+                  <div class="room-item-name"><span class="trunc">周末奥森野餐筹备</span></div>
+                  <span class="room-item-time">14:22</span>
+                </div>
+                <div class="room-item-bottom">
+                  <span class="room-item-preview">协作者：已按 6 人 480 元上限整理出分工表…</span>
+                  <div class="room-item-meta"><span>4人</span><span class="unread-dot"></span></div>
+                </div>
+              </div>
+
+              <div class="room-item">
+                <div class="room-item-top">
+                  <div class="room-item-name"><span class="trunc">工作室秋季开放日企划</span></div>
+                  <span class="room-item-time">昨天</span>
+                </div>
+                <div class="room-item-bottom">
+                  <span class="room-item-preview">阿周：签到台和茶歇的动线我改到二楼露台了</span>
+                  <div class="room-item-meta"><span>6人</span></div>
+                </div>
+              </div>
+
+              <div class="room-item">
+                <div class="room-item-top">
+                  <div class="room-item-name"><span class="trunc">五一川西小环线路书</span></div>
+                  <span class="room-item-time">11/28</span>
+                </div>
+                <div class="room-item-bottom">
+                  <span class="room-item-preview">美琪：丹巴到塔公这段海拔升得有点快，第一晚别赶</span>
+                  <div class="room-item-meta"><span>3人</span></div>
+                </div>
+              </div>
+
+              <div class="room-item">
+                <div class="room-item-top">
+                  <div class="room-item-name">
+                    <span class="trunc">妈妈六十岁生日家宴</span>
+                    <span class="badge badge-muted">只读</span>
+                  </div>
+                  <span class="room-item-time">11/22</span>
+                </div>
+                <div class="room-item-bottom">
+                  <span class="room-item-preview">大姐：包间定在翠华楼二楼松竹厅，18:00 开席</span>
+                  <div class="room-item-meta"><span>5人</span></div>
+                </div>
+              </div>
+            </div>
+
+            <p style="margin:4px 4px 0;font-size:12px;color:var(--ink-muted);text-align:center;">
+              共 4 个房间 · 默认模型今日已用 12 / 20 次
+            </p>
+          </div>
+          <div class="home-indicator canvas-bg"></div>
+        </div>
+      </div>
+
+      <!-- 06 房间页 · 正常讨论与 AI 活页稿笺 -->
+      <div class="artboard-unit">
+        <div class="artboard-label"><span class="artboard-num">06</span> 房间页 · 多人讨论与 AI 活页稿笺</div>
+        <div class="phone-frame">
+          <div class="status-bar"><span>14:23</span><span>5G · 90%</span></div>
+          <header class="topbar">
+            <button class="btn-icon" type="button" aria-label="返回房间列表">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
+            </button>
+            <h2 class="topbar-title">周末奥森野餐筹备</h2>
+            <button class="member-entry" type="button">成员 4</button>
+          </header>
+
+          <div class="timeline" style="gap:9px;padding:10px 12px 12px;">
+            <div class="sys-event">今天 14:10 · 阿周、美琪 加入了房间</div>
+
+            <!-- 阿周 -->
+            <div class="msg-row">
+              <span class="stamp stamp-2">周</span>
+              <div class="msg-col">
+                <div class="msg-meta"><span class="msg-author">阿周</span><span>14:14</span></div>
+                <div class="bubble" style="padding:7px 11px;font-size:14px;line-height:1.55;">周六 22°C 晴转多云，奥森北园四点半后背阴会凉。</div>
+              </div>
+            </div>
+
+            <!-- 美琪 -->
+            <div class="msg-row">
+              <span class="stamp stamp-3">琪</span>
+              <div class="msg-col">
+                <div class="msg-meta"><span class="msg-author">美琪</span><span>14:16</span></div>
+                <div class="bubble" style="padding:7px 11px;font-size:14px;line-height:1.55;">我带 2×2m 野餐垫和手冲壶！吃的自制三明治还是外买？</div>
+              </div>
+            </div>
+
+            <!-- 小林（我，点名 AI） -->
+            <div class="msg-row self">
+              <div class="msg-col">
+                <div class="msg-meta"><span>14:21</span></div>
+                <div class="bubble" style="padding:7px 11px;font-size:14px;line-height:1.55;">
+                  <span class="ai-call-tag">点名协作者 · 企划共写</span><br>
+                  6 人人均 80 以内，10:30–16:00。帮我们理一版筹备清单，标出待定项。
+                </div>
+              </div>
+            </div>
+
+            <!-- AI 活页稿笺 -->
+            <article class="ai-folio" aria-label="协作者整理稿">
+              <div class="ai-folio-head">
+                <div class="ai-folio-id">
+                  <span class="seal seal-sm" aria-hidden="true">c</span>
+                  <span>协作者</span>
+                  <span class="ai-skill-bracket">〔企划共写〕</span>
+                </div>
+                <div class="ai-folio-meta">回应 小林 · 14:22</div>
+              </div>
+              <div class="ai-folio-body" style="padding:9px 12px 11px;font-size:13.5px;line-height:1.6;">
+                <h4>已确认条件</h4>
+                <ul style="margin-bottom:6px;">
+                  <li>周六 10:30–16:00 · 奥森北园 · 6 人 · 预算 ≤ 480 元</li>
+                  <li>已有物资：野餐垫（2×2m）、手冲壶（美琪）</li>
+                </ul>
+                <h4>初步分工</h4>
+                <table class="folio-table">
+                  <thead><tr><th>事项</th><th>内容</th><th>负责人</th></tr></thead>
+                  <tbody>
+                    <tr><td>主食</td><td>三明治或轻食盒</td><td>待定</td></tr>
+                    <tr><td>饮品</td><td>咖啡豆、热水、纸杯</td><td>美琪</td></tr>
+                    <tr><td>杂物</td><td>湿巾、垃圾袋、冰袋</td><td>待定</td></tr>
+                  </tbody>
+                </table>
+                <div class="folio-quote"><strong>待确认：</strong>① 主食自制还是外买？② 需补 1 块垫子或折叠椅。</div>
+              </div>
+            </article>
+          </div>
+
+          <!-- 默认发人输入区 -->
+          <div class="composer-dock">
+            <div class="composer-controls">
+              <button class="ai-toggle" type="button" aria-pressed="false">问 AI</button>
+              <span class="composer-mode-note">当前仅发给房间成员</span>
+            </div>
+            <div class="composer-row">
+              <div class="composer-box placeholder">在房间里说一句…</div>
+              <button class="btn btn-ink" type="button" style="min-width:64px;">发送</button>
+            </div>
+          </div>
+          <div class="home-indicator"></div>
+        </div>
+      </div>
+
+      <!-- 07 房间页 · 开启问 AI + 技能选择 + 流式落笔中 -->
+      <div class="artboard-unit">
+        <div class="artboard-label"><span class="artboard-num">07</span> 房间页 · 问 AI 技能选择与流式落笔</div>
+        <div class="phone-frame">
+          <div class="status-bar"><span>14:26</span><span>5G · 89%</span></div>
+          <header class="topbar">
+            <button class="btn-icon" type="button" aria-label="返回房间列表">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
+            </button>
+            <h2 class="topbar-title">周末奥森野餐筹备</h2>
+            <button class="member-entry" type="button">成员 4</button>
+          </header>
+
+          <div class="timeline">
+            <!-- 阿周点名试案 -->
+            <div class="msg-row">
+              <span class="stamp stamp-2">周</span>
+              <div class="msg-col">
+                <div class="msg-meta"><span class="msg-author">阿周</span><span>14:25</span></div>
+                <div class="bubble">
+                  <span class="ai-call-tag">点名协作者 · 同稿试案</span><br>
+                  把「自己做三明治」和「北园门口买轻食」按 6 人 480 元预算比一下，我们好拍板。
+                </div>
+              </div>
+            </div>
+
+            <!-- AI 流式回复中 -->
+            <article class="ai-folio" aria-label="协作者正在回复">
+              <div class="ai-folio-head">
+                <div class="ai-folio-id">
+                  <span class="seal seal-sm" aria-hidden="true">c</span>
+                  <span>协作者</span>
+                  <span class="ai-skill-bracket">〔同稿试案〕</span>
+                </div>
+                <div class="ai-folio-meta" style="color:var(--pine);font-weight:500;">正在落笔…</div>
+              </div>
+              <div class="ai-folio-body" style="padding:10px 12px 12px;font-size:14px;line-height:1.65;">
+                <p>共同基线：6 人 480 元，预留 110 元给水果与耗材，主食可用 <strong>370 元</strong>。</p>
+                <h4>方案 A · 自制三明治（约 210 元）</h4>
+                <ul style="margin-bottom:6px;">
+                  <li>人均约 35 元，余下预算可添草莓与气泡水；需一人早起 45 分钟备料。</li>
+                </ul>
+                <h4>方案 B · 北园门口外买轻食（约 348 元）</h4>
+                <p>烘焙店 6 份全麦卷约人均 58 元，周六上午直接轻装集合，建议 10:15 现取<span class="ink-caret" aria-hidden="true"></span></p>
+              </div>
+            </article>
+          </div>
+
+          <!-- 流式回复停止条（提问人或房主可见） -->
+          <div class="stop-bar">
+            <span>协作者正在落笔（回应 阿周）</span>
+            <button class="btn btn-danger-outline btn-sm" type="button" style="min-height:34px;">停止回复</button>
+          </div>
+
+          <!-- 问 AI 开启态输入区 -->
+          <div class="composer-dock ai-active">
+            <div class="composer-controls">
+              <button class="ai-toggle on" type="button" aria-pressed="true">✓ 问 AI</button>
+              <span class="composer-mode-note" style="color:var(--pine);">发送后将请协作者回复</span>
+            </div>
+            <div class="skill-strip" role="radiogroup" aria-label="选择技能">
+              <span class="skill-pill">自动</span>
+              <span class="skill-pill">企划共写</span>
+              <span class="skill-pill selected">同稿试案</span>
+              <span class="skill-pill">叙事编辑</span>
+              <span class="skill-pill">图文编排</span>
+              <span class="skill-pill">装饰配图</span>
+            </div>
+            <div class="skill-desc">同稿试案：把分歧变成同基线可比较的 2 份候选方案</div>
+            <div class="composer-row">
+              <div class="composer-box">补充一句：阿周带冰袋，如果选方案 A 我可以顺路买吐司</div>
+              <button class="btn btn-primary" type="button" style="min-width:68px;">问 AI</button>
+            </div>
+          </div>
+          <div class="home-indicator"></div>
+        </div>
+      </div>
+
+      <!-- 08 成员与邀请面板（手机底部抽屉） -->
+      <div class="artboard-unit">
+        <div class="artboard-label"><span class="artboard-num">08</span> 成员与邀请面板（底部抽屉）</div>
+        <div class="phone-frame">
+          <div class="status-bar"><span>14:27</span><span>5G · 89%</span></div>
+          <header class="topbar" style="opacity:0.45;">
+            <button class="btn-icon" type="button"><svg class="ico" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>
+            <h2 class="topbar-title">周末奥森野餐筹备</h2>
+            <button class="member-entry" type="button">成员 4</button>
+          </header>
+
+          <div class="sheet-backdrop">
+            <div class="bottom-sheet" role="dialog" aria-label="成员与邀请">
+              <div class="sheet-grab"></div>
+              <div class="sheet-head">
+                <h3>成员与邀请</h3>
+                <button class="btn-icon" type="button" aria-label="关闭">
+                  <svg class="ico" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                </button>
+              </div>
+
+              <div class="sheet-body" style="padding:10px 14px 10px;gap:10px;">
+                <!-- 成员区块 -->
+                <div>
+                  <div class="panel-sec-title"><span>房间成员（4）</span><span>房主可移除成员</span></div>
+                  <div class="member-list">
+                    <div class="member-row">
+                      <div class="member-info">
+                        <span class="stamp stamp-1">林</span>
+                        <span class="member-name">小林 <span style="color:var(--ink-muted);font-weight:400;">(我)</span></span>
+                      </div>
+                      <span class="badge badge-pine">房主</span>
+                    </div>
+                    <div class="member-row">
+                      <div class="member-info">
+                        <span class="stamp stamp-2">周</span>
+                        <span class="member-name">阿周</span>
+                        <span class="badge badge-muted">编辑</span>
+                      </div>
+                      <button class="btn btn-subtle btn-sm" type="button">移除</button>
+                    </div>
+                    <!-- 行内二次确认移除示例 -->
+                    <div class="inline-confirm">
+                      <p>确认移出<strong>「大陈」</strong>（只读）？移出后对方将立即失去此房间的访问权限。</p>
+                      <div class="inline-confirm-btns">
+                        <button class="btn btn-secondary btn-sm" type="button">取消</button>
+                        <button class="btn btn-danger btn-sm" type="button">确认移出</button>
+                      </div>
+                    </div>
+                    <div class="member-row">
+                      <div class="member-info">
+                        <span class="stamp stamp-3">琪</span>
+                        <span class="member-name">美琪</span>
+                        <span class="badge badge-muted">编辑</span>
+                      </div>
+                      <button class="btn btn-subtle btn-sm" type="button">移除</button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 邀请链接生成 -->
+                <div>
+                  <div class="panel-sec-title"><span>邀请新成员</span></div>
+                  <div class="invite-gen-box">
+                    <div class="opt-row">
+                      <span>加入角色</span>
+                      <div class="opt-pills">
+                        <span class="opt-pill on">编辑</span>
+                        <span class="opt-pill">只读</span>
+                      </div>
+                    </div>
+                    <div class="opt-row">
+                      <span>有效期</span>
+                      <div class="opt-pills">
+                        <span class="opt-pill">24 小时</span>
+                        <span class="opt-pill on">7 天</span>
+                        <span class="opt-pill">30 天</span>
+                      </div>
+                    </div>
+                    <button class="btn btn-primary btn-block" type="button" style="min-height:40px;">生成邀请链接</button>
+                  </div>
+                </div>
+
+                <!-- 已生效链接（含 HTTP 微信降级复制态） -->
+                <div>
+                  <div class="panel-sec-title"><span>生效中的链接（1）</span></div>
+                  <div class="link-card">
+                    <div class="link-meta">
+                      <span><span class="badge badge-pine">编辑</span> · 剩余 6 天</span>
+                      <span>已加入 2 人</span>
+                    </div>
+                    <div class="link-url selected-fallback">http://192.168.1.42:3000/invite/k9m2x4p8</div>
+                    <p style="margin:0;font-size:12px;color:var(--ochre);">当前 HTTP 环境下微信限制一键复制，请长按上方链接手动复制</p>
+                    <div class="link-actions">
+                      <button class="btn btn-secondary btn-sm" type="button" style="flex:1;">全选链接</button>
+                      <button class="btn btn-danger-outline btn-sm" type="button">撤销链接</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="home-indicator"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================================================================ -->
+  <!-- 第三排：我的设置与全部全局/边缘状态（390×844）                        -->
+  <!-- ================================================================ -->
+  <section class="section-block" id="sec-states">
+    <div class="section-head">
+      <h2>三、我的设置与全部全局状态</h2>
+      <span>覆盖 HTTP 明文风险提示、断线重连、AI 失败、额度用完、空房间、只读成员与已被移出</span>
+    </div>
+
+    <div class="artboard-row">
+      <!-- 09 我的设置 -->
+      <div class="artboard-unit">
+        <div class="artboard-label"><span class="artboard-num">09</span> 我的设置（额度 + HTTP 风险提示）</div>
+        <div class="phone-frame">
+          <div class="status-bar"><span>14:30</span><span>5G · 88%</span></div>
+          <header class="topbar">
+            <button class="btn-icon" type="button" aria-label="返回">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
+            </button>
+            <h2 class="topbar-title">我的设置</h2>
+          </header>
+
+          <div class="settings-scroll">
+            <!-- 个人资料与改密 -->
+            <div class="set-card">
+              <h3>账号资料</h3>
+              <div style="display:flex;align-items:center;gap:10px;">
+                <span class="stamp stamp-1 stamp-md">林</span>
+                <div class="input" style="min-height:40px;padding:7px 10px;">小林</div>
+                <button class="btn btn-secondary btn-sm" type="button" style="min-height:40px;">保存</button>
+              </div>
+              <div style="border-top:1px solid var(--border-subtle);padding-top:10px;display:flex;align-items:center;justify-content:space-between;">
+                <span style="font-size:13.5px;color:var(--ink-secondary);">登录密码</span>
+                <button class="btn btn-subtle btn-sm" type="button">修改密码</button>
+              </div>
+            </div>
+
+            <!-- 模型来源 -->
+            <div class="set-card">
+              <h3>协作者模型来源</h3>
+
+              <!-- 选项 1：默认模型 -->
+              <div class="radio-card">
+                <div class="radio-head">
+                  <span class="radio-dot"></span>
+                  <span>管理员默认模型</span>
+                </div>
+                <div style="display:flex;justify-content:space-between;font-size:12.5px;color:var(--ink-secondary);font-variant-numeric:tabular-nums;">
+                  <span>今日已用 12 / 20 次</span>
+                  <span>次日 0:00 重置</span>
+                </div>
+                <div class="quota-meter"><div class="quota-fill" style="width:60%;"></div></div>
+              </div>
+
+              <!-- 选项 2：自己的 LiteLLM 网关（展开） -->
+              <div class="radio-card selected">
+                <div class="radio-head">
+                  <span class="radio-dot"></span>
+                  <span>使用自己的 LiteLLM 网关</span>
+                </div>
+                <div class="http-warn" role="alert">
+                  <strong>HTTP 明文传输提示：</strong>当前页面通过 <code>http://</code> 访问，无 HTTPS 加密。填写的访问密钥在网络传输中可能被同网段截获，建议仅在可信内网使用，或使用限额专用密钥。
+                </div>
+                <div class="field">
+                  <label>网关地址</label>
+                  <div class="input mono" style="min-height:40px;padding:8px 10px;">http://10.0.0.18:4000/v1</div>
+                </div>
+                <div class="field">
+                  <label>访问密钥（API Key）</label>
+                  <div class="input mono" style="min-height:40px;padding:8px 10px;">sk-••••••••••••••••4a9f</div>
+                </div>
+                <div class="field">
+                  <label>对话模型别名</label>
+                  <div class="input mono" style="min-height:40px;padding:8px 10px;">studio-chat</div>
+                </div>
+                <button class="btn btn-primary btn-block" type="button" style="min-height:40px;">保存并测试连接</button>
+              </div>
+            </div>
+
+            <button class="btn btn-danger-outline btn-block" type="button">退出登录</button>
+          </div>
+          <div class="home-indicator canvas-bg"></div>
+        </div>
+      </div>
+
+      <!-- 10 全局状态：断线重连 + AI 失败 + 额度用完 -->
+      <div class="artboard-unit">
+        <div class="artboard-label"><span class="artboard-num">10</span> 状态集合 · 断线、AI 失败与额度用完</div>
+        <div class="phone-frame">
+          <div class="status-bar"><span>14:35</span><span>无服务</span></div>
+          <header class="topbar">
+            <button class="btn-icon" type="button"><svg class="ico" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>
+            <h2 class="topbar-title">周末奥森野餐筹备</h2>
+            <button class="member-entry" type="button">成员 4</button>
+          </header>
+
+          <!-- 断线重连中横幅 -->
+          <div class="banner banner-ochre" role="status">
+            <span class="banner-dot"></span>
+            <span>连接已断开，正在重新连回房间…</span>
+          </div>
+
+          <div class="timeline">
+            <div class="msg-row self">
+              <div class="msg-col">
+                <div class="msg-meta"><span>14:32</span></div>
+                <div class="bubble">
+                  <span class="ai-call-tag">点名协作者 · 叙事编辑</span><br>
+                  帮我们写一段发群里的行前提醒，说明集合口和要带的防风外套。
+                </div>
+              </div>
+            </div>
+
+            <!-- AI 失败稿笺 1：网关出错 -->
+            <article class="ai-folio error" role="alert">
+              <div class="ai-folio-head">
+                <div class="ai-folio-id"><span>协作者未能完成回复</span></div>
+                <div class="ai-folio-meta" style="color:var(--terracotta);">14:32</div>
+              </div>
+              <div class="ai-folio-body">
+                <p style="margin:0;">模型网关返回超时（502），本次草稿未生成。房间内原有讨论不受影响。</p>
+                <div class="error-actions">
+                  <button class="btn btn-secondary btn-sm" type="button">重新问一次</button>
+                  <button class="btn btn-subtle btn-sm" type="button">检查网关设置</button>
+                </div>
+              </div>
+            </article>
+
+            <!-- AI 失败稿笺 2：未配置模型 -->
+            <article class="ai-folio error" role="alert">
+              <div class="ai-folio-head">
+                <div class="ai-folio-id"><span>协作者尚未就绪</span></div>
+                <div class="ai-folio-meta" style="color:var(--terracotta);">14:34</div>
+              </div>
+              <div class="ai-folio-body">
+                <p style="margin:0;">管理员尚未配置默认对话模型，且你未填写自有 LiteLLM 网关。</p>
+                <div class="error-actions">
+                  <button class="btn btn-secondary btn-sm" type="button">前往我的设置</button>
+                </div>
+              </div>
+            </article>
+          </div>
+
+          <!-- 额度用完提示条（在输入区上方） -->
+          <div class="banner banner-terracotta" style="border-top:1px solid var(--terracotta-border);border-bottom:0;">
+            <span>今日默认额度已用完（20/20），仍可与成员聊天，或 <a href="#sec-states">换用自有网关</a></span>
+          </div>
+
+          <div class="composer-dock">
+            <div class="composer-controls">
+              <button class="ai-toggle disabled" type="button" disabled>问 AI（额度已满）</button>
+              <span class="composer-mode-note">草稿已保留，重连后可发</span>
+            </div>
+            <div class="composer-row">
+              <div class="composer-box">我先去买两袋冰块，大家几点到北园南门？</div>
+              <button class="btn btn-ink" type="button" disabled style="min-width:64px;opacity:0.45;">发送</button>
+            </div>
+          </div>
+          <div class="home-indicator"></div>
+        </div>
+      </div>
+
+      <!-- 11 全局状态：空房间 -->
+      <div class="artboard-unit">
+        <div class="artboard-label"><span class="artboard-num">11</span> 状态 · 空房间（新开房间引导）</div>
+        <div class="phone-frame">
+          <div class="status-bar"><span>14:38</span><span>5G · 87%</span></div>
+          <header class="topbar">
+            <button class="btn-icon" type="button"><svg class="ico" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>
+            <h2 class="topbar-title">清明杭州茶山徒步</h2>
+            <button class="member-entry" type="button">成员 1</button>
+          </header>
+
+          <div class="center-state">
+            <div class="empty-card">
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span class="seal seal-sm" aria-hidden="true">c</span>
+                <span style="font-size:12px;color:var(--pine);font-weight:600;">新房间已建好</span>
+              </div>
+              <h3>清明杭州茶山徒步</h3>
+              <p>这里目前只有你一人。可以先生成邀请链接发到微信群把同伴拉进来，或直接记下这次想商量的时间、预算和想法。</p>
+              <button class="btn btn-primary btn-block" type="button">生成邀请链接拉同伴</button>
+              <p style="font-size:12.5px;color:var(--ink-muted);margin-top:2px;">需要整理计划、比较方案或起草文案时，在下方打开「问 AI」即可点名协作者。</p>
+            </div>
+          </div>
+
+          <div class="composer-dock">
+            <div class="composer-controls">
+              <button class="ai-toggle" type="button" aria-pressed="false">问 AI</button>
+              <span class="composer-mode-note">当前仅发给房间成员</span>
+            </div>
+            <div class="composer-row">
+              <div class="composer-box placeholder">写下这次筹划的第一条记录…</div>
+              <button class="btn btn-ink" type="button" style="min-width:64px;">发送</button>
+            </div>
+          </div>
+          <div class="home-indicator"></div>
+        </div>
+      </div>
+
+      <!-- 12 全局状态：只读成员视角 + 已停止 AI 脚注 -->
+      <div class="artboard-unit">
+        <div class="artboard-label"><span class="artboard-num">12</span> 状态 · 只读成员视角（大陈）</div>
+        <div class="phone-frame">
+          <div class="status-bar"><span>14:40</span><span>5G · 87%</span></div>
+          <header class="topbar">
+            <button class="btn-icon" type="button"><svg class="ico" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>
+            <h2 class="topbar-title">周末奥森野餐筹备</h2>
+            <button class="member-entry" type="button">成员 4</button>
+          </header>
+
+          <div class="timeline">
+            <div class="msg-row">
+              <span class="stamp stamp-2">周</span>
+              <div class="msg-col">
+                <div class="msg-meta"><span class="msg-author">阿周</span><span>14:25</span></div>
+                <div class="bubble">
+                  <span class="ai-call-tag">点名协作者 · 同稿试案</span><br>
+                  把「自己做三明治」和「北园门口买轻食」按 6 人 480 元预算比一下。
+                </div>
+              </div>
+            </div>
+
+            <!-- 被手动停止后的稿笺状态 -->
+            <article class="ai-folio">
+              <div class="ai-folio-head">
+                <div class="ai-folio-id">
+                  <span class="seal seal-sm" aria-hidden="true">c</span>
+                  <span>协作者</span>
+                  <span class="ai-skill-bracket">〔同稿试案〕</span>
+                </div>
+                <div class="ai-folio-meta">回应 阿周 · 14:26</div>
+              </div>
+              <div class="ai-folio-body">
+                <p>共同基线：6 人、480 元总预算，主食可用预算约 370 元。</p>
+                <h4>方案 A · 自制三明治（约 210 元）</h4>
+                <p>人均约 35 元，余下预算可添水果与气泡水；需一人周六早起 45 分钟备料。</p>
+              </div>
+              <div class="ai-folio-foot">已由 小林 停止回复，以上为已生成内容</div>
+            </article>
+
+            <div class="msg-row">
+              <span class="stamp stamp-1">林</span>
+              <div class="msg-col">
+                <div class="msg-meta"><span class="msg-author">小林</span><span class="badge badge-pine" style="font-size:11px;padding:0 5px;">房主</span><span>14:28</span></div>
+                <div class="bubble">够清楚了！咱们就按方案 A 办，我和美琪分担备料。</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="readonly-bar" role="status">
+            你在此房间为只读身份，可查看全部讨论与协作者草稿
+          </div>
+          <div class="home-indicator subtle-bg"></div>
+        </div>
+      </div>
+
+      <!-- 13 全局状态：已被移出房间 -->
+      <div class="artboard-unit">
+        <div class="artboard-label"><span class="artboard-num">13</span> 状态 · 已被移出房间</div>
+        <div class="phone-frame">
+          <div class="status-bar"><span>14:42</span><span>5G · 86%</span></div>
+          <header class="topbar">
+            <button class="btn-icon" type="button"><svg class="ico" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>
+            <h2 class="topbar-title" style="color:var(--ink-muted);">周末奥森野餐筹备</h2>
+          </header>
+
+          <div class="center-state">
+            <div class="empty-card" style="border-color:var(--terracotta-border);">
+              <div><span class="badge badge-danger">访问权限已失效</span></div>
+              <h3>你已被房主移出此房间</h3>
+              <p>你当前无法继续查看「周末奥森野餐筹备」的讨论记录或发送消息。如果这是误操作，请联系房主重新发送邀请链接。</p>
+              <button class="btn btn-primary btn-block" type="button" style="margin-top:4px;">返回房间列表</button>
+            </div>
+          </div>
+
+          <div class="home-indicator canvas-bg"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================================================================ -->
+  <!-- 第四区：电脑端宽屏房间页画框（≥1024px）                              -->
+  <!-- ================================================================ -->
+  <section class="section-block" id="sec-desktop">
+    <div class="section-head">
+      <h2>四、电脑浏览器宽屏布局（≥1024px）</h2>
+      <span>三段工作台：左侧 256px 房间清单 + 中间 660px 最佳中文阅读宽 + 右侧 316px 可展开成员与邀请抽屉</span>
+    </div>
+
+    <div class="artboard-unit">
+      <div class="artboard-label"><span class="artboard-num">14</span> 电脑端房间页（1220 × 760）</div>
+      <div class="desktop-frame">
+        <div class="browser-chrome">
+          <div class="chrome-dots"><span></span><span></span><span></span></div>
+          <div class="chrome-url">http://192.168.1.42:3000/rooms/picnic-2026</div>
+        </div>
+
+        <div class="desktop-app">
+          <!-- 左栏：房间列表 -->
+          <aside class="desk-rail" aria-label="房间列表">
+            <div class="desk-rail-head">
+              <div class="topbar-brand">
+                <span class="seal" style="width:28px;height:28px;font-size:18px;" aria-hidden="true">c</span>
+                <span>CoCraft</span>
+              </div>
+              <button class="btn btn-secondary btn-sm" type="button" style="min-height:32px;padding:0 9px;">＋ 新建</button>
+            </div>
+
+            <div class="desk-rail-list">
+              <div class="desk-room active">
+                <div class="room-item-top">
+                  <strong style="font-size:14px;color:var(--pine);">周末奥森野餐筹备</strong>
+                  <span class="room-item-time">14:22</span>
+                </div>
+                <span class="room-item-preview" style="font-size:12.5px;">协作者：已整理 6 人野餐分工…</span>
+              </div>
+              <div class="desk-room">
+                <div class="room-item-top">
+                  <strong style="font-size:14px;">工作室秋季开放日企划</strong>
+                  <span class="room-item-time">昨天</span>
+                </div>
+                <span class="room-item-preview" style="font-size:12.5px;">阿周：签到台改到二楼露台了</span>
+              </div>
+              <div class="desk-room">
+                <div class="room-item-top">
+                  <strong style="font-size:14px;">五一川西小环线路书</strong>
+                  <span class="room-item-time">11/28</span>
+                </div>
+                <span class="room-item-preview" style="font-size:12.5px;">美琪：第一晚别赶太高海拔</span>
+              </div>
+              <div class="desk-room">
+                <div class="room-item-top">
+                  <strong style="font-size:14px;">妈妈六十岁生日家宴</strong>
+                  <span class="badge badge-muted" style="font-size:11px;padding:1px 5px;">只读</span>
+                </div>
+                <span class="room-item-preview" style="font-size:12.5px;">大姐：松竹厅 18:00 开席</span>
+              </div>
+            </div>
+
+            <div class="desk-rail-foot">
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span class="stamp stamp-1">林</span>
+                <div style="line-height:1.25;">
+                  <div style="font-size:13px;font-weight:600;">小林</div>
+                  <div style="font-size:11.5px;color:var(--ink-muted);">今日额度 12/20</div>
+                </div>
+              </div>
+              <button class="btn btn-secondary btn-sm" type="button" style="min-height:32px;">我的设置</button>
+            </div>
+          </aside>
+
+          <!-- 中栏：房间主体 -->
+          <section class="desk-main" aria-label="当前房间讨论">
+            <header class="topbar" style="padding:0 20px;">
+              <h2 class="topbar-title">周末奥森野餐筹备</h2>
+              <span style="font-size:12.5px;color:var(--ink-muted);margin-right:8px;">周六 10:30 · 4 位成员</span>
+              <button class="member-entry" type="button" style="background:var(--pine-tint);border-color:var(--pine-border);color:var(--pine);">成员与邀请</button>
+            </header>
+
+            <div class="timeline" style="padding:18px 20px;">
+              <div class="desk-reading">
+                <div class="sys-event">今天 14:10 · 阿周、美琪 加入了房间</div>
+
+                <div class="msg-row">
+                  <span class="stamp stamp-2">周</span>
+                  <div class="msg-col" style="max-width:74%;">
+                    <div class="msg-meta"><span class="msg-author">阿周</span><span>14:14</span></div>
+                    <div class="bubble">周六预报多云转晴 22°C，奥森北园大草坪下午四点半以后晒不到太阳会有点凉，建议四点前收拾。</div>
+                  </div>
+                </div>
+
+                <div class="msg-row">
+                  <span class="stamp stamp-3">琪</span>
+                  <div class="msg-col" style="max-width:74%;">
+                    <div class="msg-meta"><span class="msg-author">美琪</span><span>14:16</span></div>
+                    <div class="bubble">我带一块 2×2 米防潮野餐垫和手冲壶！吃的方面大家想自己做三明治，还是门口直接买轻食？</div>
+                  </div>
+                </div>
+
+                <div class="msg-row self">
+                  <div class="msg-col" style="max-width:76%;">
+                    <div class="msg-meta"><span>14:21</span></div>
+                    <div class="bubble">
+                      <span class="ai-call-tag">点名协作者 · 企划共写</span><br>
+                      咱们一共 6 人，预算人均 80 以内，上午 10:30 到下午 16:00。协作者帮我们把定下来的条件理成一版筹备清单，没定的标出来。
+                    </div>
+                  </div>
+                </div>
+
+                <article class="ai-folio">
+                  <div class="ai-folio-head">
+                    <div class="ai-folio-id">
+                      <span class="seal seal-sm" aria-hidden="true">c</span>
+                      <span>协作者</span>
+                      <span class="ai-skill-bracket">〔企划共写〕</span>
+                    </div>
+                    <div class="ai-folio-meta">回应 小林 · 14:22</div>
+                  </div>
+                  <div class="ai-folio-body">
+                    <h4>一、已确认条件</h4>
+                    <ul>
+                      <li><strong>时间与地点：</strong>本周六 10:30–16:00，奥林匹克森林公园北园大草坪（16:00 前收场避开降温）。</li>
+                      <li><strong>人数与预算：</strong>6 人，人均 ≤ 80 元（总预算上限 480 元）。</li>
+                      <li><strong>已落位物资：</strong>2×2 米防潮野餐垫 1 块、手冲壶（美琪负责）。</li>
+                    </ul>
+                    <h4>二、分工清单草案</h4>
+                    <table class="folio-table">
+                      <thead><tr><th>分工项</th><th>具体内容</th><th>参考预算</th><th>负责人</th></tr></thead>
+                      <tbody>
+                        <tr><td>主食</td><td>自制三明治或北园外买轻食（6 人份）</td><td>210–350 元</td><td>待定</td></tr>
+                        <tr><td>饮品与器具</td><td>手冲咖啡豆、热水、纸杯、水果</td><td>约 90 元</td><td>美琪</td></tr>
+                        <tr><td>场地与杂物</td><td>第 2 块野餐垫、冰袋、湿巾与垃圾袋</td><td>约 40 元</td><td>待定</td></tr>
+                      </tbody>
+                    </table>
+                    <div class="folio-quote"><strong>待成员确认：</strong>① 主食是自制还是门口现买？② 6 人合坐一块 2×2m 垫子偏紧，谁能再补一块垫子或两把折叠椅？</div>
+                  </div>
+                </article>
+              </div>
+            </div>
+
+            <!-- 桌面端输入区 -->
+            <div class="desk-composer-wrap">
+              <div class="desk-composer-card">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <button class="ai-toggle on" type="button" style="min-height:32px;padding:0 10px;">✓ 问 AI</button>
+                    <span class="skill-pill">自动</span>
+                    <span class="skill-pill selected">企划共写</span>
+                    <span class="skill-pill">同稿试案</span>
+                    <span class="skill-pill">叙事编辑</span>
+                    <span class="skill-pill">图文编排</span>
+                    <span class="skill-pill">装饰配图</span>
+                  </div>
+                </div>
+                <div class="composer-row">
+                  <div class="composer-box placeholder" style="border:0;padding:4px 2px;min-height:40px;">告诉协作者要整理或起草什么…（Enter 发送，Shift + Enter 换行）</div>
+                  <button class="btn btn-primary" type="button" style="min-height:38px;padding:0 16px;">问 AI</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 右栏：成员与邀请常驻抽屉 -->
+          <aside class="desk-drawer" aria-label="成员与邀请面板">
+            <div class="sheet-head" style="height:54px;padding:0 14px;">
+              <h3>成员与邀请</h3>
+              <button class="btn-icon" type="button" style="width:36px;height:36px;" aria-label="收起面板">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg>
+              </button>
+            </div>
+            <div class="sheet-body" style="padding:14px;">
+              <div>
+                <div class="panel-sec-title"><span>成员（4）</span><span>房主视角</span></div>
+                <div class="member-list">
+                  <div class="member-row">
+                    <div class="member-info"><span class="stamp stamp-1">林</span><span class="member-name">小林 (我)</span></div>
+                    <span class="badge badge-pine">房主</span>
+                  </div>
+                  <div class="member-row">
+                    <div class="member-info"><span class="stamp stamp-2">周</span><span class="member-name">阿周</span><span class="badge badge-muted">编辑</span></div>
+                    <button class="btn btn-subtle btn-sm" type="button" style="min-height:30px;">移除</button>
+                  </div>
+                  <div class="member-row">
+                    <div class="member-info"><span class="stamp stamp-3">琪</span><span class="member-name">美琪</span><span class="badge badge-muted">编辑</span></div>
+                    <button class="btn btn-subtle btn-sm" type="button" style="min-height:30px;">移除</button>
+                  </div>
+                  <div class="member-row">
+                    <div class="member-info"><span class="stamp stamp-4">陈</span><span class="member-name">大陈</span><span class="badge badge-muted">只读</span></div>
+                    <button class="btn btn-subtle btn-sm" type="button" style="min-height:30px;">移除</button>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <div class="panel-sec-title"><span>生成邀请链接</span></div>
+                <div class="invite-gen-box">
+                  <div class="opt-row">
+                    <span>权限</span>
+                    <div class="opt-pills"><span class="opt-pill on">编辑</span><span class="opt-pill">只读</span></div>
+                  </div>
+                  <div class="opt-row">
+                    <span>有效</span>
+                    <div class="opt-pills"><span class="opt-pill">24h</span><span class="opt-pill on">7 天</span><span class="opt-pill">30 天</span></div>
+                  </div>
+                  <button class="btn btn-primary btn-block" type="button" style="min-height:38px;">生成新链接</button>
+                </div>
+              </div>
+
+              <div>
+                <div class="panel-sec-title"><span>生效中（1）</span></div>
+                <div class="link-card">
+                  <div class="link-meta">
+                    <span><span class="badge badge-pine">编辑</span> · 剩 6 天</span>
+                    <span>已入 2 人</span>
+                  </div>
+                  <div class="link-url">http://192.168.1.42:3000/invite/k9m2x4p8</div>
+                  <div class="link-actions">
+                    <button class="btn btn-secondary btn-sm" type="button" style="flex:1;min-height:34px;">复制链接</button>
+                    <button class="btn btn-danger-outline btn-sm" type="button" style="min-height:34px;">撤销</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+</body>
+</html>
