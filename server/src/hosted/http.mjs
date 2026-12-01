@@ -32,14 +32,20 @@ const errors = {
   not_streaming: [409, "这条回复已经结束"],
   cannot_retry: [409, "这条回复不能重试"],
   owner_cannot_leave: [409, "房主不能离开房间"],
+  block_invalid: [400, "块内容无效"],
+  conflict: [409, "草稿与主线存在冲突"],
   head_changed: [409, "主线刚刚更新，请刷新后重试"],
   no_draft: [404, "你还没有这份作品的草稿"],
+  nothing_to_push: [409, "草稿和主线没有差异"],
   not_implemented: [501, "此操作尚未实现"],
+  stale_base: [409, "草稿的基线不属于这个作品"],
 };
 
-export function fail(code, message) {
+export function fail(code, message, details) {
   const [status, fallback] = errors[code];
-  throw new HttpError(status, message ?? fallback, code);
+  const error = new HttpError(status, message ?? fallback, code);
+  if (details) error.details = details;
+  throw error;
 }
 
 export function securityHeaders(res) {
@@ -93,10 +99,10 @@ export function requireJson(req) {
   if (type !== "application/json") fail("invalid_input", "请求需要 application/json");
 }
 
-export async function payload(req, schema) {
+export async function payload(req, schema, byteLimit = 64 * 1024) {
   let body;
   try {
-    const bytes = await readBody(req, 64 * 1024, { destroyOnReturn: false });
+    const bytes = await readBody(req, byteLimit, { destroyOnReturn: false });
     body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   } catch (error) {
     fail("invalid_input", error instanceof HttpError ? error.message : "JSON 格式无效");
@@ -109,7 +115,7 @@ export function sendError(res, error) {
   if (res.headersSent) { res.destroy(); return; }
   if (error instanceof HttpError) {
     const code = error.code ?? (error.status === 404 ? "not_found" : "invalid_input");
-    return json(res, error.status, { error: { code, message: error.message } });
+    return json(res, error.status, { error: { code, message: error.message }, ...error.details });
   }
   // Error objects from upstream libraries can contain credentials and request bodies.
   console.error("Hosted 请求处理失败");

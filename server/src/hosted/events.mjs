@@ -88,6 +88,13 @@ export function createEvents(messages, auth) {
         send(connection, event);
       }
     },
+    instant(roomId, event, data, { userId } = {}) {
+      const connections = userId === undefined ? byRoom.get(roomId) : byUser.get(userId);
+      const encoded = frame(event, data);
+      for (const connection of connections ?? []) {
+        if (connection.roomId === roomId) send(connection, encoded);
+      }
+    },
     delta(roomId, id, field, text, offset) {
       const event = field === "text" ? "delta" : "reasoning";
       for (const connection of byRoom.get(roomId) ?? []) {

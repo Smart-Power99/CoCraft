@@ -23,6 +23,9 @@ async function roomFixture(t, env) {
   return { app, owner, room, call, join, create };
 }
 
+const draftBody = (head, blocks = head.blocks) => ({ baseVersionId: head.id, title: head.title, blocks });
+const paragraph = (id, text) => ({ id, type: "paragraph", text });
+
 test("作品新建、改名、版本分页、回退与可重放的时间线", { timeout: 12_000 }, async t => {
   const { app, owner, room, call, create } = await roomFixture(t);
   const list = room + "/artifacts";
@@ -108,4 +111,263 @@ test("作品新建、改名、版本分页、回退与可重放的时间线", { 
   assert.deepEqual(await replay.next(), { retry: 3000 });
   for (const frame of [created, version, revertFrame]) assert.deepEqual(await replay.next(), frame);
   await replay.close();
+});
+
+test("两人改不同的块，第二次推送自动合并并保留作者归属", { timeout: 12_000 }, async t => {
+  const { app, owner, room, call, join, create } = await roomFixture(t);
+  const editor = await join("编辑");
+  const { path, artifact } = await create();
+  const { head: base } = success(await call(path));
+  const heading = { ...base.blocks[0], text: "# 集合地点" };
+  const added = paragraph("time0001", "下午三点到南门");
+  success(await call(path + "/draft", "PUT", draftBody(base, [heading])));
+  success(await call(path + "/draft", "PUT", draftBody(base, [...base.blocks, added]), editor));
+  const push = { expectedHead: base.id };
+  const stream = await app.events(room + "/events?after=3", owner.cookie);
+  assert.deepEqual(await stream.next(), { retry: 3000 });
+
+  const first = success(await call(path + "/push", "POST", { ...push, message: "  修改集合标题  " }), 201);
+  const second = success(await call(path + "/push", "POST", push, editor), 201);
+  assert.equal(first.merged, false);
+  assert.equal(first.version.parentId, base.id);
+  assert.equal(first.version.message, "修改集合标题");
+  assert.equal(second.merged, true);
+  assert.equal(second.version.merged, true);
+  assert.equal(second.version.parentId, first.version.id);
+  assert.deepEqual([first.version.n, second.version.n], [2, 3]);
+  assert.deepEqual(second.version.stats, { added: 1, removed: 0, changed: 0 });
+  const current = success(await call(path));
+  assert.deepEqual(current.head.blocks, [heading, added]);
+  assert.deepEqual(current.drafts, []);
+  assert.equal(app.withDatabase(db => db.prepare("SELECT merged_from FROM versions WHERE id = ?").get(second.version.id).merged_from),
+    base.id);
+
+  assert.equal((await stream.next()).data.data.merged, false);
+  const mergedEvent = await stream.next();
+  assert.equal(mergedEvent.data.event, "artifact.version");
+  assert.deepEqual(mergedEvent.data.data, {
+    artifactId: artifact.id, versionId: second.version.id, n: 3, message: second.version.message,
+    by: second.version.author, authorKind: "user", stats: second.version.stats, merged: true,
+  });
+
+  const attribution = success(await call(path + "/blame"));
+  assert.deepEqual(attribution, {
+    n: 3, blocks: [
+      { id: heading.id, author: first.version.author, authorKind: "user", n: 2, at: first.version.createdAt },
+      { id: added.id, author: second.version.author, authorKind: "user", n: 3, at: second.version.createdAt },
+    ],
+  });
+  assert.deepEqual(success(await call(path + "/blame")), attribution);
+  const compared = success(await call(path + "/diff?from=v1&to=head"));
+  assert.equal(compared.from.id, base.id);
+  assert.deepEqual(compared.entries, [
+    { id: heading.id, status: "changed", from: base.blocks[0], to: heading },
+    { id: added.id, status: "added", from: null, to: added },
+  ]);
+  assert.deepEqual(compared.stats, { added: 1, removed: 0, changed: 1 });
+
+  const { version: reverted } = success(await call(path + "/revert", "POST", { n: 1 }, editor), 201);
+  assert.equal(reverted.n, 4);
+  assert.equal(reverted.parentId, second.version.id);
+  assert.deepEqual(reverted.stats, { added: 0, removed: 1, changed: 1 });
+  assert.deepEqual(success(await call(path)).head.blocks, base.blocks);
+  assert.deepEqual(success(await call(path + "/versions/3")).version.blocks, [heading, added]);
+  assert.deepEqual(success(await call(path + "/blame")), {
+    n: 4, blocks: [{ id: heading.id, author: reverted.author, authorKind: "user", n: 4, at: reverted.createdAt }],
+  });
+  await stream.close();
+});
+
+test("同一块冲突返回双方全文和主线，带处理结果可重试推送", { timeout: 12_000 }, async t => {
+  const { call, join, create } = await roomFixture(t);
+  const editor = await join("编辑");
+  const { path } = await create();
+  const { head: base } = success(await call(path));
+  const [original] = base.blocks;
+  const theirs = { ...original, text: "# 前往南门" };
+  const mine = { ...original, text: "# 前往北门" };
+  success(await call(path + "/draft", "PUT", draftBody(base, [theirs])));
+  const { draft: saved } = success(await call(path + "/draft", "PUT", draftBody(base, [mine]), editor));
+  const push = { expectedHead: base.id };
+  const { version: main } = success(await call(path + "/push", "POST", push), 201);
+
+  for (const [action, input] of [["push", push], ["rebase", {}]]) {
+    const conflict = await call(path + "/" + action, "POST", input, editor);
+    expectError(conflict, 409, "conflict");
+    assert.deepEqual(conflict.data.head, main);
+    assert.deepEqual(conflict.data.conflicts, [{ blockId: original.id, kind: "both_changed", base: original, mine, theirs }]);
+  }
+  const resolve = (type, text) => ({ ...push, resolutions: { [original.id]: { type, text } } });
+  expectError(await call(path + "/push", "POST", resolve("heading", "没有前缀"), editor), 400, "block_invalid");
+  const { head, myDraft } = success(await call(path, "GET", undefined, editor));
+  assert.equal(head.id, main.id);
+  assert.deepEqual(myDraft, { ...saved, baseVersionId: base.id, title: base.title, blocks: [mine] });
+
+  const resolution = { ...resolve("heading", "   # 先去南门\r\n再去北门  "), expectedHead: main.id };
+  const { version, merged } = success(await call(path + "/push", "POST", resolution, editor), 201);
+  assert.equal(merged, true);
+  assert.equal(version.n, 3);
+  assert.deepEqual(success(await call(path)).head.blocks, [{ ...original, text: "# 先去南门\n再去北门" }]);
+  expectError(await call(path + "/push", "POST", push, editor), 404, "no_draft");
+});
+
+test("Promise.all 同时推送两份草稿，版本连续且无改动丢失", { timeout: 12_000 }, async t => {
+  const { owner, call, join, create } = await roomFixture(t);
+  const editor = await join("编辑");
+  const { path } = await create();
+  const { head: base } = success(await call(path));
+  const blocks = [paragraph("plan0001", "各自带水"), paragraph("plan0002", "活动后合照")];
+  const people = [owner, editor];
+  for (const [index, person] of people.entries()) {
+    success(await call(path + "/draft", "PUT", draftBody(base, [...base.blocks, blocks[index]]), person));
+  }
+  const pushes = (await Promise.all(people.map(person => call(path + "/push", "POST", { expectedHead: base.id }, person))))
+    .map(result => success(result, 201))
+    .sort((a, b) => a.version.n - b.version.n);
+  assert.deepEqual(pushes.map(({ merged, version }) => [version.n, merged]), [[2, false], [3, true]]);
+  assert.equal(pushes[1].version.parentId, pushes[0].version.id);
+  const { head, drafts } = success(await call(path));
+  assert.deepEqual(drafts, []);
+  assert.deepEqual(head.blocks[0], base.blocks[0]);
+  assert.deepEqual(head.blocks.slice(1).sort((a, b) => a.id.localeCompare(b.id)), blocks);
+  assert.deepEqual(success(await call(path + "/versions")).versions.map(({ n }) => n), [3, 2, 1]);
+});
+
+test("比较并交换失败时回滚版本与时间线，草稿可以再次推送", { timeout: 12_000 }, async t => {
+  const { app, room, call, create } = await roomFixture(t);
+  const { path } = await create();
+  const base = success(await call(path)).head;
+  const { draft } = success(await call(path + "/draft", "PUT", draftBody(base, [...base.blocks, paragraph("plan0001", "先热身")])));
+  app.withDatabase(db => db.exec(`CREATE TRIGGER hold_head BEFORE UPDATE OF head_version_id ON artifacts
+    BEGIN SELECT RAISE(IGNORE); END`));
+  const input = { expectedHead: base.id };
+  expectError(await call(path + "/push", "POST", input), 409, "head_changed");
+  const current = success(await call(path));
+  assert.equal(current.head.id, base.id);
+  assert.equal(current.myDraft.rev, draft.rev);
+  assert.deepEqual(success(await call(path + "/versions")).versions.map(({ n }) => n), [1]);
+  assert.equal(success(await call(room)).rev, 2);
+  app.withDatabase(db => db.exec("DROP TRIGGER hold_head"));
+  assert.equal(success(await call(path + "/push", "POST", input), 201).version.n, 2);
+});
+
+test("同步主线更新草稿基线与 rev，围观读到合并后的草稿", { timeout: 12_000 }, async t => {
+  const { app, owner, room, call, join, create } = await roomFixture(t);
+  const editor = await join("编辑");
+  const { path, artifact } = await create();
+  const { head: base } = success(await call(path));
+  const added = paragraph("plan0001", "  一起吃饭\r\n各自带碗  ");
+  const editorId = editor.data.me.id;
+  const watch = path + "/drafts/" + editorId;
+  const stream = await app.events(room + "/events?after=3", owner.cookie);
+  assert.deepEqual(await stream.next(), { retry: 3000 });
+
+  const saved = success(await call(path + "/draft", "PUT", draftBody(base, [...base.blocks, added]), editor)).draft;
+  assert.equal(saved.rev, 1);
+  assert.equal(saved.baseN, 1);
+  assert.equal(saved.changed, 1);
+  assert.deepEqual(await stream.next(), {
+    event: "draft", data: { artifactId: artifact.id, userId: editorId, rev: 1, baseN: 1, changed: 1 },
+  });
+  const expectedAdded = { ...added, text: "一起吃饭\n各自带碗" };
+  const watched = success(await call(watch)).draft;
+  assert.deepEqual(watched, { ...saved, baseVersionId: base.id, title: base.title, blocks: [...base.blocks, expectedAdded] });
+  const ownDiff = success(await call(path + "/diff?to=draft", "GET", undefined, editor));
+  assert.equal(ownDiff.from.id, base.id);
+  assert.deepEqual(ownDiff.entries.at(-1), { id: added.id, status: "added", from: null, to: expectedAdded });
+  assert.deepEqual(success(await call(path + "/diff?to=draft:" + editorId)), ownDiff);
+  assert.equal(success(await call(path + "/diff?from=draft:" + editorId + "&to=head")).from, null);
+
+  const newHeading = { ...base.blocks[0], text: "# 最新安排" };
+  success(await call(path + "/draft", "PUT", draftBody(base, [newHeading])));
+  assert.equal((await stream.next()).event, "draft");
+  const { version } = success(await call(path + "/push", "POST", { expectedHead: base.id }), 201);
+  assert.equal((await stream.next()).data.event, "artifact.version");
+  const { draft } = success(await call(path + "/rebase", "POST", {}, editor));
+  assert.equal(draft.baseVersionId, version.id);
+  assert.equal(draft.rev, 2);
+  assert.equal(draft.baseN, 2);
+  assert.deepEqual(draft.blocks, [newHeading, expectedAdded]);
+  assert.deepEqual(await stream.next(), {
+    event: "draft", data: { artifactId: artifact.id, userId: editorId, rev: 2, baseN: 2, changed: 1 },
+  });
+  assert.deepEqual(success(await call(watch)), { draft });
+  const pushed = success(await call(path + "/push", "POST", { expectedHead: base.id }, editor), 201);
+  assert.equal(pushed.merged, false);
+  assert.equal(pushed.version.n, 3);
+  await stream.close();
+});
+
+test("草稿校验基线与块限制，接受大文档并按哈希去重", { timeout: 12_000 }, async t => {
+  const { app, call, create } = await roomFixture(t);
+  const { path } = await create();
+  const { artifact: other } = await create("另一个作品");
+  const { head: base } = success(await call(path));
+  const put = input => call(path + "/draft", "PUT", input);
+  expectError(await put({ ...draftBody(base), baseVersionId: other.head.id }), 409, "stale_base");
+  expectError(await put(draftBody(base, [...base.blocks, ...base.blocks])), 400, "block_invalid");
+  expectError(await put(draftBody(base, [paragraph("bad", "格式错误")])), 400, "block_invalid");
+  expectError(await put(draftBody(base, [paragraph("plan0001", "中".repeat(8001))])), 400, "block_invalid");
+  const tooMany = Array.from({ length: 401 }, (_, i) => paragraph("plan" + String(i).padStart(4, "0"), "字"));
+  expectError(await put(draftBody(base, tooMany)), 400, "block_invalid");
+  const unchanged = success(await put(draftBody(base))).draft;
+  assert.equal(unchanged.changed, 0);
+  expectError(await call(path + "/push", "POST", { expectedHead: base.id }), 409, "nothing_to_push");
+
+  const titleOnly = success(await put({ ...draftBody(base), title: "雨天路线" })).draft;
+  assert.equal(titleOnly.rev, 2);
+  const { version } = success(await call(path + "/push", "POST", { expectedHead: base.id }), 201);
+  assert.equal(version.title, "雨天路线");
+  assert.deepEqual(version.stats, { added: 0, removed: 0, changed: 0 });
+
+  const longText = "🌧".repeat(8000);
+  const large = Array.from({ length: 9 }, (_, i) => paragraph("para000" + i, longText));
+  const updated = success(await put(draftBody(version, [...base.blocks, ...large]))).draft;
+  assert.equal(updated.changed, 9);
+  assert.equal(app.withDatabase(db => db.prepare("SELECT count(*) AS count FROM blocks").get().count), 3);
+  assert.equal(success(await call(path)).myDraft.blocks.at(-1).text, longText);
+  assert.equal(success(await call(path + "/draft", "DELETE", {}), 204), "");
+  assert.equal(success(await call(path)).myDraft, null);
+  assert.equal(success(await call(path + "/draft", "DELETE", {}), 204), "");
+});
+
+test("只读成员可围观，移出成员后拒绝全部作品接口并隐藏保留的草稿", { timeout: 12_000 }, async t => {
+  const { app, room, call, join, create } = await roomFixture(t);
+  const viewer = await join("访客", "viewer");
+  const editor = await join("编辑");
+  const { path } = await create();
+  const { head: base } = success(await call(path));
+  const editorId = editor.data.me.id;
+  const watched = path + "/drafts/" + editorId;
+  const body = draftBody(base, [...base.blocks, paragraph("time0001", "保存的草稿")]);
+  const saved = success(await call(path + "/draft", "PUT", body, editor)).draft;
+  const reads = [room + "/artifacts", path, path + "/versions", path + "/versions/1",
+    path + "/diff?to=draft:" + editorId, path + "/blame", watched];
+  const writes = [
+    [room + "/artifacts", "POST", { title: "无权新建", source: "empty" }],
+    [path, "PATCH", { title: "无权改名" }],
+    [path + "/draft", "PUT", body], [path + "/draft", "DELETE", {}],
+    [path + "/push", "POST", { expectedHead: base.id }], [path + "/rebase", "POST", {}],
+    [path + "/revert", "POST", { n: 1 }],
+  ];
+  for (const route of reads) success(await call(route, "GET", undefined, viewer));
+  for (const [route, method, input] of writes) expectError(await call(route, method, input, viewer), 403, "forbidden");
+  assert.equal(success(await call(path, "GET", undefined, viewer)).role, "viewer");
+  assert.equal(success(await call(watched, "GET", undefined, viewer)).draft.rev, saved.rev);
+
+  const stream = await app.events(room + "/events?after=4", editor.cookie);
+  assert.deepEqual(await stream.next(), { retry: 3000 });
+  const joinAgain = await call(room + "/invites", "POST", { role: "editor", expiresIn: "7d" });
+  const invitePath = success(joinAgain, 201).invite.path.replace("/invite/", "/api/invites/");
+  success(await call(room + "/members/" + editorId, "DELETE", {}), 204);
+  assert.deepEqual(await stream.next(), { event: "revoked", data: { reason: "removed" } });
+  assert.equal(await stream.next(), null);
+  for (const route of reads) expectError(await call(route, "GET", undefined, editor), 403, "not_member");
+  for (const [route, method, input] of writes) expectError(await call(route, method, input, editor), 403, "not_member");
+  expectError(await call(watched), 404, "not_found");
+  expectError(await call(path + "/diff?to=draft:" + editorId), 404, "not_found");
+  assert.deepEqual(success(await call(path)).drafts, []);
+  success(await call(invitePath + "/accept", "POST", {}, editor));
+  assert.equal(success(await call(watched)).draft.rev, saved.rev);
+  assert.deepEqual(success(await call(path, "GET", undefined, editor)).myDraft.blocks, body.blocks);
 });

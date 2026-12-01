@@ -1,12 +1,20 @@
 import { z } from "zod";
 import { json } from "../../shared/http.mjs";
-import { fail } from "../http.mjs";
+import { fail, payload } from "../http.mjs";
 import { requireWriter } from "../rooms.mjs";
+import { isBlockId } from "./blocks.mjs";
 import { createArtifactService } from "./service.mjs";
 
 const titleInput = z.object({ title: z.string() });
 const createInput = titleInput.extend({ source: z.enum(["empty", "chat"]) });
 const revertInput = z.object({ n: z.int().min(1) });
+const draftInput = titleInput.extend({ baseVersionId: z.string().min(1), blocks: z.unknown() });
+const resolution = z.union([z.enum(["mine", "theirs"]), z.object({ type: z.string(), text: z.string() })]);
+const rebaseInput = z.object({ resolutions: z.record(z.string().refine(isBlockId), resolution).optional() });
+const pushInput = rebaseInput.extend({ expectedHead: z.string().min(1), message: z.string().trim().optional() });
+const emptyInput = z.object({});
+// Full snapshots and conflict replacements have a larger JSON budget than chat requests.
+const snapshotBodyLimit = 64 * 1024 * 1024;
 
 function positiveInteger(value, field, max = Number.MAX_SAFE_INTEGER) {
   const n = Number(value);
@@ -53,6 +61,8 @@ export function createArtifactRoutes({ db, rooms, messages, events }) {
         return json(res, 200, artifacts.diff(artifact, user.id, url.searchParams.get("from"), url.searchParams.get("to")));
       }
       if (action === "blame") return json(res, 200, artifacts.blame(artifact));
+      const draftUser = action.match(/^drafts\/([^/]+)$/)?.[1];
+      if (draftUser) return json(res, 200, artifacts.watchDraft(artifact, draftUser, user.id));
     }
     if (method === "PATCH" && action === undefined) {
       requireWriter(room);
@@ -63,6 +73,27 @@ export function createArtifactRoutes({ db, rooms, messages, events }) {
       requireWriter(room);
       const { n } = await body(revertInput);
       return json(res, 201, artifacts.revert(artifactId, authenticate().user, n));
+    }
+    if (action === "draft" && method === "PUT") {
+      requireWriter(room);
+      const input = await payload(req, draftInput, snapshotBodyLimit);
+      return json(res, 200, artifacts.saveDraft(artifactId, authenticate().user, input));
+    }
+    if (action === "draft" && method === "DELETE") {
+      requireWriter(room);
+      await body(emptyInput);
+      artifacts.discardDraft(artifactId, authenticate().user);
+      return res.writeHead(204).end();
+    }
+    if (action === "push" && method === "POST") {
+      requireWriter(room);
+      const input = await payload(req, pushInput, snapshotBodyLimit);
+      return json(res, 201, artifacts.push(artifactId, authenticate().user, input));
+    }
+    if (action === "rebase" && method === "POST") {
+      requireWriter(room);
+      const input = await payload(req, rebaseInput, snapshotBodyLimit);
+      return json(res, 200, artifacts.rebase(artifactId, authenticate().user, input));
     }
     fail("not_found");
   };

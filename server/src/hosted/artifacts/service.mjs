@@ -3,9 +3,9 @@ import { now, transaction } from "../db.mjs";
 import { fail } from "../http.mjs";
 import { userRef } from "../messages.mjs";
 import { requireWriter } from "../rooms.mjs";
-import { BlockError, blockHash, newBlockId, normalizeText, validateTitle } from "./blocks.mjs";
+import { BlockError, LIMITS, blockHash, newBlockId, validateBlocks, validateTitle } from "./blocks.mjs";
 import { blame, changedCount, describeChange, diffTrees } from "./diff.mjs";
-import { sameTree } from "./merge.mjs";
+import { merge3, sameTree } from "./merge.mjs";
 import { createArtifactStore } from "./store.mjs";
 
 const maxHeadRetries = 3;
@@ -34,11 +34,16 @@ export function createArtifactService({ db, rooms, messages, events }) {
   }
 
   function write(artifactId, user, work) {
-    return transaction(db, () => {
-      const { artifact, room } = access(artifactId, user.id);
-      requireWriter(room);
-      return work(artifact);
-    });
+    try {
+      return transaction(db, () => {
+        const { artifact, room } = access(artifactId, user.id);
+        requireWriter(room);
+        return work(artifact);
+      });
+    } catch (error) {
+      if (error instanceof BlockError) fail("block_invalid", error.message);
+      throw error;
+    }
   }
 
   function writeHead(artifactId, user, work) {
@@ -53,6 +58,14 @@ export function createArtifactService({ db, rooms, messages, events }) {
 
   function blocksOf(tree) {
     return tree.map(({ id, hash }) => ({ id, ...blockOf(hash) }));
+  }
+
+  function saveBlocks(blocks) {
+    return validateBlocks(blocks).map(({ id, type, text }) => {
+      const hash = blockHash(type, text);
+      store.addBlock({ hash, type, text });
+      return { id, hash };
+    });
   }
 
   function versionByNumber(artifact, n) {
@@ -109,6 +122,24 @@ export function createArtifactService({ db, rooms, messages, events }) {
     });
   }
 
+  function draftEvent(roomId, artifactId, { userId, rev, baseN, changed }) {
+    events.instant(roomId, "draft", { artifactId, userId, rev, baseN, changed });
+  }
+
+  function mergeDraft(artifact, userId, resolutions) {
+    const draft = requireDraft(artifact, userId);
+    const head = headOf(artifact);
+    if (draft.base.id === head.id) return { draft, head, snapshot: draft, merged: false };
+
+    const { title, tree, conflicts, newBlocks } = merge3({ base: draft.base, ours: draft, theirs: head, blockOf, resolutions });
+    if (conflicts.length) {
+      fail("conflict", `有 ${conflicts.length} 块和主线的改动冲突`, { conflicts, head: versionSummary(head) });
+    }
+    if (tree.length > LIMITS.maxBlocks) throw new BlockError(`作品最多包含 ${LIMITS.maxBlocks} 块`);
+    for (const block of newBlocks) store.addBlock(block);
+    return { draft, head, snapshot: { title, tree }, merged: true };
+  }
+
   function reference(artifact, userId, ref) {
     if (ref === "draft" || /^draft:[^/:]+$/.test(ref)) {
       const draft = requireDraft(artifact, ref === "draft" ? userId : ref.slice(6), userId);
@@ -149,10 +180,8 @@ export function createArtifactService({ db, rooms, messages, events }) {
         if (input.source === "chat") fail("not_implemented", "暂未开放从聊天新建作品");
         const title = artifactTitle(input.title);
         const current = store.addArtifact(randomUUID(), roomId, title, user.id, now());
-        const heading = { type: "heading", text: normalizeText(`# ${title}`) };
-        const hash = blockHash(heading.type, heading.text);
-        store.addBlock({ ...heading, hash });
-        commitVersion(current, null, { title, tree: [{ id: newBlockId(), hash }] }, user, { message: "新建作品" });
+        const tree = saveBlocks([{ id: newBlockId(), type: "heading", text: `# ${title}` }]);
+        commitVersion(current, null, { title, tree }, user, { message: "新建作品" });
         const artifact = store.getSummary(current.id);
         const by = artifact.createdBy;
         const message = messages.add(roomId, {
@@ -224,6 +253,46 @@ export function createArtifactService({ db, rooms, messages, events }) {
       });
       events.message(message);
       return { version };
+    },
+    watchDraft(artifact, userId, viewerId) {
+      return { draft: draftDetail(requireDraft(artifact, userId, viewerId)) };
+    },
+    saveDraft(artifactId, user, { baseVersionId, title, blocks }) {
+      const { draft, roomId } = write(artifactId, user, artifact => {
+        if (store.getVersion(baseVersionId)?.artifactId !== artifactId) fail("stale_base");
+        const snapshot = { title: artifactTitle(title), tree: saveBlocks(blocks) };
+        const draft = store.saveDraft(artifactId, user.id, baseVersionId, snapshot, now());
+        return { draft: draftSummary(draft), roomId: artifact.roomId };
+      });
+      draftEvent(roomId, artifactId, draft);
+      return { draft };
+    },
+    discardDraft(artifactId, user) {
+      write(artifactId, user, () => store.deleteDraft(artifactId, user.id));
+    },
+    push(artifactId, user, { message, resolutions }) {
+      // expectedHead is a client hint. The merge always uses the head read inside the transaction.
+      const result = writeHead(artifactId, user, artifact => {
+        const { draft, head, snapshot, merged } = mergeDraft(artifact, user.id, resolutions);
+        if (snapshot.title === head.title && sameTree(snapshot.tree, head.tree)) fail("nothing_to_push");
+        const version = commitVersion(artifact, head, snapshot, user, {
+          message: message || undefined, mergedFrom: merged ? draft.base.id : null,
+        });
+        store.deleteDraft(artifactId, user.id);
+        return { version, merged, timeline: versionEvent(artifact, version) };
+      });
+      const { timeline, ...response } = result;
+      events.message(timeline);
+      return response;
+    },
+    rebase(artifactId, user, { resolutions }) {
+      const { draft, roomId } = write(artifactId, user, artifact => {
+        const { head, snapshot } = mergeDraft(artifact, user.id, resolutions);
+        const saved = store.saveDraft(artifactId, user.id, head.id, snapshot, now());
+        return { draft: draftDetail(saved), roomId: artifact.roomId };
+      });
+      draftEvent(roomId, artifactId, draft);
+      return { draft };
     },
   };
 }

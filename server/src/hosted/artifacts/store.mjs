@@ -70,6 +70,12 @@ export function createArtifactStore(db) {
     WHERE v.artifact_id = ? AND v.n < ? ORDER BY v.n DESC LIMIT ?`);
   const findDraft = db.prepare(selectDraft + " WHERE d.artifact_id = ? AND d.user_id = ?");
   const listDrafts = db.prepare(selectDraft + " WHERE d.artifact_id = ? ORDER BY d.updated_at DESC, d.user_id");
+  const upsertDraft = db.prepare(`INSERT INTO drafts (artifact_id, user_id, base_version_id, title, tree, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT (artifact_id, user_id) DO UPDATE SET
+      base_version_id = excluded.base_version_id, title = excluded.title, tree = excluded.tree,
+      updated_at = excluded.updated_at, rev = drafts.rev + 1`);
+  const deleteDraft = db.prepare("DELETE FROM drafts WHERE artifact_id = ? AND user_id = ?");
   const findBlock = db.prepare("SELECT type, text FROM blocks WHERE hash = ?");
   const insertBlock = db.prepare("INSERT OR IGNORE INTO blocks (hash, type, text) VALUES (?, ?, ?)");
   const findUser = db.prepare("SELECT nickname FROM users WHERE id = ?");
@@ -98,6 +104,11 @@ export function createArtifactStore(db) {
     },
     getDraft: (artifactId, userId) => toDraft(findDraft.get(artifactId, userId)),
     listDrafts: artifactId => listDrafts.all(artifactId).map(toDraft),
+    saveDraft(artifactId, userId, baseVersionId, { title, tree }, at) {
+      upsertDraft.run(artifactId, userId, baseVersionId, title, JSON.stringify(tree), at);
+      return toDraft(findDraft.get(artifactId, userId));
+    },
+    deleteDraft: (artifactId, userId) => deleteDraft.run(artifactId, userId),
     blockOf: hash => findBlock.get(hash),
     addBlock: ({ hash, type, text }) => insertBlock.run(hash, type, text),
     user: id => id ? userRef(id, findUser.get(id).nickname) : null,
