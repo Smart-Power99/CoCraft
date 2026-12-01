@@ -6,6 +6,7 @@ import {
   type BlockAuthor,
   type DiffEntry,
   type Version,
+  type VersionOrigin,
   type VersionSummary,
 } from "../api/artifacts";
 import type { UserRef } from "../api/types";
@@ -19,8 +20,15 @@ type Author = {
   at: string;
 };
 
-export function authorName(author: UserRef | null, kind: VersionSummary["authorKind"]): string {
-  if (kind === "ai") return author ? `AI · ${author.name}` : "AI";
+export function authorName(
+  author: UserRef | null,
+  kind: VersionSummary["authorKind"],
+  origin?: VersionOrigin,
+): string {
+  if (kind === "ai") {
+    if (origin === "auto" || !author) return "AI · 自动整理";
+    return `AI · ${author.name}`;
+  }
   return author?.name ?? "作者未知";
 }
 
@@ -168,6 +176,7 @@ export function useStageDocument(artifactId: string, artifact: Artifact) {
   const error = watchRead?.error ?? versionRead?.error ?? diffRead?.error;
   return {
     title: shownDraft?.title ?? shownVersion?.title ?? "",
+    shownVersion,
     watchName: watchedDraft?.name ?? watched?.name,
     watchMissing,
     entries: diffRead?.data?.entries ?? entries,

@@ -7,6 +7,7 @@ import {
   type Me,
   type Member,
   type Message,
+  type RoomAutoState,
   type RoomDetail,
   type RoomSnapshotResponse,
   type RoomSummary,
@@ -242,6 +243,16 @@ export const api = {
     return request(`/api/rooms/${encodeURIComponent(id)}`, {
       method: "PATCH",
       body: { name },
+    });
+  },
+
+  updateRoomAutoOrganize(
+    id: string,
+    autoOrganize: boolean,
+  ): Promise<{ room?: RoomDetail; auto?: RoomAutoState }> {
+    return request(`/api/rooms/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: { autoOrganize },
     });
   },
 

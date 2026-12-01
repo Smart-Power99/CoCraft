@@ -2,13 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DraftEvent, PresenceEvent } from "../api/artifacts";
 import { api } from "../api/client";
 import {
+  DEFAULT_ROOM_AUTO,
   isApiError,
+  normalizeRoomAuto,
   type ApiError,
   type Member,
   type Message,
   type PendingAttachment,
   type PendingMessage,
   type Role,
+  type RoomAutoState,
   type RoomDetail,
 } from "../api/types";
 import { generateClientId } from "../lib/id";
@@ -120,6 +123,7 @@ export function useRoom(roomId: string) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [room, setRoom] = useState<RoomDetail | null>(null);
   const [role, setRole] = useState<Role | null>(null);
+  const [auto, setAuto] = useState<RoomAutoState>(DEFAULT_ROOM_AUTO);
   const [members, setMembers] = useState<Member[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [pendingMessages, setPendingMessages] = useState<PendingMessage[]>([]);
@@ -133,6 +137,7 @@ export function useRoom(roomId: string) {
   const lastRevRef = useRef(0);
   const roomIdRef = useRef(roomId);
   const roomRef = useRef<RoomDetail | null>(null);
+  const autoRef = useRef<RoomAutoState>(DEFAULT_ROOM_AUTO);
   const meRef = useRef(me);
   const pendingAttachmentsRef = useRef<Map<string, PendingAttachment[]>>(new Map());
   const connectionStatusRef = useRef<ConnectionStatus>("connected");
@@ -149,6 +154,7 @@ export function useRoom(roomId: string) {
 
   roomIdRef.current = roomId;
   roomRef.current = room;
+  autoRef.current = auto;
   meRef.current = me;
 
   const releasePendingPreviews = useCallback((clientId: string, revoke: boolean) => {
@@ -216,6 +222,9 @@ export function useRoom(roomId: string) {
       if (!mountedRef.current || revokedRef.current) return;
       setRoom(snap.room);
       setRole(snap.role);
+      if (snap.auto !== undefined) {
+        setAuto(normalizeRoomAuto(snap.auto));
+      }
       setMembers(snap.members);
       lastRevRef.current = Math.max(lastRevRef.current, snap.rev);
       setMessages((prev) => {
@@ -258,6 +267,9 @@ export function useRoom(roomId: string) {
       if (!mountedRef.current || revokedRef.current) return;
       setRoom(snap.room);
       setRole(snap.role);
+      if (snap.auto !== undefined) {
+        setAuto(normalizeRoomAuto(snap.auto));
+      }
       setMembers(snap.members);
       lastRevRef.current = Math.max(lastRevRef.current, snap.rev);
       setMessages((prev) => {
@@ -355,6 +367,21 @@ export function useRoom(roomId: string) {
         if (msg.event === "room.renamed" && msg.data && typeof msg.data.name === "string") {
           const newName = msg.data.name;
           setRoom((prev) => (prev ? { ...prev, name: newName } : prev));
+        }
+        if (
+          msg.event === "room.auto_organize" &&
+          msg.data &&
+          typeof msg.data.autoOrganize === "boolean"
+        ) {
+          const nextEnabled = msg.data.autoOrganize;
+          setAuto((prev) => ({
+            ...prev,
+            enabled: nextEnabled,
+            status:
+              !nextEnabled && (prev.status === "pending" || prev.status === "working")
+                ? "idle"
+                : prev.status,
+          }));
         }
         if (msg.event === "member.role_changed" && msg.data) {
           const targetUser = msg.data.user as { id?: string } | undefined;
@@ -484,6 +511,19 @@ export function useRoom(roomId: string) {
       applyRoomEvent({ type: "presence", roomId, data: payload });
     });
 
+    es.addEventListener("auto", (event) => {
+      if (esRef.current !== es || !mountedRef.current) return;
+      const msgEvent = event as MessageEvent<string>;
+      let payload: unknown;
+      try {
+        payload = JSON.parse(msgEvent.data);
+      } catch {
+        return;
+      }
+      if (!payload || typeof payload !== "object") return;
+      setAuto((prev) => normalizeRoomAuto(payload, prev));
+    });
+
     es.addEventListener("revoked", (event) => {
       if (esRef.current !== es || !mountedRef.current) return;
       const msgEvent = event as MessageEvent<string>;
@@ -555,6 +595,7 @@ export function useRoom(roomId: string) {
     setLoading(true);
     setLoadError(null);
     setRevoked(null);
+    setAuto(DEFAULT_ROOM_AUTO);
     setPendingMessages([]);
     setConnStatus("connected");
     setStoppingId(null);
@@ -564,6 +605,7 @@ export function useRoom(roomId: string) {
       if (!mountedRef.current || loadGenRef.current !== gen) return;
       setRoom(snap.room);
       setRole(snap.role);
+      setAuto(normalizeRoomAuto(snap.auto));
       setMembers(snap.members);
       const sorted = snap.messages.map(normalizeMessage).sort((a, b) => a.seq - b.seq);
       setMessages(sorted);
@@ -917,6 +959,41 @@ export function useRoom(roomId: string) {
     [refreshRooms, roomId],
   );
 
+  const setAutoOrganize = useCallback(
+    async (enabled: boolean) => {
+      const previous = autoRef.current;
+      const optimistic: RoomAutoState = {
+        ...previous,
+        enabled,
+        status:
+          !enabled && (previous.status === "pending" || previous.status === "working")
+            ? "idle"
+            : previous.status,
+      };
+      autoRef.current = optimistic;
+      setAuto(optimistic);
+      try {
+        const res = await api.updateRoomAutoOrganize(roomId, enabled);
+        if (!mountedRef.current) return;
+        if (res?.room) {
+          setRoom(res.room);
+        }
+        if (res?.auto !== undefined) {
+          const nextAuto = normalizeRoomAuto(res.auto, optimistic);
+          autoRef.current = nextAuto;
+          setAuto(nextAuto);
+        }
+      } catch (err) {
+        if (mountedRef.current) {
+          autoRef.current = previous;
+          setAuto(previous);
+        }
+        throw err;
+      }
+    },
+    [roomId],
+  );
+
   const changeMemberRole = useCallback(
     async (userId: string, nextRole: "editor" | "viewer") => {
       const res = await api.updateMemberRole(roomId, userId, nextRole);
@@ -959,6 +1036,7 @@ export function useRoom(roomId: string) {
     loadError,
     room,
     role,
+    auto,
     members,
     messages,
     pendingMessages,
@@ -975,6 +1053,7 @@ export function useRoom(roomId: string) {
     stopAi,
     retryAi,
     renameRoom,
+    setAutoOrganize,
     changeMemberRole,
     removeMember,
     leaveRoom,

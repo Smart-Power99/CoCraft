@@ -57,7 +57,7 @@ export function OriginalNote({ entry, trigger, baseline, onClose, onRestore, onE
   const label =
     entry.status === "added" ? "删掉这块" : entry.status === "removed" ? "放回来" : "恢复原来的";
   const title = baseline
-    ? `原来的方案（v${baseline.n}，${authorName(baseline.author, baseline.authorKind)} 写的）`
+    ? `原来的方案（v${baseline.n}，${authorName(baseline.author, baseline.authorKind, baseline.origin)} 写的）`
     : "原来的方案";
 
   return (

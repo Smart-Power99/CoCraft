@@ -64,6 +64,44 @@ export type RoomSummary = {
   unread: boolean;
 };
 
+export type AutoStatus = "idle" | "pending" | "working" | "unavailable" | "limit";
+
+export type RoomAutoState = {
+  enabled: boolean;
+  status: AutoStatus;
+  artifactId: string | null;
+};
+
+export const DEFAULT_ROOM_AUTO: RoomAutoState = {
+  enabled: true,
+  status: "idle",
+  artifactId: null,
+};
+
+const AUTO_STATUSES = new Set<AutoStatus>(["idle", "pending", "working", "unavailable", "limit"]);
+
+export function normalizeRoomAuto(
+  raw: unknown,
+  fallback: RoomAutoState = DEFAULT_ROOM_AUTO,
+): RoomAutoState {
+  if (!raw || typeof raw !== "object") {
+    return fallback;
+  }
+  const record = raw as Record<string, unknown>;
+  const enabled = typeof record.enabled === "boolean" ? record.enabled : fallback.enabled;
+  const status =
+    typeof record.status === "string" && AUTO_STATUSES.has(record.status as AutoStatus)
+      ? (record.status as AutoStatus)
+      : fallback.status;
+  const artifactId =
+    typeof record.artifactId === "string"
+      ? record.artifactId
+      : record.artifactId === null
+        ? null
+        : fallback.artifactId;
+  return { enabled, status, artifactId };
+}
+
 export type RoomDetail = {
   id: string;
   name: string;
@@ -81,13 +119,15 @@ export type Member = {
 export type SystemEvent =
   | "room.created"
   | "room.renamed"
+  | "room.auto_organize"
   | "member.joined"
   | "member.left"
   | "member.removed"
   | "member.role_changed"
   | "artifact.created"
   | "artifact.version"
-  | "artifact.reverted";
+  | "artifact.reverted"
+  | "artifact.auto";
 
 export type AiStatus = "streaming" | "done" | "stopped" | "failed";
 
@@ -145,6 +185,7 @@ export type RoomSnapshotResponse = {
   messages: Message[];
   hasMore: boolean;
   rev: number;
+  auto?: RoomAutoState;
 };
 
 export type UpdateModelPayload =

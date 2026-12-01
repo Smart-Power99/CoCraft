@@ -7,8 +7,10 @@ export {
   applyRoomEvent,
   notifyRoomReconnected,
   openArtifactView,
+  undoArtifactVersion,
   useArtifact,
   type RoomArtifactEvent,
+  type UndoResult,
 } from "./useArtifact";
 export { useRoomArtifacts } from "./useRoomArtifacts";
 export type { ArtifactSummary, StageView } from "../api/artifacts";

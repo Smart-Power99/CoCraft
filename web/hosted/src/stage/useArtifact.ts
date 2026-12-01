@@ -30,14 +30,26 @@ export type RoomArtifactEvent =
   | { type: "presence"; roomId: string; data: PresenceEvent };
 
 type DraftAction = "push" | "rebase";
-type Action = DraftAction | "discard" | "revert";
+type Action = DraftAction | "discard" | "revert" | "undo";
 
-export type ConflictState = {
-  action: DraftAction;
-  head: VersionSummary;
-  blocks: Conflict[];
-  message?: string;
-};
+export type ConflictState =
+  | {
+      action: DraftAction;
+      head: VersionSummary;
+      blocks: Conflict[];
+      message?: string;
+    }
+  | {
+      action: "undo";
+      versionN: number;
+      head: VersionSummary;
+      blocks: Conflict[];
+    };
+
+export type UndoResult =
+  | { ok: true }
+  | { ok: false; conflict: true }
+  | { ok: false; conflict: false; error: string };
 
 type ArtifactState = {
   data: ArtifactSnapshot | null;
@@ -155,6 +167,7 @@ class ArtifactStore {
           data.presence = this.presenceDuringRead.reduce(replacePresence, data.presence);
         }
         const arrived = !!previous && data.head.n > previous.head.n;
+        const initialAuto = !previous && data.head.origin === "auto";
         const draft = this.pending ?? data.myDraft;
         const view = !draft && this.state.view === "draft" && !this.state.action ? "head" : this.state.view;
         this.patch({
@@ -167,8 +180,10 @@ class ArtifactStore {
                 showChanges: true,
                 newVersion: { version: data.head, receivedAt: Date.now() },
               }
-            : {}),
-          ...(!draft ? { conflict: null } : {}),
+            : initialAuto
+              ? { showChanges: true }
+              : {}),
+          ...(!draft && this.state.conflict?.action !== "undo" ? { conflict: null } : {}),
         });
       } catch (error) {
         this.patch({ error: errorMessage(error, "作品加载失败，请重试。") });
@@ -198,8 +213,14 @@ class ArtifactStore {
   }
 
   selectView = (view: StageView, forceShowChanges?: boolean) => {
+    const switchingToAutoHead =
+      view === "head" &&
+      this.state.view !== "head" &&
+      this.state.data?.head.origin === "auto";
     const nextShowChanges =
-      forceShowChanges !== undefined ? forceShowChanges : view !== "head" || this.state.showChanges;
+      forceShowChanges !== undefined
+        ? forceShowChanges
+        : view !== "head" || switchingToAutoHead || this.state.showChanges;
     if (view === this.state.view && nextShowChanges === this.state.showChanges) return;
     this.patch({ view, showChanges: nextShowChanges, actionError: null });
   };
@@ -342,7 +363,8 @@ class ArtifactStore {
         const head = this.state.data?.head ?? data.head;
         // If SSE has announced a newer head, ask for its conflicts before reusing any choices.
         const choices = conflict && head.n > conflict.head.n ? undefined : options?.resolutions;
-        const message = trimmedMessage ?? conflict?.message;
+        const message =
+          trimmedMessage ?? (conflict?.action !== "undo" ? conflict?.message : undefined);
         if (action === "rebase") {
           const result = await artifactsApi.rebase(this.artifactId, choices);
           this.setSavedDraft(result.draft);
@@ -390,6 +412,60 @@ class ArtifactStore {
       await this.refresh();
       notifyRoomArtifactList(this.roomId);
     });
+
+  undo = async (n: number, resolutions?: Resolutions): Promise<UndoResult> => {
+    if (this.state.action) {
+      return { ok: false, conflict: false, error: "当前有操作正在进行，请稍候。" };
+    }
+    if (!this.state.data) {
+      await this.refresh();
+    }
+    if (!this.state.data) {
+      return { ok: false, conflict: false, error: this.state.error ?? "暂时无法加载作品，请重试。" };
+    }
+    if (this.state.data.role === "viewer") {
+      return { ok: false, conflict: false, error: "只有编辑和房主可以撤回版本。" };
+    }
+
+    this.patch({ action: "undo", actionError: null });
+    this.clearSaveTimer();
+    try {
+      const { conflict, data } = this.state;
+      const head = data?.head;
+      const choices =
+        conflict?.action === "undo" && head && head.n > conflict.head.n
+          ? undefined
+          : resolutions;
+      await artifactsApi.undo(this.artifactId, n, choices);
+      this.patch({ conflict: null, view: "head", showChanges: true });
+      await this.refresh();
+      notifyRoomArtifactList(this.roomId);
+      return { ok: true };
+    } catch (error) {
+      if (error instanceof ArtifactConflictError) {
+        this.patch({
+          conflict: {
+            action: "undo",
+            versionN: n,
+            head: error.head,
+            blocks: error.conflicts,
+          },
+          actionError: null,
+        });
+        if (!this.state.data || error.head.id !== this.state.data.head.id) {
+          void this.refresh();
+        }
+        return { ok: false, conflict: true };
+      }
+      const message = errorMessage(error, "撤回失败，请重试。");
+      this.patch({ actionError: message });
+      return { ok: false, conflict: false, error: message };
+    } finally {
+      this.patch({ action: null });
+      this.scheduleSave();
+      this.releaseIfIdle();
+    }
+  };
 }
 
 const stores = new Map<string, ArtifactStore>();
@@ -434,6 +510,16 @@ export function openArtifactView(
 ): void {
   const store = getOrCreateStore(roomId, artifactId);
   store.selectView(view, showChanges);
+}
+
+export function undoArtifactVersion(
+  roomId: string,
+  artifactId: string,
+  n: number,
+  resolutions?: Resolutions,
+): Promise<UndoResult> {
+  const store = getOrCreateStore(roomId, artifactId);
+  return store.undo(n, resolutions);
 }
 
 export function notifyRoomReconnected(roomId: string): void {
@@ -487,5 +573,6 @@ export function useArtifact(roomId: string, artifactId: string) {
     syncDraft: store.syncDraft,
     closeConflicts: store.closeConflicts,
     revert: store.revert,
+    undo: store.undo,
   };
 }

@@ -165,7 +165,12 @@ function StageSurface({ roomId, role, me, artifactId, onDraftModeChange }: Stage
   const draftView = view === "draft";
   const watchView = view.startsWith("draft:");
   const historic = view.startsWith("version:");
-  const conflict = draftView ? artifact.conflict : null;
+  const conflict =
+    artifact.conflict?.action === "undo"
+      ? artifact.conflict
+      : draftView
+        ? artifact.conflict
+        : null;
   const canChange = canEdit && !!draft && draftView && !conflict;
   const blockId = canChange && draft.blocks.some(({ id }) => id === editingId) ? editingId : null;
   const canInsert = canChange && draft.blocks.length < MAX_BLOCKS;
@@ -315,7 +320,13 @@ function StageSurface({ roomId, role, me, artifactId, onDraftModeChange }: Stage
           disabled={!canEdit || !!artifact.action}
           working={!!artifact.action}
           error={artifact.actionError}
-          onSubmit={(resolutions) => void artifact.syncDraft(conflict.action, { resolutions })}
+          onSubmit={(resolutions) => {
+            if (conflict.action === "undo") {
+              void artifact.undo(conflict.versionN, resolutions);
+            } else {
+              void artifact.syncDraft(conflict.action, { resolutions });
+            }
+          }}
           onReturn={artifact.closeConflicts}
         />
       ) : (

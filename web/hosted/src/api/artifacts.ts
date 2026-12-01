@@ -14,6 +14,8 @@ export type ArtifactSummary = {
   updatedAt: string;
 };
 
+export type VersionOrigin = "push" | "merge" | "revert" | "undo" | "auto" | "create" | "rename";
+
 export type VersionSummary = {
   id: string;
   n: number;
@@ -25,7 +27,19 @@ export type VersionSummary = {
   stats: ChangeStats;
   merged: boolean;
   revertedFrom: number | null;
+  origin?: VersionOrigin;
+  sourceMessages?: string[];
   createdAt: string;
+};
+
+export type ArtifactAutoEventData = {
+  artifactId: string;
+  versionId: string;
+  n: number;
+  summary: string;
+  stats: ChangeStats;
+  messageIds: string[];
+  created: boolean;
 };
 
 export type Version = VersionSummary & { blocks: Block[] };
@@ -207,6 +221,12 @@ export const artifactsApi = {
     return request<{ version: VersionSummary }>(`${artifactPath(id)}/revert`, {
       method: "POST",
       body: { n },
+    });
+  },
+  undo(id: string, n: number, resolutions?: Resolutions) {
+    return request<{ version: VersionSummary }>(`${artifactPath(id)}/versions/${n}/undo`, {
+      method: "POST",
+      body: resolutions ? { resolutions } : {},
     });
   },
   saveDraft(id: string, body: DraftInput) {
