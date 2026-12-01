@@ -4,8 +4,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
+    "dev:hosted": "vite -c vite.hosted.config.ts --host 127.0.0.1",
+    "dev:mock": "node hosted/dev/mock-api.mjs",
     "typecheck": "tsc --noEmit",
-    "build": "tsc --noEmit && vite build"
+    "build": "tsc --noEmit && vite build && vite build -c vite.hosted.config.ts"
   },
   "dependencies": {
     "@ai-sdk/react": "4.0.167",
