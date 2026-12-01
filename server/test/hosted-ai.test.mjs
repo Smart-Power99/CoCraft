@@ -11,6 +11,7 @@ const upstreamKey = "fixture-default-gateway-key";
 
 async function fakeUpstream(t) {
   const received = [];
+  let requestCount = 0;
   let resolveNext;
   const server = createServer(async (req, res) => {
     if (req.url !== "/v1/chat/completions" || req.headers.authorization !== "Bearer " + upstreamKey) {
@@ -19,6 +20,7 @@ async function fakeUpstream(t) {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString());
+    requestCount++;
     const closed = once(res, "close");
     const begin = () => {
       if (!res.headersSent) res.writeHead(200, { "Content-Type": "text/event-stream" });
@@ -58,6 +60,7 @@ async function fakeUpstream(t) {
     server.closeAllConnections();
   }));
   return {
+    get requestCount() { return requestCount; },
     next() {
       if (received.length) return Promise.resolve(received.shift());
       return bounded(new Promise(resolve => { resolveNext = resolve; }), "等待上游 AI 请求超时");
@@ -97,12 +100,16 @@ const reasoningOf = (stream, id) => waitFor(stream, frame => frame.event === "re
 const finalOf = (stream, id) => waitFor(stream, frame => frame.event === "message"
   && frame.data.id === id && frame.data.status !== "streaming");
 
+async function writeSkill(app, slug, { name = slug, description, body }) {
+  await mkdir(join(app.skillsDir, slug));
+  await writeFile(join(app.skillsDir, slug, "SKILL.md"),
+    `---\nname: ${slug}\ndescription: ${description}\nmetadata:\n  display-name: ${name}\n---\n${body}\n`);
+}
+
 test("AI 向所有成员推送两种网关字段的思考和正文，重连恢复思考，后续上下文只含正文", { timeout: 15_000 }, async t => {
   const up = await fakeUpstream(t);
   const app = await hosted(t, up.env);
-  await mkdir(join(app.skillsDir, "planning"));
-  await writeFile(join(app.skillsDir, "planning/SKILL.md"),
-    "---\nname: planning\ndescription: 制定计划\n---\n保留原话并列出分歧。\n");
+  await writeSkill(app, "planning", { description: "制定计划", body: "保留原话并列出分歧。" });
   await app.start();
   const owner = await app.setup("小林");
   const room = await createRoom(app, owner, "讨论室");
@@ -214,12 +221,42 @@ test("AI 向所有成员推送两种网关字段的思考和正文，重连恢�
   await finalStream.close();
 });
 
-test("自动技能最多两步，第二步收到技能正文且关闭工具", { timeout: 12_000 }, async t => {
+test("自动技能正文共 6000 个字符时，只请求一次并传入所有技能的完整信息", { timeout: 12_000 }, async t => {
   const up = await fakeUpstream(t);
   const app = await hosted(t, up.env);
-  await mkdir(join(app.skillsDir, "planning"));
-  await writeFile(join(app.skillsDir, "planning/SKILL.md"),
-    "---\nname: planning\ndescription: 制定计划\n---\n保留成员原话并列出分歧。\n");
+  const planning = { name: "房间计划", description: "制定计划", body: "保留成员原话并列出分歧。" };
+  const summary = { name: "讨论小结", description: "总结会议", body: "列出待办事项和负责成员。" };
+  summary.body += "🧭".repeat(6000 - Array.from(planning.body + summary.body).length);
+  await Promise.all([writeSkill(app, "planning", planning), writeSkill(app, "summary", summary)]);
+  await app.start();
+  const owner = await app.setup();
+  const room = await createRoom(app, owner);
+  const stream = await subscribe(app, room, owner, 1);
+  const { data } = await ask(app, room, owner, "auto-inline", "整理讨论中决定的后续任务");
+  const request = await up.next();
+  assert.equal(request.body.tools, undefined);
+  const system = request.body.messages[0];
+  assert.equal(system.role, "system");
+  for (const { name, description, body } of [planning, summary]) {
+    for (const part of [name, description, body]) assert.ok(system.content.includes(part));
+  }
+  assert.match(system.content, /最合适的一项，普通讨论直接回答。不要提到「技能」/);
+  request.write("下周按清单推进。");
+  assert.equal((await deltaOf(stream, data.aiMessage.id)).data.text, "下周按清单推进。");
+  request.done();
+  assert.equal((await finalOf(stream, data.aiMessage.id)).data.status, "done");
+  assert.equal(up.requestCount, 1);
+  await stream.close();
+});
+
+test("自动技能正文超过 6000 个字符时走工具流程，思考照常推送", { timeout: 12_000 }, async t => {
+  const up = await fakeUpstream(t);
+  const app = await hosted(t, up.env);
+  const instructions = "保留成员原话并列出分歧。";
+  await Promise.all([
+    writeSkill(app, "planning", { description: "制定计划", body: instructions.padEnd(3000, "计") }),
+    writeSkill(app, "summary", { description: "总结会议", body: "总".repeat(3001) }),
+  ]);
   await app.start();
   const owner = await app.setup();
   const room = await createRoom(app, owner);
@@ -247,27 +284,28 @@ test("自动技能最多两步，第二步收到技能正文且关闭工具", { 
   assert.equal(final.data.text, "技能已应用");
   assert.equal(final.data.reasoning, reasoning);
   assert.ok(final.data.reasoningMs > 0);
+  assert.equal(up.requestCount, 2);
   await stream.close();
 });
 
-test("自动技能下模型不调用工具时，第一步的文本照常流式推送", { timeout: 12_000 }, async t => {
+test("自动技能的工具流程中，模型直接回答时首步正文照常流式推送", { timeout: 12_000 }, async t => {
   const up = await fakeUpstream(t);
   const app = await hosted(t, up.env);
-  await mkdir(join(app.skillsDir, "planning"));
-  await writeFile(join(app.skillsDir, "planning/SKILL.md"),
-    "---\nname: planning\ndescription: 制定计划\n---\n保留成员原话。\n");
+  await writeSkill(app, "planning", { description: "制定计划", body: "保留成员原话。".padEnd(6001, "计") });
   await app.start();
   const owner = await app.setup();
   const room = await createRoom(app, owner);
   const stream = await subscribe(app, room, owner, 1);
   const { data } = await ask(app, room, owner, "auto-direct-1", "周六几点集合？");
   const first = await up.next();
+  assert.equal(first.body.tools[0].function.name, "load_skill");
   first.write("周六下午两点在南门集合。\n");
   // 换行后应立即放行，不必等这一步结束
   assert.equal((await deltaOf(stream, data.aiMessage.id)).data.text, "周六下午两点在南门集合。\n");
   first.write("日落是 17:12。");
   first.done();
   assert.equal((await finalOf(stream, data.aiMessage.id)).data.text, "周六下午两点在南门集合。\n日落是 17:12。");
+  assert.equal(up.requestCount, 1);
   await stream.close();
 });
 

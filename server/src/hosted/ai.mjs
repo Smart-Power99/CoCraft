@@ -10,6 +10,7 @@ const deltaInterval = 80;
 const replyTimeout = 180_000;
 const historyLimit = 24_000;
 const reasoningLimit = 32_000;
+const inlineSkillLimit = 6000;
 const interrupted = { code: "interrupted", message: "服务重启，回复中断" };
 const emptyReply = { code: "empty_reply", message: "模型没有返回文字，请重试或检查模型设置" };
 const timedOut = { code: "timeout", message: "模型回复超时，请稍后重试" };
@@ -43,37 +44,51 @@ function outputOf({ text, reasoning, reasoningMs }) {
   return { text, reasoning, reasoningMs };
 }
 
-function skillInstructions(skills) {
-  const catalog = [...skills.values()].map(({ slug, description }) => `${slug} — ${description}`);
-  if (!catalog.length) return () => ({});
-  const tools = {
-    load_skill: tool({
-      description: "读取本轮技能目录中的一份创作指令",
-      inputSchema: z.object({ slug: z.enum([...skills.keys()]) }),
-      execute: ({ slug }) => {
-        const { name, body } = skills.get(slug);
-        return { name, instructions: body };
-      },
-    }),
-  };
-  return slug => {
-    if (slug !== "auto") {
-      const { name, body } = skills.get(slug);
-      return { additionalSystem: `本轮选用技能「${name}」。\n${body}` };
-    }
+function automaticSkillOptions(skills) {
+  if (!skills.size) return {};
+  const entries = [...skills.values()];
+  const bodyLength = entries.reduce((total, { body }) => total + Array.from(body).length, 0);
+  if (bodyLength <= inlineSkillLimit) {
     return {
-      additionalSystem: ["有符合需求的技能时，先用 load_skill 读取对应说明。普通讨论直接回答。", ...catalog].join("\n"),
-      tools, stopWhen: isStepCount(2),
-      prepareStep: ({ stepNumber, messages }) => {
-        if (stepNumber === 0) return;
-        return {
-          activeTools: [],
-          messages: messages.map(message => message.role === "assistant" && Array.isArray(message.content)
-            ? { ...message, content: message.content.filter(part => part.type !== "reasoning") }
-            : message),
-        };
-      },
+      additionalSystem: [
+        "按需求选用以下最合适的一项，普通讨论直接回答。不要提到「技能」这个说法。",
+        ...entries.map(({ name, description, body }) => `## ${name}\n${description}\n\n${body}`),
+      ].join("\n\n"),
     };
+  }
+
+  const catalog = entries.map(({ slug, description }) => `${slug} — ${description}`);
+  return {
+    additionalSystem: ["有符合需求的技能时，先用 load_skill 读取对应说明。普通讨论直接回答。", ...catalog].join("\n"),
+    tools: {
+      load_skill: tool({
+        description: "读取本轮技能目录中的一份创作指令",
+        inputSchema: z.object({ slug: z.enum([...skills.keys()]) }),
+        execute: ({ slug }) => {
+          const { name, body } = skills.get(slug);
+          return { name, instructions: body };
+        },
+      }),
+    },
+    stopWhen: isStepCount(2),
+    prepareStep: ({ stepNumber, messages }) => {
+      if (stepNumber === 0) return;
+      return {
+        activeTools: [],
+        messages: messages.map(message => message.role === "assistant" && Array.isArray(message.content)
+          ? { ...message, content: message.content.filter(part => part.type !== "reasoning") }
+          : message),
+      };
+    },
+  };
+}
+
+function skillInstructions(skills) {
+  const automatic = automaticSkillOptions(skills);
+  return slug => {
+    if (slug === "auto") return automatic;
+    const { name, body } = skills.get(slug);
+    return { additionalSystem: `本轮选用技能「${name}」。\n${body}` };
   };
 }
 
