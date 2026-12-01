@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import type { Role } from "../api/types";
+import type { Role, RoomAutoState } from "../api/types";
 import { Tape } from "../components/PaperProps";
 import { MAX_TITLE_LENGTH } from "./blocks";
 import { errorMessage } from "./useArtifact";
@@ -7,17 +7,20 @@ import "./stage.css";
 
 type EmptyStageProps = {
   role: Role;
+  auto?: RoomAutoState;
   loading: boolean;
   error: string | null;
   onRetry: () => void;
   onCreate: (title: string) => Promise<unknown>;
 };
 
-export function EmptyStage({ role, loading, error, onRetry, onCreate }: EmptyStageProps) {
+export function EmptyStage({ role, auto, loading, error, onRetry, onCreate }: EmptyStageProps) {
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const autoHintVisible = !!auto?.enabled && auto.status !== "unavailable";
+  const autoWorking = auto?.status === "working";
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -58,9 +61,20 @@ export function EmptyStage({ role, loading, error, onRetry, onCreate }: EmptySta
           </div>
         ) : (
           <div className="cs-empty-body">
+            {autoWorking && (
+              <div className="cs-auto-working" role="status" aria-live="polite">
+                <span className="cs-auto-working__dot" aria-hidden="true" />
+                <span>AI 正在根据聊天整理…</span>
+              </div>
+            )}
             <h2>
               <span className="cs-swipe">这个房间还没有作品。</span>
             </h2>
+            {autoHintVisible && (
+              <p className="cs-empty-auto-hint">
+                也可以直接聊，AI 会把聊到的安排自动整理成方案
+              </p>
+            )}
             {role === "viewer" ? (
               <p className="cs-caption">等房主或编辑成员新建作品后，就可以在这里一起查看。</p>
             ) : creating ? (

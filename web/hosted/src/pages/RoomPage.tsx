@@ -56,6 +56,7 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
     loadError,
     room,
     role,
+    auto,
     members,
     messages,
     pendingMessages,
@@ -72,6 +73,7 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
     stopAi,
     retryAi,
     renameRoom,
+    setAutoOrganize,
     changeMemberRole,
     removeMember,
     leaveRoom,
@@ -431,6 +433,7 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
       ) : (
         <EmptyStage
           role={role}
+          auto={auto}
           loading={artifactsLoading}
           error={artifactsError}
           onRetry={() => void reloadArtifacts()}
@@ -615,11 +618,13 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
             initialTab={panelTab}
             isDesktop={isDesktop}
             room={room}
+            auto={auto}
             myUserId={me.id}
             myRole={role}
             members={members}
             onClose={() => setPanelOpen(false)}
             onRenameRoom={renameRoom}
+            onSetAutoOrganize={setAutoOrganize}
             onChangeMemberRole={changeMemberRole}
             onRemoveMember={removeMember}
             onLeaveRoom={leaveRoom}

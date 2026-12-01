@@ -320,6 +320,44 @@
 }
 .cs-empty-body { display: grid; gap: 14px; }
 .cs-empty-body h2 { margin: 0; font-size: 20px; line-height: 1.4; }
+.cs-empty-auto-hint {
+  margin: 0;
+  padding: 8px 11px;
+  border-left: 2.5px solid var(--marker, #df6b3c);
+  border-radius: 3px;
+  background: var(--pad, #f8f2de);
+  color: var(--ink, #2a2420);
+  font-size: 14px;
+  line-height: 1.55;
+}
+.cs-auto-working {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border: 1px solid var(--pencil-mark, #8e887f);
+  border-radius: 5px 7px 6px 4px;
+  background-color: var(--sticky, #f7e38a);
+  background-image: var(--paper-grain);
+  background-size: 160px 160px;
+  box-shadow: var(--shadow-sticky, 0 2px 6px rgb(58 44 30 / .16));
+  color: var(--ink, #2a2420);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.cs-auto-working__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--marker, #df6b3c);
+  flex: none;
+  animation: cs-auto-pulse 1.8s ease-in-out infinite;
+}
+@keyframes cs-auto-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .35; }
+}
 .cs-empty-actions { display: grid; gap: 12px; justify-items: start; }
 .cs-empty-form { display: grid; gap: 10px; }
 .cs-field-label { display: grid; gap: 6px; font-size: 14px; font-weight: 600; color: var(--ink, #2a2420); }
@@ -505,6 +543,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cs-entry-flash .cs-block-body, .cs-entry-flash .cs-deleted, .cs-original, .cs-new-version { animation: none; }
+  .cs-entry-flash .cs-block-body, .cs-entry-flash .cs-deleted, .cs-original, .cs-new-version, .cs-auto-working__dot { animation: none; }
   .cs-button { transition: none; }
 }

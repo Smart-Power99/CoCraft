@@ -490,6 +490,132 @@ html[data-keyboard="open"] .composer {
   color: var(--red);
 }
 
+/* Room auto-organize setting card */
+.room-auto-card {
+  position: relative;
+  padding: 12px;
+  border-radius: 6px;
+  background-color: var(--pad);
+  background-image: var(--paper-grain);
+  background-size: 160px 160px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.room-auto-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 44px;
+}
+
+.room-auto-card__title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.room-auto-switch {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 4px 10px;
+  border: 1px solid var(--ink);
+  border-radius: 6px 8px 5px 7px;
+  background: var(--paper);
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 140ms ease;
+}
+
+.room-auto-switch:hover:not(:disabled) {
+  background: var(--paper-shade);
+}
+
+.room-auto-switch.is-on {
+  background: var(--hi);
+}
+
+.room-auto-switch:disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+}
+
+.room-auto-switch__track {
+  position: relative;
+  width: 28px;
+  height: 16px;
+  border-radius: 12px;
+  border: 1.5px solid var(--ink);
+  background: var(--paper-shade);
+  flex-shrink: 0;
+}
+
+.room-auto-switch.is-on .room-auto-switch__track {
+  background: var(--paper);
+}
+
+.room-auto-switch__thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--pencil);
+  transition: transform 140ms ease, background-color 140ms ease;
+}
+
+.room-auto-switch.is-on .room-auto-switch__thumb {
+  transform: translateX(12px);
+  background: var(--ink);
+}
+
+.room-auto-state {
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 2px 9px;
+  border: 1px solid var(--pencil-mark);
+  border-radius: 5px 7px 4px 6px;
+  background: var(--paper);
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.room-auto-state.is-on {
+  background: var(--hi);
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.room-auto-card__desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink-soft);
+}
+
+.room-auto-card__note {
+  margin: 0;
+  padding: 6px 9px;
+  border-left: 2.5px solid var(--marker);
+  border-radius: 2px;
+  background: var(--slip);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
 /* Member list: ruled with --rule-blue, role stamps on right (Section 3.8) */
 .member-list {
   list-style: none;
@@ -925,5 +1051,10 @@ html[data-keyboard="open"] .composer {
 
   .ai-status-dot {
     animation: none;
+  }
+
+  .room-auto-switch,
+  .room-auto-switch__thumb {
+    transition: none;
   }
 }
