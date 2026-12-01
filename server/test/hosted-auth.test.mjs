@@ -21,7 +21,7 @@ test("首次设置只创建一个管理员，持久化的是密码哈希和会�
   assert.equal(me.name, "Team");
   assert.equal(me.isAdmin, true);
   assert.deepEqual(me.model, {
-    source: "default", defaultAvailable: false, userGatewayAllowed: true, own: null,
+    source: "default", defaultAvailable: false, vision: false, userGatewayAllowed: true, own: null,
     quota: { used: 0, limit: 30, resetsAt: me.model.quota.resetsAt },
   });
   assert.match(me.model.quota.resetsAt, /T16:00:00\.000Z$/);
@@ -158,7 +158,7 @@ test("个人网关校验地址和换址密钥，数据库加密保存，响应�
   const result = await set(config);
   assert.equal(result.status, 200);
   assert.deepEqual(result.data.me.model.own, {
-    baseURL: "https://gateway.example.test/studio/v1", chatModel: "chat", hasApiKey: true,
+    baseURL: "https://gateway.example.test/studio/v1", chatModel: "chat", hasApiKey: true, vision: false,
   });
   const stored = app.withDatabase(db => db.prepare("SELECT gateway_key_enc FROM users").get().gateway_key_enc);
   assert.match(stored, /^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);

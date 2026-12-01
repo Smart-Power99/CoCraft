@@ -50,7 +50,7 @@ export function createMessages(db) {
   const page = db.prepare(`${selectMessage} WHERE m.room_id = ? AND m.seq < ? ORDER BY m.seq DESC LIMIT ?`);
   const replay = db.prepare(`${selectMessage} WHERE m.room_id = ? AND m.rev > ? ORDER BY m.rev LIMIT ?`);
   const byClientId = db.prepare(`${selectMessage} WHERE m.room_id = ? AND m.author_id = ? AND m.client_id = ?`);
-  const history = db.prepare(`SELECT m.id, m.kind, m.text, u.nickname AS author_name
+  const history = db.prepare(`SELECT m.id, m.kind, m.text, m.attachments, u.nickname AS author_name
     FROM messages m LEFT JOIN users u ON u.id = m.author_id
     WHERE m.room_id = ? AND m.seq <= ? AND (m.kind = 'user' OR (m.kind = 'ai' AND m.status IN ('done', 'stopped')))
     ORDER BY m.seq DESC LIMIT 40`);
@@ -76,7 +76,7 @@ export function createMessages(db) {
       if (!count) return "";
       return count === 1 ? "[图片]" : `[${count} 张图片]`;
     },
-    history: (roomId, throughSeq) => history.all(roomId, throughSeq),
+    history: (roomId, throughSeq) => history.all(roomId, throughSeq).map(row => ({ ...row, attachments: attachmentsOf(row) })),
     streaming: () => db.prepare(`SELECT id, room_id, text, reasoning, reasoning_ms FROM messages
       WHERE status = 'streaming' ORDER BY room_id, seq`).all(),
     isStreaming: roomId => Boolean(db.prepare("SELECT 1 FROM messages WHERE room_id = ? AND status = 'streaming' LIMIT 1").get(roomId)),

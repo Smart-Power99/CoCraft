@@ -38,7 +38,7 @@ export async function startHosted(config, log = console.log) {
     files = createFileRoutes({ db, config, storage, rooms, signal: shutdown.signal });
     const invites = createInvites(db, config, auth, rooms);
     events = createEvents(messages, auth);
-    ai = createAi({ db, config, rooms, messages, models, events, skills });
+    ai = createAi({ db, config, rooms, messages, models, events, skills, storage });
     ai.recover();
     const route = createRoutes({ auth, models, skills, rooms, invites, messages, events, ai, files, config, signal: shutdown.signal });
     const server = createServer((req, res) => {

@@ -83,8 +83,9 @@ type Me = {
   model: {
     source: "default" | "own";
     defaultAvailable: boolean;          // 管理员是否已配置默认模型
+    vision: boolean;                    // 当前选用的模型是否启用图片
     userGatewayAllowed: boolean;        // 是否允许填写自己的网关
-    own: { baseURL: string; chatModel: string; hasApiKey: boolean } | null;
+    own: { baseURL: string; chatModel: string; hasApiKey: boolean; vision: boolean } | null;
     quota: { used: number; limit: number; resetsAt: string };  // 今天的默认模型用量
   };
 };
@@ -180,11 +181,13 @@ system 消息的 `data` 字段：
 | `GET /api/me` | — | `{ me }`；未登录时返回 401 |
 | `PATCH /api/me` | `{ nickname }` | `{ me }`（新昵称也是新的登录名） |
 | `PUT /api/me/password` | `{ currentPassword, newPassword }` | 204；该用户的其他会话全部失效 |
-| `PUT /api/me/model` | `{ source: "default" }`，或者 `{ source: "own", baseURL, chatModel, apiKey? }` | `{ me }`。`apiKey` 不传表示保留原密钥，传 `""` 表示清除 |
+| `PUT /api/me/model` | `{ source: "default" }`，或者 `{ source: "own", baseURL, chatModel, apiKey?, vision?: boolean }` | `{ me }`。`apiKey` 不传表示保留原密钥，传 `""` 表示清除 |
 | `POST /api/me/model/check` | `{ baseURL, apiKey? }` | `{ models: string[] }`。不传 apiKey 并且地址和已保存的相同时，使用已保存的密钥 |
 | `GET /api/skills` | — | `{ skills: Skill[] }` |
 
 登录、邀请注册和首次设置共用限流计数。已有个人网关密钥时，修改地址须提供 `apiKey`，可显式传 `""` 清空密钥。
+
+新建个人模型设置时，`vision` 默认关闭。地址和模型均相同时，省略 `vision` 会保留原设置。切换到默认模型时，已保存的个人设置仍可从 `me.model.own` 读取。
 
 ### 房间
 
@@ -216,6 +219,8 @@ system 消息的 `data` 字段：
 单张图片默认上限为 10 MiB，宽高各最多 16,384 像素。每人每天最多成功上传 200 张，按服务配置的时区计算。每人在所有房间中同时最多保留 20 张已上传、未发送的图片。超过任一数量上限返回 429 `rate_limited`。未发送的图片超过 24 小时后由后台任务清理。
 
 发消息时，`attachments` 使用上传返回的 `file.id`，可省略或发送空数组。每个文件必须由当前用户上传到本房间，且仍处于未发送状态，否则返回 400 `invalid_input`。有附件时可省略 `text` 或传空字符串。消息和附件绑定同时保存，按同一个 `clientId` 重试时返回原消息及其附件。发送响应、房间详情、分页历史和 SSE 的 `message` 都使用 `FileRef[]`。
+
+AI 上下文用 `[发了 N 张图片]` 标记带图消息。启用视觉后，服务端还会从 AI 上下文最近的 3 条消息中选最多 4 张图片直接发给模型，优先选择较新的消息，保留同一条消息里的附件顺序。
 
 读取时必须是文件所在房间的当前成员。未发送的图片只有上传者可以读取。权限校验先于 ETag 判断。响应包含图片的 `Content-Type`、`Content-Disposition: inline`、`X-Content-Type-Options: nosniff`、带引号的 SHA-256 `ETag` 和 `Cache-Control: private, no-cache`，使浏览器每次复用缓存时都复验成员权限。
 

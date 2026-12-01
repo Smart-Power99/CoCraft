@@ -22,6 +22,7 @@ const environment = common.extend({
   WE_FAMILY_DEFAULT_GATEWAY_URL: z.string().trim().default(""),
   WE_FAMILY_DEFAULT_GATEWAY_KEY: z.string().trim().default(""),
   WE_FAMILY_DEFAULT_CHAT_MODEL: z.string().trim().default(""),
+  WE_FAMILY_DEFAULT_VISION: flag(false),
   WE_FAMILY_DAILY_LIMIT: integer(30),
   WE_FAMILY_DAILY_TOTAL_LIMIT: integer(0),
   WE_FAMILY_ALLOW_USER_GATEWAY: flag(true),
@@ -86,7 +87,7 @@ function defaultGateway(env) {
   }
   const apiKey = env.WE_FAMILY_DEFAULT_GATEWAY_KEY;
   const chatModel = env.WE_FAMILY_DEFAULT_CHAT_MODEL;
-  return baseURL && apiKey && chatModel ? { baseURL, apiKey, chatModel } : null;
+  return baseURL && apiKey && chatModel ? { baseURL, apiKey, chatModel, vision: env.WE_FAMILY_DEFAULT_VISION } : null;
 }
 
 function storageConfig(driver, env) {

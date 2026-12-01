@@ -11,7 +11,7 @@ const gatewayFields = {
 };
 export const modelInput = z.discriminatedUnion("source", [
   z.object({ source: z.literal("default") }),
-  z.object({ source: z.literal("own"), ...gatewayFields, chatModel: z.string().trim().min(1).max(180) }),
+  z.object({ source: z.literal("own"), ...gatewayFields, chatModel: z.string().trim().min(1).max(180), vision: z.boolean().optional() }),
 ]);
 export const checkModelInput = z.object(gatewayFields);
 
@@ -64,11 +64,13 @@ export function createModels(db, config) {
     const day = clock.dayAt(time);
     const own = user.gateway_url && user.gateway_model ? {
       baseURL: user.gateway_url, chatModel: user.gateway_model, hasApiKey: Boolean(user.gateway_key_enc),
+      vision: Boolean(user.gateway_vision),
     } : null;
     return {
       id: user.id, name: user.nickname, isAdmin: Boolean(user.is_admin),
       model: {
         source: user.model_source, defaultAvailable: Boolean(config.defaultGateway),
+        vision: user.model_source === "own" ? Boolean(own?.vision) : Boolean(config.defaultGateway?.vision),
         userGatewayAllowed: config.userGatewayAllowed, own,
         quota: { used: used(user.id, day), limit: config.dailyLimit, resetsAt: clock.resetsAt(time, day) },
       },
@@ -89,9 +91,11 @@ export function createModels(db, config) {
         }
         const encrypted = input.apiKey === undefined ? user.gateway_key_enc
           : input.apiKey ? keys.encrypt(input.apiKey) : null;
+        const sameModel = user.gateway_url === baseURL && user.gateway_model === input.chatModel;
+        const vision = input.vision ?? (sameModel && Boolean(user.gateway_vision));
         db.prepare(`UPDATE users SET model_source = 'own', gateway_url = ?, gateway_model = ?,
-          gateway_key_enc = ?, updated_at = ? WHERE id = ?`)
-          .run(baseURL, input.chatModel, encrypted, now(), user.id);
+          gateway_key_enc = ?, gateway_vision = ?, updated_at = ? WHERE id = ?`)
+          .run(baseURL, input.chatModel, encrypted, Number(vision), now(), user.id);
       }
       return me(readUser.get(user.id));
     },
@@ -117,7 +121,10 @@ export function createModels(db, config) {
           try { apiKey = keys.decrypt(user.gateway_key_enc); }
           catch { fail("model_not_configured", "个人网关的密钥已失效，请在设置里重新填写"); }
         }
-        return { baseURL: user.gateway_url, apiKey, chatModel: user.gateway_model, fetch: userGateway.fetch };
+        return {
+          baseURL: user.gateway_url, apiKey, chatModel: user.gateway_model,
+          vision: Boolean(user.gateway_vision), fetch: userGateway.fetch,
+        };
       }
       if (!config.defaultGateway) fail("default_model_unavailable");
       const day = clock.dayAt(Date.now());

@@ -1,4 +1,5 @@
 import { APICallError, isStepCount, streamText, tool } from "ai";
+import { buffer } from "node:stream/consumers";
 import { z } from "zod";
 import { transaction } from "./db.mjs";
 import { createChatModel } from "./gateway.mjs";
@@ -9,6 +10,8 @@ import { requireWriter, roleName } from "./rooms.mjs";
 const deltaInterval = 80;
 const replyTimeout = 180_000;
 const historyLimit = 24_000;
+const imageHistoryLimit = 3;
+const imageLimit = 4;
 const reasoningLimit = 32_000;
 const inlineSkillLimit = 6000;
 const interrupted = { code: "interrupted", message: "服务重启，回复中断" };
@@ -27,14 +30,37 @@ function generationError(error) {
   };
 }
 
-function contextHistory(messages, trigger) {
+async function imagePart(storage, file, signal) {
+  const { stream, size } = await storage.get(file.storage_key, { signal });
+  try {
+    if (size !== file.size) throw new Error("存储对象大小与记录不一致");
+    const bytes = await buffer(stream);
+    signal.throwIfAborted();
+    if (bytes.length !== size) throw new Error("存储对象读取不完整");
+    return { type: "image", image: bytes, mediaType: file.media_type };
+  } finally {
+    stream.destroy();
+  }
+}
+
+async function contextHistory(messages, trigger, storage, vision, signal) {
   const newestFirst = [];
   let remaining = historyLimit;
+  let imagesLeft = vision ? imageLimit : 0;
   for (const row of messages.history(trigger.roomId, trigger.seq)) {
     const actor = row.id === trigger.id ? `${row.author_name}（点名问 AI）` : row.author_name;
-    const content = row.kind === "user" ? `${actor}：${row.text}` : row.text;
-    remaining -= Array.from(content).length;
+    const count = row.attachments.length;
+    const body = count ? `[发了 ${count} 张图片]${row.text ? " " + row.text : ""}` : row.text;
+    const text = row.kind === "user" ? `${actor}：${body}` : body;
+    remaining -= Array.from(text).length;
     if (remaining < 0) break;
+    let content = text;
+    if (count && imagesLeft && newestFirst.length < imageHistoryLimit) {
+      const files = row.attachments.slice(0, imagesLeft);
+      content = [{ type: "text", text }];
+      for (const file of files) content.push(await imagePart(storage, file, signal));
+      imagesLeft -= files.length;
+    }
     newestFirst.push({ role: row.kind === "ai" ? "assistant" : "user", content });
   }
   return newestFirst.reverse();
@@ -100,7 +126,7 @@ export const postInput = z.object({
   skill: z.string().optional(),
 });
 
-export function createAi({ db, config, rooms, messages, models, events, skills }) {
+export function createAi({ db, config, rooms, messages, models, events, skills, storage }) {
   const active = new Map();
   const skillOptions = skillInstructions(skills);
   const takePost = rateLimit(20, 60_000);
@@ -142,7 +168,7 @@ export function createAi({ db, config, rooms, messages, models, events, skills }
     events.message(final);
   }
 
-  function prompt(room, trigger) {
+  async function prompt(room, trigger, vision, signal) {
     const members = rooms.members(room.id).map(member => `${member.name}（${roleName[member.role]}）`);
     const base = [
       `你是 CoCraft 房间「${room.name}」里的 AI 成员。成员有：${members.join("、")}。`,
@@ -154,7 +180,7 @@ export function createAi({ db, config, rooms, messages, models, events, skills }
     const { additionalSystem, ...options } = skillOptions(trigger.skill ?? "auto");
     return {
       ...options, system: additionalSystem ? base + "\n\n" + additionalSystem : base,
-      messages: contextHistory(messages, trigger),
+      messages: await contextHistory(messages, trigger, storage, vision, signal),
     };
   }
 
@@ -176,7 +202,7 @@ export function createAi({ db, config, rooms, messages, models, events, skills }
       append("text", text);
     };
     try {
-      const request = prompt(room, trigger);
+      const request = await prompt(room, trigger, settings.vision, signal);
       // 自动技能的第一步里，模型常在调用 load_skill 前先说一句"我先读取技能"之类的话。
       // 这段话不该出现在房间里：第一步的文本先暂存，出现工具调用就丢弃；
       // 超过 80 个字符、遇到换行或该步结束仍无工具调用，才当作正文放行。
