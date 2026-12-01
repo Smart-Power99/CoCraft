@@ -8,10 +8,35 @@ const blockIdInput = z.object({ id: z.string() });
 const textInput = z.string();
 const previewLength = 60;
 
-function singleLine(value) {
+export function singleLine(value) {
   const line = value.trim().replace(/\s+/g, " ");
   if (!line) throw new BlockError("请填写一句话说明");
   return Array.from(line).slice(0, 4000).join("");
+}
+
+// 实测（glm-5.3-flash）：插到最前面时 after 会写成 "null"、""、"root"、"__root__" 或干脆不传
+const topAliases = new Set(["", "null", "none", "root", "__root__", "top", "start", "begin", "beginning", "head", "0"]);
+export const isTopAlias = after => after == null || topAliases.has(String(after).trim().toLowerCase());
+
+// 标题块必须以 # 开头；模型常常只写标题文字，这里补上二级标题前缀
+function normalizeHeading(text) {
+  return /^#{1,3} /.test(text.trim()) ? text : `## ${text.trim().replace(/^#+\s*/, "")}`;
+}
+
+// 实测：模型会把「## 时间\n2026年12月2日」整段写进一个标题块，之后改日期时连小节名一起覆盖掉。
+// 标题块只保留第一行，其余内容拆成紧跟其后的段落块。
+export function splitHeading(type, text) {
+  if (type !== "heading" || typeof text !== "string") return { text, body: null };
+  const [first, ...rest] = text.trim().split("\n");
+  const body = rest.join("\n").trim();
+  return { text: normalizeHeading(first), body: body || null };
+}
+
+export function hasChanges(original, { title, blocks }) {
+  return title !== original.title || blocks.length !== original.blocks.length || blocks.some((block, index) => {
+    const previous = original.blocks[index];
+    return block.id !== previous.id || block.type !== previous.type || block.text !== previous.text;
+  });
 }
 
 // The editor operates on a private working copy. Auto-organize, the console and
@@ -40,30 +65,13 @@ export async function runBlockEditor({ settings, snapshot, system, messages, sig
       + "要插到最前面，after 传 null。";
   }
 
-  // 实测（glm-5.3-flash）：插到最前面时 after 会写成 "null"、""、"root"、"__root__" 或干脆不传；
-  // 一次并行插入多块时还会引用自己编出来、实际不存在的 id（如 "h-1"）。
-  // 前一类按"插到最前面"处理；后一类追加到末尾，并在结果里说明，避免整条链失败。
-  const topAliases = new Set(["", "null", "none", "root", "__root__", "top", "start", "begin", "beginning", "head", "0"]);
+  // 一次并行插入多块时模型会引用自己编出来、实际不存在的 id（如 "h-1"）：
+  // 追加到末尾，并在结果里说明，避免整条链失败。
   function insertIndex(after) {
-    if (after == null || topAliases.has(String(after).trim().toLowerCase())) return { index: 0 };
+    if (isTopAlias(after)) return { index: 0 };
     const index = blocks.findIndex(block => block.id === after);
     if (index !== -1) return { index: index + 1 };
     return { index: blocks.length, note: `没有找到块 id「${after}」，已追加到末尾。插入新块后请使用返回的 id。` };
-  }
-
-  // 标题块必须以 # 开头；模型常常只写标题文字，这里补上二级标题前缀
-  function normalizeHeading(type, text) {
-    return type === "heading" && typeof text === "string" && !/^#{1,3} /.test(text.trim())
-      ? `## ${text.trim().replace(/^#+\s*/, "")}` : text;
-  }
-
-  // 实测：模型会把「## 时间\n2026年12月2日」整段写进一个标题块，之后改日期时连小节名一起覆盖掉。
-  // 标题块只保留第一行，其余内容拆成紧跟其后的段落块。
-  function splitHeading(type, text) {
-    if (type !== "heading" || typeof text !== "string") return { text, body: null };
-    const [first, ...rest] = text.trim().split("\n");
-    const body = rest.join("\n").trim();
-    return { text: normalizeHeading(type, first), body: body || null };
   }
 
   function freshId() {
@@ -161,19 +169,14 @@ export async function runBlockEditor({ settings, snapshot, system, messages, sig
   signal?.throwIfAborted();
   if (failed) throw new Error("模型未能完成方案编辑");
 
-  const changed = !outcome?.reason && (snapshot
-    ? title !== original.title || blocks.length !== original.blocks.length || blocks.some((block, index) => {
-      const previous = original.blocks[index];
-      return block.id !== previous.id || block.type !== previous.type || block.text !== previous.text;
-    })
-    : blocks.length > 0);
+  const changed = !outcome?.reason && (snapshot ? hasChanges(original, { title, blocks }) : blocks.length > 0);
   if (!changed) return { changed: false, ...original, summary: "", noChangeReason: outcome?.reason ?? "方案没有变化" };
   // 模型没调 finish 时，按实际改动生成说明（如「改了「时间」等 2 块」），不用空泛的「更新了方案」
   const summary = outcome?.summary ?? (describeEdit(original, { title, blocks }) || lastText || "更新了方案");
   return { changed: true, title, blocks, summary, noChangeReason: null };
 }
 
-function describeEdit(before, after) {
+export function describeEdit(before, after) {
   const byHash = new Map();
   const snapshot = ({ title, blocks }) => ({
     title,
