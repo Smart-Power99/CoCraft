@@ -167,7 +167,13 @@ function createRoomRecord({ name, ownerId, createdAt = new Date().toISOString() 
       enabled: true,
       status: defaultUnavailable ? "unavailable" : "idle",
       artifactId: null,
+      phase: null,
+      messageIds: [],
+      likely: false,
+      startedAt: null,
     },
+    autoJob: null,
+    autoQueue: [],
     members: new Map(), // userId -> { userId, role, joinedAt, lastReadSeq }
     messages: [], // Message[]
   };
@@ -179,6 +185,73 @@ function createRoomRecord({ name, ownerId, createdAt = new Date().toISOString() 
   });
   state.rooms.set(id, room);
   return room;
+}
+
+function serializeAuto(room) {
+  return {
+    enabled: room.auto.enabled,
+    status: room.auto.status,
+    artifactId: room.auto.artifactId,
+    phase: room.auto.phase,
+    messageIds: [...room.auto.messageIds],
+    likely: room.auto.likely,
+    startedAt: room.auto.startedAt,
+  };
+}
+
+function likelyRelevant(text) {
+  const compact = String(text ?? "").replace(/\s+/g, "");
+  if (compact.length < 4) return false;
+  if (/\d|[一二三四五六七八九十两半][点号日月天人个元块位张晚]/.test(compact)) return true;
+  if (
+    /今天|明天|后天|大后天|今晚|明早|周[一二三四五六日天]|星期[一二三四五六日天]|下周|这周|月底|上午|下午|晚上|中午/.test(
+      compact,
+    )
+  ) {
+    return true;
+  }
+  if (
+    /去|到|集合|见面|出发|回来|住|订|买|带|负责|分工|预算|费用|AA|aa|改成|换成|改到|推迟|提前|取消|不去了|定了|确定/.test(
+      compact,
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function resetAutoToIdle(room) {
+  room.auto.status = "idle";
+  room.auto.artifactId = null;
+  room.auto.phase = null;
+  room.auto.messageIds = [];
+  room.auto.likely = false;
+  room.auto.startedAt = null;
+}
+
+function cancelAutoJob(room, emitCancelled = false) {
+  const prevJob = room.autoJob;
+  const prevIds = [...room.auto.messageIds];
+  const wasActive = room.auto.status === "pending" || room.auto.status === "working";
+  if (prevJob) {
+    prevJob.cancelled = true;
+    for (const timer of prevJob.timers) clearTimeout(timer);
+    prevJob.timers = [];
+    room.autoJob = null;
+  }
+  room.autoQueue = [];
+  if (wasActive) {
+    resetAutoToIdle(room);
+    broadcast(room.id, "auto", serializeAuto(room));
+    if (emitCancelled && prevIds.length > 0) {
+      broadcast(room.id, "auto.done", {
+        messageIds: prevIds,
+        outcome: "cancelled",
+        artifactId: null,
+        versionId: null,
+      });
+    }
+  }
 }
 
 function sameBlock(a, b) {
@@ -642,7 +715,6 @@ function seedDemoData() {
       { id: "blkNote1", type: "paragraph", text: "## 待定\n下午行程安排（待大家补充）。" },
     ],
   });
-  picnic.auto.artifactId = planDoc.id;
 
   appendMessage(picnic, {
     kind: "system",
@@ -862,6 +934,405 @@ function startSimulatedAi(room, aiMsg, promptText) {
   };
 
   job.timer = setTimeout(tick, 400);
+}
+
+function makeMockBlockId() {
+  return `blk${crypto.randomBytes(4).toString("hex").slice(0, 5)}`;
+}
+
+function scheduleJobTimer(job, fn, delayMs) {
+  const timer = setTimeout(() => {
+    job.timers = job.timers.filter((t) => t !== timer);
+    if (job.cancelled) return;
+    fn();
+  }, delayMs);
+  job.timers.push(timer);
+  return timer;
+}
+
+function drainAutoQueue(room) {
+  if (!room.auto.enabled || room.auto.status !== "idle") return;
+  if (room.autoQueue.length === 0) return;
+  const queued = room.autoQueue.splice(0, room.autoQueue.length);
+  for (const item of queued) {
+    enqueueAutoMessage(room, item.msg, item.user);
+  }
+}
+
+function enqueueAutoMessage(room, userMsg, user) {
+  if (!room.auto.enabled || room.auto.status === "unavailable" || room.auto.status === "limit") {
+    return;
+  }
+  const text = userMsg.text || "";
+  if (text.includes("[auto-limit]")) {
+    cancelAutoJob(room, false);
+    room.auto.status = "limit";
+    broadcast(room.id, "auto", serializeAuto(room));
+    return;
+  }
+  if (text.includes("[auto-unavailable]")) {
+    cancelAutoJob(room, false);
+    room.auto.status = "unavailable";
+    broadcast(room.id, "auto", serializeAuto(room));
+    return;
+  }
+
+  if (room.auto.status === "working") {
+    room.autoQueue.push({ msg: userMsg, user });
+    return;
+  }
+
+  let job = room.autoJob;
+  if (room.auto.status === "pending" && job && job.stage === "pending") {
+    for (const t of job.timers) clearTimeout(t);
+    job.timers = [];
+    job.batch.push({ msg: userMsg, user });
+  } else {
+    job = {
+      stage: "pending",
+      batch: [{ msg: userMsg, user }],
+      timers: [],
+      cancelled: false,
+    };
+    room.autoJob = job;
+  }
+
+  const batchMsgs = job.batch.map((item) => item.msg);
+  room.auto.status = "pending";
+  room.auto.artifactId = null;
+  room.auto.phase = "waiting";
+  room.auto.messageIds = batchMsgs.map((m) => m.id);
+  room.auto.likely = batchMsgs.some((m) => likelyRelevant(m.text));
+  room.auto.startedAt = null;
+  broadcast(room.id, "auto", serializeAuto(room));
+
+  const waitMs = batchMsgs.some((m) => m.text.includes("[auto-slow]")) ? 2500 : 1200;
+  scheduleJobTimer(job, () => runAutoWorkingPhase(room, job), waitMs);
+}
+
+function runAutoWorkingPhase(room, job) {
+  if (job.cancelled || !room.auto.enabled) return;
+  const batchMsgs = job.batch.map((item) => item.msg);
+  const messageIds = batchMsgs.map((m) => m.id);
+  const combinedRaw = batchMsgs.map((m) => m.text).join(" ");
+  const compactLen = combinedRaw.replace(/\s+/g, "").length;
+
+  // Pre-filter: total non-whitespace length < 4 skips without auto.done
+  if (compactLen < 4) {
+    room.autoJob = null;
+    resetAutoToIdle(room);
+    broadcast(room.id, "auto", serializeAuto(room));
+    drainAutoQueue(room);
+    return;
+  }
+
+  job.stage = "working";
+  const roomArtifacts = Array.from(state.artifacts.values())
+    .filter((a) => a.roomId === room.id)
+    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  const targetArtifact = roomArtifacts[0] ?? null;
+
+  room.auto.status = "working";
+  room.auto.artifactId = targetArtifact?.id ?? null;
+  room.auto.phase = "reading";
+  room.auto.messageIds = messageIds;
+  room.auto.likely = batchMsgs.some((m) => likelyRelevant(m.text));
+  room.auto.startedAt = new Date().toISOString();
+  broadcast(room.id, "auto", serializeAuto(room));
+
+  const readingMs = combinedRaw.includes("[auto-slow]") ? 1200 : 650;
+  const thinkingMs = combinedRaw.includes("[auto-slow]") ? 3500 : 2100;
+
+  scheduleJobTimer(
+    job,
+    () => {
+      if (job.cancelled || !room.auto.enabled) return;
+      room.auto.phase = "thinking";
+      broadcast(room.id, "auto", serializeAuto(room));
+
+      scheduleJobTimer(
+        job,
+        () => {
+          if (job.cancelled || !room.auto.enabled) return;
+
+          if (combinedRaw.includes("[auto-fail]")) {
+            room.autoJob = null;
+            resetAutoToIdle(room);
+            broadcast(room.id, "auto", serializeAuto(room));
+            broadcast(room.id, "auto.done", {
+              messageIds,
+              outcome: "failed",
+              artifactId: targetArtifact?.id ?? null,
+              versionId: null,
+            });
+            drainAutoQueue(room);
+            return;
+          }
+
+          if (combinedRaw.includes("天气")) {
+            room.autoJob = null;
+            resetAutoToIdle(room);
+            broadcast(room.id, "auto", serializeAuto(room));
+            broadcast(room.id, "auto.done", {
+              messageIds,
+              outcome: "no_change",
+              artifactId: targetArtifact?.id ?? null,
+              versionId: null,
+            });
+            drainAutoQueue(room);
+            return;
+          }
+
+          startAutoWritingPhase(room, job, targetArtifact);
+        },
+        thinkingMs,
+      );
+    },
+    readingMs,
+  );
+}
+
+function startAutoWritingPhase(room, job, targetArtifact) {
+  if (job.cancelled || !room.auto.enabled) return;
+  const batchMsgs = job.batch.map((item) => item.msg);
+  const messageIds = batchMsgs.map((m) => m.id);
+  const lastUser = job.batch[job.batch.length - 1]?.user ?? null;
+  const combinedRaw = batchMsgs.map((m) => m.text).join("；");
+  const cleanText =
+    combinedRaw.replace(/\[auto-[a-z-]+\]/g, "").trim() || combinedRaw.trim() || "聊天补充";
+
+  room.auto.phase = "writing";
+  broadcast(room.id, "auto", serializeAuto(room));
+
+  const frames = [];
+  let commitFn;
+
+  if (!targetArtifact) {
+    const title = `${room.name}方案`;
+    const headText = `# ${title}`;
+    const bodyText = `## 安排\n${cleanText}`;
+    const bodyChars = Array.from(bodyText);
+
+    frames.push({
+      artifactId: null,
+      baseVersionId: null,
+      title,
+      blocks: [{ id: "P0000001", type: "heading", text: headText }],
+      newIds: ["P0000001"],
+      changedIds: [],
+      removedIds: [],
+      typingId: "P0000001",
+    });
+
+    for (let end = 6; end < bodyChars.length; end += 6) {
+      frames.push({
+        artifactId: null,
+        baseVersionId: null,
+        title,
+        blocks: [
+          { id: "P0000001", type: "heading", text: headText },
+          { id: "P0000002", type: "paragraph", text: bodyChars.slice(0, end).join("") },
+        ],
+        newIds: ["P0000001", "P0000002"],
+        changedIds: [],
+        removedIds: [],
+        typingId: "P0000002",
+      });
+    }
+    frames.push({
+      artifactId: null,
+      baseVersionId: null,
+      title,
+      blocks: [
+        { id: "P0000001", type: "heading", text: headText },
+        { id: "P0000002", type: "paragraph", text: bodyText },
+      ],
+      newIds: ["P0000001", "P0000002"],
+      changedIds: [],
+      removedIds: [],
+      typingId: "P0000002",
+    });
+
+    commitFn = () => {
+      const ownerRef = userRef(room.ownerId) ?? (lastUser ? userRef(lastUser.id) : null);
+      const { artifact } = createArtifactRecord({
+        roomId: room.id,
+        title,
+        createdBy: ownerRef,
+        authorKind: "ai",
+        origin: "create",
+        message: "新建空白方案",
+        blocks: [],
+      });
+      const version = appendArtifactVersion(artifact, {
+        title,
+        blocks: [
+          { id: makeMockBlockId(), type: "heading", text: headText },
+          { id: makeMockBlockId(), type: "paragraph", text: bodyText },
+        ],
+        authorKind: "ai",
+        author: null,
+        origin: "auto",
+        sourceMessages: messageIds,
+        message: cleanText.slice(0, 32),
+      });
+      return { artifact, version, created: true };
+    };
+  } else {
+    const head = targetArtifact.versions[targetArtifact.versions.length - 1];
+    const baseBlocks = head.blocks.map((b) => ({ ...b }));
+    const wantDelete =
+      (combinedRaw.includes("取消") ||
+        combinedRaw.includes("删掉") ||
+        combinedRaw.includes("[auto-delete]")) &&
+      baseBlocks.length >= 3;
+    const removedBlock = wantDelete ? baseBlocks[baseBlocks.length - 1] : null;
+    const removedIds = removedBlock ? [removedBlock.id] : [];
+    const workingBase = removedBlock ? baseBlocks.slice(0, -1) : baseBlocks;
+
+    const editIndex = workingBase.length >= 2 ? 1 : workingBase.length > 0 ? 0 : -1;
+    const wantAdd =
+      workingBase.length < 2 ||
+      combinedRaw.includes("新增") ||
+      combinedRaw.includes("待定") ||
+      combinedRaw.includes("[auto-add]");
+
+    const addition = `\n补充：${cleanText}`;
+    const addChars = Array.from(addition);
+    const modBlock = editIndex >= 0 ? workingBase[editIndex] : null;
+
+    if (modBlock) {
+      for (let end = 6; end < addChars.length; end += 6) {
+        const partialBlocks = workingBase.map((b, idx) =>
+          idx === editIndex ? { ...b, text: b.text + addChars.slice(0, end).join("") } : { ...b },
+        );
+        frames.push({
+          artifactId: targetArtifact.id,
+          baseVersionId: head.id,
+          title: head.title,
+          blocks: partialBlocks,
+          newIds: [],
+          changedIds: [modBlock.id],
+          removedIds,
+          typingId: modBlock.id,
+        });
+      }
+      const fullModBlocks = workingBase.map((b, idx) =>
+        idx === editIndex ? { ...b, text: b.text + addition } : { ...b },
+      );
+      frames.push({
+        artifactId: targetArtifact.id,
+        baseVersionId: head.id,
+        title: head.title,
+        blocks: fullModBlocks,
+        newIds: [],
+        changedIds: [modBlock.id],
+        removedIds,
+        typingId: modBlock.id,
+      });
+    }
+
+    const newBlockText = `## 新增事项\n${cleanText}`;
+    if (wantAdd) {
+      const baseWithMod = modBlock
+        ? workingBase.map((b, idx) => (idx === editIndex ? { ...b, text: b.text + addition } : { ...b }))
+        : workingBase;
+      const newChars = Array.from(newBlockText);
+      const changedIds = modBlock ? [modBlock.id] : [];
+      for (let end = 6; end < newChars.length; end += 6) {
+        frames.push({
+          artifactId: targetArtifact.id,
+          baseVersionId: head.id,
+          title: head.title,
+          blocks: [
+            ...baseWithMod,
+            { id: "P0000001", type: "paragraph", text: newChars.slice(0, end).join("") },
+          ],
+          newIds: ["P0000001"],
+          changedIds,
+          removedIds,
+          typingId: "P0000001",
+        });
+      }
+      frames.push({
+        artifactId: targetArtifact.id,
+        baseVersionId: head.id,
+        title: head.title,
+        blocks: [...baseWithMod, { id: "P0000001", type: "paragraph", text: newBlockText }],
+        newIds: ["P0000001"],
+        changedIds,
+        removedIds,
+        typingId: "P0000001",
+      });
+    }
+
+    commitFn = () => {
+      const latestHead = targetArtifact.versions[targetArtifact.versions.length - 1];
+      const latestBase = latestHead.blocks.map((b) => ({ ...b }));
+      const trimmed = removedBlock
+        ? latestBase.filter((b) => b.id !== removedBlock.id)
+        : latestBase;
+      const finalBlocks = modBlock
+        ? trimmed.map((b) => (b.id === modBlock.id ? { ...b, text: b.text + addition } : b))
+        : trimmed;
+      if (wantAdd) {
+        finalBlocks.push({ id: makeMockBlockId(), type: "paragraph", text: newBlockText });
+      }
+      const version = appendArtifactVersion(targetArtifact, {
+        title: latestHead.title,
+        blocks: finalBlocks,
+        authorKind: "ai",
+        author: null,
+        origin: "auto",
+        sourceMessages: messageIds,
+        message: cleanText.slice(0, 32),
+      });
+      return { artifact: targetArtifact, version, created: false };
+    };
+  }
+
+  let frameIndex = 0;
+  const emitNextFrame = () => {
+    if (job.cancelled || !room.auto.enabled) return;
+    if (frameIndex < frames.length) {
+      broadcast(room.id, "auto.preview", frames[frameIndex++]);
+      scheduleJobTimer(job, emitNextFrame, 150);
+      return;
+    }
+
+    const { artifact, version, created } = commitFn();
+    const sysMsg = appendMessage(room, {
+      kind: "system",
+      text: created
+        ? `AI 根据聊天新建了方案「${artifact.title}」`
+        : `AI 根据聊天更新了「${artifact.title}」v${version.n}：${version.message}`,
+      author: null,
+      event: "artifact.auto",
+      data: {
+        artifactId: artifact.id,
+        versionId: version.id,
+        n: version.n,
+        summary: version.message,
+        stats: version.stats,
+        messageIds,
+        created,
+      },
+    });
+    // Per auto-live.md 1.3: artifact.auto is sent before auto.done
+    broadcast(room.id, "message", sysMsg, sysMsg.rev);
+    room.autoJob = null;
+    resetAutoToIdle(room);
+    broadcast(room.id, "auto", serializeAuto(room));
+    broadcast(room.id, "auto.done", {
+      messageIds,
+      outcome: "changed",
+      artifactId: artifact.id,
+      versionId: version.id,
+    });
+    drainAutoQueue(room);
+  };
+
+  emitNextFrame();
 }
 
 // ===== Request handler =====
@@ -1547,7 +2018,7 @@ const server = http.createServer(async (req, res) => {
       messages: recent,
       hasMore: total > recent.length,
       rev: room.seq,
-      auto: { ...room.auto },
+      auto: serializeAuto(room),
     });
   }
 
@@ -1561,8 +2032,8 @@ const server = http.createServer(async (req, res) => {
         return sendError(res, 422, "default_model_unavailable", "管理员还没有配置默认模型。");
       }
       room.auto.enabled = body.autoOrganize;
-      if (!body.autoOrganize && (room.auto.status === "pending" || room.auto.status === "working")) {
-        room.auto.status = "idle";
+      if (!body.autoOrganize) {
+        cancelAutoJob(room, true);
       }
       const sysMsg = appendMessage(room, {
         kind: "system",
@@ -1572,10 +2043,10 @@ const server = http.createServer(async (req, res) => {
         data: { by: userRef(user.id), autoOrganize: body.autoOrganize },
       });
       broadcast(room.id, "message", sysMsg, sysMsg.rev);
-      broadcast(room.id, "auto", { ...room.auto });
+      broadcast(room.id, "auto", serializeAuto(room));
       return sendJson(res, 200, {
         room: { id: room.id, name: room.name, ownerId: room.ownerId, createdAt: room.createdAt },
-        auto: { ...room.auto },
+        auto: serializeAuto(room),
       });
     }
     const name = String(body.name ?? "").trim();
@@ -1745,92 +2216,8 @@ const server = http.createServer(async (req, res) => {
       });
       broadcast(room.id, "message", aiMsg, aiMsg.rev);
       startSimulatedAi(room, aiMsg, text);
-    } else if (room.auto.enabled && room.auto.status !== "unavailable" && room.auto.status !== "limit") {
-      if (text.includes("[auto-limit]")) {
-        room.auto.status = "limit";
-        broadcast(room.id, "auto", { ...room.auto });
-      } else if (text.includes("[auto-unavailable]")) {
-        room.auto.status = "unavailable";
-        broadcast(room.id, "auto", { ...room.auto });
-      } else if (text.replace(/\s+/g, "").length >= 4) {
-        const delayMs = text.includes("[auto-slow]") ? 4000 : 1200;
-        const roomArtifacts = Array.from(state.artifacts.values())
-          .filter((a) => a.roomId === room.id)
-          .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
-        const targetArtifact = roomArtifacts[0] ?? null;
-        room.auto.status = "working";
-        room.auto.artifactId = targetArtifact?.id ?? null;
-        broadcast(room.id, "auto", { ...room.auto });
-        setTimeout(() => {
-          if (!room.auto.enabled) {
-            room.auto.status = "idle";
-            broadcast(room.id, "auto", { ...room.auto });
-            return;
-          }
-          const cleanText = text.replace(/\[auto-[a-z]+\]/g, "").trim() || text;
-          let artifact = targetArtifact;
-          let version;
-          let created = false;
-          if (!artifact) {
-            created = true;
-            const createdDoc = createArtifactRecord({
-              roomId: room.id,
-              title: `${room.name}方案`,
-              createdBy: userRef(user.id),
-              authorKind: "ai",
-              origin: "auto",
-              sourceMessages: [userMsg.id],
-              message: cleanText.slice(0, 30),
-              blocks: [
-                { id: "blkAutoH", type: "heading", text: `# ${room.name}方案` },
-                { id: "blkAuto1", type: "paragraph", text: `## 安排\n${cleanText}` },
-              ],
-            });
-            artifact = createdDoc.artifact;
-            version = createdDoc.version;
-          } else {
-            const head = artifact.versions[artifact.versions.length - 1];
-            const nextBlocks = head.blocks.map((b, i) =>
-              i === 1
-                ? { ...b, text: `${b.text}\n补充：${cleanText}` }
-                : { ...b },
-            );
-            if (nextBlocks.length < 2) {
-              nextBlocks.push({ id: `blk${Date.now().toString(36).slice(-5)}`, type: "paragraph", text: cleanText });
-            }
-            version = appendArtifactVersion(artifact, {
-              title: head.title,
-              blocks: nextBlocks,
-              authorKind: "ai",
-              author: null,
-              origin: "auto",
-              sourceMessages: [userMsg.id],
-              message: cleanText.slice(0, 32),
-            });
-          }
-          room.auto.status = "idle";
-          room.auto.artifactId = artifact.id;
-          const sysMsg = appendMessage(room, {
-            kind: "system",
-            text: created
-              ? `AI 根据聊天新建了方案「${artifact.title}」`
-              : `AI 根据聊天更新了「${artifact.title}」v${version.n}：${version.message}`,
-            author: null,
-            event: "artifact.auto",
-            data: {
-              artifactId: artifact.id,
-              versionId: version.id,
-              n: version.n,
-              summary: version.message,
-              stats: version.stats,
-              messageIds: [userMsg.id],
-              created,
-            },
-          });
-          broadcast(room.id, "message", sysMsg, sysMsg.rev);
-          broadcast(room.id, "auto", { ...room.auto });
-        }, delayMs);
-      }
+    } else {
+      enqueueAutoMessage(room, userMsg, user);
     }
 
     return sendJson(res, 201, { message: userMsg, aiMessage: aiMsg });
