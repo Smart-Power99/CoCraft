@@ -3,6 +3,8 @@ import { api } from "../api/client";
 import { isApiError, type InvitePreview } from "../api/types";
 import { Avatar } from "../components/Avatar";
 import { BrandMark } from "../components/BrandMark";
+import { InkRule, Stamp, Tape } from "../components/PaperProps";
+import { Ink } from "../ink";
 import { navigate } from "../lib/router";
 import { formatExpiryDate, formatInviteRemaining } from "../lib/time";
 import { formatErrorMessage, validateNickname, validatePassword } from "../lib/validation";
@@ -20,6 +22,19 @@ function invalidTitle(reason: InvalidReason): string {
       return "这条邀请链接已过期";
     case "revoked":
       return "这条邀请链接已被撤销";
+    case "full":
+      return "房间已满";
+    case "invalid":
+      return "链接无效";
+  }
+}
+
+function invalidStamp(reason: InvalidReason): string {
+  switch (reason) {
+    case "expired":
+      return "已过期";
+    case "revoked":
+      return "已撤销";
     case "full":
       return "房间已满";
     case "invalid":
@@ -194,8 +209,7 @@ export function InvitePage({ token }: InvitePageProps) {
     }
   }
 
-  const roleDescription =
-    preview?.role === "viewer" ? "只读 · 只能查看" : "编辑 · 可以发言和邀请";
+  const roleNote = preview?.role === "viewer" ? "只能查看" : "可以发言和邀请";
 
   return (
     <main className="entry-page">
@@ -204,23 +218,34 @@ export function InvitePage({ token }: InvitePageProps) {
           <BrandMark />
         </div>
 
-        <section className="entry-card">
+        <section className="entry-card ink-host">
+          <Tape position="top" />
+          <Ink seed={`invite-card-${token.slice(0, 8)}`} shape="rect" radius={4} className="ink-frame--pencil" />
+
           {loading ? (
             <p className="loading-line">加载中…</p>
           ) : loadError ? (
             <div className="stack-md">
-              <h1 className="entry-title">暂时无法打开邀请</h1>
+              <h1 className="entry-title">
+                <span className="hi-title">暂时无法打开邀请</span>
+              </h1>
               <p className="entry-desc">{loadError}</p>
               <button
                 type="button"
-                className="btn btn--secondary btn--full"
+                className="btn btn--secondary btn--full ink-host"
                 onClick={() => void fetchPreview()}
               >
-                重试
+                <Ink seed="invite-load-retry" shape="rect" radius={6} className="ink-frame--ink" />
+                <span className="btn__label">重试</span>
               </button>
             </div>
           ) : invalidReason ? (
-            <div className="stack-md">
+            <div className="stack-md invite-invalid">
+              <div className="invite-invalid__stamp">
+                <Stamp variant="status" seed={`invite-invalid-${invalidReason}`}>
+                  {invalidStamp(invalidReason)}
+                </Stamp>
+              </div>
               <h1 className="entry-title">{invalidTitle(invalidReason)}</h1>
               <p className="entry-desc">请让邀请你的人重新发一条。</p>
               <div className="entry-foot-actions">
@@ -243,11 +268,21 @@ export function InvitePage({ token }: InvitePageProps) {
                   <Avatar userId={preview.inviter} name={preview.inviter} />
                   <span className="invite-inviter__text">{preview.inviter} 邀请你加入</span>
                 </div>
-                <h1 className="invite-room-name">{preview.room.name}</h1>
+                <h1 className="invite-room-name">
+                  <span className="hi-title">{preview.room.name}</span>
+                </h1>
                 <dl className="invite-meta">
                   <div className="invite-meta__row">
                     <dt>角色</dt>
-                    <dd>{roleDescription}</dd>
+                    <dd className="invite-meta__role">
+                      <Stamp
+                        variant={preview.role === "viewer" ? "role-viewer" : "role-editor"}
+                        seed="invite-role-stamp"
+                      >
+                        {preview.role === "viewer" ? "只读" : "编辑"}
+                      </Stamp>
+                      <span>{roleNote}</span>
+                    </dd>
                   </div>
                   <div className="invite-meta__row">
                     <dt>人数</dt>
@@ -260,6 +295,7 @@ export function InvitePage({ token }: InvitePageProps) {
                     </dd>
                   </div>
                 </dl>
+                <InkRule seed="invite-head-rule" dashed tone="pencil" className="invite-head__rule" />
               </header>
 
               {formError ? (
@@ -273,21 +309,25 @@ export function InvitePage({ token }: InvitePageProps) {
                   <p className="entry-desc">你已在这个房间里</p>
                   <button
                     type="button"
-                    className="btn btn--primary btn--full"
+                    className="btn btn--primary btn--full ink-host"
                     onClick={() => navigate(`/rooms/${encodeURIComponent(preview.roomId!)}`)}
                   >
-                    进入房间
+                    <Ink seed="invite-enter-room" shape="rect" radius={6} className="ink-frame--ink" />
+                    <span className="btn__label">进入房间</span>
                   </button>
                 </div>
               ) : me ? (
                 <div className="stack-sm">
                   <button
                     type="button"
-                    className="btn btn--primary btn--full"
+                    className="btn btn--primary btn--full ink-host"
                     disabled={submitting}
                     onClick={() => void handleAcceptLoggedIn()}
                   >
-                    {submitting ? "正在加入…" : `以 ${me.name} 的身份加入`}
+                    <Ink seed="invite-accept-btn" shape="rect" radius={6} className="ink-frame--ink" />
+                    <span className="btn__label">
+                      {submitting ? "正在加入…" : `以 ${me.name} 的身份加入`}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -305,25 +345,27 @@ export function InvitePage({ token }: InvitePageProps) {
                       type="button"
                       role="tab"
                       aria-selected={tab === "register"}
-                      className={`segmented__btn${tab === "register" ? " is-active" : ""}`}
+                      className={`segmented__btn ink-host${tab === "register" ? " is-active" : ""}`}
                       onClick={() => {
                         setTab("register");
                         setFormError(null);
                       }}
                     >
-                      我是新成员
+                      <Ink seed="inv-tab-reg" shape="rect" radius={6} className="ink-frame--ink" />
+                      <span className="btn__label">我是新成员</span>
                     </button>
                     <button
                       type="button"
                       role="tab"
                       aria-selected={tab === "login"}
-                      className={`segmented__btn${tab === "login" ? " is-active" : ""}`}
+                      className={`segmented__btn ink-host${tab === "login" ? " is-active" : ""}`}
                       onClick={() => {
                         setTab("login");
                         setFormError(null);
                       }}
                     >
-                      我已有账号
+                      <Ink seed="inv-tab-login" shape="rect" radius={6} className="ink-frame--ink" />
+                      <span className="btn__label">我已有账号</span>
                     </button>
                   </div>
 
@@ -333,31 +375,37 @@ export function InvitePage({ token }: InvitePageProps) {
                         <label className="field__label" htmlFor="inv-reg-nick">
                           昵称
                         </label>
-                        <input
-                          id="inv-reg-nick"
-                          className="input"
-                          type="text"
-                          autoComplete="username"
-                          maxLength={20}
-                          value={nickname}
-                          onChange={(e) => setNickname(e.target.value)}
-                          required
-                        />
+                        <span className="ink-input ink-host">
+                          <Ink seed="inv-reg-nick-in" shape="rect" radius={6} className="ink-frame--pencil" />
+                          <input
+                            id="inv-reg-nick"
+                            className="input"
+                            type="text"
+                            autoComplete="username"
+                            maxLength={20}
+                            value={nickname}
+                            onChange={(e) => setNickname(e.target.value)}
+                            required
+                          />
+                        </span>
                       </div>
 
                       <div className="field">
                         <label className="field__label" htmlFor="inv-reg-pass">
                           密码
                         </label>
-                        <input
-                          id="inv-reg-pass"
-                          className="input"
-                          type="password"
-                          autoComplete="new-password"
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
-                          required
-                        />
+                        <span className="ink-input ink-host">
+                          <Ink seed="inv-reg-pass-in" shape="rect" radius={6} className="ink-frame--pencil" />
+                          <input
+                            id="inv-reg-pass"
+                            className="input"
+                            type="password"
+                            autoComplete="new-password"
+                            value={password}
+                            onChange={(e) => setPassword(e.target.value)}
+                            required
+                          />
+                        </span>
                         <p className="field__hint">至少 8 位</p>
                       </div>
 
@@ -365,19 +413,23 @@ export function InvitePage({ token }: InvitePageProps) {
                         <label className="field__label" htmlFor="inv-reg-confirm">
                           确认密码
                         </label>
-                        <input
-                          id="inv-reg-confirm"
-                          className="input"
-                          type="password"
-                          autoComplete="new-password"
-                          value={confirmPassword}
-                          onChange={(e) => setConfirmPassword(e.target.value)}
-                          required
-                        />
+                        <span className="ink-input ink-host">
+                          <Ink seed="inv-reg-confirm-in" shape="rect" radius={6} className="ink-frame--pencil" />
+                          <input
+                            id="inv-reg-confirm"
+                            className="input"
+                            type="password"
+                            autoComplete="new-password"
+                            value={confirmPassword}
+                            onChange={(e) => setConfirmPassword(e.target.value)}
+                            required
+                          />
+                        </span>
                       </div>
 
-                      <button className="btn btn--primary btn--full" type="submit" disabled={submitting}>
-                        {submitting ? "正在加入…" : "加入房间"}
+                      <button className="btn btn--primary btn--full ink-host" type="submit" disabled={submitting}>
+                        <Ink seed="inv-reg-submit" shape="rect" radius={6} className="ink-frame--ink" />
+                        <span className="btn__label">{submitting ? "正在加入…" : "加入房间"}</span>
                       </button>
                     </form>
                   ) : (
@@ -386,34 +438,41 @@ export function InvitePage({ token }: InvitePageProps) {
                         <label className="field__label" htmlFor="inv-login-nick">
                           昵称
                         </label>
-                        <input
-                          id="inv-login-nick"
-                          className="input"
-                          type="text"
-                          autoComplete="username"
-                          value={nickname}
-                          onChange={(e) => setNickname(e.target.value)}
-                          required
-                        />
+                        <span className="ink-input ink-host">
+                          <Ink seed="inv-login-nick-in" shape="rect" radius={6} className="ink-frame--pencil" />
+                          <input
+                            id="inv-login-nick"
+                            className="input"
+                            type="text"
+                            autoComplete="username"
+                            value={nickname}
+                            onChange={(e) => setNickname(e.target.value)}
+                            required
+                          />
+                        </span>
                       </div>
 
                       <div className="field">
                         <label className="field__label" htmlFor="inv-login-pass">
                           密码
                         </label>
-                        <input
-                          id="inv-login-pass"
-                          className="input"
-                          type="password"
-                          autoComplete="current-password"
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
-                          required
-                        />
+                        <span className="ink-input ink-host">
+                          <Ink seed="inv-login-pass-in" shape="rect" radius={6} className="ink-frame--pencil" />
+                          <input
+                            id="inv-login-pass"
+                            className="input"
+                            type="password"
+                            autoComplete="current-password"
+                            value={password}
+                            onChange={(e) => setPassword(e.target.value)}
+                            required
+                          />
+                        </span>
                       </div>
 
-                      <button className="btn btn--primary btn--full" type="submit" disabled={submitting}>
-                        {submitting ? "正在登录…" : "登录并加入"}
+                      <button className="btn btn--primary btn--full ink-host" type="submit" disabled={submitting}>
+                        <Ink seed="inv-login-submit" shape="rect" radius={6} className="ink-frame--ink" />
+                        <span className="btn__label">{submitting ? "正在登录…" : "登录并加入"}</span>
                       </button>
                     </form>
                   )}

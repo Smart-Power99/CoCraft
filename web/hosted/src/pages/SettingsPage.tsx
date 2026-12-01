@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../api/client";
 import { isApiError } from "../api/types";
+import { InkRule, Tape } from "../components/PaperProps";
+import { Ink } from "../ink";
 import { navigate } from "../lib/router";
 import { formatErrorMessage, validateNickname, validatePassword } from "../lib/validation";
 import { useApp } from "../state/AppContext";
@@ -203,40 +205,50 @@ export function SettingsPage({ isDesktop }: SettingsPageProps) {
     await logout({ redirectToLogin: true });
   }
 
-  return (
-    <div className="settings-page">
+  const content = (
+    <>
       {!isDesktop ? (
-        <header className="topbar topbar--room">
-          <div className="topbar__left">
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="返回房间列表"
-              onClick={() => navigate("/")}
-            >
-              <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                <path
-                  d="M12.5 4.5L7 10l5.5 5.5"
-                  stroke="currentColor"
-                  strokeWidth="1.75"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </button>
-            <h1 className="topbar__title">设置</h1>
-          </div>
-        </header>
+        <div className="room-topbar-wrap">
+          <header className="topbar topbar--room">
+            <div className="topbar__left">
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="返回房间列表"
+                onClick={() => navigate("/")}
+              >
+                <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <path
+                    d="M12.5 4.5L7 10l5.5 5.5"
+                    stroke="currentColor"
+                    strokeWidth="1.9"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </button>
+              <h1 className="topbar__title">
+                <span className="hi-title">设置</span>
+              </h1>
+            </div>
+          </header>
+          <InkRule seed="settings-topbar-rule" tone="pencil" />
+        </div>
       ) : null}
 
       <div className="settings-scroll">
         <div className="settings-inner">
-          {isDesktop ? <h1 className="settings-heading">设置</h1> : null}
+          {isDesktop ? (
+            <h1 className="settings-heading">
+              <span className="hi-title">设置</span>
+            </h1>
+          ) : null}
 
           {/* 1. 昵称 */}
-          <section className="settings-card" aria-labelledby="sec-nickname">
+          <section className="settings-card ink-host" aria-labelledby="sec-nickname">
+            <Ink seed="settings-card-nick" shape="rect" radius={4} className="ink-frame--pencil" />
             <h2 id="sec-nickname" className="settings-card__title">
-              昵称
+              <span className="hi-title">昵称</span>
             </h2>
             <form className="form-stack" onSubmit={handleSaveNickname} noValidate>
               <div className="field">
@@ -244,20 +256,24 @@ export function SettingsPage({ isDesktop }: SettingsPageProps) {
                   显示昵称
                 </label>
                 <div className="inline-field">
-                  <input
-                    id="set-nickname"
-                    className="input"
-                    type="text"
-                    maxLength={20}
-                    value={nickname}
-                    onChange={(e) => setNickname(e.target.value)}
-                  />
+                  <span className="ink-input ink-host">
+                    <Ink seed="set-nick-in" shape="rect" radius={6} className="ink-frame--pencil" />
+                    <input
+                      id="set-nickname"
+                      className="input"
+                      type="text"
+                      maxLength={20}
+                      value={nickname}
+                      onChange={(e) => setNickname(e.target.value)}
+                    />
+                  </span>
                   <button
                     type="submit"
-                    className="btn btn--primary"
+                    className="btn btn--primary ink-host"
                     disabled={nickBusy || !nickname.trim()}
                   >
-                    {nickBusy ? "保存中…" : "保存"}
+                    <Ink seed="set-nick-save" shape="rect" radius={6} className="ink-frame--ink" />
+                    <span className="btn__label">{nickBusy ? "保存中…" : "保存"}</span>
                   </button>
                 </div>
                 <p className="field__hint">登录时也用这个昵称。</p>
@@ -274,37 +290,44 @@ export function SettingsPage({ isDesktop }: SettingsPageProps) {
           </section>
 
           {/* 2. 密码 */}
-          <section className="settings-card" aria-labelledby="sec-password">
+          <section className="settings-card ink-host" aria-labelledby="sec-password">
+            <Ink seed="settings-card-pass" shape="rect" radius={4} className="ink-frame--pencil" />
             <h2 id="sec-password" className="settings-card__title">
-              密码
+              <span className="hi-title">密码</span>
             </h2>
             <form className="form-stack" onSubmit={handleSavePassword} noValidate>
               <div className="field">
                 <label className="field__label" htmlFor="set-cur-pass">
                   当前密码
                 </label>
-                <input
-                  id="set-cur-pass"
-                  className="input"
-                  type="password"
-                  autoComplete="current-password"
-                  value={currentPassword}
-                  onChange={(e) => setCurrentPassword(e.target.value)}
-                />
+                <span className="ink-input ink-host">
+                  <Ink seed="set-cur-pass-in" shape="rect" radius={6} className="ink-frame--pencil" />
+                  <input
+                    id="set-cur-pass"
+                    className="input"
+                    type="password"
+                    autoComplete="current-password"
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                  />
+                </span>
               </div>
 
               <div className="field">
                 <label className="field__label" htmlFor="set-new-pass">
                   新密码
                 </label>
-                <input
-                  id="set-new-pass"
-                  className="input"
-                  type="password"
-                  autoComplete="new-password"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                />
+                <span className="ink-input ink-host">
+                  <Ink seed="set-new-pass-in" shape="rect" radius={6} className="ink-frame--pencil" />
+                  <input
+                    id="set-new-pass"
+                    className="input"
+                    type="password"
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                  />
+                </span>
                 <p className="field__hint">至少 8 位</p>
               </div>
 
@@ -312,14 +335,17 @@ export function SettingsPage({ isDesktop }: SettingsPageProps) {
                 <label className="field__label" htmlFor="set-confirm-pass">
                   确认新密码
                 </label>
-                <input
-                  id="set-confirm-pass"
-                  className="input"
-                  type="password"
-                  autoComplete="new-password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                />
+                <span className="ink-input ink-host">
+                  <Ink seed="set-confirm-pass-in" shape="rect" radius={6} className="ink-frame--pencil" />
+                  <input
+                    id="set-confirm-pass"
+                    className="input"
+                    type="password"
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                  />
+                </span>
               </div>
 
               {passMsg ? (
@@ -332,20 +358,28 @@ export function SettingsPage({ isDesktop }: SettingsPageProps) {
               ) : null}
 
               <div>
-                <button type="submit" className="btn btn--primary" disabled={passBusy}>
-                  {passBusy ? "修改中…" : "修改密码"}
+                <button type="submit" className="btn btn--primary ink-host" disabled={passBusy}>
+                  <Ink seed="set-pass-save" shape="rect" radius={6} className="ink-frame--ink" />
+                  <span className="btn__label">{passBusy ? "修改中…" : "修改密码"}</span>
                 </button>
               </div>
             </form>
           </section>
 
           {/* 3. 模型 */}
-          <section className="settings-card" aria-labelledby="sec-model">
+          <section className="settings-card ink-host" aria-labelledby="sec-model">
+            <Ink seed="settings-card-model" shape="rect" radius={4} className="ink-frame--pencil" />
             <h2 id="sec-model" className="settings-card__title">
-              模型
+              <span className="hi-title">模型</span>
             </h2>
             <form className="form-stack" onSubmit={handleSaveModel} noValidate>
-              <label className={`radio-card${source === "default" ? " is-selected" : ""}`}>
+              <label className={`radio-card ink-host${source === "default" ? " is-selected" : ""}`}>
+                <Ink
+                  seed="radio-default"
+                  shape="rect"
+                  radius={6}
+                  className={source === "default" ? "ink-frame--ink" : "ink-frame--pencil"}
+                />
                 <div className="radio-card__head">
                   <input
                     type="radio"
@@ -386,7 +420,13 @@ export function SettingsPage({ isDesktop }: SettingsPageProps) {
               </label>
 
               {me.model.userGatewayAllowed ? (
-                <div className={`radio-card${source === "own" ? " is-selected" : ""}`}>
+                <div className={`radio-card ink-host${source === "own" ? " is-selected" : ""}`}>
+                  <Ink
+                    seed="radio-own"
+                    shape="rect"
+                    radius={6}
+                    className={source === "own" ? "ink-frame--ink" : "ink-frame--pencil"}
+                  />
                   <label className="radio-card__head">
                     <input
                       type="radio"
@@ -413,14 +453,17 @@ export function SettingsPage({ isDesktop }: SettingsPageProps) {
                         <label className="field__label" htmlFor="set-gw-url">
                           网关地址
                         </label>
-                        <input
-                          id="set-gw-url"
-                          className="input input--mono"
-                          type="url"
-                          placeholder="https://gateway.example.com/v1"
-                          value={baseURL}
-                          onChange={(e) => setBaseURL(e.target.value)}
-                        />
+                        <span className="ink-input ink-host">
+                          <Ink seed="set-gw-url-in" shape="rect" radius={6} className="ink-frame--pencil" />
+                          <input
+                            id="set-gw-url"
+                            className="input input--mono"
+                            type="url"
+                            placeholder="https://gateway.example.com/v1"
+                            value={baseURL}
+                            onChange={(e) => setBaseURL(e.target.value)}
+                          />
+                        </span>
                         <p className="field__hint">必须使用 https 公网地址</p>
                       </div>
 
@@ -429,27 +472,31 @@ export function SettingsPage({ isDesktop }: SettingsPageProps) {
                           密钥
                         </label>
                         <div className="inline-field">
-                          <input
-                            id="set-gw-key"
-                            className="input input--mono"
-                            type={showKey ? "text" : "password"}
-                            autoComplete="off"
-                            disabled={clearKey}
-                            placeholder={
-                              me.model.own?.hasApiKey && !clearKey
-                                ? "已保存，留空表示不变"
-                                : "输入网关密钥"
-                            }
-                            value={apiKey}
-                            onChange={(e) => setApiKey(e.target.value)}
-                          />
+                          <span className="ink-input ink-host">
+                            <Ink seed="set-gw-key-in" shape="rect" radius={6} className="ink-frame--pencil" />
+                            <input
+                              id="set-gw-key"
+                              className="input input--mono"
+                              type={showKey ? "text" : "password"}
+                              autoComplete="off"
+                              disabled={clearKey}
+                              placeholder={
+                                me.model.own?.hasApiKey && !clearKey
+                                  ? "已保存，留空表示不变"
+                                  : "输入网关密钥"
+                              }
+                              value={apiKey}
+                              onChange={(e) => setApiKey(e.target.value)}
+                            />
+                          </span>
                           <button
                             type="button"
-                            className="btn btn--secondary btn--compact"
+                            className="btn btn--secondary btn--compact ink-host"
                             disabled={clearKey}
                             onClick={() => setShowKey((prev) => !prev)}
                           >
-                            {showKey ? "隐藏" : "显示"}
+                            <Ink seed="set-gw-key-toggle" shape="rect" radius={6} className="ink-frame--ink" />
+                            <span className="btn__label">{showKey ? "隐藏" : "显示"}</span>
                           </button>
                         </div>
                         {me.model.own?.hasApiKey ? (
@@ -474,11 +521,14 @@ export function SettingsPage({ isDesktop }: SettingsPageProps) {
                       <div>
                         <button
                           type="button"
-                          className="btn btn--secondary"
+                          className="btn btn--secondary ink-host"
                           disabled={checkingModels || !baseURL.trim()}
                           onClick={() => void handleCheckModels()}
                         >
-                          {checkingModels ? "正在读取…" : "读取模型列表"}
+                          <Ink seed="set-gw-check" shape="rect" radius={6} className="ink-frame--ink" />
+                          <span className="btn__label">
+                            {checkingModels ? "正在读取…" : "读取模型列表"}
+                          </span>
                         </button>
                       </div>
 
@@ -488,11 +538,12 @@ export function SettingsPage({ isDesktop }: SettingsPageProps) {
                             <button
                               key={modelName}
                               type="button"
-                              className={`model-choice${chatModel === modelName ? " is-active" : ""}`}
+                              className={`model-choice ink-host${chatModel === modelName ? " is-active" : ""}`}
                               aria-pressed={chatModel === modelName}
                               onClick={() => setChatModel(modelName)}
                             >
-                              {modelName}
+                              <Ink seed={`model-${modelName}`} shape="rect" radius={6} className="ink-frame--ink" />
+                              <span className="btn__label">{modelName}</span>
                             </button>
                           ))}
                         </div>
@@ -502,14 +553,17 @@ export function SettingsPage({ isDesktop }: SettingsPageProps) {
                         <label className="field__label" htmlFor="set-gw-model">
                           对话模型
                         </label>
-                        <input
-                          id="set-gw-model"
-                          className="input input--mono"
-                          type="text"
-                          placeholder="例如 studio-chat"
-                          value={chatModel}
-                          onChange={(e) => setChatModel(e.target.value)}
-                        />
+                        <span className="ink-input ink-host">
+                          <Ink seed="set-gw-model-in" shape="rect" radius={6} className="ink-frame--pencil" />
+                          <input
+                            id="set-gw-model"
+                            className="input input--mono"
+                            type="text"
+                            placeholder="例如 studio-chat"
+                            value={chatModel}
+                            onChange={(e) => setChatModel(e.target.value)}
+                          />
+                        </span>
                       </div>
                     </div>
                   ) : null}
@@ -526,29 +580,50 @@ export function SettingsPage({ isDesktop }: SettingsPageProps) {
               ) : null}
 
               <div>
-                <button type="submit" className="btn btn--primary" disabled={modelBusy}>
-                  {modelBusy ? "保存中…" : "保存"}
+                <button type="submit" className="btn btn--primary ink-host" disabled={modelBusy}>
+                  <Ink seed="set-model-save" shape="rect" radius={6} className="ink-frame--ink" />
+                  <span className="btn__label">{modelBusy ? "保存中…" : "保存"}</span>
                 </button>
               </div>
             </form>
           </section>
 
           {/* 4. 账号 */}
-          <section className="settings-card" aria-labelledby="sec-account">
+          <section className="settings-card ink-host" aria-labelledby="sec-account">
+            <Ink seed="settings-card-account" shape="rect" radius={4} className="ink-frame--pencil" />
             <h2 id="sec-account" className="settings-card__title">
-              账号
+              <span className="hi-title">账号</span>
             </h2>
             <button
               type="button"
-              className="btn btn--danger-outline"
+              className="btn btn--danger-outline ink-host"
               disabled={loggingOut}
               onClick={() => void handleLogout()}
             >
-              {loggingOut ? "正在退出…" : "退出登录"}
+              <Ink seed="settings-logout" shape="rect" radius={6} className="ink-frame--red" />
+              <span className="btn__label">{loggingOut ? "正在退出…" : "退出登录"}</span>
             </button>
           </section>
         </div>
       </div>
+    </>
+  );
+
+  if (!isDesktop) {
+    return (
+      <div className="settings-page settings-page--mobile">
+        <div className="page-sheet">
+          <Tape position="top" />
+          {content}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="settings-page page-sheet">
+      <Tape position="top" />
+      {content}
     </div>
   );
 }

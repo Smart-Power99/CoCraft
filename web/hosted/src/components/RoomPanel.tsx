@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { api } from "../api/client";
 import { isApiError, type Invite, type Member, type Role, type RoomDetail } from "../api/types";
+import { Ink } from "../ink";
 import { copyToClipboard } from "../lib/clipboard";
 import { formatInviteRemaining } from "../lib/time";
 import { formatErrorMessage, formatRoleLabel, validateRoomName } from "../lib/validation";
 import { useApp } from "../state/AppContext";
 import { Avatar } from "./Avatar";
 import { CopyFallback } from "./CopyFallback";
+import { InkRule, Stamp, Tape, type StampVariant } from "./PaperProps";
 
 type RoomPanelProps = {
   open: boolean;
@@ -22,6 +24,12 @@ type RoomPanelProps = {
   onRemoveMember: (userId: string) => Promise<void>;
   onLeaveRoom: () => Promise<void>;
 };
+
+function roleStampVariant(role: Role): StampVariant {
+  if (role === "owner") return "role-owner";
+  if (role === "editor") return "role-editor";
+  return "role-viewer";
+}
 
 export function RoomPanel({
   open,
@@ -239,7 +247,11 @@ export function RoomPanel({
   const panelBody = (
     <div className="panel__content">
       <div className="panel__header">
-        {!isDesktop ? <div className="sheet__handle" aria-hidden="true" /> : null}
+        {!isDesktop ? (
+          <div className="sheet__handle" aria-hidden="true">
+            <Ink seed="sheet-drag-handle" shape="line" strokeWidth={2.6} className="ink-frame--pencil" />
+          </div>
+        ) : null}
         <div className="panel__top-row">
           <div className="panel__room-title-wrap">
             {renaming ? (
@@ -247,15 +259,18 @@ export function RoomPanel({
                 <label className="sr-only" htmlFor="rename-room-input">
                   房间名
                 </label>
-                <input
-                  id="rename-room-input"
-                  className="input"
-                  type="text"
-                  maxLength={40}
-                  value={nameInput}
-                  onChange={(e) => setNameInput(e.target.value)}
-                  autoFocus
-                />
+                <span className="ink-input ink-host">
+                  <Ink seed="rename-room-in" shape="rect" radius={6} className="ink-frame--pencil" />
+                  <input
+                    id="rename-room-input"
+                    className="input"
+                    type="text"
+                    maxLength={40}
+                    value={nameInput}
+                    onChange={(e) => setNameInput(e.target.value)}
+                    autoFocus
+                  />
+                </span>
                 {renameError ? (
                   <p className="field-error" role="alert">
                     {renameError}
@@ -264,7 +279,7 @@ export function RoomPanel({
                 <div className="panel__rename-actions">
                   <button
                     type="button"
-                    className="btn btn--secondary btn--compact"
+                    className="btn btn--secondary btn--compact ink-host"
                     disabled={renameBusy}
                     onClick={() => {
                       setRenaming(false);
@@ -272,20 +287,26 @@ export function RoomPanel({
                       setRenameError(null);
                     }}
                   >
-                    取消
+                    <Ink seed="rename-cancel" shape="rect" radius={6} className="ink-frame--ink" />
+                    <span className="btn__label">取消</span>
                   </button>
                   <button
                     type="submit"
-                    className="btn btn--primary btn--compact"
+                    className="btn btn--primary btn--compact ink-host"
                     disabled={renameBusy || !nameInput.trim()}
                   >
-                    {renameBusy ? "保存中…" : "保存"}
+                    <Ink seed="rename-save" shape="rect" radius={6} className="ink-frame--ink" />
+                    <span className="btn__label">{renameBusy ? "保存中…" : "保存"}</span>
                   </button>
                 </div>
               </form>
             ) : (
               <>
-                <h2 className="panel__room-name">{room.name}</h2>
+                <h2 className="panel__room-name">
+                  <span className="hi-title">
+                    <span className="hi-title__text">{room.name}</span>
+                  </span>
+                </h2>
                 {myRole === "owner" ? (
                   <button
                     type="button"
@@ -319,23 +340,26 @@ export function RoomPanel({
               type="button"
               role="tab"
               aria-selected={tab === "members"}
-              className={`segmented__btn${tab === "members" ? " is-active" : ""}`}
+              className={`segmented__btn ink-host${tab === "members" ? " is-active" : ""}`}
               onClick={() => setTab("members")}
             >
-              成员 {members.length}
+              <Ink seed="panel-tab-members" shape="rect" radius={6} className="ink-frame--ink" />
+              <span className="btn__label">成员 {members.length}</span>
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={tab === "invites"}
-              className={`segmented__btn${tab === "invites" ? " is-active" : ""}`}
+              className={`segmented__btn ink-host${tab === "invites" ? " is-active" : ""}`}
               onClick={() => setTab("invites")}
             >
-              邀请
+              <Ink seed="panel-tab-invites" shape="rect" radius={6} className="ink-frame--ink" />
+              <span className="btn__label">邀请</span>
             </button>
           </div>
         )}
       </div>
+      <InkRule seed="panel-head-rule" tone="pencil" />
 
       <div className="panel__scroll">
         {tab === "members" || myRole === "viewer" ? (
@@ -362,19 +386,21 @@ export function RoomPanel({
                         <div className="inline-confirm__actions">
                           <button
                             type="button"
-                            className="btn btn--secondary btn--compact"
+                            className="btn btn--secondary btn--compact ink-host"
                             disabled={isBusy}
                             onClick={() => setConfirmRemoveId(null)}
                           >
-                            取消
+                            <Ink seed={`rm-cancel-${member.id}`} shape="rect" radius={6} className="ink-frame--ink" />
+                            <span className="btn__label">取消</span>
                           </button>
                           <button
                             type="button"
-                            className="btn btn--danger btn--compact"
+                            className="btn btn--danger btn--compact ink-host"
                             disabled={isBusy}
                             onClick={() => void handleConfirmRemove(member)}
                           >
-                            {isBusy ? "移除中…" : "移除"}
+                            <Ink seed={`rm-confirm-${member.id}`} shape="rect" radius={6} className="ink-frame--ink" />
+                            <span className="btn__label">{isBusy ? "移除中…" : "移除"}</span>
                           </button>
                         </div>
                       </div>
@@ -386,19 +412,21 @@ export function RoomPanel({
                         <div className="inline-confirm__actions">
                           <button
                             type="button"
-                            className="btn btn--secondary btn--compact"
+                            className="btn btn--secondary btn--compact ink-host"
                             disabled={isBusy}
                             onClick={() => setConfirmLeave(false)}
                           >
-                            取消
+                            <Ink seed="leave-cancel" shape="rect" radius={6} className="ink-frame--ink" />
+                            <span className="btn__label">取消</span>
                           </button>
                           <button
                             type="button"
-                            className="btn btn--danger btn--compact"
+                            className="btn btn--danger btn--compact ink-host"
                             disabled={isBusy}
                             onClick={() => void handleConfirmLeave()}
                           >
-                            {isBusy ? "离开中…" : "离开"}
+                            <Ink seed="leave-confirm" shape="rect" radius={6} className="ink-frame--ink" />
+                            <span className="btn__label">{isBusy ? "离开中…" : "离开"}</span>
                           </button>
                         </div>
                       </div>
@@ -409,31 +437,38 @@ export function RoomPanel({
                           <div className="member-item__info">
                             <div className="member-item__name-row">
                               <span className="member-item__name">{member.name}</span>
-                              {isSelf ? <span className="badge badge--pine">我</span> : null}
+                              {isSelf ? <span className="badge badge--me">我</span> : null}
                             </div>
-                            <span className="member-item__role">
-                              {formatRoleLabel(member.role)}
-                            </span>
                           </div>
+                          <Stamp
+                            variant={roleStampVariant(member.role)}
+                            seed={`member-role-${member.id}`}
+                          >
+                            {formatRoleLabel(member.role)}
+                          </Stamp>
                         </div>
 
                         {myRole === "owner" && !isSelf && member.role !== "owner" ? (
                           <div className="member-item__actions">
                             <button
                               type="button"
-                              className="btn btn--secondary btn--compact"
+                              className="btn btn--secondary btn--compact ink-host"
                               disabled={isBusy}
                               onClick={() => void handleToggleRole(member)}
                             >
-                              {member.role === "viewer" ? "设为编辑" : "设为只读"}
+                              <Ink seed={`role-btn-${member.id}`} shape="rect" radius={6} className="ink-frame--ink" />
+                              <span className="btn__label">
+                                {member.role === "viewer" ? "设为编辑" : "设为只读"}
+                              </span>
                             </button>
                             <button
                               type="button"
-                              className="btn btn--danger-outline btn--compact"
+                              className="btn btn--danger-outline btn--compact ink-host"
                               disabled={isBusy}
                               onClick={() => setConfirmRemoveId(member.id)}
                             >
-                              移除
+                              <Ink seed={`rm-btn-${member.id}`} shape="rect" radius={6} className="ink-frame--red" />
+                              <span className="btn__label">移除</span>
                             </button>
                           </div>
                         ) : null}
@@ -442,11 +477,12 @@ export function RoomPanel({
                           <div className="member-item__actions">
                             <button
                               type="button"
-                              className="btn btn--danger-outline btn--compact"
+                              className="btn btn--danger-outline btn--compact ink-host"
                               disabled={isBusy}
                               onClick={() => setConfirmLeave(true)}
                             >
-                              离开房间
+                              <Ink seed="leave-room-btn" shape="rect" radius={6} className="ink-frame--red" />
+                              <span className="btn__label">离开房间</span>
                             </button>
                           </div>
                         ) : null}
@@ -459,25 +495,28 @@ export function RoomPanel({
           </div>
         ) : (
           <div className="panel__section">
-            <div className="invite-gen">
+            <div className="invite-gen ink-host">
+              <Ink seed="invite-gen-box" shape="rect" radius={6} className="ink-frame--pencil" />
               <div className="invite-gen__group">
                 <span className="field__label">角色</span>
                 <div className="segmented segmented--compact" role="group" aria-label="邀请角色">
                   <button
                     type="button"
-                    className={`segmented__btn${inviteRole === "editor" ? " is-active" : ""}`}
+                    className={`segmented__btn ink-host${inviteRole === "editor" ? " is-active" : ""}`}
                     aria-pressed={inviteRole === "editor"}
                     onClick={() => setInviteRole("editor")}
                   >
-                    编辑
+                    <Ink seed="inv-role-editor" shape="rect" radius={6} className="ink-frame--ink" />
+                    <span className="btn__label">编辑</span>
                   </button>
                   <button
                     type="button"
-                    className={`segmented__btn${inviteRole === "viewer" ? " is-active" : ""}`}
+                    className={`segmented__btn ink-host${inviteRole === "viewer" ? " is-active" : ""}`}
                     aria-pressed={inviteRole === "viewer"}
                     onClick={() => setInviteRole("viewer")}
                   >
-                    只读
+                    <Ink seed="inv-role-viewer" shape="rect" radius={6} className="ink-frame--ink" />
+                    <span className="btn__label">只读</span>
                   </button>
                 </div>
               </div>
@@ -495,11 +534,12 @@ export function RoomPanel({
                     <button
                       key={val}
                       type="button"
-                      className={`segmented__btn${expiresIn === val ? " is-active" : ""}`}
+                      className={`segmented__btn ink-host${expiresIn === val ? " is-active" : ""}`}
                       aria-pressed={expiresIn === val}
                       onClick={() => setExpiresIn(val)}
                     >
-                      {label}
+                      <Ink seed={`inv-exp-${val}`} shape="rect" radius={6} className="ink-frame--ink" />
+                      <span className="btn__label">{label}</span>
                     </button>
                   ))}
                 </div>
@@ -507,11 +547,12 @@ export function RoomPanel({
 
               <button
                 type="button"
-                className="btn btn--primary btn--full"
+                className="btn btn--primary btn--full ink-host"
                 disabled={creatingInvite}
                 onClick={() => void handleCreateInvite()}
               >
-                {creatingInvite ? "正在生成…" : "生成邀请链接"}
+                <Ink seed="create-invite-btn" shape="rect" radius={6} className="ink-frame--ink" />
+                <span className="btn__label">{creatingInvite ? "正在生成…" : "生成邀请链接"}</span>
               </button>
             </div>
 
@@ -524,7 +565,9 @@ export function RoomPanel({
             {invitesLoading ? (
               <p className="loading-line">加载中…</p>
             ) : invites.length === 0 ? (
-              <p className="empty-invites">还没有生效中的邀请</p>
+              <div className="sticky-note sticky-note--compact">
+                <p className="empty-invites">还没有生效中的邀请</p>
+              </div>
             ) : (
               <ul className="invite-list" role="list">
                 {invites.map((inv) => {
@@ -537,62 +580,80 @@ export function RoomPanel({
                   return (
                     <li
                       key={inv.id}
-                      className={`invite-card${isHighlighted ? " is-highlighted" : ""}`}
+                      className={`invite-ticket-wrap${isHighlighted ? " is-highlighted" : ""}`}
                     >
-                      <div className="invite-card__meta">
-                        <span>
-                          {formatRoleLabel(inv.role)} · {formatInviteRemaining(inv.expiresAt)} · 已有{" "}
-                          {inv.uses} 人加入
-                        </span>
-                        {myRole === "owner" ? (
-                          <span className="invite-card__creator">{inv.createdBy.name} 生成</span>
-                        ) : null}
-                      </div>
+                      <div className={`invite-ticket${isHighlighted ? " is-highlighted" : ""}`}>
+                        <div className="invite-ticket__body">
+                          <div className="invite-ticket__top">
+                            <Stamp
+                              variant={roleStampVariant(inv.role)}
+                              seed={`inv-role-${inv.id}`}
+                            >
+                              {formatRoleLabel(inv.role)}
+                            </Stamp>
+                            <span className="invite-ticket__expiry">
+                              {formatInviteRemaining(inv.expiresAt)}
+                            </span>
+                          </div>
+                          <div className="invite-ticket__sub">
+                            <span>已有 {inv.uses} 人加入</span>
+                            {myRole === "owner" ? (
+                              <span className="invite-card__creator">· {inv.createdBy.name} 生成</span>
+                            ) : null}
+                          </div>
+                          <div className="invite-card__url" title={fullUrl}>
+                            {fullUrl}
+                          </div>
+                        </div>
 
-                      <div className="invite-card__url" title={fullUrl}>
-                        {fullUrl}
+                        <div className="invite-ticket__seam" aria-hidden="true" />
+
+                        <div className="invite-ticket__stub">
+                          {isConfirmingRevoke ? (
+                            <div className="invite-ticket__confirm">
+                              <button
+                                type="button"
+                                className="btn btn--danger btn--compact ink-host"
+                                disabled={isRevoking}
+                                onClick={() => void handleConfirmRevoke(inv.id)}
+                              >
+                                <Ink seed={`rev-ok-${inv.id}`} shape="rect" radius={6} className="ink-frame--ink" />
+                                <span className="btn__label">{isRevoking ? "撤销中…" : "确认撤销"}</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn--ghost btn--compact"
+                                disabled={isRevoking}
+                                onClick={() => setConfirmRevokeId(null)}
+                              >
+                                取消
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn--secondary btn--compact ink-host"
+                                onClick={() => void handleCopyInvite(inv)}
+                              >
+                                <Ink seed={`copy-inv-${inv.id}`} shape="rect" radius={6} className="ink-frame--ink" />
+                                <span className="btn__label">{isCopied ? "已复制" : "复制"}</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn--ghost btn--compact invite-ticket__revoke"
+                                onClick={() => setConfirmRevokeId(inv.id)}
+                              >
+                                撤销
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </div>
 
                       {isConfirmingRevoke ? (
-                        <div className="inline-confirm">
-                          <p className="inline-confirm__text">撤销后，这条链接立刻失效。</p>
-                          <div className="inline-confirm__actions">
-                            <button
-                              type="button"
-                              className="btn btn--secondary btn--compact"
-                              disabled={isRevoking}
-                              onClick={() => setConfirmRevokeId(null)}
-                            >
-                              取消
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn--danger btn--compact"
-                              disabled={isRevoking}
-                              onClick={() => void handleConfirmRevoke(inv.id)}
-                            >
-                              {isRevoking ? "撤销中…" : "撤销"}
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="invite-card__actions">
-                          <button
-                            type="button"
-                            className="btn btn--secondary btn--compact"
-                            onClick={() => void handleCopyInvite(inv)}
-                          >
-                            {isCopied ? "已复制" : "复制"}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn--danger-outline btn--compact"
-                            onClick={() => setConfirmRevokeId(inv.id)}
-                          >
-                            撤销
-                          </button>
-                        </div>
-                      )}
+                        <p className="invite-ticket__revoke-hint">撤销后，这条链接立刻失效。</p>
+                      ) : null}
 
                       {fallbackInviteId === inv.id ? (
                         <CopyFallback
@@ -614,6 +675,7 @@ export function RoomPanel({
   if (isDesktop) {
     return (
       <aside className="room-right-panel" aria-label="成员与邀请">
+        <Tape position="top" />
         {panelBody}
       </aside>
     );

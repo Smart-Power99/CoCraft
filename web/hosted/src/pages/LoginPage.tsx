@@ -2,6 +2,8 @@ import { useState, type FormEvent } from "react";
 import { api } from "../api/client";
 import { isApiError } from "../api/types";
 import { BrandMark } from "../components/BrandMark";
+import { Tape } from "../components/PaperProps";
+import { Ink } from "../ink";
 import { formatErrorMessage } from "../lib/validation";
 import { useApp } from "../state/AppContext";
 
@@ -48,7 +50,10 @@ export function LoginPage({ next }: LoginPageProps) {
         <div className="entry-brand">
           <BrandMark />
         </div>
-        <section className="entry-card" aria-labelledby="login-title">
+        <section className="entry-card ink-host" aria-labelledby="login-title">
+          <Tape position="top" />
+          <Ink seed="login-card" shape="rect" radius={4} className="ink-frame--pencil" />
+
           {sessionExpiredNotice ? (
             <div className="alert alert--warn" role="status">
               登录已过期，请重新登录
@@ -56,7 +61,7 @@ export function LoginPage({ next }: LoginPageProps) {
           ) : null}
 
           <h1 id="login-title" className="entry-title">
-            登录
+            <span className="hi-title">登录</span>
           </h1>
 
           {error ? (
@@ -70,34 +75,41 @@ export function LoginPage({ next }: LoginPageProps) {
               <label className="field__label" htmlFor="login-nickname">
                 昵称
               </label>
-              <input
-                id="login-nickname"
-                className="input"
-                type="text"
-                autoComplete="username"
-                value={nickname}
-                onChange={(e) => setNickname(e.target.value)}
-                required
-              />
+              <span className="ink-input ink-host">
+                <Ink seed="login-nick-in" shape="rect" radius={6} className="ink-frame--pencil" />
+                <input
+                  id="login-nickname"
+                  className="input"
+                  type="text"
+                  autoComplete="username"
+                  value={nickname}
+                  onChange={(e) => setNickname(e.target.value)}
+                  required
+                />
+              </span>
             </div>
 
             <div className="field">
               <label className="field__label" htmlFor="login-password">
                 密码
               </label>
-              <input
-                id="login-password"
-                className="input"
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-              />
+              <span className="ink-input ink-host">
+                <Ink seed="login-pass-in" shape="rect" radius={6} className="ink-frame--pencil" />
+                <input
+                  id="login-password"
+                  className="input"
+                  type="password"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                />
+              </span>
             </div>
 
-            <button className="btn btn--primary btn--full" type="submit" disabled={submitting}>
-              {submitting ? "正在登录…" : "登录"}
+            <button className="btn btn--primary btn--full ink-host" type="submit" disabled={submitting}>
+              <Ink seed="login-submit" shape="rect" radius={6} className="ink-frame--ink" />
+              <span className="btn__label">{submitting ? "正在登录…" : "登录"}</span>
             </button>
           </form>
 
