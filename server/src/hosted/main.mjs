@@ -29,6 +29,7 @@ export async function startHosted(config, log = console.log) {
   const skills = await loadSkills(config.skillsDir);
   const db = openDatabase(config.dataDir);
   const shutdown = new AbortController();
+  const signal = shutdown.signal;
   const pending = new Set();
   let models, events, ai, files;
   try {
@@ -36,13 +37,13 @@ export async function startHosted(config, log = console.log) {
     models = createModels(db, config);
     const messages = createMessages(db);
     const rooms = createRooms(db, messages);
-    files = createFileRoutes({ db, config, storage, rooms, signal: shutdown.signal });
+    files = createFileRoutes({ db, config, storage, rooms, signal });
     const invites = createInvites(db, config, auth, rooms);
     events = createEvents(messages, auth);
     ai = createAi({ db, config, rooms, messages, models, events, skills, storage });
     ai.recover();
-    const routeArtifacts = createArtifactRoutes({ db, rooms, messages, events });
-    const route = createRoutes({ auth, models, skills, rooms, invites, messages, events, ai, files, routeArtifacts, config, signal: shutdown.signal });
+    const routeArtifacts = createArtifactRoutes({ db, rooms, messages, events, signal, presenceTtlMs: config.presenceTtlMs });
+    const route = createRoutes({ auth, models, skills, rooms, invites, messages, events, ai, files, routeArtifacts, config, signal });
     const server = createServer((req, res) => {
       const handling = route(req, res).catch(error => sendError(res, error));
       pending.add(handling);

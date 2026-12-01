@@ -22,7 +22,7 @@ function artifactTitle(value) {
   }
 }
 
-export function createArtifactService({ db, rooms, messages, events }) {
+export function createArtifactService({ db, rooms, messages, events, presence }) {
   const store = createArtifactStore(db);
   const blameCache = new Map();
   const { blockOf } = store;
@@ -200,7 +200,7 @@ export function createArtifactService({ db, rooms, messages, events }) {
       return {
         artifact: store.getSummary(artifact.id), head: versionDetail(headOf(artifact)),
         myDraft: myIndex === -1 ? null : draftDetail(drafts[myIndex], summaries[myIndex]),
-        drafts: summaries, proposals: [], presence: [], role: room.role,
+        drafts: summaries, proposals: [], presence: presence.snapshot(room.id), role: room.role,
       };
     },
     rename(artifactId, user, value) {
@@ -293,6 +293,13 @@ export function createArtifactService({ db, rooms, messages, events }) {
       });
       draftEvent(roomId, artifactId, draft);
       return { draft };
+    },
+    updatePresence(roomId, user, input) {
+      rooms.requireMember(roomId, user.id);
+      if (input.artifactId !== null && store.getArtifact(input.artifactId)?.roomId !== roomId) {
+        fail("not_found", "没有找到这个房间的作品");
+      }
+      presence.update(roomId, user, input);
     },
   };
 }

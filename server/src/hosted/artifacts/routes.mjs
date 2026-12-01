@@ -3,6 +3,7 @@ import { json } from "../../shared/http.mjs";
 import { fail, payload } from "../http.mjs";
 import { requireWriter } from "../rooms.mjs";
 import { isBlockId } from "./blocks.mjs";
+import { createPresence } from "./presence.mjs";
 import { createArtifactService } from "./service.mjs";
 
 const titleInput = z.object({ title: z.string() });
@@ -13,6 +14,14 @@ const resolution = z.union([z.enum(["mine", "theirs"]), z.object({ type: z.strin
 const rebaseInput = z.object({ resolutions: z.record(z.string().refine(isBlockId), resolution).optional() });
 const pushInput = rebaseInput.extend({ expectedHead: z.string().min(1), message: z.string().trim().optional() });
 const emptyInput = z.object({});
+const presenceInput = z.object({
+  artifactId: z.string().min(1).nullable(),
+  view: z.string().refine(view => view === "head" || view === "draft"
+    || /^(?:draft|proposal):[^/:]+$/.test(view)
+    || (/^version:[1-9]\d*$/.test(view) && Number.isSafeInteger(Number(view.slice(8))))),
+  blockId: z.string().refine(isBlockId).nullable(),
+  activity: z.enum(["viewing", "editing", "ai"]),
+});
 // Full snapshots and conflict replacements have a larger JSON budget than chat requests.
 const snapshotBodyLimit = 64 * 1024 * 1024;
 
@@ -24,17 +33,24 @@ function positiveInteger(value, field, max = Number.MAX_SAFE_INTEGER) {
   return n;
 }
 
-export function createArtifactRoutes({ db, rooms, messages, events }) {
-  const artifacts = createArtifactService({ db, rooms, messages, events });
+export function createArtifactRoutes({ db, rooms, messages, events, presenceTtlMs, signal }) {
+  const presence = createPresence({ rooms, events, signal, ttlMs: presenceTtlMs });
+  const artifacts = createArtifactService({ db, rooms, messages, events, presence });
 
   return async function route({ path, url, req, res, body, authenticate }) {
     const { method } = req;
     const { user } = authenticate();
-    const roomId = path.match(/^\/api\/rooms\/([^/]+)\/artifacts$/)?.[1];
-    if (roomId) {
+    const roomRoute = path.match(/^\/api\/rooms\/([^/]+)\/(artifacts|presence)$/);
+    if (roomRoute) {
+      const [, roomId, action] = roomRoute;
       const room = rooms.requireMember(roomId, user.id);
-      if (method === "GET") return json(res, 200, artifacts.list(roomId));
-      if (method === "POST") {
+      if (action === "presence" && method === "POST") {
+        const input = await body(presenceInput);
+        artifacts.updatePresence(roomId, authenticate().user, input);
+        return res.writeHead(204).end();
+      }
+      if (action === "artifacts" && method === "GET") return json(res, 200, artifacts.list(roomId));
+      if (action === "artifacts" && method === "POST") {
         requireWriter(room);
         const input = await body(createInput);
         return json(res, 201, artifacts.create(roomId, authenticate().user, input));

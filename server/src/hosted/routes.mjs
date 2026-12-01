@@ -85,7 +85,7 @@ export function createRoutes({ auth, models, skills, config, signal, rooms, invi
     }
     const fileId = path.match(/^\/api\/files\/([^/]+)$/)?.[1];
     if (fileId && method === "GET") return files.read(req, res, fileId, authenticate);
-    if (path.startsWith("/api/artifacts/") || /^\/api\/rooms\/[^/]+\/artifacts$/.test(path)) {
+    if (path.startsWith("/api/artifacts/") || /^\/api\/rooms\/[^/]+\/(?:artifacts|presence)$/.test(path)) {
       return routeArtifacts({ path, url, req, res, body, authenticate });
     }
     if (path === "/api/rooms" || path.startsWith("/api/rooms/") || path.startsWith("/api/invites/")) {

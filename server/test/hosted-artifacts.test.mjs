@@ -364,10 +364,57 @@ test("只读成员可围观，移出成员后拒绝全部作品接口并隐藏�
   assert.equal(await stream.next(), null);
   for (const route of reads) expectError(await call(route, "GET", undefined, editor), 403, "not_member");
   for (const [route, method, input] of writes) expectError(await call(route, method, input, editor), 403, "not_member");
+  expectError(await call(room + "/presence", "POST",
+    { artifactId: null, view: "head", blockId: null, activity: "viewing" }, editor), 403, "not_member");
   expectError(await call(watched), 404, "not_found");
   expectError(await call(path + "/diff?to=draft:" + editorId), 404, "not_found");
   assert.deepEqual(success(await call(path)).drafts, []);
   success(await call(invitePath + "/accept", "POST", {}, editor));
   assert.equal(success(await call(watched)).draft.rev, saved.rev);
   assert.deepEqual(success(await call(path, "GET", undefined, editor)).myDraft.blocks, body.blocks);
+});
+
+test("在线状态每秒限流、广播和过期，即时事件不写入回放", { timeout: 12_000 }, async t => {
+  const { app, owner, room, call, join, create } = await roomFixture(t, { WE_FAMILY_PRESENCE_TTL_MS: "1500" });
+  const viewer = await join("访客", "viewer");
+  const userId = viewer.data.me.id;
+  const { path, artifact } = await create();
+  const { head } = success(await call(path));
+  const { rev } = success(await call(room));
+  const presencePath = room + "/presence";
+  const stream = await app.events(room + "/events?after=" + rev, owner.cookie);
+  assert.deepEqual(await stream.next(), { retry: 3000 });
+  const viewing = { artifactId: artifact.id, view: "head", blockId: null, activity: "viewing" };
+  const otherRoom = await createRoom(app, owner, "另一个房间");
+  expectError(await call(otherRoom + "/presence", "POST", viewing), 404, "not_found");
+  expectError(await call(presencePath, "POST", { ...viewing, view: "version:0" }, viewer), 400, "invalid_input");
+
+  success(await call(presencePath, "POST", viewing, viewer), 204);
+  const first = await stream.next();
+  assert.deepEqual(first, { event: "presence", data: { ...viewing, userId, name: "访客", at: first.data.at } });
+  assert.equal(new Date(first.data.at).toISOString(), first.data.at);
+  const readingBlock = { ...viewing, view: "version:1", blockId: head.blocks[0].id };
+  success(await call(presencePath, "POST", readingBlock, viewer), 204);
+  const latest = await stream.next();
+  assert.deepEqual(latest, { event: "presence", data: { ...readingBlock, userId, name: "访客", at: latest.data.at } });
+  expectError(await call(presencePath, "POST", readingBlock, viewer), 429, "rate_limited");
+  assert.deepEqual(success(await call(path)).presence, [latest.data]);
+  assert.deepEqual(await stream.next(), { event: "presence", data: { userId, activity: "gone" } });
+  assert.deepEqual(success(await call(path)).presence, []);
+
+  success(await call(path + "/draft", "PUT", draftBody(head, [...head.blocks, paragraph("plan0001", "天气晴")])));
+  assert.deepEqual(await stream.next(), {
+    event: "draft", data: { artifactId: artifact.id, userId: owner.data.me.id, rev: 1, baseN: 1, changed: 1 },
+  });
+  assert.equal(success(await call(room)).rev, rev);
+  await stream.close();
+
+  const resumed = await app.events(room + "/events", owner.cookie, { "Last-Event-ID": String(rev) });
+  assert.deepEqual(await resumed.next(), { retry: 3000 });
+  success(await call(path + "/push", "POST", { expectedHead: head.id }), 201);
+  const frame = await resumed.next();
+  assert.equal(frame.id, rev + 1);
+  assert.equal(frame.event, "message");
+  assert.equal(frame.data.event, "artifact.version");
+  await resumed.close();
 });
