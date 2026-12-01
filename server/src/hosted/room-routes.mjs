@@ -24,7 +24,13 @@ export function createRoomRoutes({ auth, rooms, invites, messages, events, model
   return async function route({ path, url, req, res, body, authenticate, network }) {
     const { method } = req;
     if (path === "/api/rooms") {
-      if (method === "GET") return json(res, 200, { rooms: rooms.list(authenticate().user.id) });
+      if (method === "GET") {
+        const list = rooms.list(authenticate().user.id);
+        for (const { id, lastMessage } of list) {
+          if (lastMessage?.kind === "user" && !lastMessage.preview) lastMessage.preview = messages.imagePreview(id);
+        }
+        return json(res, 200, { rooms: list });
+      }
       if (method === "POST") {
         const { name } = await body(roomInput);
         const { room, message } = rooms.create(authenticate().user, name);

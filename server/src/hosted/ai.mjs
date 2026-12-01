@@ -94,7 +94,8 @@ function skillInstructions(skills) {
 
 export const postInput = z.object({
   clientId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
-  text: z.string(),
+  text: z.string().default(""),
+  attachments: z.array(z.uuid()).max(9).default([]),
   askAi: z.boolean().default(false),
   skill: z.string().optional(),
 });
@@ -293,22 +294,26 @@ export function createAi({ db, config, rooms, messages, models, events, skills }
   return {
     post(room, user, input) {
       requireWriter(room);
-      const existing = messages.existing(room.id, user.id, input.clientId);
-      if (existing) return { duplicate: true, message: existing, aiMessage: null };
-      const text = input.text.trim();
-      if (!text || Array.from(text).length > 4000) fail("invalid_input", "消息正文须为 1–4000 个字符");
-      const skill = input.askAi ? input.skill ?? "auto" : null;
-      const { message, aiMessage, settings } = transaction(db, () => {
+      const { duplicate, message, aiMessage, settings } = transaction(db, () => {
+        const existing = messages.existing(room.id, user.id, input.clientId);
+        if (existing) return { duplicate: true, message: existing, aiMessage: null };
+        const text = input.text.trim();
+        if (Array.from(text).length > 4000) fail("invalid_input", "消息正文最多 4000 个字符");
+        if (!text && !input.attachments.length) fail("invalid_input", "请输入消息正文或添加图片");
+        const skill = input.askAi ? input.skill ?? "auto" : null;
         const settings = input.askAi ? verifyReply(room, user, skill) : null;
-        takePost(`${user.id}:${room.id}`);
         const message = messages.add(room.id, {
           kind: "user", authorId: user.id, clientId: input.clientId, text, askAi: input.askAi, skill,
+          attachmentIds: input.attachments,
         });
-        return { message, aiMessage: settings ? reserveReply(message, settings) : null, settings };
+        takePost(`${user.id}:${room.id}`);
+        return { duplicate: false, message, aiMessage: settings ? reserveReply(message, settings) : null, settings };
       });
-      events.message(message);
-      if (aiMessage) start(room, message, aiMessage, settings);
-      return { duplicate: false, message, aiMessage };
+      if (!duplicate) {
+        events.message(message);
+        if (aiMessage) start(room, message, aiMessage, settings);
+      }
+      return { duplicate, message, aiMessage };
     },
     stop(room, user, id) {
       const message = reply(room, id);

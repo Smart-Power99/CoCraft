@@ -99,6 +99,74 @@ test("并发上传不能突破 20 张待发送限制，每日限额重启后仍�
   assert.match(dailyLimit.data.error.message, /200/);
 });
 
+test("附件按发送顺序绑定，消息历史和 SSE 返回相同的 FileRef，移除成员后拒绝读取", { timeout: 12_000 }, async t => {
+  const app = await hosted(t);
+  await app.start();
+  const owner = await app.setup();
+  const room = await createRoom(app, owner);
+  const second = await createRoom(app, owner, "另一个房间");
+  const editor = await register(app, await createInvite(app, room, owner), "编辑");
+  const png = await fixture("picture.png");
+  const getFile = async (target, uploader) => {
+    const result = await upload(app, target, uploader, png);
+    assert.equal(result.status, 201);
+    return result.data.file;
+  };
+  const files = await Promise.all([getFile(room, owner), getFile(room, owner), getFile(room, owner)]);
+  const differentUploader = await getFile(room, editor);
+  const differentRoom = await getFile(second, owner);
+  const post = (clientId, attachments, text) =>
+    app.call(room + "/messages", "POST", { clientId, attachments, text }, owner.cookie);
+  const before = (await app.call(room, "GET", undefined, owner.cookie)).data.rev;
+  for (const [index, ids] of [
+    [files[0].id, differentUploader.id], [differentRoom.id], [files[0].id, files[0].id],
+    Array.from({ length: 10 }, () => files[0].id), [],
+  ].entries()) {
+    expectError(await post(`invalid-${index}`, ids), 400, "invalid_input");
+  }
+  assert.equal((await app.call(room, "GET", undefined, owner.cookie)).data.rev, before);
+  expectError(await app.call(files[0].url, "GET", undefined, editor.cookie), 403, "forbidden");
+  const stream = await app.events(room + "/events?after=" + before, editor.cookie);
+  assert.deepEqual(await stream.next(), { retry: 3000 });
+  const ordered = [files[2], files[0], files[1]];
+  const attachments = ordered.map(file => file.id);
+  const sent = await post("first-image-message", attachments);
+  assert.equal(sent.status, 201);
+  const { message } = sent.data;
+  assert.equal(message.text, "");
+  assert.deepEqual(message.attachments, ordered);
+  assert.deepEqual(await stream.next(), { id: message.rev, event: "message", data: message });
+  const detail = await app.call(room, "GET", undefined, editor.cookie);
+  assert.deepEqual(detail.data.messages.at(-1), message);
+  assert.deepEqual(detail.data.messages[0].attachments, []);
+  const page = await app.call(room + "/messages?limit=1", "GET", undefined, editor.cookie);
+  assert.deepEqual(page.data.messages, [message]);
+  const replay = await app.events(room + "/events?after=" + before, editor.cookie);
+  assert.deepEqual(await replay.next(), { retry: 3000 });
+  assert.deepEqual(await replay.next(), { id: message.rev, event: "message", data: message });
+  await replay.close();
+
+  const duplicate = await post("first-image-message", attachments, "重复提交");
+  assert.equal(duplicate.status, 200);
+  assert.deepEqual(duplicate.data, { message, aiMessage: null });
+  expectError(await post("image-reused", [attachments[0]]), 400, "invalid_input");
+  const preview = async () => (await app.call("/api/rooms", "GET", undefined, owner.cookie)).data.rooms
+    .find(item => room.endsWith(item.id)).lastMessage.preview;
+  assert.equal(await preview(), "[3 张图片]");
+  assert.equal((await post("single-image-message", [(await getFile(room, owner)).id])).status, 201);
+  assert.equal(await preview(), "[图片]");
+  assert.equal((await post("mixed-image-message", [(await getFile(room, owner)).id], "一起看看")).status, 201);
+  assert.equal(await preview(), "一起看看");
+
+  const visible = await app.call(ordered[0].url, "GET", undefined, editor.cookie);
+  assert.equal(visible.status, 200);
+  assert.equal((await app.call(`${room}/members/${editor.data.me.id}`, "DELETE", {}, owner.cookie)).status, 204);
+  expectError(await app.call(ordered[0].url, "GET", undefined, editor.cookie, {
+    "If-None-Match": visible.headers.get("etag"),
+  }), 403, "not_member");
+  await stream.close();
+});
+
 test("后台清理删除过期未发图片的存储对象和记录，保留未过期图片", { timeout: 12_000 }, async t => {
   const app = await hosted(t);
   await app.start();
@@ -107,9 +175,13 @@ test("后台清理删除过期未发图片的存储对象和记录，保留未�
   const png = await fixture("picture.png");
   const { data: { file: old } } = await upload(app, room, owner, png);
   const { data: { file: recent } } = await upload(app, room, owner, png);
+  const { data: { file: sent } } = await upload(app, room, owner, png);
+  assert.equal((await app.call(room + "/messages", "POST", {
+    clientId: "kept-image", attachments: [sent.id],
+  }, owner.cookie)).status, 201);
   await app.stop();
   const row = app.withDatabase(db => {
-    db.prepare("UPDATE files SET created_at = ? WHERE id = ?").run("2000-01-01T00:00:00.000Z", old.id);
+    db.prepare("UPDATE files SET created_at = ? WHERE id IN (?, ?)").run("2000-01-01T00:00:00.000Z", old.id, sent.id);
     return db.prepare("SELECT storage_key FROM files WHERE id = ?").get(old.id);
   });
   const stored = join(app.env.WE_FAMILY_DATA_DIR, "files/ro", row.storage_key);
@@ -122,4 +194,5 @@ test("后台清理删除过期未发图片的存储对象和记录，保留未�
   await assert.rejects(readFile(stored), { code: "ENOENT" });
   expectError(await app.call(old.url, "GET", undefined, owner.cookie), 404, "not_found");
   assert.equal((await app.call(recent.url, "GET", undefined, owner.cookie)).status, 200);
+  assert.equal((await app.call(sent.url, "GET", undefined, owner.cookie)).status, 200);
 });

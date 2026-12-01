@@ -61,8 +61,9 @@
 | 昵称 | 1–20 个字符，去掉首尾空格并做 NFKC 规范化后计算；不能包含控制字符和 `@` |
 | 密码 | 8–128 个字符 |
 | 房间名 | 1–40 个字符 |
-| 消息正文 | 去掉首尾空格后 1–4000 个字符 |
+| 消息正文 | 去掉首尾空格后最多 4000 个字符，无附件时至少 1 个字符 |
 | `clientId` | 8–64 个字符，只能包含 `[A-Za-z0-9_-]` |
+| `attachments` | 最多 9 个互异的文件 ID，数组顺序为显示顺序 |
 
 ## 2. 数据结构（TypeScript）
 
@@ -95,7 +96,7 @@ type RoomSummary = {
   lastMessage: {
     kind: "user" | "ai" | "system";
     authorName: string | null;          // ai 消息为 "AI"；system 消息为 null
-    preview: string;                    // 服务端截断到 80 个字符，并把换行替换为空格
+    preview: string;                    // 最多 80 个字符，无正文时图片摘要为 "[图片]" 或 "[3 张图片]"
     createdAt: string;
   } | null;
   updatedAt: string;
@@ -114,6 +115,7 @@ type Message = {
   rev: number;                          // 最后一次变化的顺序号
   kind: "user" | "ai" | "system";
   text: string;                         // ai 消息生成中时，是目前已有的文本；system 消息是服务端拼好的中文，例如"阿周 加入了房间"
+  attachments: FileRef[];               // 按发送顺序，无附件时为 []
   reasoning: string;                    // AI 思考内容，最多 32,000 个字符，按 Unicode 码点计。其他消息为 ""
   reasoningMs: number | null;           // 从首段思考到首段正文的整数毫秒数。缺少首段思考或正文时为 null
   createdAt: string; updatedAt: string;
@@ -193,7 +195,7 @@ system 消息的 `data` 字段：
 | `GET /api/rooms/:id` | — | `{ room: { id, name, ownerId, createdAt }, role, members: Member[], messages: Message[], hasMore, rev }`。messages 是最近 50 条，按 seq 从旧到新排列。正在生成的 AI 消息带有内存中的正文、思考和已确定的 `reasoningMs`。`rev` 是房间当前的计数器 |
 | `PATCH /api/rooms/:id` | `{ name }` | `{ room: { id, name, ownerId, createdAt } }`，只有房主可以操作 |
 | `GET /api/rooms/:id/messages?before=<seq>&limit=<1..100>` | — | `{ messages: Message[], hasMore }`，按 seq 从旧到新排列。limit 默认 50。正在生成的消息与房间详情一样返回当前内容 |
-| `POST /api/rooms/:id/messages` | `{ clientId, text, askAi?: boolean, skill?: string }` | 201 `{ message, aiMessage: Message \| null }`。skill 只在 askAi 为 true 时有效，默认是 `"auto"`。**同一用户在同一房间重复提交相同的 clientId 时**，返回 200 和已有的那条消息，`aiMessage` 为 null |
+| `POST /api/rooms/:id/messages` | `{ clientId, text?: string, attachments?: string[], askAi?: boolean, skill?: string }` | 201 `{ message, aiMessage: Message \| null }`。skill 只在 askAi 为 true 时有效，默认是 `"auto"`。**同一用户在同一房间重复提交相同的 clientId 时**，返回 200 和已有的那条消息，`aiMessage` 为 null |
 | `POST /api/rooms/:id/read` | `{ seq }` | 204，把已读位置推进到 seq |
 | `POST /api/rooms/:id/ai/:messageId/stop` | `{}` | 202 `{}`，最终结果通过 SSE 推送 |
 | `POST /api/rooms/:id/ai/:messageId/retry` | `{}` | 201 `{ aiMessage }` |
@@ -212,6 +214,8 @@ system 消息的 `data` 字段：
 | `GET /api/files/:id` | 同源会话 cookie，可带 `If-None-Match` | 200 原始图片字节，或 304，响应体为空 |
 
 单张图片默认上限为 10 MiB，宽高各最多 16,384 像素。每人每天最多成功上传 200 张，按服务配置的时区计算。每人在所有房间中同时最多保留 20 张已上传、未发送的图片。超过任一数量上限返回 429 `rate_limited`。未发送的图片超过 24 小时后由后台任务清理。
+
+发消息时，`attachments` 使用上传返回的 `file.id`，可省略或发送空数组。每个文件必须由当前用户上传到本房间，且仍处于未发送状态，否则返回 400 `invalid_input`。有附件时可省略 `text` 或传空字符串。消息和附件绑定同时保存，按同一个 `clientId` 重试时返回原消息及其附件。发送响应、房间详情、分页历史和 SSE 的 `message` 都使用 `FileRef[]`。
 
 读取时必须是文件所在房间的当前成员。未发送的图片只有上传者可以读取。权限校验先于 ETag 判断。响应包含图片的 `Content-Type`、`Content-Disposition: inline`、`X-Content-Type-Options: nosniff`、带引号的 SHA-256 `ETag` 和 `Cache-Control: private, no-cache`，使浏览器每次复用缓存时都复验成员权限。
 
