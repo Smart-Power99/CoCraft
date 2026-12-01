@@ -1,4 +1,4 @@
-import { transaction } from "../db.mjs";
+import { now, transaction } from "../db.mjs";
 import { quotaClock } from "../models.mjs";
 import { runPatchEditor } from "./patch-editor.mjs";
 
@@ -47,28 +47,34 @@ export function createAutoOrganizer({ db, config, messages, artifacts, locks, ev
 
   function stateOf(room, task, day) {
     const enabled = Boolean(room.auto_organize);
-    let status = "idle";
-    let artifactId = null;
-    if (!defaultGateway) status = "unavailable";
-    else if (enabled) {
-      if (task?.job && !task.job.controller.signal.aborted) {
-        status = "working";
-        artifactId = task.job.artifactId;
-      } else if (limitReached(room.id, day)) status = "limit";
-      else if (task?.pending) status = "pending";
+    const idle = { enabled, status: "idle", artifactId: null, phase: null, messageIds: [], likely: false, startedAt: null };
+    if (!defaultGateway) return { ...idle, status: "unavailable" };
+    if (!enabled) return idle;
+    const job = task?.job;
+    if (job && !job.controller.signal.aborted) {
+      const { artifactId, phase, messageIds, likely, startedAt } = job;
+      return { enabled, status: "working", artifactId, phase, messageIds, likely, startedAt };
     }
-    return { enabled, status, artifactId };
+    if (limitReached(room.id, day)) return { ...idle, status: "limit" };
+    if (!task?.pending.length) return idle;
+    return {
+      ...idle, status: "pending", phase: "waiting",
+      messageIds: task.pending.map(({ id }) => id), likely: task.pending.some(({ likely }) => likely),
+    };
   }
 
-  function publish(task, state) {
+  function publish(task, state, force = false) {
     const previous = task.lastState;
-    if (previous && previous.enabled === state.enabled && previous.status === state.status && previous.artifactId === state.artifactId) return;
+    if (!force && previous && previous.enabled === state.enabled && previous.status === state.status
+      && previous.artifactId === state.artifactId && previous.phase === state.phase && previous.likely === state.likely
+      && previous.startedAt === state.startedAt && previous.messageIds.length === state.messageIds.length
+      && previous.messageIds.every((id, index) => id === state.messageIds[index])) return;
     task.lastState = state;
     events.instant(task.roomId, "auto", state);
   }
 
   function track(roomId) {
-    if (!tasks.has(roomId)) tasks.set(roomId, { roomId, pending: false, job: null, timer: null, lastState: null });
+    if (!tasks.has(roomId)) tasks.set(roomId, { roomId, pending: [], job: null, timer: null, lastState: null });
     return tasks.get(roomId);
   }
 
@@ -101,7 +107,7 @@ export function createAutoOrganizer({ db, config, messages, artifacts, locks, ev
       const day = clock.dayAt(Date.now());
       if (!room?.auto_organize || limitReached(room.id, day)) return;
       const batch = messages.autoBatch(room.id, room.auto_seq);
-      task.pending = false;
+      task.pending = [];
       if (!batch.length) return;
       const endSeq = batch.at(-1).seq;
       if (tooShort(batch)) {
@@ -142,13 +148,13 @@ export function createAutoOrganizer({ db, config, messages, artifacts, locks, ev
     };
   }
 
-  async function edit(job, work) {
+  async function edit(job, work, onPhase) {
     for (let attempt = 1; ; attempt++) {
       const signal = AbortSignal.any([job.controller.signal, AbortSignal.timeout(attemptTimeout)]);
       try {
         return await runPatchEditor({
           ...prompt(work), settings: defaultGateway, snapshot: work.target?.snapshot ?? null,
-          signal, reasoningEffort: autoReasoningEffort,
+          signal, reasoningEffort: autoReasoningEffort, onPhase,
         });
       } catch (error) {
         if (attempt >= attempts || job.controller.signal.aborted || closed) throw error;
@@ -159,14 +165,20 @@ export function createAutoOrganizer({ db, config, messages, artifacts, locks, ev
   }
 
   async function run(task, job, work, release) {
+    const publishPhase = () => publish(task, stateOf(work.room, task, clock.dayAt(Date.now())));
     try {
-      const result = await edit(job, work);
+      publishPhase();
+      const result = await edit(job, work, phase => {
+        if (job.phase === phase || job.phase === "writing") return;
+        job.phase = phase;
+        publishPhase();
+      });
       job.controller.signal.throwIfAborted();
       const timeline = transaction(db, () => {
         const room = readRoom.get(task.roomId);
         if (!room?.auto_organize || room.auto_seq !== work.room.auto_seq) return;
         const message = result.changed
-          ? artifacts.commitAuto(room, work.target, result, work.batch.map(({ id }) => id))
+          ? artifacts.commitAuto(room, work.target, result, job.messageIds)
           : undefined;
         advance.run(work.endSeq, room.id);
         return message;
@@ -183,15 +195,19 @@ export function createAutoOrganizer({ db, config, messages, artifacts, locks, ev
     }
   }
 
-  function tick(task) {
+  function tick(task, notifiedRoom) {
     try {
-      const room = readRoom.get(task.roomId);
+      const room = notifiedRoom ?? readRoom.get(task.roomId);
       if (!room) return forget(task);
       const time = Date.now();
       const day = clock.dayAt(time);
       const state = stateOf(room, task, day);
-      publish(task, state);
+      publish(task, state, Boolean(notifiedRoom));
       if (task.job) return;
+      if (notifiedRoom) {
+        if (!waiting.has(task)) schedule(task);
+        return;
+      }
       if (state.status === "limit" && autoDailyLimit > 0) {
         return schedule(task, Date.parse(clock.resetsAt(time, day)) - time);
       }
@@ -199,7 +215,7 @@ export function createAutoOrganizer({ db, config, messages, artifacts, locks, ev
 
       const { count, firstAt, lastAt } = messages.autoWindow(room.id, room.auto_seq);
       if (!count) {
-        task.pending = false;
+        task.pending = [];
         publish(task, stateOf(room, task, day));
         return forget(task);
       }
@@ -215,10 +231,12 @@ export function createAutoOrganizer({ db, config, messages, artifacts, locks, ev
       try { work = prepare(task); }
       finally { if (!work) release(); }
       if (!work) return schedule(task);
-      const job = { controller: new AbortController(), artifactId: work.target?.artifactId ?? null };
+      const job = {
+        controller: new AbortController(), artifactId: work.target?.artifactId ?? null, phase: "reading",
+        messageIds: work.batch.map(({ id }) => id), likely: work.batch.some(({ text }) => likelyRelevant(text)), startedAt: now(),
+      };
       task.job = job;
       job.done = run(task, job, work, release);
-      publish(task, stateOf(room, task, day));
     } catch {
       if (!task.job) forget(task);
       console.error("Hosted 无法调度自动整理");
@@ -226,12 +244,15 @@ export function createAutoOrganizer({ db, config, messages, artifacts, locks, ev
   }
 
   return {
-    // The POST handler only queues a timer. Database reads and model work happen later.
-    notify(room) {
-      if (closed || !defaultGateway || !room.auto_organize || autoDailyLimit === 0) return;
+    notify(room, message) {
+      if (closed || !defaultGateway || !room.auto_organize || autoDailyLimit === 0 || message.kind !== "user" || message.askAi) return;
       const task = track(room.id);
-      task.pending = true;
-      if (!task.job && !waiting.has(task)) schedule(task);
+      task.pending.push({ id: message.id, likely: likelyRelevant(message.text) });
+      // Broadcast right after the POST handler returns, without adding a quota
+      // or SSE session lookup to the message write path.
+      queueMicrotask(() => {
+        if (!closed && tasks.get(room.id) === task) tick(task, room);
+      });
     },
     status(room) {
       const time = Date.now();
@@ -250,7 +271,7 @@ export function createAutoOrganizer({ db, config, messages, artifacts, locks, ev
     settingsChanged(roomId) {
       if (closed) return;
       const task = track(roomId);
-      task.pending = false;
+      task.pending = [];
       waiting.delete(task);
       clearTimeout(task.timer);
       task.timer = null;

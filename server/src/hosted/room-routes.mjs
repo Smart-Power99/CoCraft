@@ -102,7 +102,7 @@ export function createRoomRoutes({ auth, rooms, invites, messages, events, model
         const input = await body(postInput);
         const { room, user } = access();
         const { duplicate, message, aiMessage } = ai.post(room, user, input);
-        if (!duplicate && !message.askAi) auto.notify(room);
+        if (!duplicate && !message.askAi) auto.notify(room, message);
         return json(res, duplicate ? 200 : 201, { message, aiMessage });
       }
     }

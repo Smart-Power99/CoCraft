@@ -145,7 +145,7 @@ function parseText(text) {
   catch { return null; }
 }
 
-export async function runPatchEditor({ settings, snapshot, system, messages, signal, onReasoning, reasoningEffort }) {
+export async function runPatchEditor({ settings, snapshot, system, messages, signal, onReasoning, reasoningEffort, onPhase }) {
   const description = snapshot
     ? "一次交回对方案的全部改动；不需要修改时只填 no_change"
     : "目前还没有方案。有值得记录的信息时填 title 并用 insert 写入内容；没有时只填 no_change";
@@ -161,11 +161,24 @@ export async function runPatchEditor({ settings, snapshot, system, messages, sig
   let failed = false;
   let patch;
   let text = "";
+  let phase;
+  const advancePhase = next => {
+    if (phase === next || phase === "writing") return;
+    phase = next;
+    onPhase?.(phase);
+  };
   for await (const part of result.fullStream) {
     if (signal?.aborted) continue;
-    if (part.type === "reasoning-delta") onReasoning?.(part.text);
+    if (part.type === "reasoning-delta" && part.text) {
+      advancePhase("thinking");
+      onReasoning?.(part.text);
+    }
     if (part.type === "error" || part.type === "abort" || part.finishReason === "error") failed = true;
-    if (part.type === "text-delta") text += part.text;
+    if (part.type === "text-delta" && part.text) {
+      advancePhase("writing");
+      text += part.text;
+    }
+    if (part.type === "tool-input-delta" && part.delta) advancePhase("writing");
     // 参数不完全符合 schema 的调用也会带着原始输入到这里，交给 applyPatch 宽容处理
     if (part.type === "tool-call" && part.toolName === "submit" && patch === undefined) {
       patch = typeof part.input === "string" ? parseText(part.input) : part.input;

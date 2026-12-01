@@ -57,9 +57,21 @@ function context(request, label) {
 }
 
 const newTexts = request => context(request, "新消息").map(({ text }) => text);
-const autoEvent = (status, artifactId = null, enabled = true) => ({ event: "auto", data: { status, artifactId, enabled } });
+const autoEvent = (status, overrides) => ({
+  event: "auto",
+  data: { status, artifactId: null, enabled: true, phase: null, messageIds: [], likely: false, startedAt: null, ...overrides },
+});
+const pendingEvent = (messageIds, likely) => autoEvent("pending", { phase: "waiting", messageIds, likely });
 const noChange = request => request.tools(["submit", { no_change: "没有已明确的信息" }]);
 const insertTop = (title, text) => ["submit", { title, ops: [{ op: "insert", after: null, type: "paragraph", text }], summary: text }];
+
+async function readingEvent(detail, messageIds, artifactId = null, likely = true) {
+  const { auto } = await detail();
+  assert.equal(new Date(auto.startedAt).toISOString(), auto.startedAt);
+  const frame = autoEvent("working", { phase: "reading", artifactId, messageIds, likely, startedAt: auto.startedAt });
+  assert.deepEqual(auto, frame.data);
+  return frame;
+}
 
 test("即时提示按去空白后的字数、数字、时间词和安排词判断", () => {
   for (const text of ["明天去上海", "编号为42", "九　点可以", "半 天以后", "原价两元", "星期六可以", "大后天也行", "月底合适吗", "我们AA吧", "计划取消吧"]) {
@@ -134,6 +146,33 @@ test("首条消息到最长等待时间立即整理", { timeout: 12_000 }, async
   await eventually(() => cursor() === message.seq);
 });
 
+test("每条普通消息都即时发布待整理状态，等待房间锁时也更新消息列表", { timeout: 12_000 }, async t => {
+  const { app, upstream, owner, room, send, detail, cursor } = await fixture(t);
+  const { aiMessage } = success(await send("帮我看看今天的安排", { askAi: true }), 201);
+  const busy = await upstream.next();
+  const { rev, auto } = await detail();
+  assert.deepEqual(auto, autoEvent("idle").data);
+  const stream = await app.events(`${room}/events?after=${rev}`, owner.cookie);
+  assert.deepEqual(await stream.next(), { retry: 3000 });
+  assert.deepEqual(await stream.next(), { event: "snapshot", data: { id: aiMessage.id, text: "", reasoning: "" } });
+
+  const first = success(await send("天气真不错"), 201).message;
+  assert.deepEqual(await stream.next(), { event: "message", id: first.rev, data: first });
+  assert.deepEqual(await stream.next(), pendingEvent([first.id], false));
+  const second = success(await send("明天去上海"), 201).message;
+  assert.deepEqual(await stream.next(), { event: "message", id: second.rev, data: second });
+  const pending = pendingEvent([first.id, second.id], true);
+  assert.deepEqual(await stream.next(), pending);
+  assert.deepEqual((await detail()).auto, pending.data);
+  assert.equal(upstream.requestCount, 1);
+
+  busy.write("可以讨论一下。");
+  busy.done();
+  noChange(await upstream.next());
+  await eventually(() => cursor() === second.seq);
+  await stream.close();
+});
+
 test("第六条普通消息触发整理，问 AI 期间排队且问答不会进入批次", { timeout: 12_000 }, async t => {
   const { upstream, send, detail, cursor } = await fixture(t, {
     WE_FAMILY_AUTO_IDLE_MS: "60000", WE_FAMILY_AUTO_MAX_WAIT_MS: "60000", WE_FAMILY_AI_CONCURRENCY: "1",
@@ -157,7 +196,7 @@ test("第六条普通消息触发整理，问 AI 期间排队且问答不会进�
   sent.push(success(await send("最后一项由小林带水"), 201).message);
   await delay(60);
   assert.equal(upstream.requestCount, 2);
-  assert.deepEqual((await detail()).auto, autoEvent("pending").data);
+  assert.deepEqual((await detail()).auto, pendingEvent(sent.map(({ id }) => id), true).data);
   busy.write("收到。");
   busy.done();
   const automatic = await upstream.next();
@@ -181,14 +220,20 @@ test("从聊天新建空白 v1 后提交自动版本，向全房间发送状态�
   assert.deepEqual(context(request, "当前方案"), null);
   assert.deepEqual(newTexts(request), [sent.text]);
   assert.deepEqual(await artifacts(), []);
-  assert.deepEqual((await detail()).auto, autoEvent("working").data);
+  const reading = await readingEvent(detail, [sent.id]);
   for (const stream of streams) {
     assert.deepEqual(await stream.next(), { event: "message", id: sent.rev, data: sent });
-    assert.deepEqual(await stream.next(), autoEvent("pending"));
-    assert.deepEqual(await stream.next(), autoEvent("working"));
+    assert.deepEqual(await stream.next(), pendingEvent([sent.id], true));
+    assert.deepEqual(await stream.next(), reading);
   }
   request.chunk({ role: "assistant", reasoning_content: "这段思考不应该进入 SSE" });
+  const thinking = autoEvent("working", { ...reading.data, phase: "thinking" });
+  for (const stream of streams) assert.deepEqual(await stream.next(), thinking);
+  assert.deepEqual((await detail()).auto, thinking.data);
+  request.chunk({ reasoning_content: "第二段思考也不应该进入 SSE" });
   request.tools(insertTop("行程方案", "明天去上海"));
+  const writing = autoEvent("working", { ...reading.data, phase: "writing" });
+  for (const stream of streams) assert.deepEqual(await stream.next(), writing);
   const frame = await streams[0].next();
   assert.equal(frame.event, "message");
   assert.equal(frame.id, sent.seq + 1);
@@ -243,7 +288,7 @@ test("整理最新作品时遇到并发推送，保留人的冲突改动和 AI �
   assert.deepEqual(context(request, "当前方案"), { title: base.title, blocks: base.blocks });
   // 单请求编辑：只有一个 submit 工具，一次交回全部改动
   assert.deepEqual(request.body.tools.map(({ function: { name } }) => name), ["submit"]);
-  assert.deepEqual((await detail()).auto, autoEvent("working", artifact.id).data);
+  await readingEvent(detail, [sent.id], artifact.id);
   const human = { ...base.blocks[0], text: "# 在南门碰面" };
   success(await call(path + "/draft", "PUT", { baseVersionId: base.id, title: "小林定下的方案", blocks: [human] }));
   const { version: pushed } = success(await call(path + "/push", "POST", { expectedHead: base.id }), 201);
@@ -318,6 +363,7 @@ test("整理期间人工建档会成为写入目标，随后发的聊天单独�
   const started = await upstream.next();
   const { artifact, path, head: v1 } = await create("小林的周末方案");
   const later = success(await send("预算提高到了两百元"), 201).message;
+  await readingEvent(detail, [first.id]);
   started.tools(insertTop("行程方案", first.text));
 
   const next = await upstream.next();
@@ -353,9 +399,9 @@ test("仅房主能切换自动整理，关闭取消正在整理的批次", { tim
   assert.equal(switchedOff.data.event, "room.auto_organize_changed");
   assert.equal(switchedOff.data.text, "小林 关闭了自动整理");
   assert.deepEqual(switchedOff.data.data, { by: { id: owner.data.me.id, name: "小林" }, autoOrganize: false });
-  assert.deepEqual(await stream.next(), autoEvent("idle", null, false));
+  assert.deepEqual(await stream.next(), autoEvent("idle", { enabled: false }));
   await bounded(running.closed, "关闭开关后上游仍未结束");
-  assert.deepEqual((await detail()).auto, autoEvent("idle", null, false).data);
+  assert.deepEqual((await detail()).auto, autoEvent("idle", { enabled: false }).data);
   const ignored = success(await send("关闭时聊了十点集合"), 201).message;
   await delay(120);
   assert.deepEqual(await artifacts(), []);
