@@ -186,6 +186,8 @@ test("自动技能最多两步，第二步收到技能正文且关闭工具", { 
   assert.equal(first.body.tools[0].function.name, "load_skill");
   assert.match(first.body.messages[0].content, /planning — 制定计划/);
   assert.doesNotMatch(first.body.messages[0].content, /保留成员原话/);
+  // 真实模型常在调用工具前先说一句话，这句话不能进入房间。
+  first.write("I'll read the skill first.");
   first.chunk({ role: "assistant", tool_calls: [{ index: 0, id: "call-skill", type: "function",
     function: { name: "load_skill", arguments: '{"slug":"planning"}' } }] });
   first.done("tool_calls");
@@ -194,7 +196,29 @@ test("自动技能最多两步，第二步收到技能正文且关闭工具", { 
   assert.match(JSON.stringify(second.body.messages.find(({ role }) => role === "tool")), /保留成员原话/);
   second.write("技能已应用");
   second.done();
-  assert.equal((await finalOf(stream, data.aiMessage.id)).data.text, "技能已应用");
+  const final = await finalOf(stream, data.aiMessage.id);
+  assert.equal(final.data.text, "技能已应用");
+  await stream.close();
+});
+
+test("自动技能下模型不调用工具时，第一步的文本照常流式推送", { timeout: 12_000 }, async t => {
+  const up = await fakeUpstream(t);
+  const app = await hosted(t, up.env);
+  await mkdir(join(app.skillsDir, "planning"));
+  await writeFile(join(app.skillsDir, "planning/SKILL.md"),
+    "---\nname: planning\ndescription: 制定计划\n---\n保留成员原话。\n");
+  await app.start();
+  const owner = await app.setup();
+  const room = await createRoom(app, owner);
+  const stream = await subscribe(app, room, owner, 1);
+  const { data } = await ask(app, room, owner, "auto-direct-1", "周六几点集合？");
+  const first = await up.next();
+  first.write("周六下午两点在南门集合。\n");
+  // 换行后应立即放行，不必等这一步结束
+  assert.equal((await deltaOf(stream, data.aiMessage.id)).data.text, "周六下午两点在南门集合。\n");
+  first.write("日落是 17:12。");
+  first.done();
+  assert.equal((await finalOf(stream, data.aiMessage.id)).data.text, "周六下午两点在南门集合。\n日落是 17:12。");
   await stream.close();
 });
 

@@ -129,10 +129,32 @@ export function createAi({ db, config, rooms, messages, models, events, skills }
     const timeout = AbortSignal.timeout(replyTimeout);
     const signal = AbortSignal.any([job.controller.signal, timeout]);
     let error = null;
+    const append = text => {
+      try {
+        if (settings.usage && !job.text) models.markText(job.id);
+      } catch {
+        error = modelError;
+        job.controller.abort();
+        return;
+      }
+      job.text += text;
+      job.timer ??= setTimeout(() => flush(job), deltaInterval);
+    };
     try {
+      const request = prompt(room, trigger);
+      // 自动技能的第一步里，模型常在调用 load_skill 前先说一句"我先读取技能"之类的话。
+      // 这段话不该出现在房间里：第一步的文本先暂存，出现工具调用就丢弃；
+      // 超过 80 个字符、遇到换行或该步结束仍无工具调用，才当作正文放行。
+      const guardFirstStep = Boolean(request.tools);
+      let step = -1, held = "", holding = false, dropping = false;
+      const release = () => {
+        holding = false;
+        if (held) append(held);
+        held = "";
+      };
       const result = streamText({
         model: connectLiteLLM(settings).chat(settings.chatModel),
-        ...prompt(room, trigger), abortSignal: signal, maxRetries: 0,
+        ...request, abortSignal: signal, maxRetries: 0,
         // SDK errors may carry the request body and headers.
         onError: () => {}, telemetry: { isEnabled: false },
       });
@@ -146,17 +168,30 @@ export function createAi({ db, config, rooms, messages, models, events, skills }
           continue;
         }
         if (part.type === "finish" && part.finishReason === "error") error = modelError;
-        if (part.type !== "text-delta" || !part.text) continue;
-        try {
-          if (settings.usage && !job.text) models.markText(job.id);
-        } catch {
-          error = modelError;
-          job.controller.abort();
+        if (part.type === "start-step") {
+          step++;
+          holding = guardFirstStep && step === 0;
+          dropping = false;
+          held = "";
           continue;
         }
-        job.text += part.text;
-        job.timer ??= setTimeout(() => flush(job), deltaInterval);
+        if (part.type === "tool-input-start" || part.type === "tool-call") {
+          if (holding) { held = ""; holding = false; dropping = true; }
+          continue;
+        }
+        if (part.type === "finish-step") {
+          if (holding) release();
+          continue;
+        }
+        if (part.type !== "text-delta" || !part.text || dropping) continue;
+        if (holding) {
+          held += part.text;
+          if (Array.from(held).length >= 80 || held.includes("\n")) release();
+          continue;
+        }
+        append(part.text);
       }
+      if (holding && !error && !signal.aborted) release();
     } catch (cause) {
       error ??= generationError(cause);
     }
