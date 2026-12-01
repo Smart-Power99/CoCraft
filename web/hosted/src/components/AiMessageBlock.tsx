@@ -22,6 +22,7 @@ type AiMessageBlockProps = {
   skills: Skill[];
   canRetry: boolean;
   hasStreamingAi: boolean;
+  privateChat?: boolean;
   onRetry: (messageId: string) => Promise<void>;
 };
 
@@ -30,6 +31,7 @@ export function AiMessageBlock({
   skills,
   canRetry,
   hasStreamingAi,
+  privateChat = false,
   onRetry,
 }: AiMessageBlockProps) {
   const [copied, setCopied] = useState(false);
@@ -45,11 +47,9 @@ export function AiMessageBlock({
     };
   }, []);
 
-  const skillObj =
-    message.skill && message.skill !== "auto"
-      ? skills.find((s) => s.slug === message.skill)
-      : null;
-  const skillLabel = skillObj?.name ?? (message.skill && message.skill !== "auto" ? message.skill : null);
+  const skill = message.skill;
+  const skillLabel = skill && skill !== "auto" && skill !== "none"
+    ? skills.find(item => item.slug === skill)?.name ?? skill : null;
 
   const askerName = message.author?.name ?? "成员";
   const status = message.status ?? "done";
@@ -110,8 +110,8 @@ export function AiMessageBlock({
                 <span className="ai-block__streaming">正在回复…</span>
               ) : (
                 <>
-                  <span className="ai-block__reply-to">回复 {askerName}</span>
-                  <span className="ai-block__time"> · {formatAiTime(message.createdAt)}</span>
+                  {!privateChat && <span className="ai-block__reply-to">回复 {askerName} · </span>}
+                  <span className="ai-block__time">{formatAiTime(message.createdAt)}</span>
                 </>
               )}
             </span>

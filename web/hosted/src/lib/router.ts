@@ -6,6 +6,7 @@ export type Route =
   | { name: "invite"; token: string }
   | { name: "rooms" }
   | { name: "room"; roomId: string }
+  | { name: "chat"; roomId: string }
   | { name: "settings" };
 
 const listeners = new Set<() => void>();
@@ -34,6 +35,8 @@ export function parseLocation(pathname = window.location.pathname, search = wind
   if (roomMatch && roomMatch[1]) {
     return { name: "room", roomId: decodeURIComponent(roomMatch[1]) };
   }
+  const chatMatch = /^\/chats\/([^/]+)\/?$/.exec(pathname);
+  if (chatMatch) return { name: "chat", roomId: decodeURIComponent(chatMatch[1]!) };
 
   return { name: "rooms" };
 }

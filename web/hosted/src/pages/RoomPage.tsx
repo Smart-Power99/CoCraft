@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { api } from "../api/client";
+import type { Message } from "../api/types";
 import { Composer } from "../components/Composer";
+import { RoomContent, type RoomSurface } from "../components/RoomContent";
 import { RoomPanel } from "../components/RoomPanel";
 import { Timeline } from "../components/Timeline";
 import { navigate } from "../lib/router";
@@ -27,6 +30,7 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
     role,
     members,
     messages,
+    contentRevision,
     pendingMessages,
     hasMore,
     loadingMore,
@@ -49,6 +53,10 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelTab, setPanelTab] = useState<"members" | "invites">("members");
   const [retryNotice, setRetryNotice] = useState<string | null>(null);
+  const [pane, setPane] = useState<"chat" | "operations">("chat");
+  const [surface, setSurface] = useState<RoomSurface>(null);
+  const [confirmedMessage, setConfirmedMessage] = useState<string>();
+  const [confirmationError, setConfirmationError] = useState("");
 
   const timelineScrollRef = useRef<HTMLDivElement | null>(null);
   const isNearBottomRef = useRef(true);
@@ -82,7 +90,35 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
     setPanelOpen(true);
   }, []);
 
+  function openSource(id: string) {
+    setPane("chat");
+    const target = document.getElementById(`message-${id}`);
+    if (!target) {
+      setSurface({ view: "source", id });
+      return;
+    }
+    setSurface(null);
+    requestAnimationFrame(() => {
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: "center" });
+    });
+  }
+
+  async function messageAction(message: Message, action: "start" | "confirm") {
+    if (action === "start") {
+      setSurface({ view: "start", sourceId: message.id, text: message.text });
+      return;
+    }
+    setConfirmationError("");
+    setConfirmedMessage(undefined);
+    try { await api.confirm(roomId, message.id);setConfirmedMessage(message.id); }
+    catch (error) { setConfirmationError(formatErrorMessage(error)); }
+  }
+
   if (!me) return null;
+  const privateChat = Boolean(room?.privateChat);
+  const personalTitle = privateChat && room?.name === "新对话"
+    ? messages.find(item => item.kind === "user")?.text.trim().slice(0, 32) : undefined;
 
   const revokedTitle = revoked
     ? revoked.reason === "removed"
@@ -118,10 +154,11 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
               </svg>
             </button>
           ) : null}
-          <h1 className="topbar__title">{room ? room.name : "房间"}</h1>
+          <h1 className="topbar__title">{personalTitle || room?.name || "房间"}</h1>
         </div>
 
-        {room && !revoked ? (
+        {room && !revoked && privateChat && !isDesktop ? <button type="button" className="btn btn--ghost btn--compact"
+          onClick={() => navigate("/settings")}>设置</button> : room && !revoked && !privateChat ? (
           <div className="topbar__actions">
             {role && role !== "viewer" ? (
               // 邀请是把人拉进房间的唯一途径，必须在顶栏直接可见，不能藏在成员面板的标签里
@@ -178,6 +215,15 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
       ) : (
         <div className="room-desktop-split">
           <div className="room-center">
+            {!privateChat && <nav className="room-content-nav" aria-label="房间内容">
+              <div>
+                <button type="button" className="btn btn--ghost btn--compact" aria-pressed={pane === "chat"}
+                  onClick={() => setPane("chat")}>聊天</button>
+                <button type="button" className="btn btn--ghost btn--compact" aria-pressed={pane === "operations"}
+                  onClick={() => setPane("operations")}>操作</button>
+              </div>
+              {pane === "chat" && <button type="button" className="btn-link" onClick={() => setSurface({ view: "notes" })}>聊天笔记</button>}
+            </nav>}
             {connectionStatus === "reconnecting" ? (
               <div className="status-banner status-banner--warn" role="status">
                 连接断开了，正在重连…
@@ -216,6 +262,9 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
               </div>
             ) : null}
 
+            <div className="room-chat-layer" hidden={pane === "operations"}>
+            <span className="sr-only" role="status">{confirmedMessage ? "已加入聊天笔记的已确认事项。" : ""}</span>
+            {confirmationError && <p className="status-banner status-banner--warn" role="alert">{confirmationError}</p>}
             <Timeline
               roomId={room.id}
               ownerId={room.ownerId}
@@ -233,6 +282,9 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
               onRetryPending={(cid) => void retryPendingMessage(cid)}
               onRetryAi={handleRetryAi}
               onOpenInvites={openInvites}
+              privateChat={privateChat}
+              confirmedMessageId={confirmedMessage}
+              onAction={privateChat ? undefined : (message, action) => void messageAction(message, action)}
             />
 
             <Composer
@@ -240,15 +292,20 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
               role={role}
               skills={skills}
               isDesktop={isDesktop}
+              privateChat={privateChat}
               streamingAiMessage={streamingAiMessage}
               stoppingId={stoppingId}
               onStopAi={stopAi}
               onSend={sendMessage}
               onFocusInput={handleFocusInput}
             />
+            </div>
+            {!privateChat && <RoomContent roomId={roomId} operationsOpen={pane === "operations"} surface={surface}
+              open={setSurface} onOperations={() => setPane("operations")} onSource={openSource}
+              canWrite={role !== "viewer"} revision={contentRevision} />}
           </div>
 
-          <RoomPanel
+          {!privateChat && <RoomPanel
             open={panelOpen}
             initialTab={panelTab}
             isDesktop={isDesktop}
@@ -261,7 +318,7 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
             onChangeMemberRole={changeMemberRole}
             onRemoveMember={removeMember}
             onLeaveRoom={leaveRoom}
-          />
+          />}
         </div>
       )}
     </div>

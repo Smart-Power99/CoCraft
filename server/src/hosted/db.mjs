@@ -66,6 +66,21 @@ const schema = `
   CREATE INDEX sessions_by_user ON sessions(user_id);
 `;
 
+const roomContentSchema = `
+  ALTER TABLE rooms ADD COLUMN private_chat INTEGER NOT NULL DEFAULT 0 CHECK (private_chat IN (0,1));
+  ALTER TABLE messages ADD COLUMN purpose TEXT CHECK (purpose IN ('operation','notes'));
+  CREATE INDEX private_chats_by_owner ON rooms(owner_id, updated_at) WHERE private_chat = 1;
+  CREATE INDEX room_content_by_purpose ON messages(room_id, purpose, seq) WHERE purpose IS NOT NULL;
+  CREATE TABLE room_confirmations (
+    room_id TEXT NOT NULL REFERENCES rooms(id),
+    message_id TEXT NOT NULL REFERENCES messages(id),
+    confirmed_by TEXT NOT NULL REFERENCES users(id),
+    work_root TEXT REFERENCES messages(id),
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (room_id, message_id)
+  );
+`;
+
 export function transaction(db, work) {
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -86,8 +101,9 @@ export function openDatabase(directory) {
     transaction(db, () => {
       const { user_version: version } = db.prepare("PRAGMA user_version").get();
       // The unique (room_id, rev) constraint supplies the replay index.
-      if (version === 0) db.exec(schema + "PRAGMA user_version = 1;");
-      else if (version !== 1) throw new Error("数据库版本高于当前服务支持的版本");
+      if (version > 2) throw new Error("数据库版本高于当前服务支持的版本");
+      if (version === 0) db.exec(schema);
+      if (version < 2) db.exec(roomContentSchema + "PRAGMA user_version = 2;");
     });
     return db;
   } catch (error) {

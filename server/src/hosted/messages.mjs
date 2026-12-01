@@ -13,6 +13,7 @@ function toMessage(row) {
     error: row.error_code ? { code: row.error_code, message: row.error_message } : null,
     stoppedBy: userRef(row.stopped_by, row.stopper_name),
     event: row.event, data: row.data ? JSON.parse(row.data) : null,
+    ...(row.purpose ? { purpose: row.purpose } : {}),
   };
 }
 
@@ -27,15 +28,19 @@ export function createMessages(db) {
   const advance = db.prepare("UPDATE rooms SET seq = seq + 1, updated_at = ? WHERE id = ? RETURNING seq");
   const lookup = db.prepare(`${selectMessage} WHERE m.room_id = ? AND m.id = ?`);
   const insert = db.prepare(`INSERT INTO messages
-    (id, room_id, seq, rev, kind, author_id, text, client_id, ask_ai, skill, reply_to, status, event, data, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-  const page = db.prepare(`${selectMessage} WHERE m.room_id = ? AND m.seq < ? ORDER BY m.seq DESC LIMIT ?`);
+    (id, room_id, seq, rev, kind, author_id, text, client_id, ask_ai, skill, reply_to, status, event, data, created_at, updated_at, purpose)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const page = db.prepare(`${selectMessage} WHERE m.room_id = ? AND m.seq < ? AND m.purpose IS NULL ORDER BY m.seq DESC LIMIT ?`);
   const replay = db.prepare(`${selectMessage} WHERE m.room_id = ? AND m.rev > ? ORDER BY m.rev LIMIT ?`);
   const byClientId = db.prepare(`${selectMessage} WHERE m.room_id = ? AND m.author_id = ? AND m.client_id = ?`);
-  const history = db.prepare(`SELECT m.id, m.kind, m.text, u.nickname AS author_name
+  const history = db.prepare(`SELECT m.id, m.seq, m.kind, m.text, u.nickname AS author_name
     FROM messages m LEFT JOIN users u ON u.id = m.author_id
-    WHERE m.room_id = ? AND m.seq <= ? AND (m.kind = 'user' OR (m.kind = 'ai' AND m.status IN ('done', 'stopped')))
+    WHERE m.room_id = ? AND m.seq <= ? AND m.purpose IS NULL
+      AND (m.kind = 'user' OR (m.kind = 'ai' AND m.status IN ('done', 'stopped')))
     ORDER BY m.seq DESC LIMIT 40`);
+  const latestPurpose = db.prepare(`SELECT id FROM messages
+    WHERE room_id=? AND purpose=? AND kind='ai' AND (? IS NULL OR status=?)
+    ORDER BY seq DESC LIMIT 1`);
   const finish = db.prepare(`UPDATE messages SET rev = ?, text = ?, status = ?, error_code = ?, error_message = ?,
     stopped_by = ?, updated_at = ? WHERE id = ?`);
 
@@ -51,18 +56,22 @@ export function createMessages(db) {
       return row ? toMessage(row) : null;
     },
     history: (roomId, throughSeq) => history.all(roomId, throughSeq),
+    latestPurpose(roomId, purpose, status = null) {
+      const row = latestPurpose.get(roomId, purpose, status, status);
+      return row && get(roomId, row.id);
+    },
     streaming: () => db.prepare("SELECT id, room_id, text FROM messages WHERE status = 'streaming' ORDER BY room_id, seq").all(),
     isStreaming: roomId => Boolean(db.prepare("SELECT 1 FROM messages WHERE room_id = ? AND status = 'streaming' LIMIT 1").get(roomId)),
     // All callers insert within the same transaction as the associated mutation.
     add(roomId, {
       kind, authorId, text = "", clientId = null, askAi = false, skill = null,
-      replyTo = null, status = null, event = null, data = null,
+      replyTo = null, status = null, event = null, data = null, purpose = null,
     }) {
       const id = randomUUID();
       const time = now();
       const { seq } = advance.get(time, roomId);
       insert.run(id, roomId, seq, seq, kind, authorId, text, clientId, Number(askAi),
-        skill, replyTo, status, event, data ? JSON.stringify(data) : null, time, time);
+        skill, replyTo, status, event, data ? JSON.stringify(data) : null, time, time, purpose);
       return get(roomId, id);
     },
     finish(roomId, id, { text, status, error = null, stoppedBy = null }) {

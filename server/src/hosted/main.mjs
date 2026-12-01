@@ -11,6 +11,7 @@ import { createInvites } from "./invites.mjs";
 import { createMessages } from "./messages.mjs";
 import { createModels } from "./models.mjs";
 import { createRooms } from "./rooms.mjs";
+import { createRoomContent } from "./room-content.mjs";
 import { createRoutes } from "./routes.mjs";
 
 function displayAddress(host, port) {
@@ -36,7 +37,8 @@ export async function startHosted(config, log = console.log) {
     events = createEvents(messages, auth);
     ai = createAi({ db, config, rooms, messages, models, events, skills });
     ai.recover();
-    const route = createRoutes({ auth, models, skills, rooms, invites, messages, events, ai, config, signal: shutdown.signal });
+    const content = createRoomContent({ db, messages, events, ai });
+    const route = createRoutes({ auth, models, skills, rooms, invites, messages, events, ai, content, config, signal: shutdown.signal });
     const server = createServer((req, res) => {
       const handling = route(req, res).catch(error => sendError(res, error));
       pending.add(handling);

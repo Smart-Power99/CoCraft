@@ -9,6 +9,7 @@ type ComposerProps = {
   role: Role;
   skills: Skill[];
   isDesktop: boolean;
+  privateChat?: boolean;
   streamingAiMessage: Message | null;
   stoppingId: string | null;
   onStopAi: (messageId: string) => Promise<void>;
@@ -30,6 +31,7 @@ export function Composer({
   role,
   skills,
   isDesktop,
+  privateChat = false,
   streamingAiMessage,
   stoppingId,
   onStopAi,
@@ -37,8 +39,10 @@ export function Composer({
   onFocusInput,
 }: ComposerProps) {
   const [text, setText] = useState("");
-  const [askAi, setAskAi] = useState(false);
-  const [skill, setSkill] = useState<string>("auto");
+  const [explicitAsk, setAskAi] = useState(false);
+  const [showSkills, setShowSkills] = useState(false);
+  const askAi = privateChat || explicitAsk;
+  const [skill, setSkill] = useState(privateChat ? "none" : "auto");
   const [submitError, setSubmitError] = useState<{
     message: string;
     showSettings?: boolean;
@@ -159,7 +163,7 @@ export function Composer({
             <div className="ai-status-bar__left">
               <span className="ai-status-dot" aria-hidden="true" />
               <span className="ai-status-bar__text">
-                AI 正在回复 {streamingAiMessage.author?.name ?? "成员"}
+                {privateChat ? "AI 正在回复" : `AI 正在回复 ${streamingAiMessage.author?.name ?? "成员"}`}
               </span>
             </div>
             {canStopAi ? (
@@ -184,7 +188,8 @@ export function Composer({
         <div className="composer">
           <div className="composer__inner">
             <div className="composer__toolbar">
-              <button
+              {privateChat ? <button type="button" className="ask-ai-toggle" aria-expanded={showSkills}
+                onClick={() => setShowSkills(open => !open)}>技能</button> : <button
                 type="button"
                 className={`ask-ai-toggle${askAi ? " is-on" : ""}`}
                 aria-pressed={askAi}
@@ -195,16 +200,20 @@ export function Composer({
               >
                 {askAi ? <span aria-hidden="true">✓ </span> : null}
                 问 AI
-              </button>
+              </button>}
 
               {askAi && streamingAiMessage ? (
                 <span className="composer__toolbar-note">AI 还在回复上一条</span>
               ) : null}
             </div>
 
-            {askAi ? (
+            {(privateChat ? showSkills : askAi) ? (
               <div className="skill-area">
                 <div className="skill-strip" role="group" aria-label="选择技能">
+                  {privateChat && <button type="button" className={`skill-chip${skill === "none" ? " is-active" : ""}`}
+                    aria-pressed={skill === "none"} onClick={() => setSkill("none")}>
+                    <span className="skill-chip__pill">不使用</span>
+                  </button>}
                   <button
                     type="button"
                     className={`skill-chip${skill === "auto" ? " is-active" : ""}`}
@@ -272,7 +281,7 @@ export function Composer({
                 rows={1}
                 value={text}
                 placeholder={
-                  askAi
+                  privateChat ? "发消息" : askAi
                     ? "要 AI 做什么？比如：把上面的讨论整理成分工表"
                     : "发消息"
                 }
@@ -298,7 +307,7 @@ export function Composer({
                   disabled={!canSend}
                   onClick={() => void triggerSend()}
                 >
-                  {askAi ? "问 AI" : "发送"}
+                  {askAi && !privateChat ? "问 AI" : "发送"}
                 </button>
               </div>
             </div>

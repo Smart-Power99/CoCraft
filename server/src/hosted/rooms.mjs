@@ -7,8 +7,8 @@ export const roleName = { owner: "房主", editor: "编辑", viewer: "只读" };
 export const requireOwner = room => { if (room.role !== "owner") fail("forbidden"); };
 export const requireWriter = room => { if (room.role === "viewer") fail("forbidden"); };
 
-export function roomDetail({ id, name, owner_id: ownerId, created_at: createdAt }) {
-  return { id, name, ownerId, createdAt };
+export function roomDetail({ id, name, owner_id: ownerId, created_at: createdAt, private_chat: privateChat }) {
+  return { id, name, ownerId, createdAt, ...(privateChat ? { privateChat: true } : {}) };
 }
 
 const memberInfo = `SELECT u.id, u.nickname AS name, m.role, m.joined_at AS joinedAt
@@ -19,9 +19,9 @@ const summaryInfo = `SELECT r.id, r.name, r.updated_at, membership.role,
     last.kind, last.text, last.created_at, author.nickname AS author_name,
     EXISTS(SELECT 1 FROM messages m
       WHERE m.room_id = r.id AND m.seq > membership.last_read_seq
-        AND m.author_id <> membership.user_id AND m.kind IN ('user', 'ai')) AS unread
+        AND m.author_id <> membership.user_id AND m.kind IN ('user', 'ai') AND m.purpose IS NULL) AS unread
   FROM members membership JOIN rooms r ON r.id = membership.room_id
-  LEFT JOIN messages last ON last.id = (SELECT id FROM messages WHERE room_id = r.id ORDER BY seq DESC LIMIT 1)
+  LEFT JOIN messages last ON last.id = (SELECT id FROM messages WHERE room_id = r.id AND purpose IS NULL ORDER BY seq DESC LIMIT 1)
   LEFT JOIN users author ON author.id = last.author_id
   WHERE membership.user_id = ?`;
 
@@ -49,14 +49,15 @@ function roomName(value) {
 export function createRooms(db, messages) {
   const membership = db.prepare(activeRoom);
   const oneSummary = db.prepare(summaryInfo + " AND r.id = ?");
-  const allSummaries = db.prepare(summaryInfo + " ORDER BY r.updated_at DESC, r.rowid DESC");
+  const allSummaries = db.prepare(summaryInfo + " AND r.private_chat = 0 ORDER BY r.updated_at DESC, r.rowid DESC");
+  const chats = db.prepare("SELECT id, name FROM rooms WHERE owner_id = ? AND private_chat = 1 ORDER BY updated_at DESC, rowid DESC");
   const getMember = db.prepare(memberInfo + " AND m.user_id = ?");
   const listMembers = db.prepare(memberInfo + " ORDER BY CASE m.role WHEN 'owner' THEN 0 ELSE 1 END, m.joined_at, m.user_id");
   const insertMember = db.prepare("INSERT INTO members (room_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)");
 
   function requireMember(roomId, userId) {
     const room = membership.get(userId, roomId);
-    if (!room) fail("not_found", "没有找到这个房间");
+    if (!room || (room.private_chat && room.owner_id !== userId)) fail("not_found", "没有找到这条对话或房间");
     if (!room.role) fail("not_member");
     return room;
   }
@@ -74,6 +75,18 @@ export function createRooms(db, messages) {
   return {
     requireMember,
     list: userId => allSummaries.all(userId).map(toSummary),
+    chats: userId => chats.all(userId),
+    createChat(user) {
+      return transaction(db, () => {
+        const id = randomUUID();
+        const time = now();
+        const name = "新对话";
+        db.prepare("INSERT INTO rooms (id, name, owner_id, created_at, updated_at, private_chat) VALUES (?,?,?,?,?,1)")
+          .run(id, name, user.id, time, time);
+        insertMember.run(id, user.id, "owner", time);
+        return { id, name };
+      });
+    },
     members: roomId => listMembers.all(roomId).map(row => ({ ...row })),
     create(user, value) {
       const name = roomName(value);

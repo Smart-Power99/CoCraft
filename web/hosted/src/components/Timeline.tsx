@@ -28,6 +28,9 @@ type TimelineProps = {
   onRetryPending: (clientId: string) => void;
   onRetryAi: (messageId: string) => Promise<void>;
   onOpenInvites: () => void;
+  privateChat?: boolean;
+  confirmedMessageId?: string;
+  onAction?: (message: Message, action: "start" | "confirm") => void;
 };
 
 const FIVE_MINUTES = 5 * 60 * 1000;
@@ -68,6 +71,9 @@ export function Timeline({
   onRetryPending,
   onRetryAi,
   onOpenInvites,
+  privateChat = false,
+  confirmedMessageId,
+  onAction,
 }: TimelineProps) {
   const [showNewPill, setShowNewPill] = useState(false);
   const prevRoomIdRef = useRef<string | null>(null);
@@ -161,7 +167,7 @@ export function Timeline({
         className="timeline"
         onScroll={handleScroll}
         role="log"
-        aria-label="房间消息"
+        aria-label={privateChat ? "对话消息" : "房间消息"}
       >
         <div className="timeline__inner">
           {loadingMore ? (
@@ -188,7 +194,7 @@ export function Timeline({
             const grouped = shouldGroupWithPrev(msg, prev, showDivider);
 
             return (
-              <div key={msg.id}>
+              <div key={msg.id} id={`message-${msg.id}`} tabIndex={-1}>
                 {showDivider ? (
                   <div className="time-divider">{formatDividerTime(msg.createdAt)}</div>
                 ) : null}
@@ -202,16 +208,23 @@ export function Timeline({
                     canRetry={myRole === "owner" || msg.author?.id === myUserId}
                     hasStreamingAi={hasStreamingAi}
                     onRetry={onRetryAi}
+                    privateChat={privateChat}
                   />
                 ) : (
                   <UserMessageRow
-                    message={msg}
+                    message={privateChat ? { ...msg, askAi: false } : msg}
                     isSelf={msg.author?.id === myUserId}
-                    isOwnerAuthor={msg.author?.id === ownerId}
+                    isOwnerAuthor={!privateChat && msg.author?.id === ownerId}
                     grouped={grouped}
                     skills={skills}
                   />
                 )}
+                {onAction && myRole !== "viewer" && msg.kind === "user" && <div
+                  className={`chat-message-actions${msg.author?.id === myUserId ? " is-own-message" : ""}`}>
+                  <button type="button" className="btn-link btn-link--compact" onClick={() => onAction(msg, "start")}>发起操作</button>
+                  {confirmedMessageId === msg.id ? <span>已确认</span> : <button type="button" className="btn-link btn-link--compact"
+                    onClick={() => onAction(msg, "confirm")}>确认为结论</button>}
+                </div>}
               </div>
             );
           })}
@@ -219,7 +232,7 @@ export function Timeline({
           {pendingMessages.map((pending) => (
             <PendingMessageRow
               key={pending.clientId}
-              pending={pending}
+              pending={privateChat ? { ...pending, askAi: false } : pending}
               skills={skills}
               onRetry={onRetryPending}
             />
@@ -227,8 +240,8 @@ export function Timeline({
 
           {showEmptyRoomHint ? (
             <div className="empty-room">
-              <p className="empty-room__line">房间建好了，还没有人说话。</p>
-              {myRole !== "viewer" ? (
+              <p className="empty-room__line">{privateChat ? "还没有消息。" : "房间建好了，还没有人说话。"}</p>
+              {!privateChat && myRole !== "viewer" ? (
                 <p className="empty-room__line">
                   先把邀请链接发给要一起商量的人。
                   <button

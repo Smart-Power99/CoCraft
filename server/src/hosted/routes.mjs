@@ -11,9 +11,9 @@ const nicknameInput = z.object({ nickname: z.string() });
 const passwordInput = z.object({ currentPassword: z.string(), newPassword: z.string() });
 const emptyInput = z.object({});
 
-export function createRoutes({ auth, models, skills, config, signal, rooms, invites, messages, events, ai }) {
+export function createRoutes({ auth, models, skills, config, signal, rooms, invites, messages, events, ai, content }) {
   const serveStatic = createStatic(config.webDir);
-  const routeRooms = createRoomRoutes({ auth, rooms, invites, messages, events, models, ai });
+  const routeRooms = createRoomRoutes({ auth, rooms, invites, messages, events, models, ai, content });
   const catalog = Array.from(skills.values(), ({ slug, name, description }) => ({ slug, name, description }));
 
   return async function route(req, res) {
@@ -81,6 +81,13 @@ export function createRoutes({ auth, models, skills, config, signal, rooms, invi
     if (path === "/api/skills" && method === "GET") {
       authenticate();
       return json(res, 200, { skills: catalog });
+    }
+    if (path === "/api/me/chats") {
+      if (method === "GET") return json(res, 200, { chats: rooms.chats(authenticate().user.id) });
+      if (method === "POST") {
+        await body(emptyInput);
+        return json(res, 201, { chat: rooms.createChat(authenticate().user) });
+      }
     }
     if (path === "/api/rooms" || path.startsWith("/api/rooms/") || path.startsWith("/api/invites/")) {
       return routeRooms({ path, url, req, res, body, authenticate, network });

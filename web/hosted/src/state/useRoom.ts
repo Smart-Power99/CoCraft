@@ -79,6 +79,7 @@ export function useRoom(roomId: string) {
   const [role, setRole] = useState<Role | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [contentRevision, setContentRevision] = useState(0);
   const [pendingMessages, setPendingMessages] = useState<PendingMessage[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -155,6 +156,7 @@ export function useRoom(roomId: string) {
       setRole(snap.role);
       setMembers(snap.members);
       lastRevRef.current = Math.max(lastRevRef.current, snap.rev);
+      setContentRevision(current => Math.max(current, snap.rev));
       setMessages((prev) => {
         let merged = prev;
         for (const m of snap.messages) {
@@ -206,6 +208,7 @@ export function useRoom(roomId: string) {
       setRole(snap.role);
       setMembers(snap.members);
       lastRevRef.current = Math.max(lastRevRef.current, snap.rev);
+      setContentRevision(current => Math.max(current, snap.rev));
       setMessages((prev) => {
         let merged = prev;
         for (const m of snap.messages) {
@@ -277,6 +280,11 @@ export function useRoom(roomId: string) {
         lastRevRef.current = msg.rev;
       }
 
+      if (msg.purpose) {
+        setContentRevision(revision => Math.max(revision, msg.rev));
+        if (msg.kind === "ai" && msg.status !== "streaming") void refreshMe();
+        return;
+      }
       setMessages((prev) => upsertMessage(prev, msg));
       if (msg.clientId) {
         setPendingMessages((prev) => prev.filter((p) => p.clientId !== msg.clientId));
@@ -456,6 +464,7 @@ export function useRoom(roomId: string) {
       setPendingMessages([]);
       setHasMore(snap.hasMore);
       lastRevRef.current = snap.rev;
+      setContentRevision(snap.rev);
       setLoading(false);
       connectStream();
       void refreshRooms();
@@ -810,6 +819,7 @@ export function useRoom(roomId: string) {
     role,
     members,
     messages,
+    contentRevision,
     pendingMessages,
     hasMore,
     loadingMore,
