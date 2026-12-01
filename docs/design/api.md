@@ -207,6 +207,8 @@ system 消息的 `data` 字段：
 | `POST /api/invites/:token/accept` | `{}` | `{ roomId }`，需要已登录 |
 | `POST /api/invites/:token/register` | `{ nickname, password }` | 201 `{ roomId, me }`，同时设置会话 cookie |
 
+服务器更换加密密钥后，邀请列表略过无法解密的旧链接。已经分享的旧链接仍按原有效期与撤销状态处理。
+
 ## 4. 实时事件 `GET /api/rooms/:id/events`（SSE）
 
 - **起点**：优先使用请求头 `Last-Event-ID`（浏览器自动重连时会带上）；没有时使用查询参数 `?after=<rev>`；都没有就从 0 开始。

@@ -107,8 +107,46 @@ export async function hosted(t, extraEnv = {}, entry = sourceEntry) {
     return result;
   }
 
+  async function events(path, cookie, headers = {}) {
+    const controller = new AbortController();
+    t.after(() => controller.abort());
+    const response = await bounded(fetch(base + path, {
+      headers: { Cookie: cookie, Accept: "text/event-stream", ...headers }, signal: controller.signal,
+    }), "SSE 连接超时");
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "text/event-stream; charset=utf-8");
+    assert.equal(response.headers.get("x-accel-buffering"), "no");
+    assert.equal(response.headers.get("content-encoding"), null);
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let pending = "";
+    return {
+      async next() {
+        let boundary;
+        while ((boundary = pending.indexOf("\n\n")) < 0) {
+          const chunk = await bounded(reader.read(), "等待 SSE 事件超时");
+          if (chunk.done) return null;
+          pending += chunk.value;
+        }
+        const frame = pending.slice(0, boundary);
+        pending = pending.slice(boundary + 2);
+        const fields = {};
+        for (const line of frame.split("\n")) {
+          const colon = line.indexOf(":");
+          const key = line.slice(0, colon);
+          const value = line.slice(colon + 1).trimStart();
+          if (key === "data") fields.data = JSON.parse(value);
+          else if (key === "id" || key === "retry") fields[key] = Number(value);
+          else if (key === "event") fields.event = value;
+          else if (!key) fields.comment = value;
+        }
+        return fields;
+      },
+      close: () => reader.cancel(),
+    };
+  }
+
   return {
-    call, setup, start, stop, webDir, skillsDir, database, env,
+    call, setup, start, stop, events, webDir, skillsDir, database, env,
     get address() { return base; },
     get output() { return output; },
     withDatabase(run) {
@@ -117,4 +155,24 @@ export async function hosted(t, extraEnv = {}, entry = sourceEntry) {
       finally { db.close(); }
     },
   };
+}
+
+export async function createRoom(app, owner, name = "测试房间") {
+  const result = await app.call("/api/rooms", "POST", { name }, owner.cookie);
+  assert.equal(result.status, 201, JSON.stringify(result.data));
+  return `/api/rooms/${result.data.room.id}`;
+}
+
+export async function createInvite(app, room, creator, role = "editor", expiresIn = "7d") {
+  const result = await app.call(room + "/invites", "POST", { role, expiresIn }, creator.cookie);
+  assert.equal(result.status, 201, JSON.stringify(result.data));
+  return result.data.invite;
+}
+
+export const inviteApi = invite => "/api" + invite.path.replace("/invite/", "/invites/");
+
+export async function register(app, invite, nickname) {
+  const result = await app.call(inviteApi(invite) + "/register", "POST", { nickname, password });
+  assert.equal(result.status, 201, JSON.stringify(result.data));
+  return result;
 }

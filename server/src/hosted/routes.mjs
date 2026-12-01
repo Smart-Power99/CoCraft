@@ -3,6 +3,7 @@ import { json } from "../shared/http.mjs";
 import { credentialsInput } from "./auth.mjs";
 import { fail, payload, requestNetwork, requireJson, securityHeaders } from "./http.mjs";
 import { checkModelInput, modelInput } from "./models.mjs";
+import { createRoomRoutes } from "./room-routes.mjs";
 import { createStatic } from "./static.mjs";
 
 const setupInput = credentialsInput.extend({ code: z.string() });
@@ -10,8 +11,9 @@ const nicknameInput = z.object({ nickname: z.string() });
 const passwordInput = z.object({ currentPassword: z.string(), newPassword: z.string() });
 const emptyInput = z.object({});
 
-export function createRoutes({ auth, models, skills, config, signal }) {
+export function createRoutes({ auth, models, skills, config, signal, rooms, invites, messages, events }) {
   const serveStatic = createStatic(config.webDir);
+  const routeRooms = createRoomRoutes({ auth, rooms, invites, messages, events, models });
   const catalog = Array.from(skills.values(), ({ slug, name, description }) => ({ slug, name, description }));
 
   return async function route(req, res) {
@@ -48,7 +50,8 @@ export function createRoutes({ auth, models, skills, config, signal }) {
       }
       if (method === "DELETE") {
         await body(emptyInput);
-        auth.logout(req, res, network);
+        const idHash = auth.logout(req, res, network);
+        if (idHash) events.closeSession(idHash);
         return res.writeHead(204).end();
       }
     }
@@ -61,7 +64,9 @@ export function createRoutes({ auth, models, skills, config, signal }) {
     }
     if (path === "/api/me/password" && method === "PUT") {
       const input = await body(passwordInput);
-      await auth.changePassword(authenticate(), input);
+      const identity = authenticate();
+      await auth.changePassword(identity, input);
+      events.closeUserSessions(identity.user.id, identity.idHash);
       return res.writeHead(204).end();
     }
     if (path === "/api/me/model" && method === "PUT") {
@@ -76,6 +81,9 @@ export function createRoutes({ auth, models, skills, config, signal }) {
     if (path === "/api/skills" && method === "GET") {
       authenticate();
       return json(res, 200, { skills: catalog });
+    }
+    if (path === "/api/rooms" || path.startsWith("/api/rooms/") || path.startsWith("/api/invites/")) {
+      return routeRooms({ path, url, req, res, body, authenticate, network });
     }
     fail("not_found");
   };

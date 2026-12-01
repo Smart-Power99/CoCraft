@@ -4,8 +4,12 @@ import { loadSkills } from "../shared/skills.mjs";
 import { createAuth } from "./auth.mjs";
 import { readConfig } from "./config.mjs";
 import { openDatabase } from "./db.mjs";
+import { createEvents } from "./events.mjs";
 import { sendError } from "./http.mjs";
+import { createInvites } from "./invites.mjs";
+import { createMessages } from "./messages.mjs";
 import { createModels } from "./models.mjs";
+import { createRooms } from "./rooms.mjs";
 import { createRoutes } from "./routes.mjs";
 
 function displayAddress(host, port) {
@@ -20,11 +24,15 @@ export async function startHosted(config, log = console.log) {
   const db = openDatabase(config.dataDir);
   const shutdown = new AbortController();
   const pending = new Set();
-  let models;
+  let models, events;
   try {
     const auth = createAuth(db, config, log);
     models = createModels(db, config);
-    const route = createRoutes({ auth, models, skills, config, signal: shutdown.signal });
+    const messages = createMessages(db);
+    const rooms = createRooms(db, messages);
+    const invites = createInvites(db, config, auth, rooms);
+    events = createEvents(messages, auth);
+    const route = createRoutes({ auth, models, skills, rooms, invites, messages, events, config, signal: shutdown.signal });
     const server = createServer((req, res) => {
       const handling = route(req, res).catch(error => sendError(res, error));
       pending.add(handling);
@@ -41,6 +49,7 @@ export async function startHosted(config, log = console.log) {
       stop() {
         closing ??= (async () => {
           shutdown.abort();
+          events.close();
           const stopped = new Promise(resolve => server.close(resolve));
           server.closeAllConnections();
           await stopped;
@@ -52,6 +61,7 @@ export async function startHosted(config, log = console.log) {
       },
     };
   } catch (error) {
+    events?.close();
     await models?.close();
     db.close();
     throw error;

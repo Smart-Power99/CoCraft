@@ -66,6 +66,8 @@ server/test/
 
 `server/package.json` 增加脚本 `dev:hosted`（运行 `node scripts/dev-hosted.mjs`），根目录 `package.json` 增加 `dev:hosted`，转发到 server。
 
+实现将房间、邀请、消息持久化和房间路由分成各自的模块，集中管理事务和计数器。单独的 `gateway.mjs` 负责公网地址校验，便于对连接时的 DNS 检查做离线测试。
+
 ## 3. 前端结构
 
 `web/` 里放两个互相独立的应用：
@@ -204,6 +206,8 @@ ai_pending_usage(
 **邀请**：token 是 32 字节随机数，库里存 sha256（用于查找）和 AES-GCM 加密后的原文（方便邀请人再次复制）。加入时依次检查：没有被撤销、没有过期、房间人数小于 `ROOM_MAX_MEMBERS`。如果用户已经是成员，直接返回房间 ID，不报错。加入成功后 `uses + 1`。
 
 **加密**：使用 AES-256-GCM。密钥由 `WE_FAMILY_SECRET` 经 HKDF-SHA256 派生，网关密钥和邀请 token 用不同的 info 参数，分别是 `gateway-key-v1` 和 `invite-token-v1`。密文格式为 `v1.<iv>.<tag>.<ciphertext>`，各段都是 base64url。更换 SECRET 后，已保存的个人密钥无法解密，用户需要重新填写；部署文档要写明这一点。
+
+更换 SECRET 后，邀请列表略过不能解密的旧链接。已经分享的链接仍可通过哈希匹配，保留原有效期与撤销状态。
 
 **用户网关的 SSRF 防护**（重要）：服务器会替用户去请求用户填写的网关地址，所以必须防止有人借此访问服务器所在的内网。
 

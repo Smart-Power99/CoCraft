@@ -1,0 +1,137 @@
+import { randomUUID } from "node:crypto";
+import { now, transaction } from "./db.mjs";
+import { fail } from "./http.mjs";
+import { userRef } from "./messages.mjs";
+
+export const roleName = { owner: "房主", editor: "编辑", viewer: "只读" };
+export const requireOwner = room => { if (room.role !== "owner") fail("forbidden"); };
+export const requireWriter = room => { if (room.role === "viewer") fail("forbidden"); };
+
+const memberInfo = `SELECT u.id, u.nickname AS name, m.role, m.joined_at AS joinedAt
+  FROM members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ?`;
+
+const summaryInfo = `SELECT r.id, r.name, r.updated_at, membership.role,
+    (SELECT count(*) FROM members WHERE room_id = r.id) AS member_count,
+    last.kind, last.text, last.created_at, author.nickname AS author_name,
+    EXISTS(SELECT 1 FROM messages m
+      WHERE m.room_id = r.id AND m.seq > membership.last_read_seq
+        AND m.author_id <> membership.user_id AND m.kind IN ('user', 'ai')) AS unread
+  FROM members membership JOIN rooms r ON r.id = membership.room_id
+  LEFT JOIN messages last ON last.id = (SELECT id FROM messages WHERE room_id = r.id ORDER BY seq DESC LIMIT 1)
+  LEFT JOIN users author ON author.id = last.author_id
+  WHERE membership.user_id = ?`;
+
+const activeRoom = `SELECT r.*, m.role FROM rooms r
+  LEFT JOIN members m ON m.room_id = r.id AND m.user_id = ? WHERE r.id = ?`;
+
+function toSummary(row) {
+  const preview = row.text?.replace(/\r\n|[\r\n\u2028\u2029]/g, " ");
+  const authorName = row.kind === "ai" ? "AI" : row.kind === "user" ? row.author_name : null;
+  return {
+    id: row.id, name: row.name, role: row.role, memberCount: row.member_count,
+    lastMessage: row.kind ? {
+      kind: row.kind, authorName, preview: Array.from(preview).slice(0, 80).join(""), createdAt: row.created_at,
+    } : null,
+    updatedAt: row.updated_at, unread: Boolean(row.unread),
+  };
+}
+
+function roomName(value) {
+  const name = value.trim();
+  if (!name || Array.from(name).length > 40) fail("invalid_input", "房间名须为 1–40 个字符");
+  return name;
+}
+
+export function createRooms(db, messages) {
+  const membership = db.prepare(activeRoom);
+  const oneSummary = db.prepare(summaryInfo + " AND r.id = ?");
+  const allSummaries = db.prepare(summaryInfo + " ORDER BY r.updated_at DESC, r.rowid DESC");
+  const getMember = db.prepare(memberInfo + " AND m.user_id = ?");
+  const listMembers = db.prepare(memberInfo + " ORDER BY CASE m.role WHEN 'owner' THEN 0 ELSE 1 END, m.joined_at, m.user_id");
+  const insertMember = db.prepare("INSERT INTO members (room_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)");
+
+  function requireMember(roomId, userId) {
+    const room = membership.get(userId, roomId);
+    if (!room) fail("not_found", "没有找到这个房间");
+    if (!room.role) fail("not_member");
+    return room;
+  }
+
+  function system(roomId, by, event, text, data) {
+    return messages.add(roomId, { kind: "system", authorId: by.id, text, event, data });
+  }
+
+  function member(roomId, userId) {
+    const row = getMember.get(roomId, userId);
+    if (!row) fail("not_found", "没有找到这位房间成员");
+    return { ...row };
+  }
+
+  return {
+    requireMember,
+    list: userId => allSummaries.all(userId).map(toSummary),
+    members: roomId => listMembers.all(roomId).map(row => ({ ...row })),
+    create(user, value) {
+      const name = roomName(value);
+      return transaction(db, () => {
+        const id = randomUUID();
+        const time = now();
+        db.prepare("INSERT INTO rooms (id, name, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)")
+          .run(id, name, user.id, time, time);
+        insertMember.run(id, user.id, "owner", time);
+        const by = userRef(user.id, user.nickname);
+        const message = system(id, by, "room.created", `${by.name} 创建了房间`, { by });
+        return { room: toSummary(oneSummary.get(user.id, id)), message };
+      });
+    },
+    rename(room, user, value) {
+      requireOwner(room);
+      const name = roomName(value);
+      if (name === room.name) return { room: toSummary(oneSummary.get(user.id, room.id)) };
+      return transaction(db, () => {
+        db.prepare("UPDATE rooms SET name = ? WHERE id = ?").run(name, room.id);
+        const by = userRef(user.id, user.nickname);
+        const message = system(room.id, by, "room.renamed", `${by.name} 将房间改名为「${name}」`, { by, name });
+        return { room: toSummary(oneSummary.get(user.id, room.id)), message };
+      });
+    },
+    markRead(room, userId, seq) {
+      db.prepare("UPDATE members SET last_read_seq = max(last_read_seq, ?) WHERE room_id = ? AND user_id = ?")
+        .run(Math.min(seq, room.seq), room.id, userId);
+    },
+    addMember(roomId, user, invitedBy, role) {
+      insertMember.run(roomId, user.id, role, now());
+      const joined = userRef(user.id, user.nickname);
+      return system(roomId, joined, "member.joined", `${joined.name} 加入了房间`, { user: joined, invitedBy, role });
+    },
+    changeRole(room, user, requestedId, role) {
+      requireOwner(room);
+      const target = member(room.id, requestedId);
+      if (target.role === "owner") fail("forbidden");
+      if (target.role === role) return { member: target };
+      return transaction(db, () => {
+        db.prepare("UPDATE members SET role = ? WHERE room_id = ? AND user_id = ?").run(role, room.id, requestedId);
+        const by = userRef(user.id, user.nickname);
+        const changed = userRef(target.id, target.name);
+        const message = system(room.id, by, "member.role_changed", `${by.name} 将 ${target.name} 的角色改为${roleName[role]}`,
+          { user: changed, by, role });
+        return { member: { ...target, role }, message };
+      });
+    },
+    remove(room, user, requestedId) {
+      const leaving = requestedId === user.id;
+      if (leaving && room.role === "owner") fail("owner_cannot_leave");
+      if (!leaving) requireOwner(room);
+      const target = member(room.id, requestedId);
+      return transaction(db, () => {
+        db.prepare("DELETE FROM members WHERE room_id = ? AND user_id = ?").run(room.id, requestedId);
+        const by = userRef(user.id, user.nickname);
+        const removed = userRef(target.id, target.name);
+        return leaving
+          ? { reason: "left", message: system(room.id, by, "member.left", `${by.name} 离开了房间`, { user: removed }) }
+          : { reason: "removed", message: system(room.id, by, "member.removed", `${by.name} 将 ${target.name} 移出了房间`,
+            { user: removed, by }) };
+      });
+    },
+  };
+}
