@@ -579,7 +579,7 @@ test("上游连续失败将批次留给下次触发，日志不包含聊天和�
   await stream.close();
 });
 
-test("开发假网关会跳过闲聊，并能从聊天创建和更新方案", { timeout: 12_000 }, async t => {
+test("开发假网关会跳过闲聊，并流式预览从聊天创建和更新方案", { timeout: 12_000 }, async t => {
   const gateway = await startFakeLiteLLM();
   t.after(gateway.stop);
   const app = await hosted(t, {
@@ -596,17 +596,36 @@ test("开发假网关会跳过闲聊，并能从聊天创建和更新方案", { 
   async function send(text) {
     const { message } = success(await call(room + "/messages", "POST", { clientId: `demo-chat-${++nextId}`, text }), 201);
     await eventually(() => cursor() === message.seq);
+    return message;
   }
 
   await send("早上好，大家好");
   assert.deepEqual(success(await call(room + "/artifacts")).artifacts, []);
-  await send("明天去上海");
+  const { rev } = success(await call(room));
+  const stream = await app.events(`${room}/events?after=${rev}`, owner.cookie);
+  assert.deepEqual(await stream.next(), { retry: 3000 });
+  const sent = await send("明天去上海，上午九点在虹桥站集合，阿周负责订高铁票，小林带充电宝。");
+  assert.equal((await stream.next()).data.id, sent.id);
+  assert.deepEqual(await stream.next(), pendingEvent([sent.id], true));
+  const reading = await stream.next();
+  assert.equal(reading.data.phase, "reading");
+  assert.deepEqual(await stream.next(), autoEvent("working", { ...reading.data, phase: "thinking" }));
+  assert.deepEqual(await stream.next(), autoEvent("working", { ...reading.data, phase: "writing" }));
+  const early = await stream.next();
+  const later = await stream.next();
+  assert.equal(early.event, "auto.preview");
+  assert.equal(later.event, "auto.preview");
+  const firstText = early.data.blocks[0].text;
+  const laterText = later.data.blocks[0].text;
+  assert.ok(laterText.startsWith(firstText) && laterText.length > firstText.length);
+  assert.equal(early.data.typingId, later.data.typingId);
+  await stream.close();
   const [artifact] = success(await call(room + "/artifacts")).artifacts;
   assert.equal(artifact.title, "行程方案");
   const path = `/api/artifacts/${artifact.id}`;
   const { head: first } = success(await call(path));
   assert.equal(first.n, 2);
-  assert.equal(first.blocks[0].text, "明天去上海");
+  assert.equal(first.blocks[0].text, sent.text);
   await send("后天去杭州");
   const { head } = success(await call(path));
   assert.equal(head.n, 3);

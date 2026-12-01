@@ -9,6 +9,7 @@ import { json, readBody } from "../src/shared/http.mjs";
 export const fakeKey = "cocraft-development-key";
 export const fakeModel = "studio-chat";
 const reasoning = "先梳理展览要解决的几个问题。主题还没有确定，可以让大家先提出点子，再根据选定的主题安排布展和分工。";
+const editReasoning = ["先读这一轮的聊天。", "和当前方案核对安排。", "确认哪些信息可以写入。", "整理成一组改动。"];
 const answer = [
   "先定下展览主题，再分工准备材料。",
   "",
@@ -69,9 +70,22 @@ async function route(req, res) {
   write({ role: "assistant" });
   if (edit) {
     const [name, args] = edit;
-    write({ tool_calls: [{
-      index: 0, id: `call-${randomUUID()}`, type: "function", function: { name, arguments: JSON.stringify(args) },
-    }] });
+    const { signal } = abort;
+    await setTimeout(120, undefined, { signal });
+    for (const fragment of editReasoning) {
+      write({ reasoning_content: fragment });
+      await setTimeout(250, undefined, { signal });
+    }
+    const characters = Array.from(JSON.stringify(args));
+    for (let offset = 0; offset < characters.length; offset += 6) {
+      await setTimeout(40, undefined, { signal });
+      const first = offset === 0;
+      write({ tool_calls: [{
+        index: 0,
+        ...(first ? { id: `call-${randomUUID()}`, type: "function" } : {}),
+        function: { name: first ? name : undefined, arguments: characters.slice(offset, offset + 6).join("") },
+      }] });
+    }
     write({}, "tool_calls");
     return res.end("data: [DONE]\n\n");
   }
