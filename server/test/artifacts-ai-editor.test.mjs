@@ -76,6 +76,26 @@ test("真实模型的常见写法：after 写成 \"null\" 或不传、引用自�
   ]);
 });
 
+test("标题块写了多行时只留第一行，其余拆成下面的段落块，小节名不会被内容覆盖", { timeout: 10_000 }, async t => {
+  const upstream = await fakeUpstream(t);
+  const result = edit(upstream);
+  (await upstream.next()).tools(
+    ["insert_block", { after: paragraph.id, type: "heading", text: "## 时间\n2026年12月2日（小林）" }],
+    ["replace_block", { id: heading.id, text: "出游\n周六出发" }],
+  );
+  const second = await upstream.next();
+  const inserted = JSON.parse(results(second)[0]);
+  assert.match(inserted.bodyId, /^[A-Za-z0-9]{8}$/);
+  second.tools(["finish", { summary: "加上时间" }]);
+  const { blocks } = await result;
+  assert.deepEqual(blocks.map(({ type, text }) => [type, text]), [
+    ["heading", "## 出游"], ["paragraph", "周六出发"], ["paragraph", "南门见"],
+    ["heading", "## 时间"], ["paragraph", "2026年12月2日（小林）"],
+  ]);
+  assert.equal(blocks[0].id, heading.id);
+  assert.equal(blocks[4].id, inserted.bodyId);
+});
+
 test("新方案先创建后编辑，no_change 会丢弃未提交的工作副本", { timeout: 10_000 }, async t => {
   const upstream = await fakeUpstream(t);
   const result = edit(upstream, { snapshot: null, allowNoChange: true });

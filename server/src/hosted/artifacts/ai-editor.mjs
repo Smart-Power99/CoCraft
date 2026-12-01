@@ -57,6 +57,22 @@ export async function runBlockEditor({ settings, snapshot, system, messages, sig
       ? `## ${text.trim().replace(/^#+\s*/, "")}` : text;
   }
 
+  // 实测：模型会把「## 时间\n2026年12月2日」整段写进一个标题块，之后改日期时连小节名一起覆盖掉。
+  // 标题块只保留第一行，其余内容拆成紧跟其后的段落块。
+  function splitHeading(type, text) {
+    if (type !== "heading" || typeof text !== "string") return { text, body: null };
+    const [first, ...rest] = text.trim().split("\n");
+    const body = rest.join("\n").trim();
+    return { text: normalizeHeading(type, first), body: body || null };
+  }
+
+  function freshId() {
+    let id = newBlockId();
+    while (usedIds.has(id)) id = newBlockId();
+    usedIds.add(id);
+    return id;
+  }
+
   function checkedTool(description, inputSchema, apply, requiresDocument = true) {
     return tool({
       description, inputSchema,
@@ -76,18 +92,24 @@ export async function runBlockEditor({ settings, snapshot, system, messages, sig
   const tools = {
     replace_block: checkedTool("改写指定的块，保留原有类型", blockIdInput.extend({ text: textInput }), ({ id, text }) => {
       const index = indexOfBlock(id);
-      blocks = validateBlocks(blocks.with(index, { ...blocks[index], text: normalizeHeading(blocks[index].type, text) }));
+      const heading = splitHeading(blocks[index].type, text);
+      let next = blocks.with(index, { ...blocks[index], text: heading.text });
+      if (heading.body) next = next.toSpliced(index + 1, 0, { id: freshId(), type: "paragraph", text: heading.body });
+      blocks = validateBlocks(next);
     }),
     insert_block: checkedTool(
       "插入一块，放在 after 指定的块之后；after 传 null 时插到最前面。after 只能用当前方案里已有的块 id，或之前 insert_block 返回的 id。heading 类型的 text 以 ## 开头",
       z.object({ after: z.string().nullable().optional(), type: z.enum(BLOCK_TYPES), text: textInput }),
       ({ after, type, text }) => {
         const { index, note } = insertIndex(after);
-        let id = newBlockId();
-        while (usedIds.has(id)) id = newBlockId();
-        blocks = validateBlocks(blocks.toSpliced(index, 0, { id, type, text: normalizeHeading(type, text) }));
-        usedIds.add(id);
-        return note ? { id, note } : { id };
+        const heading = splitHeading(type, text);
+        const id = freshId();
+        const inserted = [{ id, type, text: heading.text }];
+        if (heading.body) inserted.push({ id: freshId(), type: "paragraph", text: heading.body });
+        blocks = validateBlocks(blocks.toSpliced(index, 0, ...inserted));
+        // 拆出来的正文块也把 id 告诉模型，之后改内容时改这一块，不碰标题
+        const result = inserted.length > 1 ? { id, bodyId: inserted[1].id } : { id };
+        return note ? { ...result, note } : result;
       },
     ),
     delete_block: checkedTool("删除指定的块", blockIdInput, ({ id }) => {
