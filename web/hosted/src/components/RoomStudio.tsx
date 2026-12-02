@@ -215,8 +215,9 @@ export function RoomStudio({ roomId, roomName, liveEdits, me, skills, isDesktop,
         </header>
         {chat}
       </section>
-      {isDesktop && !full && <div className="studio-dock">
+      {isDesktop && !full && <div className={`studio-dock${workspace !== "closed" ? " is-obscured" : ""}`} aria-hidden={workspace !== "closed" || undefined}>
         <button ref={workspaceTrigger} type="button" className="btn btn--primary btn--compact"
+          tabIndex={workspace !== "closed" ? -1 : undefined}
           aria-controls="studio-bench" aria-expanded={workspace !== "closed"} onClick={openWorkspace}>我的工作区</button>
       </div>}
       <section id="studio-bench" className="studio-bench" aria-labelledby="studio-bench-title" hidden={workspace === "closed"}>

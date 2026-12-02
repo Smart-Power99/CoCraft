@@ -22,7 +22,7 @@
  * 纸比桌面亮，所以一张纸看上去总是一张纸。内容离纸边至少 8px，免得转角处露出桌面。
  * 下面这一组选择器是全站的纸：带 .ll-paper 的，以及各自有固定职责的几处容器。
  */
-:is(
+:where(
   .ll-paper,
   .rail,
   .mobile-rooms-page main,
@@ -50,7 +50,7 @@
   border-radius: 1px;
 }
 
-:is(
+:where(
   .ll-paper,
   .rail,
   .mobile-rooms-page main,

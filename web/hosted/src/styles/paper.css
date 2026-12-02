@@ -765,13 +765,19 @@
   --ll-tex-paper: var(--ll-tex-fibre), var(--ll-tex-slip), var(--ll-tex-cloud);
   --ll-tex-paper-size: 240px 240px, 128px 128px, 720px 720px;
 
-  box-shadow: none;
   background: none;
   border-radius: 2px;
+  box-shadow: var(--ll-shadow-paper);
+}
+
+.studio-grid > .studio-bench {
+  border: 1px solid color-mix(in srgb, var(--ll-pencil) 42%, transparent);
 }
 
 .is-workspace-full .studio-chat {
   border-radius: 2px;
+  border: 1px solid color-mix(in srgb, var(--ll-pencil) 42%, transparent);
+  box-shadow: var(--ll-shadow-paper);
 }
 
 /* 面板抬头：纸的抬头，下面一条手绘铅笔线。 */
