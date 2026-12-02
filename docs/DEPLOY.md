@@ -183,6 +183,20 @@ WantedBy=multi-user.target
 
 群聊模型密钥加密存入 hosted 数据库。升级时保留现有数据目录与服务密钥原值。现有部署的 `WE_FAMILY_` 启动变量可过渡使用，对应的 `COCRAFT_` 变量优先。此前填写的 LobeHub 变量可以删除，群聊模型在网页里选择即可。
 
+## AI 总结
+
+群聊房间默认开启 AI 总结，房主可关闭。它使用管理员在「设置 → CoCraft AI」中选择的模型。每个房间分别计算 AI 总结次数，并按 `COCRAFT_TIMEZONE` 的自然日重置。
+
+| 环境变量 | 默认值 | 用途 |
+| --- | --- | --- |
+| `COCRAFT_AUTO_IDLE_MS` | 1500 | 最后一条聊天后的等待时间，单位为毫秒 |
+| `COCRAFT_AUTO_MAX_WAIT_MS` | 10000 | 第一条待整理聊天的最长等待时间，单位为毫秒 |
+| `COCRAFT_AUTO_BATCH_SIZE` | 6 | 攒到多少条待整理聊天就开始 |
+| `COCRAFT_AUTO_DAILY_LIMIT` | 150 | 每房间每天可启动的总结批次。设为 0 时暂停总结 |
+| `COCRAFT_AUTO_REASONING_EFFORT` | 空 | 可填 `low`、`medium` 或 `high`。留空用网关默认档位 |
+
+满足任一调度条件即可开始。一次模型重试属于同一批次，批次次数独立于个人共享 AI 额度。以上变量同样兼容 `WE_FAMILY_` 前缀。
+
 ## 本地前后端联调
 
 在仓库根目录运行 `pnpm dev:hosted`。默认 API 地址为 `http://127.0.0.1:4318`，数据与开发用密钥都在 `data-dev/`。首次启动会打印 `/setup` 使用的设置码。开发服务默认启动本机 LiteLLM 假网关，群聊可体验 CoCraft AI 的回复、确认和自动总结。

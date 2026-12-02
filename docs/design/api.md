@@ -51,6 +51,7 @@
 | `gateway_unreachable` | 502 | 无法读取网关的模型列表 |
 | `not_streaming` | 409 | 这条回复已经结束 |
 | `cannot_retry` | 409 | 这条回复不能重试 |
+| `conflict` | 409 | 请求撤回的 AI 总结版本已无法撤回 |
 | `owner_cannot_leave` | 409 | 房主不能离开房间 |
 | `internal_error` | 500 | 服务暂时无法处理请求 |
 
@@ -106,9 +107,20 @@ type RoomSummary = {
 
 type Member = { id: string; name: string; role: Role; joinedAt: string };
 
+type RoomAuto = {
+  enabled: boolean;
+  status: "idle" | "pending" | "working" | "limit" | "unavailable";
+  phase: "waiting" | "reading" | "thinking" | "writing" | null;
+  messageIds: string[];                  // 本轮待总结消息，按 seq 升序
+  likely: boolean;                       // 本轮消息中有可能是安排的内容
+  startedAt: string | null;              // 开始处理本轮的时间
+  workId: string | null;                 // 本轮基于的采用版 id
+};
+
 type SystemEvent =
   | "room.created" | "room.renamed"
-  | "member.joined" | "member.left" | "member.removed" | "member.role_changed";
+  | "member.joined" | "member.left" | "member.removed" | "member.role_changed"
+  | "work.auto" | "work.auto.undone";
 
 type Message = {
   id: string; roomId: string;
@@ -124,12 +136,13 @@ type Message = {
   clientId: string | null;              // 仅 user 消息
   askAi: boolean;                       // 仅 user 消息：是否点名 AI
   skill: string | null;                 // "auto" | 技能 slug | null
-  replyTo: string | null;               // 仅 ai 消息：触发它的 user 消息 id
+  replyTo: string | null;               // AI 的触发消息，或作品事件对应的版本 id
   status: "streaming" | "done" | "stopped" | "failed" | null;   // 仅 ai 消息
   error: { code: string; message: string } | null;            // 仅失败的 ai 消息
   stoppedBy: UserRef | null;            // 仅被停止的 ai 消息
   event: SystemEvent | null;            // 仅 system 消息
-  data: Record<string, unknown> | null; // 仅 system 消息，见下表
+  data: Record<string, unknown> | null; // 消息附加数据，system 事件见下表
+  purpose?: "operation" | "notes";
 };
 
 type Invite = {
@@ -159,6 +172,8 @@ system 消息的 `data` 字段：
 | `member.left` | `{ user }` |
 | `member.removed` | `{ user, by }` |
 | `member.role_changed` | `{ user, by, role }` |
+| `work.auto` | `{ sourceMessages: string[], previousAdoptedId: string \| null, title: string, summary: string }` |
+| `work.auto.undone` | `null` |
 
 其中 `by`、`user` 和 `invitedBy` 都是 UserRef；`invitedBy` 可以为 null。
 
@@ -195,19 +210,23 @@ system 消息的 `data` 字段：
 | --- | --- | --- |
 | `GET /api/rooms` | — | `{ rooms: RoomSummary[] }`，按 updatedAt 从新到旧排列 |
 | `POST /api/rooms` | `{ name }` | 201 `{ room: RoomSummary }`；创建者成为房主，并写入一条 `room.created` 消息 |
-| `GET /api/rooms/:id` | — | `{ room: { id, name, ownerId, createdAt }, role, members: Member[], messages: Message[], hasMore, rev }`。messages 是最近 50 条，按 seq 从旧到新排列。正在生成的 AI 消息带有内存中的正文、思考和已确定的 `reasoningMs`。`rev` 是房间当前的计数器 |
+| `GET /api/rooms/:id` | — | `{ room: { id, name, ownerId, createdAt }, role, members: Member[], messages: Message[], hasMore, rev, auto?: RoomAuto }`。messages 是最近 50 条，按 seq 从旧到新排列。正在生成的 AI 消息带有内存中的正文、思考和已确定的 `reasoningMs`。`rev` 是房间当前的计数器。`auto` 仅在群聊房间返回 |
 | `PATCH /api/rooms/:id` | `{ name }` | `{ room: { id, name, ownerId, createdAt } }`，只有房主可以操作 |
 | `GET /api/rooms/:id/messages?before=<seq>&limit=<1..100>` | — | `{ messages: Message[], hasMore }`，按 seq 从旧到新排列。limit 默认 50。正在生成的消息与房间详情一样返回当前内容 |
 | `POST /api/rooms/:id/messages` | `{ clientId, text?: string, attachments?: string[], askAi?: boolean, skill?: string }` | 201 `{ message, aiMessage: Message \| null }`。skill 只在 askAi 为 true 时有效，默认是 `"auto"`。**同一用户在同一房间重复提交相同的 clientId 时**，返回 200 和已有的那条消息，`aiMessage` 为 null |
 | `POST /api/rooms/:id/read` | `{ seq }` | 204，把已读位置推进到 seq |
 | `POST /api/rooms/:id/ai/:messageId/stop` | `{}` | 202 `{}`，最终结果通过 SSE 推送 |
 | `POST /api/rooms/:id/ai/:messageId/retry` | `{}` | 201 `{ aiMessage }` |
+| `PUT /api/rooms/:id/auto` | `{ enabled: boolean }` | 200 `RoomAuto`。仅房主可以操作，同时广播 `auto` |
+| `POST /api/rooms/:id/auto/undo` | `{ versionId }` | 204。房主和编辑可撤回仍处于采用状态的自动版本，恢复上一采用版。当前采用版已变化时返回 409 `conflict` |
 
 主动停止时，`status` 为 `stopped`，已生成的正文和思考都会保留。如果停止时仍处于思考阶段，`text` 为空，`reasoningMs` 为 `null`。模型正常结束但始终没有正文时，`status` 为 `failed`，错误码为 `empty_reply`，思考内容保留。
 
 主动停止计入默认模型额度。失败（包括服务重启中断）时，思考和文本片段都未收到才退还原扣费日期的额度。重试使用操作者的模型设置和额度，新消息沿用原提问人、`replyTo` 和技能。
 
 `skill: "auto"` 时，技能正文总长不超过 6,000 个字符会将所有技能的名称、说明和正文放入同一次模型请求。总长超过上限时，模型可先调用 `load_skill` 读取选中的技能，再生成回复。
+
+群聊普通消息可触发 AI 总结。总结为采用版写入新版本，首次有可记录的信息时可新建并采用作品。`work.auto` 和 `work.auto.undone` 持久化在聊天时间线。两个事件的 `replyTo` 指向自动版本。自动版本的触发消息带 `data.origin: "auto"`、`sourceMessages`、`summary` 和可选的 `baseId`。 [AI 总结契约](auto-summary.md)
 
 ### 图片
 
@@ -255,7 +274,8 @@ AI 上下文用 `[发了 N 张图片]` 标记带图消息。启用视觉后，�
 1. `retry: 3000`
 2. **补发**：rev 大于起点的消息按 rev 顺序逐条发送。每条格式为 `id: <rev>`、`event: message`、`data: <Message JSON>`。如果需要补发的消息超过 500 条，改为只发送一条 `event: reset`，然后断开连接。
 3. **快照**：对房间里每条正在生成的 AI 消息发送 `event: snapshot`。`data` 为 `{ id, text, reasoning }`，包含截至当前的正文和思考。事件不带 id 行。
-4. **实时事件**：
+4. **当前总结状态**。群聊房间发送一次 `event: auto`。
+5. **实时事件**。
 
 | event | 带 id 行 | data | 含义 |
 | --- | --- | --- | --- |
@@ -263,11 +283,16 @@ AI 上下文用 `[发了 N 张图片]` 标记带图消息。启用视觉后，�
 | `delta` | 否 | `{ id, text }` | 给正在生成的 AI 消息的 `text` **追加**一段正文 |
 | `reasoning` | 否 | `{ id, text }` | 给正在生成的 AI 消息的 `reasoning` **追加**一段思考 |
 | `snapshot` | 否 | `{ id, text, reasoning }` | **替换**正在生成的 AI 消息当前的正文和思考 |
+| `auto` | 否 | `RoomAuto` | AI 总结当前状态。状态、阶段和开关更新时发送，每条普通消息到达时也发送 |
+| `auto.preview` | 否 | `{ workId, title, blocks: { id, text, state }[], typingId }` | 补丁预览。块状态为 `same`、`new`、`changed` 或 `removed`，每 150 毫秒最多一帧 |
+| `auto.done` | 否 | `{ messageIds, outcome, versionId, title, summary }` | 单轮结果。取值为 `changed`、`no_change`、`failed`、`cancelled`。写入成功时在 `work.auto` 消息之后发送 |
 | `revoked` | 否 | `{ reason: "removed" \| "left" }` | 当前用户被移出或已离开房间，服务端随后断开 |
 | `reset` | 否 | `{ reason }` | 客户端落后太多，需要重新 GET 房间 |
 | 注释 `: ping` | — | — | 每 20 秒发送一次的心跳 |
 
 `delta` 和 `reasoning` 都按 80 毫秒合并推送。生成结束时，`message` 提供完整的正文、思考和 `reasoningMs`。旧版客户端可继续处理已订阅的事件和已使用的字段。
+
+`auto`、`auto.preview` 和 `auto.done` 是即时事件。重连时只发送当前 `auto` 状态。长度预筛跳过的批次直接推进整理位置，随后发送最新 `auto` 状态。
 
 ### 客户端处理流程（规范）
 
