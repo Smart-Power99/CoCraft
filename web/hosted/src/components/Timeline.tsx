@@ -2,13 +2,16 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type RefObject,
 } from "react";
-import type { Message, PendingMessage, Role, Skill } from "../api/types";
+import type { Message, PendingMessage, Role, RoomAuto, Skill } from "../api/types";
 import { formatDividerTime, isSameDay } from "../lib/time";
+import type { UndoAutoResult } from "../state/useRoom";
 import { AiMessageBlock } from "./AiMessageBlock";
+import { AutoSummaryEventCard, deriveAutoChatState, extractAutoMessageMeta } from "./AutoChatWidgets";
 import { ImageLightbox } from "./ImageLightbox";
 import type { AttachmentLike } from "./MessageAttachments";
 import { PendingMessageRow, UserMessageRow, type OpenImageHandler } from "./MessageBubble";
@@ -42,6 +45,10 @@ type TimelineProps = {
   confirmedIds?: ReadonlySet<string>;
   /** 其中刚落下章的那几条，用来播放盖章的动效。 */
   freshConfirmed?: ReadonlySet<string>;
+  auto?: RoomAuto;
+  failedAutoMessageIds?: ReadonlySet<string>;
+  onOpenWork?: (workId: string) => void;
+  onUndoAuto?: (versionId: string) => Promise<UndoAutoResult>;
   onAction?: (message: Message, action: "start" | "confirm" | "work") => void;
 };
 
@@ -92,6 +99,10 @@ export function Timeline({
   confirmedMessageId,
   confirmedIds,
   freshConfirmed,
+  auto,
+  failedAutoMessageIds,
+  onOpenWork,
+  onUndoAuto,
   onAction,
 }: TimelineProps) {
   const [showNewPill, setShowNewPill] = useState(false);
@@ -223,6 +234,11 @@ export function Timeline({
     pendingMessages.length > 0 || messages.some((m) => m.kind === "user" || m.kind === "ai");
   const showEmptyRoomHint = !hasMore && !hasConversation;
 
+  const { autoMarkByMessageId, undoneWorkIds } = useMemo(
+    () => (privateChat ? { autoMarkByMessageId: new Map(), undoneWorkIds: new Set<string>() } : deriveAutoChatState(messages, auto, failedAutoMessageIds)),
+    [auto, failedAutoMessageIds, messages, privateChat],
+  );
+
   return (
     <div className="timeline-shell">
       <div
@@ -272,11 +288,24 @@ export function Timeline({
                 ) : null}
 
                 {msg.kind === "system" ? (
-                  <div className="system-event">
-                    {msg.event === "work.submitted" && msg.replyTo && onAction ?
-                      <button type="button" className="btn-link btn-link--compact"
-                        onClick={() => onAction(msg, "work")}>{msg.text}</button> : msg.text}
-                  </div>
+                  msg.event === "work.auto" ? (
+                    <AutoSummaryEventCard
+                      message={msg}
+                      myRole={myRole}
+                      undoneExternal={Boolean(
+                        extractAutoMessageMeta(msg).workId &&
+                        undoneWorkIds.has(extractAutoMessageMeta(msg).workId!),
+                      )}
+                      onOpenWork={onOpenWork}
+                      onUndoAuto={onUndoAuto}
+                    />
+                  ) : (
+                    <div className="system-event">
+                      {msg.event === "work.submitted" && msg.replyTo && onAction ?
+                        <button type="button" className="btn-link btn-link--compact"
+                          onClick={() => onAction(msg, "work")}>{msg.text}</button> : msg.text}
+                    </div>
+                  )
                 ) : msg.kind === "ai" ? (
                   <AiMessageBlock
                     message={msg}
@@ -309,6 +338,8 @@ export function Timeline({
                     skills={skills}
                     confirmed={confirmed}
                     stampFresh={stampFresh}
+                    autoMark={privateChat ? undefined : autoMarkByMessageId.get(msg.id)}
+                    onOpenWork={onOpenWork}
                     onOpenImage={handleOpenImage}
                   />
                 )}

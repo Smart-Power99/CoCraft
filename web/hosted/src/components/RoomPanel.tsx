@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { api } from "../api/client";
-import { isApiError, type Invite, type Member, type Role, type RoomDetail } from "../api/types";
+import { isApiError, type Invite, type Member, type Role, type RoomAuto, type RoomDetail } from "../api/types";
 import { copyToClipboard } from "../lib/clipboard";
 import { formatInviteRemaining } from "../lib/time";
 import { formatErrorMessage, formatRoleLabel, validateRoomName } from "../lib/validation";
@@ -13,11 +13,13 @@ type RoomPanelProps = {
   initialTab: "members" | "invites";
   isDesktop: boolean;
   room: RoomDetail;
+  auto: RoomAuto;
   myUserId: string;
   myRole: Role;
   members: Member[];
   onClose: () => void;
   onRenameRoom: (name: string) => Promise<void>;
+  onSetAuto: (enabled: boolean) => Promise<void>;
   onChangeMemberRole: (userId: string, role: "editor" | "viewer") => Promise<void>;
   onRemoveMember: (userId: string) => Promise<void>;
   onLeaveRoom: () => Promise<void>;
@@ -28,17 +30,23 @@ export function RoomPanel({
   initialTab,
   isDesktop,
   room,
+  auto,
   myUserId,
   myRole,
   members,
   onClose,
   onRenameRoom,
+  onSetAuto,
   onChangeMemberRole,
   onRemoveMember,
   onLeaveRoom,
 }: RoomPanelProps) {
   const { handleUnauthenticated } = useApp();
   const [tab, setTab] = useState<"members" | "invites">(initialTab);
+  const autoTitleId = useId();
+  const autoDescId = useId();
+  const [autoBusy, setAutoBusy] = useState(false);
+  const [autoError, setAutoError] = useState<string | null>(null);
 
   // Room rename state
   const [renaming, setRenaming] = useState(false);
@@ -76,6 +84,7 @@ export function RoomPanel({
     setNameInput(room.name);
     setRenaming(false);
     setRenameError(null);
+    setAutoError(null);
   }, [room.id, room.name]);
 
   useEffect(() => {
@@ -124,6 +133,19 @@ export function RoomPanel({
   }, [members]);
 
   if (!open) return null;
+
+  async function handleToggleAuto() {
+    if (autoBusy || myRole !== "owner" || auto.status === "unavailable") return;
+    setAutoError(null);
+    setAutoBusy(true);
+    try {
+      await onSetAuto(!auto.enabled);
+    } catch (err) {
+      setAutoError(formatErrorMessage(err));
+    } finally {
+      setAutoBusy(false);
+    }
+  }
 
   async function handleSaveRename(e: FormEvent) {
     e.preventDefault();
@@ -340,6 +362,56 @@ export function RoomPanel({
       <div className="panel__scroll">
         {tab === "members" || myRole === "viewer" ? (
           <div className="panel__section">
+            <div className="room-auto-card">
+              <div className="room-auto-card__head">
+                <span id={autoTitleId} className="room-auto-card__title">
+                  AI 自动总结
+                </span>
+                {myRole === "owner" ? (
+                  <button
+                    type="button"
+                    role="switch"
+                    className={`room-auto-switch${auto.enabled ? " is-on" : ""}`}
+                    aria-checked={auto.enabled}
+                    aria-labelledby={autoTitleId}
+                    aria-describedby={autoDescId}
+                    disabled={autoBusy || auto.status === "unavailable"}
+                    onClick={() => void handleToggleAuto()}
+                  >
+                    <span className="room-auto-switch__track" aria-hidden="true">
+                      <span className="room-auto-switch__thumb" />
+                    </span>
+                    <span>{auto.enabled ? "已打开" : "已关闭"}</span>
+                  </button>
+                ) : (
+                  <span
+                    className={`room-auto-state${auto.enabled ? " is-on" : ""}`}
+                    aria-labelledby={autoTitleId}
+                    aria-describedby={autoDescId}
+                  >
+                    {auto.enabled ? "已打开" : "已关闭"}
+                  </span>
+                )}
+              </div>
+              <p id={autoDescId} className="room-auto-card__desc">
+                大家聊到的时间、地点、分工等，会被 AI 自动总结进方案；改动可以查看和撤回。
+              </p>
+              {auto.status === "unavailable" ? (
+                <p className="room-auto-card__note" role="status">
+                  管理员还没有配置默认模型，暂时无法自动总结。
+                </p>
+              ) : auto.status === "limit" ? (
+                <p className="room-auto-card__note" role="status">
+                  今天的 AI 总结次数用完了，明天恢复。
+                </p>
+              ) : null}
+              {autoError ? (
+                <p className="field-error" role="alert">
+                  {autoError}
+                </p>
+              ) : null}
+            </div>
+
             {memberError ? (
               <div className="alert alert--danger" role="alert">
                 {memberError}
