@@ -58,6 +58,7 @@ type RoomStudioProps = {
   surface: RoomSurface;
   open: (surface: RoomSurface) => void;
   onSource: (id: string) => void;
+  onUnconfirmed?: (id: string) => void;
   onChatVisible: () => void;
   onUndoAuto: (versionId: string) => Promise<UndoAutoResult>;
   chat: ReactNode;
@@ -91,6 +92,7 @@ export function RoomStudio({
   surface,
   open,
   onSource,
+  onUnconfirmed,
   onChatVisible,
   onUndoAuto,
   chat,
@@ -648,6 +650,8 @@ export function RoomStudio({
           surface={surface}
           open={open}
           onOperationStarted={() => { setRefresh(value => value + 1); setWorkspace("closed"); setMobilePane("stage"); }}
+          onStageRefresh={() => setRefresh(value => value + 1)}
+          onUnconfirmed={onUnconfirmed}
           onSource={id => {
             if (full) setFloatingChat(true);
             else { setWorkspace("closed"); setMobilePane("chat"); }
@@ -672,8 +676,9 @@ export function RoomStudio({
         </header>
         {chat}
       </section>
-      {isDesktop && !full && <div className="studio-dock">
+      {isDesktop && !full && <div className={`studio-dock${workspace !== "closed" ? " is-obscured" : ""}`} aria-hidden={workspace !== "closed" || undefined}>
         <button ref={workspaceTrigger} type="button" className="btn btn--primary btn--compact"
+          tabIndex={workspace !== "closed" ? -1 : undefined}
           aria-controls="studio-bench" aria-expanded={workspace !== "closed"} onClick={openWorkspace}>我的工作区</button>
       </div>}
       <section id="studio-bench" className="studio-bench" aria-labelledby="studio-bench-title" hidden={workspace === "closed"}>

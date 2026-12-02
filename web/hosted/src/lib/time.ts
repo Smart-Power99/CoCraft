@@ -67,6 +67,22 @@ export function formatAiTime(iso: string): string {
 }
 
 /**
+ * Confirmation timestamp: 14:55 (today) / 昨天 14:55 / 11月28日 14:55 / 2025年11月28日 14:55
+ */
+export function formatConfirmTime(iso: string | undefined, now = new Date()): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const hm = formatHM(date);
+  if (isSameDay(date, now)) return hm;
+  if (isYesterday(date, now)) return `昨天 ${hm}`;
+  if (date.getFullYear() === now.getFullYear()) {
+    return `${date.getMonth() + 1}月${date.getDate()}日 ${hm}`;
+  }
+  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日 ${hm}`;
+}
+
+/**
  * Invite remaining duration: 还剩 6 天 / 还剩 5 小时 / 还剩 20 分钟 / 即将过期
  */
 export function formatInviteRemaining(expiresAt: string, now = Date.now()): string {

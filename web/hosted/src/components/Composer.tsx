@@ -59,8 +59,9 @@ type ComposerProps = {
   privateChat?: boolean;
   modelDialogue?: boolean;
   placeholder?: string;
-  streamingAiMessage: Message | null;
-  stoppingId: string | null;
+  streamingAiMessages: Message[];
+  aiConcurrency?: number;
+  stoppingIds: ReadonlySet<string>;
   onStopAi: (messageId: string) => Promise<void>;
   onSend: (
     text: string,
@@ -86,8 +87,9 @@ export function Composer({
   privateChat = false,
   modelDialogue = false,
   placeholder,
-  streamingAiMessage,
-  stoppingId,
+  streamingAiMessages,
+  aiConcurrency,
+  stoppingIds,
   onStopAi,
   onSend,
   onFocusInput,
@@ -105,10 +107,9 @@ export function Composer({
   const controllersRef = useRef<Map<string, AbortController>>(new Map());
   const roomIdRef = useRef(roomId);
   const roleRef = useRef(role);
-  const dragDepthRef = useRef(0);
   const [draftAttachments, setDraftAttachments] = useState<ComposerAttachment[]>([]);
   const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null);
-  const [isDragging, setIsDragging] = useState(false);
+  const [dragState, setDragState] = useState<"idle" | "valid" | "invalid">("idle");
   const { handleUnauthenticated } = useApp();
 
   roomIdRef.current = roomId;
@@ -272,34 +273,68 @@ export function Composer({
     enqueueFiles(files, rejectedCount);
   };
 
-  const hasDraggedFiles = (e: DragEvent<HTMLDivElement>) =>
-    Array.from(e.dataTransfer.types).includes("Files");
+  const hasDraggedFiles = (data: DataTransfer | null) =>
+    Boolean(data && Array.from(data.types).includes("Files"));
+
+  const classifyDraggedFiles = (data: DataTransfer | null): "valid" | "invalid" => {
+    if (!data?.items || data.items.length === 0) return "valid";
+    const fileItems = Array.from(data.items).filter(item => item.kind === "file");
+    if (fileItems.length === 0) return "valid";
+    const hasKnownType = fileItems.some(item => item.type.length > 0);
+    if (!hasKnownType) return "valid";
+    const hasSupportedImage = fileItems.some(item => {
+      const mime = item.type.toLowerCase();
+      return mime === "" || (mime.startsWith("image/") && mime !== "image/svg+xml");
+    });
+    return hasSupportedImage ? "valid" : "invalid";
+  };
+
+  useEffect(() => {
+    if (dragState === "idle") return;
+    const resetDrag = () => setDragState("idle");
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") resetDrag();
+    };
+    window.addEventListener("dragend", resetDrag);
+    window.addEventListener("drop", resetDrag);
+    window.addEventListener("blur", resetDrag);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("dragend", resetDrag);
+      window.removeEventListener("drop", resetDrag);
+      window.removeEventListener("blur", resetDrag);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [dragState]);
 
   const handleDragEnter = (e: DragEvent<HTMLDivElement>) => {
-    if (role === "viewer" || !hasDraggedFiles(e)) return;
+    if (role === "viewer" || !hasDraggedFiles(e.dataTransfer)) return;
     e.preventDefault();
-    dragDepthRef.current += 1;
-    setIsDragging(true);
+    e.stopPropagation();
+    setDragState(classifyDraggedFiles(e.dataTransfer));
   };
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
-    if (role === "viewer" || !hasDraggedFiles(e)) return;
+    if (role === "viewer" || !hasDraggedFiles(e.dataTransfer)) return;
     e.preventDefault();
-    e.dataTransfer.dropEffect = "copy";
+    e.stopPropagation();
+    const nextState = classifyDraggedFiles(e.dataTransfer);
+    e.dataTransfer.dropEffect = nextState === "invalid" ? "none" : "copy";
+    if (dragState !== nextState) setDragState(nextState);
   };
 
   const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
-    if (role === "viewer" || !hasDraggedFiles(e)) return;
-    e.preventDefault();
-    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-    if (dragDepthRef.current === 0) setIsDragging(false);
+    if (role === "viewer" || !hasDraggedFiles(e.dataTransfer)) return;
+    const related = e.relatedTarget as Node | null;
+    if (related && e.currentTarget.contains(related)) return;
+    setDragState("idle");
   };
 
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
-    if (role === "viewer" || !hasDraggedFiles(e)) return;
+    if (role === "viewer" || !hasDraggedFiles(e.dataTransfer)) return;
     e.preventDefault();
-    dragDepthRef.current = 0;
-    setIsDragging(false);
+    e.stopPropagation();
+    setDragState("idle");
     const { files, rejectedCount } = extractDropImages(e.dataTransfer);
     if (files.length > 0 || rejectedCount > 0) enqueueFiles(files, rejectedCount);
   };
@@ -323,9 +358,13 @@ export function Composer({
   const privateModelError = source === "own"
     ? !own?.baseURL || !own.chatModel ? "你的网关还没设置完整。" : ""
     : !defaultAvailable ? "管理员还没有配置默认模型。" : "";
+  const activeStreamingCount = streamingAiMessages.length;
+  const maxConcurrency = privateChat ? 1 : Math.max(1, aiConcurrency ?? 3);
+  const singleStreaming = streamingAiMessages[0] ?? null;
+  const atConcurrencyLimit = !privateChat && activeStreamingCount >= maxConcurrency;
   let precheck = "";
   if (askAi) {
-    if (streamingAiMessage && !privateChat) precheck = "CoCraft AI 正在回复上一条，请稍等。";
+    if (atConcurrencyLimit) precheck = `AI 正在回答 ${activeStreamingCount}/${maxConcurrency}，稍等一下`;
     else if (privateChat && privateModelError) precheck = privateModelError;
     else if ((!privateChat || source === "default") && quota.used >= quota.limit) precheck = "今天的共享 AI 额度已用完。";
   }
@@ -334,7 +373,7 @@ export function Composer({
   const firstUploadError = draftAttachments.find(item => item.status === "error") ?? null;
   const allAttachmentsReady = draftAttachments.every(item => item.status === "uploaded" && item.uploaded !== null);
   const canSend = (length > 0 || (canAttach && hasAttachments)) && length <= MAX_LENGTH && !precheck
-    && !(privateChat && streamingAiMessage) && (!canAttach || allAttachmentsReady)
+    && !(privateChat && activeStreamingCount > 0) && (!canAttach || allAttachmentsReady)
     && (!mentioned || Boolean(trimmed.replace(mention, "$1").trim()));
   const showVisionHint = askAi && hasAttachments && !me.model.vision && !precheck;
 
@@ -403,8 +442,15 @@ export function Composer({
     else void triggerSend();
   }
 
-  const canStopAi = streamingAiMessage && (role === "owner" || streamingAiMessage.author?.id === me.id);
-  const isStopping = streamingAiMessage !== null && stoppingId === streamingAiMessage.id;
+  const stoppableStreaming = streamingAiMessages.filter(
+    item => role === "owner" || item.author?.id === me.id,
+  );
+  const singleStopTarget = stoppableStreaming.length === 1 && activeStreamingCount === 1
+    ? stoppableStreaming[0]!
+    : null;
+  const canStopPrivate = Boolean(singleStreaming && (role === "owner" || singleStreaming.author?.id === me.id));
+  const isStoppingPrivate = Boolean(singleStreaming && stoppingIds.has(singleStreaming.id));
+  const isStoppingSingle = Boolean(singleStopTarget && stoppingIds.has(singleStopTarget.id));
 
   const imagePickButton = canAttach && <>
     <input ref={fileInputRef} type="file" accept="image/*" multiple className="sr-only" tabIndex={-1}
@@ -510,15 +556,15 @@ export function Composer({
         {length} / {MAX_LENGTH}
       </span>
     )}
-    {privateChat && streamingAiMessage && canStopAi ? (
+    {privateChat && singleStreaming && canStopPrivate ? (
       <button type="button" className="btn btn--danger-outline btn--compact personal-run__stop"
-        aria-label={isStopping ? "正在停止" : "停止生成"}
-        title={modelDialogue ? (isStopping ? "正在停止" : "停止生成") : undefined}
-        disabled={isStopping} onClick={() => void onStopAi(streamingAiMessage.id)}>
+        aria-label={isStoppingPrivate ? "正在停止" : "停止生成"}
+        title={modelDialogue ? (isStoppingPrivate ? "正在停止" : "停止生成") : undefined}
+        disabled={isStoppingPrivate} onClick={() => void onStopAi(singleStreaming.id)}>
         {modelDialogue && <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
           <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" />
         </svg>}
-        <span className={modelDialogue ? "sr-only" : undefined}>{isStopping ? "停止中…" : "停止"}</span>
+        <span className={modelDialogue ? "sr-only" : undefined}>{isStoppingPrivate ? "停止中…" : "停止"}</span>
       </button>
     ) : (
       <button type="button" className={`composer__send${askAi ? " is-ai" : ""}`}
@@ -535,17 +581,21 @@ export function Composer({
 
   return (
     <div className="composer-wrap">
-      {streamingAiMessage && !privateChat && (
+      {activeStreamingCount > 0 && !privateChat && (
         <div className="ai-status-bar" role="status">
           <div className="ai-status-bar__inner">
             <div className="ai-status-bar__left">
               <span className="ai-status-dot" aria-hidden="true" />
-              <span className="ai-status-bar__text">CoCraft AI 正在回复</span>
+              <span className="ai-status-bar__text">
+                {activeStreamingCount > 1
+                  ? `CoCraft AI 正在回答 ${activeStreamingCount}/${maxConcurrency}`
+                  : "CoCraft AI 正在回复"}
+              </span>
             </div>
-            {canStopAi && (
+            {singleStopTarget && (
               <button type="button" className="btn btn--danger-outline btn--compact ai-status-bar__stop"
-                disabled={isStopping} onClick={() => void onStopAi(streamingAiMessage.id)}>
-                {isStopping ? "正在停止…" : "停止"}
+                disabled={isStoppingSingle} onClick={() => void onStopAi(singleStopTarget.id)}>
+                {isStoppingSingle ? "正在停止…" : "停止"}
               </button>
             )}
           </div>
@@ -555,14 +605,16 @@ export function Composer({
       {role === "viewer" ? (
         <div className="viewer-bar" role="note">你是只读成员，可以查看讨论，不能发言。</div>
       ) : (
-        <div className={`composer${isDragging ? " is-dragging" : ""}`}
+        <div className={`composer${dragState !== "idle" ? " is-dragging" : ""}${dragState === "invalid" ? " is-dragging-invalid" : ""}`}
           onDragEnter={canAttach ? handleDragEnter : undefined}
           onDragOver={canAttach ? handleDragOver : undefined}
           onDragLeave={canAttach ? handleDragLeave : undefined}
           onDrop={canAttach ? handleDrop : undefined}>
           <div className="composer__inner">
-            {isDragging ? (
-              <div className="composer-drop-hint" aria-hidden="true"><span>松开即可添加图片</span></div>
+            {dragState !== "idle" ? (
+              <div className={`composer-drop-hint${dragState === "invalid" ? " is-invalid" : ""}`} aria-hidden="true">
+                <span>{dragState === "invalid" ? "仅支持拖入 JPEG、PNG、WebP、GIF 图片" : "松开即可添加图片"}</span>
+              </div>
             ) : null}
             {!modelDialogue && <>{tools}{skillPicker}</>}
             {attachmentStrip}
@@ -585,7 +637,7 @@ export function Composer({
             </div>}
             {precheck && <div className="composer__notice composer__notice--warn" role="status">
               <span>{precheck}</span>
-              {privateChat && userGatewayAllowed && !streamingAiMessage && (
+              {privateChat && userGatewayAllowed && activeStreamingCount === 0 && (
                 <button type="button" className="btn-link btn-link--compact" onClick={() => navigate("/settings")}>去设置</button>
               )}
             </div>}

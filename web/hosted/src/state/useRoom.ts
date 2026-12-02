@@ -26,6 +26,18 @@ import { navigate } from "../lib/router";
 import { formatErrorMessage } from "../lib/validation";
 import { useApp } from "./AppContext";
 
+/** 房间并发设置在接口响应的顶层，合进房间详情里一起保存。 */
+function withAiSettings(
+  room: RoomDetail,
+  settings: { aiConcurrency?: number; aiConcurrencyMax?: number },
+): RoomDetail {
+  return {
+    ...room,
+    ...(settings.aiConcurrency !== undefined && { aiConcurrency: settings.aiConcurrency }),
+    ...(settings.aiConcurrencyMax !== undefined && { aiConcurrencyMax: settings.aiConcurrencyMax }),
+  };
+}
+
 export type ConnectionStatus = "connected" | "reconnecting" | "reconnected";
 
 export type AutoNoticeState = {
@@ -149,7 +161,7 @@ export function useRoom(roomId: string) {
   const [loadingMore, setLoadingMore] = useState(false);
   const [revoked, setRevoked] = useState<RevokedState | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>("connected");
-  const [stoppingId, setStoppingId] = useState<string | null>(null);
+  const [stoppingIds, setStoppingIds] = useState<ReadonlySet<string>>(() => new Set());
   const [branchRevision, setBranchRevision] = useState<number>();
 
   const esRef = useRef<EventSource | null>(null);
@@ -417,7 +429,7 @@ export function useRoom(roomId: string) {
     try {
       const snap = await api.getRoom(roomId);
       if (!mountedRef.current || revokedRef.current) return;
-      setRoom(snap.room);
+      setRoom(withAiSettings(snap.room, snap));
       setRole(snap.role);
       setMembers(snap.members);
       if (snap.auto !== undefined) {
@@ -472,7 +484,7 @@ export function useRoom(roomId: string) {
     try {
       const snap = await api.getRoom(roomId);
       if (!mountedRef.current || revokedRef.current) return;
-      setRoom(snap.room);
+      setRoom(withAiSettings(snap.room, snap));
       setRole(snap.role);
       setMembers(snap.members);
       if (snap.auto !== undefined) {
@@ -570,7 +582,12 @@ export function useRoom(roomId: string) {
         } else if (msg.status === "streaming") {
           announce(msg.data?.reasoningStarted ? "正在思考" : `${assistant} 开始回复`);
         } else {
-          setStoppingId((cur) => (cur === msg.id ? null : cur));
+          setStoppingIds((cur) => {
+            if (!cur.has(msg.id)) return cur;
+            const next = new Set(cur);
+            next.delete(msg.id);
+            return next;
+          });
           if (msg.data?.guardrail) announce("这次回复受到模型限制");
           else if (msg.status === "done") announce(`${assistant} 已完成回复`);
           else if (msg.status === "stopped") announce(`${assistant} 回复已停止`);
@@ -583,6 +600,12 @@ export function useRoom(roomId: string) {
         if (msg.event === "room.renamed" && msg.data && typeof msg.data.name === "string") {
           const newName = msg.data.name;
           setRoom((prev) => (prev ? { ...prev, name: newName } : prev));
+        }
+        if (msg.data && typeof msg.data.aiConcurrency === "number") {
+          const nextConcurrency = msg.data.aiConcurrency;
+          setRoom((prev) => (prev ? { ...prev, aiConcurrency: nextConcurrency } : prev));
+        } else if (msg.event === "room.updated" || msg.event === "room.ai_concurrency_changed") {
+          void syncRoomMeta();
         }
         if (msg.event === "member.role_changed" && msg.data) {
           const targetUser = msg.data.user as { id?: string } | undefined;
@@ -867,7 +890,7 @@ export function useRoom(roomId: string) {
     setLoadError(null);
     setRevoked(null);
     setConnStatus("connected");
-    setStoppingId(null);
+    setStoppingIds(new Set());
     autoRef.current = DEFAULT_ROOM_AUTO;
     setAuto(DEFAULT_ROOM_AUTO);
     setAutoPreview(null);
@@ -876,7 +899,7 @@ export function useRoom(roomId: string) {
     try {
       const snap = await api.getRoom(roomId);
       if (!mountedRef.current || loadGenRef.current !== gen) return;
-      setRoom(snap.room);
+      setRoom(withAiSettings(snap.room, snap));
       setRole(snap.role);
       setMembers(snap.members);
       if (snap.auto !== undefined) {
@@ -1209,11 +1232,16 @@ export function useRoom(roomId: string) {
 
   const stopAi = useCallback(
     async (messageId: string) => {
-      setStoppingId(messageId);
+      setStoppingIds((cur) => new Set([...cur, messageId]));
       try {
         await api.stopAi(roomId, messageId);
       } catch (err) {
-        setStoppingId((cur) => (cur === messageId ? null : cur));
+        setStoppingIds((cur) => {
+          if (!cur.has(messageId)) return cur;
+          const next = new Set(cur);
+          next.delete(messageId);
+          return next;
+        });
         if (isApiError(err) && err.status === 401) {
           handleUnauthenticated(true);
         }
@@ -1296,9 +1324,9 @@ export function useRoom(roomId: string) {
 
   const renameRoom = useCallback(
     async (name: string) => {
-      const res = await api.renameRoom(roomId, name);
+      const res = await api.updateRoom(roomId, { name });
       if (!mountedRef.current) return;
-      setRoom(res.room);
+      setRoom((prev) => (prev ? { ...prev, ...res.room } : res.room));
       void refreshRooms();
     },
     [refreshRooms, roomId],
@@ -1365,6 +1393,15 @@ export function useRoom(roomId: string) {
     [announce, handleUnauthenticated, roomId],
   );
 
+  const updateRoomConcurrency = useCallback(
+    async (aiConcurrency: number) => {
+      const res = await api.updateRoom(roomId, { aiConcurrency });
+      if (!mountedRef.current) return;
+      setRoom((prev) => withAiSettings(res.room, { aiConcurrency: res.aiConcurrency ?? aiConcurrency, aiConcurrencyMax: res.aiConcurrencyMax ?? prev?.aiConcurrencyMax }));
+    },
+    [roomId],
+  );
+
   const changeMemberRole = useCallback(
     async (userId: string, nextRole: "editor" | "viewer") => {
       const res = await api.updateMemberRole(roomId, userId, nextRole);
@@ -1397,8 +1434,8 @@ export function useRoom(roomId: string) {
     }
   }, [closeStream, refreshRooms, roomId]);
 
-  const streamingAiMessage = useMemo(
-    () => messages.find((m) => m.kind === "ai" && m.status === "streaming") ?? null,
+  const streamingAiMessages = useMemo(
+    () => messages.filter((m) => m.kind === "ai" && m.status === "streaming"),
     [messages],
   );
 
@@ -1422,8 +1459,8 @@ export function useRoom(roomId: string) {
     loadingMore,
     revoked,
     connectionStatus,
-    stoppingId,
-    streamingAiMessage,
+    stoppingIds,
+    streamingAiMessages,
     reload: loadRoom,
     loadOlderMessages,
     sendMessage,
@@ -1437,6 +1474,7 @@ export function useRoom(roomId: string) {
     renameRoom,
     setAutoEnabled,
     undoAutoVersion,
+    updateRoomConcurrency,
     changeMemberRole,
     removeMember,
     leaveRoom,

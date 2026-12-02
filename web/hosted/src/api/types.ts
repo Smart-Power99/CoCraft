@@ -110,6 +110,8 @@ export type RoomDetail = {
   ownerId: string;
   createdAt: string;
   privateChat?: boolean;
+  aiConcurrency?: number;
+  aiConcurrencyMax?: number;
 };
 
 export type ChatSummary = { id: string; name: string };
@@ -225,7 +227,7 @@ export type LiveWorkSession = { id: string; title: string; text: string; baseId:
 export type RoomNotes = {
   latest: { status: AiStatus; error: string | null } | null;
   note: { text: string; sources: { id: string; author: string; text: string }[] } | null;
-  confirmed: { id: string; text: string; work: boolean }[];
+  confirmed: { id: string; text: string; work: boolean; confirmedBy?: string; confirmedAt?: string }[];
 };
 
 export type Member = {
@@ -238,6 +240,8 @@ export type Member = {
 export type SystemEvent =
   | "room.created"
   | "room.renamed"
+  | "room.updated"
+  | "room.ai_concurrency_changed"
   | "member.joined"
   | "member.left"
   | "member.removed"
@@ -338,6 +342,8 @@ export type RoomSnapshotResponse = {
   rev: number;
   branchRevision?: number;
   auto?: RoomAuto;
+  aiConcurrency?: number;
+  aiConcurrencyMax?: number;
 };
 
 export type ChatBranch = Pick<RoomSnapshotResponse, "messages" | "hasMore" | "rev"> & {

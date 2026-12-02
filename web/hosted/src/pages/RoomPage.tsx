@@ -3,6 +3,7 @@ import { api } from "../api/client";
 import type { Message } from "../api/types";
 import { BrandMark } from "../components/BrandMark";
 import { Composer } from "../components/Composer";
+import type { MessageActionKind } from "../components/MessageActionBubble";
 import type { ModelReplyAction } from "../components/ModelReplyControls";
 import type { RoomSurface } from "../components/RoomContent";
 import { RoomStudio } from "../components/RoomStudio";
@@ -49,8 +50,8 @@ export function RoomPage({ roomId, isDesktop, studio = false, modelDialogue = fa
     loadingMore,
     revoked,
     connectionStatus,
-    stoppingId,
-    streamingAiMessage,
+    stoppingIds,
+    streamingAiMessages,
     reload,
     loadOlderMessages,
     sendMessage,
@@ -64,6 +65,7 @@ export function RoomPage({ roomId, isDesktop, studio = false, modelDialogue = fa
     renameRoom,
     setAutoEnabled,
     undoAutoVersion,
+    updateRoomConcurrency,
     changeMemberRole,
     removeMember,
     leaveRoom,
@@ -73,12 +75,20 @@ export function RoomPage({ roomId, isDesktop, studio = false, modelDialogue = fa
   const [panelTab, setPanelTab] = useState<"members" | "invites">("members");
   const [retryNotice, setRetryNotice] = useState<string | null>(null);
   const [surface, setSurface] = useState<RoomSurface>(null);
-  const [confirmedMessage, setConfirmedMessage] = useState<string>();
+  const [confirmationStatus, setConfirmationStatus] = useState("");
   const [confirmationError, setConfirmationError] = useState("");
 
-  // 哪些消息已经被确认为结论：气泡上盖「已确认」的章。个人对话没有聊天笔记，不读。
+  // 哪些消息已经被确认为结论：气泡下方盖「已确认」的小印戳。个人对话没有聊天笔记，不读。
   const handleConfirmationsError = useCallback((error: unknown) => setRetryNotice(formatErrorMessage(error)), []);
-  const { confirmed: confirmedIds, fresh: freshConfirmed, markConfirmed } = useConfirmations(
+  const {
+    confirmed: confirmedIds,
+    confirmations,
+    fresh: freshConfirmed,
+    peeling: peelingConfirmed,
+    markConfirmed,
+    markUnconfirmed,
+    restoreConfirmed,
+  } = useConfirmations(
     room && !room.privateChat ? room.id : null,
     contentRevision,
     handleConfirmationsError,
@@ -91,6 +101,24 @@ export function RoomPage({ roomId, isDesktop, studio = false, modelDialogue = fa
     setPanelOpen(false);
     setRetryNotice(null);
   }, [roomId]);
+
+  // 拖文件到页面非输入区松手时，阻止浏览器打开文件离开房间，也不误触发上传。
+  useEffect(() => {
+    const preventFileNav = (event: DragEvent) => {
+      if (event.defaultPrevented) return;
+      if (!event.dataTransfer || !Array.from(event.dataTransfer.types).includes("Files")) return;
+      event.preventDefault();
+      if (event.type === "dragover") {
+        event.dataTransfer.dropEffect = "none";
+      }
+    };
+    window.addEventListener("dragover", preventFileNav);
+    window.addEventListener("drop", preventFileNav);
+    return () => {
+      window.removeEventListener("dragover", preventFileNav);
+      window.removeEventListener("drop", preventFileNav);
+    };
+  }, []);
 
   const handleFocusInput = useCallback(() => {
     if (!isNearBottomRef.current) return;
@@ -136,7 +164,7 @@ export function RoomPage({ roomId, isDesktop, studio = false, modelDialogue = fa
     });
   }
 
-  async function messageAction(message: Message, action: "start" | "confirm" | "work") {
+  async function messageAction(message: Message, action: MessageActionKind) {
     if (action === "work") {
       if (message.replyTo) setSurface({ view: "work", id: message.replyTo });
       return;
@@ -145,15 +173,29 @@ export function RoomPage({ roomId, isDesktop, studio = false, modelDialogue = fa
       setSurface({ view: "start", sourceId: message.id, text: message.text });
       return;
     }
+    if (action === "unconfirm") {
+      setConfirmationError("");
+      setConfirmationStatus("");
+      const previous = markUnconfirmed(message.id);
+      try {
+        await api.unconfirm(roomId, message.id);
+        setConfirmationStatus("已取消确认。");
+      } catch (error) {
+        if (previous) restoreConfirmed(previous);
+        setConfirmationError(formatErrorMessage(error));
+      }
+      return;
+    }
     setConfirmationError("");
-    setConfirmedMessage(undefined);
+    setConfirmationStatus("");
     try {
       await api.confirm(roomId, message.id);
-      setConfirmedMessage(message.id);
+      setConfirmationStatus("已加入聊天笔记的已确认事项。");
       // 章当场落下并播放动效，不等聊天笔记重读。
-      markConfirmed(message.id);
+      markConfirmed(message.id, { confirmedBy: me?.name, confirmedAt: new Date().toISOString() });
+    } catch (error) {
+      setConfirmationError(formatErrorMessage(error));
     }
-    catch (error) { setConfirmationError(formatErrorMessage(error)); }
   }
 
   if (!me) return null;
@@ -213,8 +255,20 @@ export function RoomPage({ roomId, isDesktop, studio = false, modelDialogue = fa
         </div>
       ) : null}
 
-      <span className="sr-only" role="status">{confirmedMessage ? "已加入聊天笔记的已确认事项。" : ""}</span>
-      {confirmationError && <p className="status-banner status-banner--warn" role="alert">{confirmationError}</p>}
+      <span className="sr-only" role="status">{confirmationStatus}</span>
+      {confirmationError ? (
+        <div className="status-banner status-banner--warn status-banner--dismissible" role="alert">
+          <span>{confirmationError}</span>
+          <button
+            type="button"
+            className="status-banner__close"
+            aria-label="关闭确认提示"
+            onClick={() => setConfirmationError("")}
+          >
+            ×
+          </button>
+        </div>
+      ) : null}
       <Timeline
         roomId={room.id}
         ownerId={room.ownerId}
@@ -225,12 +279,14 @@ export function RoomPage({ roomId, isDesktop, studio = false, modelDialogue = fa
         skills={skills}
         hasMore={hasMore}
         loadingMore={loadingMore}
-        hasStreamingAi={streamingAiMessage !== null}
+        hasStreamingAi={privateChat && streamingAiMessages.length > 0}
+        stoppingIds={stoppingIds}
         scrollRef={timelineScrollRef}
         isNearBottomRef={isNearBottomRef}
         onLoadOlder={loadOlderMessages}
         onRetryPending={(cid) => void retryPendingMessage(cid)}
         onRetryAi={handleRetryAi}
+        onStopAi={privateChat ? undefined : stopAi}
         onApproveAi={privateChat ? undefined : approveAiProposal}
         onOpenInvites={openInvites}
         privateChat={privateChat}
@@ -238,13 +294,14 @@ export function RoomPage({ roomId, isDesktop, studio = false, modelDialogue = fa
         modelDialogue={modelDialogue}
         branchRevision={branchRevision}
         onReplyAction={modelDialogue ? replyAction : undefined}
-        confirmedMessageId={confirmedMessage}
+        confirmations={confirmations}
         confirmedIds={confirmedIds}
         freshConfirmed={freshConfirmed}
         auto={privateChat ? undefined : auto}
         failedAutoMessageIds={privateChat ? undefined : failedAutoMessageIds}
         onOpenWork={privateChat ? undefined : (workId) => setSurface({ view: "work", id: workId })}
         onUndoAuto={privateChat ? undefined : undoAutoVersion}
+        peelingConfirmed={peelingConfirmed}
         onAction={privateChat ? undefined : (message, action) => void messageAction(message, action)}
       />
 
@@ -256,8 +313,9 @@ export function RoomPage({ roomId, isDesktop, studio = false, modelDialogue = fa
         roomId={room.id}
         privateChat={privateChat}
         modelDialogue={modelDialogue}
-        streamingAiMessage={streamingAiMessage}
-        stoppingId={stoppingId}
+        streamingAiMessages={streamingAiMessages}
+        aiConcurrency={room.aiConcurrency}
+        stoppingIds={stoppingIds}
         onStopAi={stopAi}
         onSend={sendMessage}
         onFocusInput={handleFocusInput}
@@ -354,7 +412,7 @@ export function RoomPage({ roomId, isDesktop, studio = false, modelDialogue = fa
               connected={connectionStatus !== "reconnecting"} canWrite={role !== "viewer"} revision={contentRevision}
               auto={auto} autoPreview={autoPreview} autoNoChangeNotice={autoNoChangeNotice} autoFailedNotice={autoFailedNotice}
               lastAutoDone={lastAutoDone} messages={messages}
-              surface={surface} open={setSurface} onSource={openSource} onChatVisible={handleFocusInput}
+              surface={surface} open={setSurface} onSource={openSource} onUnconfirmed={id => { markUnconfirmed(id); }} onChatVisible={handleFocusInput}
               onUndoAuto={undoAutoVersion} chat={chat} />
               : chat}
           </div>
@@ -371,6 +429,7 @@ export function RoomPage({ roomId, isDesktop, studio = false, modelDialogue = fa
             onClose={() => setPanelOpen(false)}
             onRenameRoom={renameRoom}
             onSetAuto={setAutoEnabled}
+            onUpdateConcurrency={updateRoomConcurrency}
             onChangeMemberRole={changeMemberRole}
             onRemoveMember={removeMember}
             onLeaveRoom={leaveRoom}

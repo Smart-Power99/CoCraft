@@ -7,6 +7,7 @@ import { formatErrorMessage, formatRoleLabel, validateRoomName } from "../lib/va
 import { useApp } from "../state/AppContext";
 import { Avatar } from "./Avatar";
 import { CopyFallback } from "./CopyFallback";
+import { RoomConcurrencySetting } from "./RoomConcurrencySetting";
 
 type RoomPanelProps = {
   open: boolean;
@@ -20,6 +21,7 @@ type RoomPanelProps = {
   onClose: () => void;
   onRenameRoom: (name: string) => Promise<void>;
   onSetAuto: (enabled: boolean) => Promise<void>;
+  onUpdateConcurrency?: (aiConcurrency: number) => Promise<void>;
   onChangeMemberRole: (userId: string, role: "editor" | "viewer") => Promise<void>;
   onRemoveMember: (userId: string) => Promise<void>;
   onLeaveRoom: () => Promise<void>;
@@ -37,6 +39,7 @@ export function RoomPanel({
   onClose,
   onRenameRoom,
   onSetAuto,
+  onUpdateConcurrency,
   onChangeMemberRole,
   onRemoveMember,
   onLeaveRoom,
@@ -411,6 +414,14 @@ export function RoomPanel({
                 </p>
               ) : null}
             </div>
+            {onUpdateConcurrency ? (
+              <RoomConcurrencySetting
+                value={room.aiConcurrency ?? 3}
+                max={room.aiConcurrencyMax ?? 8}
+                canEdit={myRole === "owner"}
+                onChange={onUpdateConcurrency}
+              />
+            ) : null}
 
             {memberError ? (
               <div className="alert alert--danger" role="alert">

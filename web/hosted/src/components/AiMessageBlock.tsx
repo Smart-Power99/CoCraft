@@ -32,7 +32,11 @@ type AiMessageBlockProps = {
   message: Message;
   skills: Skill[];
   canRetry: boolean;
-  hasStreamingAi: boolean;
+  /** 仅个人对话使用：个人对话一次只能生成一条。房间内按本条消息自身状态判断。 */
+  hasStreamingAi?: boolean;
+  canStop?: boolean;
+  isStopping?: boolean;
+  onStop?: (messageId: string) => Promise<void>;
   privateChat?: boolean;
   modelDialogue?: boolean;
   onRetry: (messageId: string) => Promise<void>;
@@ -44,7 +48,10 @@ export function AiMessageBlock({
   message,
   skills,
   canRetry,
-  hasStreamingAi,
+  hasStreamingAi = false,
+  canStop = false,
+  isStopping = false,
+  onStop,
   privateChat = false,
   modelDialogue = false,
   onRetry,
@@ -85,6 +92,8 @@ export function AiMessageBlock({
   const isStreaming = status === "streaming";
   const isStopped = status === "stopped";
   const isFailed = status === "failed";
+  // 个人对话单支流式，全局有生成中即禁用；房间多路并发，只看本条消息自身是否在生成。
+  const blockActions = isStreaming || (privateChat && hasStreamingAi);
   const hasText = message.text.length > 0;
   // 个人对话与模型对话不展示思考文本，只有房间公开回复带思考过程。
   const reasoning = privateChat || modelDialogue ? "" : message.reasoning ?? "";
@@ -192,7 +201,21 @@ export function AiMessageBlock({
                   <span aria-hidden="true" />正在生成
                 </span>
               )}
-              {isStreaming && !privateChat && <span className="ai-block__streaming">正在回复…</span>}
+              {isStreaming && !privateChat && (
+                <>
+                  <span className="ai-block__streaming">正在回复…</span>
+                  {canStop && onStop && (
+                    <button
+                      type="button"
+                      className="btn btn--danger-outline btn--compact ai-block__stop-btn"
+                      disabled={isStopping}
+                      onClick={() => void onStop(message.id)}
+                    >
+                      {isStopping ? "停止中…" : "停止"}
+                    </button>
+                  )}
+                </>
+              )}
               {!isStreaming && (
                 <>
                   {!privateChat && !message.data?.automatic && <span className="ai-block__reply-to">回复 {askerName} · </span>}
@@ -306,7 +329,7 @@ export function AiMessageBlock({
               <span className="ai-proposal__detail">已由 {approval.by.name} 确认执行</span>
             ) : onApprove ? (
               <button type="button" className="btn btn--secondary btn--compact"
-                disabled={approving || hasStreamingAi} onClick={() => void approve()}>
+                disabled={approving || blockActions} onClick={() => void approve()}>
                 {approving ? "提交中…" : "确认执行"}
               </button>
             ) : <span className="ai-proposal__detail">待确认</span>}
@@ -321,7 +344,7 @@ export function AiMessageBlock({
                 <button
                   type="button"
                   className="btn btn--secondary btn--compact"
-                  disabled={hasStreamingAi || retrying}
+                  disabled={blockActions || retrying}
                   onClick={() => void handleRetryClick()}
                 >
                   {retrying ? "重试中…" : "重试"}
@@ -348,10 +371,10 @@ export function AiMessageBlock({
             ) : null}
             {canRegenerate && (
               <ModelReplyControls vote={message.data?.feedback} canVote={hasText}
-                disabled={actionPending || hasStreamingAi} run={action => void runReplyAction(action)} />
+                disabled={actionPending || blockActions} run={action => void runReplyAction(action)} />
             )}
             {branchPicker && (
-              <ReplyBranchPicker branches={branchPicker} disabled={actionPending || hasStreamingAi}
+              <ReplyBranchPicker branches={branchPicker} disabled={actionPending || blockActions}
                 select={id => void runReplyAction({ type: "select", id })} />
             )}
           </div>

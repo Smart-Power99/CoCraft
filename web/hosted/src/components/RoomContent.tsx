@@ -4,7 +4,7 @@ import { api } from "../api/client";
 import type { RoomNotes, RoomOperation, RoomWork } from "../api/types";
 import { generateClientId } from "../lib/id";
 import { stripLeadingTitle } from "../lib/markdownBlocks";
-import { formatAiTime, formatDividerTime } from "../lib/time";
+import { formatAiTime, formatConfirmTime, formatDividerTime } from "../lib/time";
 import { formatErrorMessage } from "../lib/validation";
 import type { UndoAutoResult } from "../state/useRoom";
 import { ResultText, WorkPreview } from "./WorkPreview";
@@ -18,34 +18,37 @@ export type RoomSurface =
 const operationLabels: Record<RoomOperation["kind"], string> = {
   generate: "生成",
   revise: "改版",
-  submit: "提交",
+  submit: "发布",
   adopt: "采用",
   unadopt: "取消采用",
-  export: "导出",
   auto: "AI 总结",
-  undo: "撤回总结",
+  undo: "撤回 AI 总结",
+  export: "导出",
 };
 const statusLabels = { streaming: "进行中", done: "已完成", stopped: "已停止", failed: "失败" };
 
 function Dialog({ title, className = "", onClose, children }: { title: string; className?: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { ref.current?.showModal(); }, []);
-  return createPortal(<dialog className={`room-content-dialog${className ? ` ${className}` : ""}`} aria-label={title} ref={ref} onCancel={event => {
-    event.preventDefault();
-    onClose();
-  }}>
+  return createPortal(<dialog className={`room-content-dialog${className ? ` ${className}` : ""}`} aria-label={title} ref={ref}
+    onClick={event => { if (event.target === ref.current) onClose(); }}
+    onCancel={event => {
+      event.preventDefault();
+      onClose();
+    }}>
     <header className="room-content-dialog__head">
       <h2>{title}</h2>
       <button type="button" aria-label="关闭" className="icon-btn" onClick={onClose}>×</button>
     </header>
-    {children}
+    <div className="room-content-dialog__body">{children}</div>
   </dialog>, document.body);
 }
 
-export function RoomContent({ roomId, operationsOpen, surface, open, onOperationStarted, onSource, onUndoAuto, canWrite, revision }:{
+export function RoomContent({ roomId, operationsOpen, surface, open, onOperationStarted, onSource, onUndoAuto, onStageRefresh, onUnconfirmed, canWrite, revision }:{
   roomId: string; operationsOpen: boolean; surface: RoomSurface; open: (surface: RoomSurface) => void;
   onOperationStarted: () => void; onSource: (id: string) => void;
   onUndoAuto?: (versionId: string) => Promise<UndoAutoResult>;
+  onStageRefresh?: () => void; onUnconfirmed?: (id: string) => void;
   canWrite: boolean; revision: number;
 }) {
   const [operations, setOperations] = useState<RoomOperation[]>();
@@ -124,12 +127,12 @@ export function RoomContent({ roomId, operationsOpen, surface, open, onOperation
       {operations && operations.length > 0 && <ol className="chat-operations__list">{operations.map(item => <li key={item.id}
         data-kind={item.kind} data-status={item.status}>
         <div className="chat-operations__meta">
-          <strong>{operationLabels[item.kind]}</strong><span>{item.author}</span>
-          <span role="status" className={item.status === "failed" ? "room-create__err" : ""}>{statusLabels[item.status]}</span>
+          <strong>{operationLabels[item.kind] ?? item.kind}</strong><span>{item.author}</span>
+          <span role="status" className={`op-status op-status--${item.status}`}>
+            <span className="op-status__dot" aria-hidden="true" />{statusLabels[item.status] ?? item.status}
+          </span>
         </div>
-        {/* 生成、改版、提交是交给 AI 的活儿，办完了就用红铅笔划掉；采用、取消采用、AI 总结、撤回和导出是记录，不划。 */}
-        {item.status === "done" && (item.kind === "generate" || item.kind === "revise" || item.kind === "submit")
-          ? <p><span className="ll-strike">{item.text}</span></p> : <p>{item.text}</p>}
+        <p>{item.text}</p>
         {item.error && <p className="room-create__err">{item.error}</p>}
         <div className="chat-operations__links">
           {item.resultId && <button type="button" className="btn-link btn-link--compact"
@@ -151,10 +154,24 @@ export function RoomContent({ roomId, operationsOpen, surface, open, onOperation
       {!notes && !error ? <p className="loading-line">读取笔记…</p> : null}
       {notes && <>
         <h3>已确认</h3>
-        {notes.confirmed.length ? <ul>{notes.confirmed.map(item => <li key={item.id}>
-          <button type="button" className="btn-link btn-link--compact" onClick={() => item.work
-            ? switchSurface({ view: "work", id: item.id }) : onSource(item.id)}>{item.text}</button>
-        </li>)}</ul> : <p>暂无。</p>}
+        {notes.confirmed.length ? <ul className="notes-confirmed-list">{notes.confirmed.map(item => {
+          const confirmTime = formatConfirmTime(item.confirmedAt);
+          const metaParts = [item.confirmedBy, confirmTime].filter(Boolean);
+          return <li key={item.id} className="notes-confirmed-item">
+            <div className="notes-confirmed-item__main">
+              <button type="button" className="btn-link btn-link--compact notes-confirmed-item__link" onClick={() => item.work
+                ? switchSurface({ view: "work", id: item.id }) : onSource(item.id)}>{item.text}</button>
+              {metaParts.length > 0 && <span className="notes-confirmed-item__meta">{metaParts.join(" · ")}</span>}
+            </div>
+            {canWrite && <button type="button" className="notes-confirmed-item__cancel" disabled={busy}
+              aria-label={`取消确认 ${Array.from(item.text).slice(0, 20).join("")}`}
+              onClick={() => void run(async () => {
+                await api.unconfirm(roomId, item.id);
+                onUnconfirmed?.(item.id);
+                if (item.work) onStageRefresh?.();
+              })}>取消</button>}
+          </li>;
+        })}</ul> : <p>暂无。</p>}
         {notes.note ? <ResultText text={notes.note.text} notes /> : <p>还没有待办和待确认笔记。</p>}
         {!!notes.note?.sources.length && <details>
           <summary>相关原话</summary>
@@ -273,8 +290,19 @@ export function RoomContent({ roomId, operationsOpen, surface, open, onOperation
           )}
           {canWrite && <button type="button" className="btn btn--secondary btn--compact"
             onClick={() => switchSurface({ view: "start", text: "", baseId: workNow.id })}>继续改版</button>}
-          {canWrite && <button type="button" className="btn btn--primary btn--compact" disabled={busy || workNow.adopted}
-            onClick={() => void run(() => api.confirm(roomId, workNow.id))}>{workNow.adopted ? "已采用" : "采用版本"}</button>}
+          {canWrite && (workNow.adopted ? (
+            <button type="button" className="btn btn--danger-outline btn--compact" disabled={busy}
+              onClick={() => void run(async () => {
+                await api.unconfirm(roomId, workNow.id);
+                onStageRefresh?.();
+              })}>取消采用</button>
+          ) : (
+            <button type="button" className="btn btn--primary btn--compact" disabled={busy}
+              onClick={() => void run(async () => {
+                await api.confirm(roomId, workNow.id);
+                onStageRefresh?.();
+              })}>采用版本</button>
+          ))}
         </div>
       </>}
     </Dialog>}
@@ -293,7 +321,7 @@ function OperationForm({ roomId, initial, operations, onStarted }:{
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const requestId = useRef<string | undefined>(undefined);
-  const versions = [...new Map(operations.filter(item => item.resultId && ["generate", "revise", "submit"].includes(item.kind))
+  const versions = [...new Map(operations.filter(item => item.resultId && ["generate", "revise", "submit", "auto"].includes(item.kind))
     .map(item => [item.resultId!, item.text])).entries()];
   if (initial.baseId && !versions.some(([id]) => id === initial.baseId)) versions.push([initial.baseId, "当前作品版本"]);
 

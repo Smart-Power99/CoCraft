@@ -348,15 +348,28 @@ export const api = {
     return request(`/api/rooms/${encodeURIComponent(id)}/confirmations`, { method: "POST", body: { messageId } });
   },
 
+  unconfirm(id: string, messageId: string): Promise<void> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/confirmations/${encodeURIComponent(messageId)}`, {
+      method: "DELETE",
+    });
+  },
+
   exportConfirmed(id: string): Promise<{ content: string }> {
     return request(`/api/rooms/${encodeURIComponent(id)}/export`, { method: "POST" });
   },
 
-  renameRoom(id: string, name: string): Promise<{ room: RoomDetail }> {
+  updateRoom(
+    id: string,
+    payload: { name?: string; aiConcurrency?: number },
+  ): Promise<{ room: RoomDetail; aiConcurrency?: number; aiConcurrencyMax?: number }> {
     return request(`/api/rooms/${encodeURIComponent(id)}`, {
       method: "PATCH",
-      body: { name },
+      body: payload,
     });
+  },
+
+  renameRoom(id: string, name: string): Promise<{ room: RoomDetail }> {
+    return this.updateRoom(id, { name });
   },
 
   getRoomMessages(
