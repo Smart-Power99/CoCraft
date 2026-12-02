@@ -264,8 +264,8 @@ export function Timeline({
     pendingMessages.length > 0 || messages.some((m) => m.kind === "user" || m.kind === "ai");
   const showEmptyRoomHint = !hasMore && !hasConversation;
 
-  const { autoMarkByMessageId, undoneWorkIds } = useMemo(
-    () => (privateChat ? { autoMarkByMessageId: new Map(), undoneWorkIds: new Set<string>() } : deriveAutoChatState(messages, auto, failedAutoMessageIds)),
+  const { autoMarkByMessageId, undoneWorkIds, supersededWorkIds } = useMemo(
+    () => (privateChat ? { autoMarkByMessageId: new Map(), undoneWorkIds: new Set<string>(), supersededWorkIds: new Set<string>() } : deriveAutoChatState(messages, auto, failedAutoMessageIds)),
     [auto, failedAutoMessageIds, messages, privateChat],
   );
 
@@ -322,6 +322,10 @@ export function Timeline({
                       undoneExternal={Boolean(
                         extractAutoMessageMeta(msg).workId &&
                         undoneWorkIds.has(extractAutoMessageMeta(msg).workId!),
+                      )}
+                      superseded={Boolean(
+                        extractAutoMessageMeta(msg).workId &&
+                        supersededWorkIds.has(extractAutoMessageMeta(msg).workId!),
                       )}
                       onOpenWork={onOpenWork}
                       onUndoAuto={onUndoAuto}

@@ -46,12 +46,24 @@ export function deriveAutoChatState(
 ): {
   autoMarkByMessageId: Map<string, MessageAutoMark>;
   undoneWorkIds: Set<string>;
+  supersededWorkIds: Set<string>;
 } {
   const undoneWorkIds = new Set<string>();
   for (const msg of messages) {
     if (msg.kind === "system" && msg.event === "work.auto.undone" && msg.replyTo) {
       undoneWorkIds.add(msg.replyTo);
     }
+  }
+
+  // 被后来的总结接着写过、或已经被取消采用的版本不再是当前采用版，撤回只对最新一次有效。
+  const supersededWorkIds = new Set<string>();
+  for (const msg of messages) {
+    if (msg.kind !== "system") continue;
+    if (msg.event === "work.unadopted" && msg.replyTo) supersededWorkIds.add(msg.replyTo);
+    if (msg.event !== "work.auto") continue;
+    const meta = extractAutoMessageMeta(msg);
+    if (meta.undone || (meta.workId && undoneWorkIds.has(meta.workId))) continue;
+    if (meta.previousAdoptedId) supersededWorkIds.add(meta.previousAdoptedId);
   }
 
   const autoMarkByMessageId = new Map<string, MessageAutoMark>();
@@ -81,7 +93,7 @@ export function deriveAutoChatState(
     }
   }
 
-  return { autoMarkByMessageId, undoneWorkIds };
+  return { autoMarkByMessageId, undoneWorkIds, supersededWorkIds };
 }
 
 export function MessageAutoMarkBadge({
@@ -129,12 +141,15 @@ export function AutoSummaryEventCard({
   message,
   myRole,
   undoneExternal = false,
+  superseded = false,
   onOpenWork,
   onUndoAuto,
 }: {
   message: Message;
   myRole: Role;
   undoneExternal?: boolean;
+  /** 之后又有新的总结接着这一版往下写，或这一版已被取消采用：只能撤回最新的那一次。 */
+  superseded?: boolean;
   onOpenWork?: (workId: string) => void;
   onUndoAuto?: (versionId: string) => Promise<UndoAutoResult>;
 }) {
@@ -152,7 +167,7 @@ export function AutoSummaryEventCard({
       ? `CoCraft AI 已总结聊天：${meta.summary}`
       : "CoCraft AI 已把聊天总结进方案";
   const text = message.text.trim() || fallbackText;
-  const canUndo = myRole !== "viewer" && Boolean(meta.workId) && Boolean(onUndoAuto);
+  const canUndo = myRole !== "viewer" && !superseded && Boolean(meta.workId) && Boolean(onUndoAuto);
 
   async function handleConfirmUndo() {
     if (!meta.workId || !onUndoAuto || undoing) return;
