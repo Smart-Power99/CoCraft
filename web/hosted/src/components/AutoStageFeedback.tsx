@@ -222,9 +222,6 @@ export function AutoPreviewBlocks({
                   <span className="auto-typing-cursor" aria-hidden="true" />
                 </p>
               ) : null}
-              {block.text.trim() && isTyping ? (
-                <span className="auto-typing-cursor" aria-hidden="true" />
-              ) : null}
             </div>
           </div>
         );

@@ -308,12 +308,15 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
   font-size: 12px;
   color: var(--ll-pencil-text);
 }
 
 .stage-pending-card__tag {
+  flex: none;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   padding: 1px 6px;
@@ -675,7 +678,11 @@
   min-height: 1.4em;
 }
 
-.auto-typing-cursor {
+.auto-typing-cursor,
+.auto-preview-block.is-typing .md-body > :last-child:not(ul):not(ol):not(blockquote):not(pre):not(.md-table-wrap)::after,
+.auto-preview-block.is-typing .md-body > :is(ul, ol):last-child > li:last-child::after,
+.auto-preview-block.is-typing .md-body > blockquote:last-child > :last-child::after {
+  content: "";
   display: inline-block;
   width: 2.5px;
   height: 1.05em;
@@ -1185,12 +1192,18 @@
   .auto-skeleton__line,
   .stage-ghost-sheet__title-skel,
   .auto-typing-cursor,
+  .auto-preview-block.is-typing .md-body > :last-child::after,
+  .auto-preview-block.is-typing .md-body > :is(ul, ol):last-child > li:last-child::after,
+  .auto-preview-block.is-typing .md-body > blockquote:last-child > :last-child::after,
   .msg-auto-mark__dot,
   .auto-preview-block.is-flashing {
     animation: none !important;
   }
 
-  .auto-typing-cursor {
+  .auto-typing-cursor,
+  .auto-preview-block.is-typing .md-body > :last-child::after,
+  .auto-preview-block.is-typing .md-body > :is(ul, ol):last-child > li:last-child::after,
+  .auto-preview-block.is-typing .md-body > blockquote:last-child > :last-child::after {
     opacity: 1;
   }
 

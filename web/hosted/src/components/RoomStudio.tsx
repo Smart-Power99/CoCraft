@@ -386,7 +386,7 @@ export function RoomStudio({
               onClick={() => setOperationsOpen(value => !value)}>{operationsOpen ? "返回作品" : "操作记录"}</button>
           </div>
         </header>
-        {!operationsOpen && showEditingAutoBanner && <AutoEditingBanner />}
+        {!operationsOpen && showEditingAutoBanner && workspace === "closed" && <AutoEditingBanner />}
         {!operationsOpen && <div className="studio-stage-scroll">
           {error && <p className="room-create__err studio-stage-status" role="alert">{error}{" "}
             <button type="button" className="btn-link" onClick={() => setRefresh(value => value + 1)}>重试</button>
@@ -691,7 +691,7 @@ export function RoomStudio({
             <button type="button" className="btn btn--ghost btn--compact" onClick={collapseWorkspace}>收起</button>
           </div>
         </header>
-        {showEditingAutoBanner && <AutoEditingBanner />}
+        {showEditingAutoBanner && workspace !== "closed" && <AutoEditingBanner />}
         <div className="studio-bench-private" hidden={Boolean(direct)}>
           <RoomWorkbench roomId={roomId} me={me} skills={skills} isDesktop={isDesktop} canWrite={canWrite}
             works={stage?.works ?? []} seed={privateBase} onPublished={() => setRefresh(value => value + 1)} />

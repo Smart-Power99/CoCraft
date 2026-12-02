@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { api } from "../api/client";
 import type { RoomNotes, RoomOperation, RoomWork } from "../api/types";
 import { generateClientId } from "../lib/id";
+import { stripLeadingTitle } from "../lib/markdownBlocks";
 import { formatAiTime, formatDividerTime } from "../lib/time";
 import { formatErrorMessage } from "../lib/validation";
 import type { UndoAutoResult } from "../state/useRoom";
@@ -215,7 +216,7 @@ export function RoomContent({ roomId, operationsOpen, surface, open, onOperation
             </ul>
           </div>
         )}
-        <WorkPreview text={workNow.text} />
+        <WorkPreview text={stripLeadingTitle(workNow.text, workNow.title)} />
         {confirmUndoAuto && workNow.autoUndo && (
           <div className="work-dialog-undo-confirm" role="region" aria-label="确认撤回 AI 总结">
             <p>撤回这次 AI 总结？方案会恢复到上一版，这一版会保留在历史里。</p>
