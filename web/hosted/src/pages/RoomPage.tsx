@@ -34,6 +34,12 @@ export function RoomPage({ roomId, isDesktop, studio = false, modelDialogue = fa
     loadError,
     room,
     role,
+    auto,
+    autoPreview,
+    autoNoChangeNotice,
+    autoFailedNotice,
+    failedAutoMessageIds,
+    lastAutoDone,
     members,
     messages,
     contentRevision,
@@ -56,6 +62,8 @@ export function RoomPage({ roomId, isDesktop, studio = false, modelDialogue = fa
     rateReply,
     approveAiProposal,
     renameRoom,
+    setAutoEnabled,
+    undoAutoVersion,
     changeMemberRole,
     removeMember,
     leaveRoom,
@@ -340,7 +348,10 @@ export function RoomPage({ roomId, isDesktop, studio = false, modelDialogue = fa
           <div className="room-center">
             {studioRoom ? <RoomStudio roomId={room.id} roomName={room.name} liveEdits={liveEdits} me={me} skills={skills} isDesktop={isDesktop}
               connected={connectionStatus !== "reconnecting"} canWrite={role !== "viewer"} revision={contentRevision}
-              surface={surface} open={setSurface} onSource={openSource} onChatVisible={handleFocusInput} chat={chat} />
+              auto={auto} autoPreview={autoPreview} autoNoChangeNotice={autoNoChangeNotice} autoFailedNotice={autoFailedNotice}
+              lastAutoDone={lastAutoDone} messages={messages}
+              surface={surface} open={setSurface} onSource={openSource} onChatVisible={handleFocusInput}
+              onUndoAuto={undoAutoVersion} chat={chat} />
               : chat}
           </div>
 

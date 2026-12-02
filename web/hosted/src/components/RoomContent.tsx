@@ -4,6 +4,7 @@ import { api } from "../api/client";
 import type { RoomNotes, RoomOperation, RoomWork } from "../api/types";
 import { generateClientId } from "../lib/id";
 import { formatErrorMessage } from "../lib/validation";
+import type { UndoAutoResult } from "../state/useRoom";
 import { ResultText, WorkPreview } from "./WorkPreview";
 
 export type RoomSurface =
@@ -39,9 +40,11 @@ function Dialog({ title, onClose, children }: { title: string; onClose: () => vo
   </dialog>, document.body);
 }
 
-export function RoomContent({ roomId, operationsOpen, surface, open, onOperationStarted, onSource, canWrite, revision }:{
+export function RoomContent({ roomId, operationsOpen, surface, open, onOperationStarted, onSource, onUndoAuto, canWrite, revision }:{
   roomId: string; operationsOpen: boolean; surface: RoomSurface; open: (surface: RoomSurface) => void;
-  onOperationStarted: () => void; onSource: (id: string) => void; canWrite: boolean; revision: number;
+  onOperationStarted: () => void; onSource: (id: string) => void;
+  onUndoAuto?: (versionId: string) => Promise<UndoAutoResult>;
+  canWrite: boolean; revision: number;
 }) {
   const [operations, setOperations] = useState<RoomOperation[]>();
   const [notes, setNotes] = useState<RoomNotes>();
