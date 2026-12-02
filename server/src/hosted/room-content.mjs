@@ -91,18 +91,21 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
   const sourceByNumber = db.prepare(`SELECT id FROM messages WHERE room_id=? AND seq=?
     AND purpose IS NULL AND kind IN ('user','ai')`);
   const workRoot = db.prepare(`WITH RECURSIVE chain(id, parent) AS (
-    SELECT m.id, json_extract(t.data, '$.baseId') FROM messages m JOIN messages t ON t.id=m.reply_to
-      WHERE m.room_id=? AND m.id=?
-    UNION ALL
     SELECT m.id, json_extract(t.data, '$.baseId')
-      FROM chain JOIN messages m ON m.id=chain.parent JOIN messages t ON t.id=m.reply_to
+      FROM messages m JOIN messages t ON t.room_id=m.room_id AND t.id=m.reply_to
+      WHERE m.room_id=$roomId AND m.id=$versionId
+    UNION
+    SELECT m.id, json_extract(t.data, '$.baseId')
+      FROM chain JOIN messages m ON m.id=chain.parent
+      JOIN messages t ON t.room_id=m.room_id AND t.id=m.reply_to
+      WHERE m.room_id=$roomId
   ) SELECT id FROM chain WHERE parent IS NULL`);
   const versionTree = `WITH RECURSIVE links AS MATERIALIZED (
     SELECT m.id, m.seq, json_extract(t.data, '$.baseId') AS baseId
     FROM messages m JOIN messages t ON t.room_id=m.room_id AND t.id=m.reply_to
     WHERE m.room_id=$roomId AND m.purpose='operation' AND m.kind='ai' AND m.status='done'
   ), tree(id, seq, rootId) AS (
-    SELECT id, seq, id FROM links WHERE baseId IS NULL
+    SELECT id, seq, id FROM links WHERE ($rootId IS NULL AND baseId IS NULL) OR id=$rootId
     UNION ALL
     SELECT child.id, child.seq, parent.rootId FROM tree parent JOIN links child ON child.baseId=parent.id
   )`;
@@ -116,11 +119,19 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
   )
   SELECT cards.id, cards.rootId, cards.adopted, cards.versionCount, cards.adoptedAt, byUser.nickname AS adoptedBy,
     m.text, m.created_at AS createdAt, t.text AS fallbackTitle,
-    json_extract(t.data, '$.origin') AS origin, author.nickname AS author
+    json_extract(t.data, '$.origin') AS origin, COALESCE(author.nickname, '') AS author
   FROM cards JOIN messages m ON m.id=cards.id JOIN messages t ON t.id=m.reply_to
-  LEFT JOIN users author ON author.id=m.author_id
+  LEFT JOIN users author ON author.id=COALESCE(m.author_id,t.author_id)
   LEFT JOIN users byUser ON byUser.id=cards.confirmed_by
   ORDER BY cards.adopted DESC, cards.seq DESC`);
+  const workVersions = db.prepare(`${versionTree}
+    SELECT m.id, m.created_at AS createdAt, json_extract(t.data, '$.origin') AS origin,
+      COALESCE(u.nickname, '') AS author, c.message_id IS NOT NULL AS adopted
+    FROM (SELECT id, seq FROM tree ORDER BY seq DESC LIMIT 50) version
+    JOIN messages m ON m.id=version.id JOIN messages t ON t.id=m.reply_to
+    LEFT JOIN users u ON u.id=COALESCE(m.author_id,t.author_id)
+    LEFT JOIN room_confirmations c ON c.room_id=m.room_id AND c.message_id=m.id
+    ORDER BY version.seq DESC`);
   const publishedResult = db.prepare("SELECT id FROM messages WHERE room_id=? AND reply_to=? AND purpose='operation' AND kind='ai'");
 
   function discussion(roomId, id) {
@@ -137,12 +148,30 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
     const trigger = messages.get(roomId, result.replyTo);
     if (!trigger) fail("not_found", "没有找到这个作品版本");
     const baseId = trigger.data?.baseId ?? null;
-    return { id, title: workTitle(result.text, trigger.text), text: result.text, baseId,
-      adopted: Boolean(hasConfirmation.get(roomId, id)) };
+    return {
+      id, title: workTitle(result.text, trigger.text), text: result.text, baseId,
+      ...workAttribution(trigger.data?.origin, result.author?.name ?? trigger.author?.name ?? ""),
+      createdAt: result.createdAt, adopted: Boolean(hasConfirmation.get(roomId, id)),
+    };
+  }
+
+  function workRootId(roomId, versionId) {
+    const root = workRoot.get({ roomId, versionId });
+    if (!root) fail("not_found", "没有找到这份作品");
+    return root.id;
+  }
+
+  function workDetails(roomId, id) {
+    const version = work(roomId, id);
+    const rootId = workRootId(roomId, id);
+    const versions = workVersions.all({ roomId, rootId }).map(({ id, createdAt, origin, author, adopted }) => ({
+      id, createdAt, ...workAttribution(origin, author), adopted: Boolean(adopted),
+    }));
+    return { ...version, versions, autoUndo: version.origin === "auto" && version.adopted };
   }
 
   function stage(roomId) {
-    const works = stageVersions.all({ roomId }).map(row => {
+    const works = stageVersions.all({ roomId, rootId: null }).map(row => {
       const { id, rootId, text, fallbackTitle, origin, author, createdAt, adoptedAt, adoptedBy, versionCount } = row;
       const heading = workHeading(text);
       const body = heading ? text.slice(0, heading.start) + text.slice(heading.end) : text;
@@ -231,7 +260,7 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
     const item = messages.get(room.id, id);
     const version = item?.purpose === "operation" ? work(room.id, id) : null;
     if (!version && discussion(room.id, id).kind !== "user") fail("invalid_input", "请选择成员发出的消息");
-    const root = version ? workRoot.get(room.id, id).id : null;
+    const root = version ? workRootId(room.id, id) : null;
     const event = transaction(db, () => {
       if (hasConfirmation.get(room.id, id)) return null;
       if (root) db.prepare("DELETE FROM room_confirmations WHERE room_id=? AND work_root=?").run(room.id, root);
@@ -277,7 +306,7 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
       requireWriter(room);
       const base = work(room.id, baseId);
       if (base.text.length > 30_000) fail("invalid_input", "作品过长，请先缩短再实时编辑");
-      return json(res, 200, liveEdits.begin(room.id, user, id, workRoot.get(room.id, baseId).id, base));
+      return json(res, 200, liveEdits.begin(room.id, user, id, workRootId(room.id, baseId), base));
     }
     const editPath = /^live-edits\/([A-Za-z0-9_-]{8,64})(\/publish)?$/.exec(action ?? "");
     if (editPath) {
@@ -378,7 +407,7 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
       return json(res, 200, { content });
     }
     const item = /^(works|source)\/([^/]+)$/.exec(action ?? "");
-    if (item && method === "GET") return json(res, 200, item[1] === "works" ? work(roomId, item[2]) : discussion(roomId, item[2]));
+    if (item && method === "GET") return json(res, 200, item[1] === "works" ? workDetails(roomId, item[2]) : discussion(roomId, item[2]));
     fail("not_found");
   }
   return { serve, liveEdits };

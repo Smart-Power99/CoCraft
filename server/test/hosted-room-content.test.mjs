@@ -188,24 +188,79 @@ test("舞台返回采用版全文与元数据，并保留同根的最新待采�
   assert.deepEqual((await call("/stage")).data.works.map(item => [item.id, item.adopted]), [[newestId, true]]);
 });
 
-test("舞台先按作品根挑选版本，再取最多 12 张卡片", { timeout: 15_000 }, async t => {
+test("舞台先按作品根筛选并保留 12 张卡片，版本历史只返回最新 50 版", { timeout: 15_000 }, async t => {
   const { app, owner, room, call } = await contentRoom(t);
   const roomId = room.split("/").at(-1);
   const authorId = owner.data.me.id;
-  const { roots, latest } = app.withDatabase(db => {
+  const { roots, revisions } = app.withDatabase(db => {
     const messages = createMessages(db);
     return transaction(db, () => {
       const roots = Array.from({ length: 13 }, (_, i) =>
         addVersion(messages, roomId, authorId, { title: `计划 ${i + 1}`, text: "正文" }));
-      let latest = roots[0];
+      const revisions = [roots[0]];
       for (let i = 0; i < 65; i++) {
-        latest = addVersion(messages, roomId, authorId, { title: "更新计划", text: "新版正文", baseId: latest.id });
+        revisions.push(addVersion(messages, roomId, authorId, {
+          title: "更新计划", text: "新版正文", baseId: revisions.at(-1).id,
+        }));
       }
-      return { roots, latest };
+      return { roots, revisions };
     });
   });
   const { works } = (await call("/stage")).data;
-  assert.deepEqual(works.map(work => work.id), [latest.id, ...roots.slice(-11).reverse().map(root => root.id)]);
+  assert.deepEqual(works.map(work => work.id), [revisions.at(-1).id, ...roots.slice(-11).reverse().map(root => root.id)]);
   assert.equal(works[0].title, "更新计划");
   assert.equal(works[0].versionCount, 66);
+  const details = await call(`/works/${roots[0].id}`);
+  assert.equal(details.status, 200);
+  assert.deepEqual(details.data.versions.map(version => version.id), revisions.slice(-50).reverse().map(version => version.id));
+});
+
+test("作品详情包含同根各分支，且只有当前采用的 AI 总结版本可撤回", { timeout: 15_000 }, async t => {
+  const { app, owner, room, call } = await contentRoom(t);
+  const roomId = room.split("/").at(-1);
+  const authorId = owner.data.me.id;
+  const { root, manual, auto } = app.withDatabase(db => {
+    const messages = createMessages(db);
+    return transaction(db, () => {
+      const root = addVersion(messages, roomId, authorId, { title: "野餐", text: "在湖边集合" });
+      const manual = addVersion(messages, roomId, authorId, { title: "野餐", text: "在草坪集合", baseId: root.id });
+      const auto = addVersion(messages, roomId, authorId, {
+        title: "总结请求", text: "# 野餐\n\n九点在湖边集合", baseId: root.id, origin: "auto",
+      });
+      addVersion(messages, roomId, authorId, { title: "独立方案", text: "另一件事" });
+      return { root, manual, auto };
+    });
+  });
+  const readWork = async id => {
+    const result = await call(`/works/${id}`);
+    assert.equal(result.status, 200);
+    return result.data;
+  };
+  assert.equal((await readWork(auto.id)).autoUndo, false);
+  assert.equal((await call("/confirmations", "POST", { messageId: auto.id })).status, 204);
+  const autoDetails = await readWork(auto.id);
+  assert.deepEqual(autoDetails, {
+    id: auto.id, title: "野餐", text: auto.text, baseId: root.id, origin: "auto", author: "CoCraft AI",
+    createdAt: auto.createdAt, adopted: true, autoUndo: true,
+    versions: [
+      { id: auto.id, createdAt: auto.createdAt, origin: "auto", author: "CoCraft AI", adopted: true },
+      { id: manual.id, createdAt: manual.createdAt, origin: "manual", author: "房主", adopted: false },
+      { id: root.id, createdAt: root.createdAt, origin: "manual", author: "房主", adopted: false },
+    ],
+  });
+  assert.deepEqual((await readWork(manual.id)).versions, autoDetails.versions);
+  const { works: [current] } = (await call("/stage")).data;
+  assert.equal(current.id, auto.id);
+  assert.equal(current.text, auto.text);
+  assert.equal(current.origin, "auto");
+  assert.equal(current.author, "CoCraft AI");
+  assert.equal(current.adoptedBy, "房主");
+  assert.equal(current.versionCount, 3);
+
+  assert.equal((await call("/confirmations", "POST", { messageId: manual.id })).status, 204);
+  assert.equal((await readWork(auto.id)).autoUndo, false);
+  const manualDetails = await readWork(manual.id);
+  assert.equal(manualDetails.adopted, true);
+  assert.equal(manualDetails.autoUndo, false);
+  assert.deepEqual(manualDetails.versions.map(version => version.adopted), [false, true, false]);
 });
