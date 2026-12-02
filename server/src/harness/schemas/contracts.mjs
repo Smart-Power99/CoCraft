@@ -1,0 +1,197 @@
+import { z } from "zod";
+import { reasoningEffort } from "../../shared/model-options.mjs";
+
+export const Id = z.uuid();
+export const Counter = z.int().min(0);
+export const Timestamp = z.iso.datetime();
+const name = z.string().trim().min(1).max(180);
+
+export const RunStatus = z.enum([
+  "CREATED", "QUEUED", "RUNNING", "SUSPENDED", "CANCELLING", "COMPLETED", "FAILED", "CANCELLED",
+]);
+
+const wait = z.strictObject({ id: Id, checkpointVersion: Counter });
+export const Suspension = z.discriminatedUnion("reason", [
+  wait.extend({ reason: z.literal("approval"), approvalId: Id, expiresAt: Timestamp }),
+  wait.extend({ reason: z.literal("input"), requestId: Id }),
+  wait.extend({ reason: z.literal("external"), jobId: z.string().min(1).max(180) }),
+  wait.extend({ reason: z.literal("retry"), retryAt: Timestamp }),
+  wait.extend({ reason: z.literal("budget"), budgetId: Id, budgetRevision: Counter, requiredUnits: z.number().positive() }),
+]);
+
+export const StepStatus = z.enum(["PENDING", "RUNNING", "COMPLETED", "FAILED", "DENIED", "CANCELLED", "UNKNOWN"]);
+export const ToolCallStatus = z.enum(["PENDING", "RUNNING", "COMPLETED", "FAILED", "DENIED", "CANCELLED", "UNKNOWN"]);
+
+export const ModelConfiguration = z.strictObject({
+  connectionId: name,
+  modelId: name,
+  temperature: z.number().min(0).max(2).optional(),
+  maxOutputTokens: z.int().min(1).optional(),
+  reasoningEffort: reasoningEffort.optional(),
+});
+
+export const AgentDefinition = z.strictObject({
+  id: name,
+  version: z.int().min(1),
+  kind: z.enum(["chat", "room", "workspace", "image"]),
+  systemPrompt: z.string().max(100_000),
+  model: ModelConfiguration,
+  tools: z.array(name).max(256),
+  skills: z.array(name).max(256),
+});
+
+export const MessagePart = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("text"), text: z.string().min(1).max(100_000) }),
+  z.strictObject({ type: z.literal("reasoning-summary"), text: z.string().min(1).max(32_000), visibility: z.literal("public") }),
+  z.strictObject({ type: z.literal("tool-call"), toolCallId: Id }),
+  z.strictObject({ type: z.literal("file"), fileId: Id, mediaType: name, filename: name.optional() }),
+  z.strictObject({ type: z.literal("image"), fileId: Id, mediaType: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]) }),
+  z.strictObject({ type: z.literal("citation"), sourceId: name, title: name, quote: z.string().max(4000).optional() }),
+  z.strictObject({ type: z.literal("approval"), approvalId: Id, status: z.enum(["pending", "approved", "denied", "expired"]) }),
+  z.strictObject({ type: z.literal("data"), schemaId: name, value: z.json() }),
+]);
+
+export const textOfParts = parts => parts.filter(part => part.type === "text").map(part => part.text).join("\n");
+
+export const Message = z.strictObject({
+  text: z.string().max(100_000),
+  parts: z.array(MessagePart).max(256).optional(),
+}).superRefine(({ text, parts }, ctx) => {
+  if (parts && text !== textOfParts(parts)) {
+    ctx.addIssue({ code: "custom", path: ["text"], message: "text 必须与文本 parts 一致" });
+  }
+}).transform(({ text, parts }) => ({ text, parts: parts ?? (text ? [MessagePart.parse({ type: "text", text })] : []) }));
+
+export const UserMessage = Message.superRefine((message, ctx) => {
+  if (!message.parts.some(part => part.type !== "text" || part.text.trim())) {
+    ctx.addIssue({ code: "custom", message: "运行输入不能为空" });
+  }
+  if (message.parts.some(part => ["approval", "tool-call", "reasoning-summary"].includes(part.type))) {
+    ctx.addIssue({ code: "custom", message: "用户输入不能声明审批、工具执行或推理结果" });
+  }
+});
+
+export const Scope = z.strictObject({
+  sessionId: Id,
+  visibility: z.enum(["private", "room"]),
+  roomId: Id.optional(),
+  roomContextRevision: Counter.optional(),
+}).superRefine((scope, ctx) => {
+  if ((scope.roomId === undefined) !== (scope.roomContextRevision === undefined)) {
+    ctx.addIssue({ code: "custom", message: "房间引用与上下文水位必须同时提供" });
+  }
+  if (scope.visibility === "room" && (scope.roomId === undefined || scope.roomContextRevision === undefined)) {
+    ctx.addIssue({ code: "custom", message: "公共运行需要 roomId 和 roomContextRevision" });
+  }
+});
+
+export const RunInput = z.strictObject({
+  clientRequestId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
+  scope: Scope,
+  message: UserMessage,
+  taskId: Id.optional(),
+  artifactId: Id.optional(),
+  baseVersionId: Id.optional(),
+}).superRefine((input, ctx) => {
+  if (input.baseVersionId && !input.artifactId) {
+    ctx.addIssue({ code: "custom", path: ["baseVersionId"], message: "版本基线需要作品引用" });
+  }
+});
+
+export const Usage = z.strictObject({
+  inputTokens: Counter.optional(),
+  outputTokens: Counter.optional(),
+  reasoningTokens: Counter.optional(),
+  cost: z.number().nonnegative().optional(),
+  currency: z.string().regex(/^[A-Z]{3}$/).optional(),
+  estimated: z.boolean(),
+}).superRefine((usage, ctx) => {
+  if ((usage.cost === undefined) !== (usage.currency === undefined)) {
+    ctx.addIssue({ code: "custom", message: "费用与币种必须同时提供" });
+  }
+});
+
+export const HarnessErrorData = z.strictObject({
+  code: z.enum(["invalid_input", "forbidden", "not_found", "conflict", "cancelled", "model_error", "internal_error",
+    "invalid_transition", "resume_not_ready", "approval_expired", "approval_denied", "budget_exceeded", "external_failed", "cancellation_failed", "storage_busy",
+    "event_gap", "event_conflict", "sensitive_data"]),
+  retryable: z.boolean(),
+  userMessage: z.string().min(1).max(500),
+  traceId: Id,
+});
+
+export const Trigger = z.strictObject({
+  kind: z.enum(["chat", "room-mention", "room-auto", "workspace", "image", "schedule", "subagent"]),
+  messageId: Id.optional(),
+});
+
+export const Run = z.strictObject({
+  schemaVersion: z.literal(1),
+  id: Id,
+  actorId: Id,
+  input: RunInput,
+  agentId: name,
+  agentVersion: z.int().min(1),
+  definition: AgentDefinition,
+  trigger: Trigger,
+  rootRunId: Id,
+  parentRunId: Id.nullable(),
+  traceId: Id,
+  status: RunStatus,
+  suspension: Suspension.nullable(),
+  version: Counter,
+  lastEventSeq: Counter,
+  createdAt: Timestamp,
+  updatedAt: Timestamp,
+  usage: Usage,
+  error: HarnessErrorData.nullable(),
+}).superRefine((run, ctx) => {
+  if (run.agentId !== run.definition.id || run.agentVersion !== run.definition.version) {
+    ctx.addIssue({ code: "custom", path: ["definition"], message: "Agent 定义版本与快照不一致" });
+  }
+  if (run.parentRunId === run.id || (run.parentRunId === null && run.rootRunId !== run.id)
+    || (run.parentRunId !== null && run.rootRunId === run.id)) {
+    ctx.addIssue({ code: "custom", path: ["rootRunId"], message: "运行归属关系无效" });
+  }
+  if (Date.parse(run.updatedAt) < Date.parse(run.createdAt) || (run.error && run.error.traceId !== run.traceId)) {
+    ctx.addIssue({ code: "custom", message: "运行时间或错误 trace 不一致" });
+  }
+  if ((run.status === "SUSPENDED") !== (run.suspension !== null)) {
+    ctx.addIssue({ code: "custom", path: ["suspension"], message: "挂起状态与原因不一致" });
+  }
+  if ((run.status === "FAILED") !== (run.error !== null)) {
+    ctx.addIssue({ code: "custom", path: ["error"], message: "失败状态与错误不一致" });
+  }
+});
+
+export const Step = z.strictObject({
+  schemaVersion: z.literal(1), id: Id, runId: Id, index: Counter, version: Counter,
+  phase: z.enum(["context", "model", "tool"]), attempt: z.int().min(1),
+  status: StepStatus,
+  createdAt: Timestamp, updatedAt: Timestamp,
+}).refine(step => Date.parse(step.updatedAt) >= Date.parse(step.createdAt), { message: "步骤时间无效" });
+
+export const ToolCall = z.strictObject({
+  schemaVersion: z.literal(1), id: Id, runId: Id, stepId: Id, version: Counter,
+  callId: name, toolName: name, arguments: z.record(z.string(), z.json()),
+  status: ToolCallStatus,
+  resultRef: name.optional(), idempotencyKey: name.optional(), externalJobId: name.optional(),
+  createdAt: Timestamp, updatedAt: Timestamp,
+}).refine(call => Date.parse(call.updatedAt) >= Date.parse(call.createdAt), { message: "工具调用时间无效" });
+
+export const Checkpoint = z.strictObject({
+  schemaVersion: z.literal(1), runId: Id, version: Counter, lastEventSeq: Counter,
+  phase: z.enum(["before-model", "after-model", "before-tool", "after-tool", "suspended"]),
+  messages: z.array(Message).max(256),
+  pendingToolCallIds: z.array(Id).max(256),
+  createdAt: Timestamp,
+});
+
+/** @typedef {z.infer<typeof AgentDefinition>} AgentDefinitionValue */
+/** @typedef {z.infer<typeof RunInput>} RunInputValue */
+/** @typedef {z.infer<typeof Run>} RunValue */
+/** @typedef {z.infer<typeof Step>} StepValue */
+/** @typedef {z.infer<typeof ToolCall>} ToolCallValue */
+/** @typedef {z.infer<typeof MessagePart>} MessagePartValue */
+/** @typedef {z.infer<typeof Checkpoint>} CheckpointValue */
+/** @typedef {z.infer<typeof Usage>} UsageValue */

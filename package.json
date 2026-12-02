@@ -9,6 +9,7 @@
     "build": "pnpm -r build",
     "dev:hosted": "pnpm --filter @cocraft/server dev:hosted",
     "test": "pnpm --filter @cocraft/server test",
+    "check:harness": "pnpm --filter @cocraft/web exec tsc --allowJs --checkJs --noEmit --skipLibCheck --target es2024 --module nodenext ../server/test/types/harness.ts",
     "macos": "bash scripts/build-macos.sh"
   }
 }

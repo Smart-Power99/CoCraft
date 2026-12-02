@@ -94,7 +94,7 @@ services:
 使用覆盖文件时运行 `docker compose -f docker-compose.yml -f compose.host.yml up -d app`。CoCraft 启动时检查桶的连通性和权限。浏览器统一通过 CoCraft API 读取图片。
 ## 备份、恢复与升级
 
-通过 `VACUUM INTO` 创建一致的在线备份。每次指定新的目标文件名，把备份复制到容器数据卷以外的位置。
+通过 Node 内置 SQLite backup API 创建一致的在线备份，只读源库且不触发 schema 迁移。每次指定新的目标文件名，把备份复制到容器数据卷以外的位置。Local 数据库备份及恢复演练见 [M0 备份与回退](runbooks/m0-backup-and-rollback.md)。
 
 ```sh
 backup_file="hosted-backup-$(date +%Y%m%d-%H%M%S).sqlite"

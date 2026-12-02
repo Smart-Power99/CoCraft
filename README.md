@@ -26,6 +26,8 @@ CoCraft 首版通过手机和桌面浏览器使用。打开链接即可加入，
 
 ## 开发进度
 
+Harness **M0 地基与G0验收完成**，完整340项回归、类型检查和构建通过。[最终验收](docs/validation/m0-final-gate.md) · [双人领域契约](docs/architecture/co-creation-domain.md)。尚未启用新Runtime：HARNESS_ENABLED=1明确拒绝，0运行原链路；真实新旧执行切换留在M1-15/G1-4。采用CAS等既有产品缺口已记录，本轮没有推进M1。
+
 线上 H5 支持开房和邀请。房间以主题命名，作品区展示当前采用版和最新提案。聊天笔记和操作记录从作品区打开，确认过的事项和采用的版本可从操作记录导出。 [H5 实施计划](docs/PLAN.md) · [部署说明](docs/DEPLOY.md)
 
 CoCraft 内置群聊助手 CoCraft AI。管理员在「设置 → CoCraft AI」为所有房间选择模型、设置回复规则和启用技能。成员可以输入 `@CoCraft AI`，公开讨论里出现问题或征求意见时它也会适时参与。它可以建议整理笔记、生成草稿或修订作品，房主或编辑确认后才执行。 [CoCraft AI 配置](docs/DEPLOY.md#cocraft-ai-群聊助手)
@@ -86,3 +88,15 @@ pnpm test
 | scripts | 构建与桌面打包 |
 
 技术选型、旧能力去留、协作数据边界与各阶段验收见[完整计划](docs/PLAN.md)。
+
+Harness M0 的实际调用链、函数迁移建议、技术决策和回归结果见 [M0 审计与基线](docs/validation/m0-baseline.md)。当前执行链路保持原实现；`HARNESS_ENABLED` 默认 `0`，设为 `1` 会明确拒绝启动，待真实 Runtime 就绪后再验收启用与切换。
+
+M0-08～14 已建立独立的 [Harness 数据与接口契约](docs/architecture/harness-contracts.md)，验收见 [契约测试结果](docs/validation/m0-contracts.md)。可运行 `pnpm check:harness` 检查 JSDoc接口和schema类型；完整回归仍用 `pnpm test`。
+
+M0-15～19 的 [状态机与恢复守卫](docs/architecture/harness-state-machine.md) 已完成纯状态规则与确定性测试。[该批验收记录](docs/validation/m0-state-machine.md)保留当时的CAS未完成状态，最新持久化结果见下方。
+
+M0-20～23 已完成 [SQLite持久化与原子提交](docs/architecture/harness-persistence.md)，双进程CAS测试闭合M0-17；迁移需显式调用，当前启动不自动加表或启用Harness。[持久化验收](docs/validation/m0-persistence.md)
+
+M0-24/25 已完成 [事件回放、授权与元数据观测](docs/architecture/harness-replay-privacy.md)，24组持久序列通过G0-2，完整335项回归通过。M0-26的副本迁移、备份恢复、事务崩溃回滚和禁用态回退通过；真实新旧Runtime切换仍未验收，G0整体未通过。下一批M0-27～31。[本批验收](docs/validation/m0-replay-recovery.md)
+
+以上为各批次历史结果。M0最终复核已完成M0-27～31；M0-07/26按原阶段要求验收开发保护、旧链路回退与副本恢复，真实执行器比较明确归M1-15/G1-4。状态以[最终验收](docs/validation/m0-final-gate.md)为准，未自动提交或推送。

@@ -88,7 +88,7 @@ test("桌面服务接纳 HTTP 请求、按需加载技能、持久化回复与�
   t.after(shutdown);
   async function start() {
     subprocess=spawn(process.execPath, [new URL("../src/index.mjs",import.meta.url).pathname], {
-      stdio:["pipe","pipe","pipe"], env:{...process.env,PORT:"0",COCRAFT_TOKEN:token,
+      stdio:["pipe","pipe","pipe"], env:{...process.env,HARNESS_ENABLED:"0",PORT:"0",COCRAFT_TOKEN:token,
         COCRAFT_DESKTOP:"1",COCRAFT_SKILLS_DIR:join(dir,"skills"),COCRAFT_WEB_DIR:dir,COCRAFT_DATA_DIR:join(dir,"data")},
     });
     exit=once(subprocess,"exit");

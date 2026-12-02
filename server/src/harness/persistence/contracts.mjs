@@ -1,0 +1,34 @@
+import { z } from "zod";
+import { Counter, Id, Step, ToolCall } from "../schemas/contracts.mjs";
+
+export const RunQuery = z.strictObject({ runId: Id });
+export const EventQuery = RunQuery.extend({ afterSeq: Counter, limit: z.int().min(1).max(500) });
+export const CheckpointQuery = RunQuery.extend({ version: Counter.optional() });
+export const CommitEntities = z.strictObject({
+  step: z.strictObject({ record: Step, expectedVersion: Counter.nullable() }).optional(),
+  toolCall: z.strictObject({ record: ToolCall, expectedVersion: Counter.nullable() }).optional(),
+}).refine(value => !(value.step && value.toolCall), { message: "一个事件只能提交一个步骤或工具状态" });
+
+/**
+ * Internal storage port; authorization is the runtime/application's responsibility.
+ * create is idempotent by (actorId, sessionId, clientRequestId); changed input is a conflict.
+ * commit MUST compare expectedVersion and atomically update the run + append event + optional checkpoint.
+ * No independent event append is exposed, so callers cannot publish an uncommitted event.
+ * @typedef {object} RunRepository
+ * @property {(query: z.infer<typeof RunQuery>) => Promise<import('../schemas/contracts.mjs').RunValue | null>} get
+ * @property {(run: import('../schemas/contracts.mjs').RunValue) => Promise<{run: import('../schemas/contracts.mjs').RunValue, duplicate: boolean}>} create
+ * @property {(run: import('../schemas/contracts.mjs').RunValue, expectedVersion: number, event: import('../events/contracts.mjs').HarnessEventValue, checkpoint?: import('../schemas/contracts.mjs').CheckpointValue, entities?: z.infer<typeof CommitEntities>) => Promise<import('../schemas/contracts.mjs').RunValue>} commit
+ */
+
+/**
+ * Read committed events for one run, strictly after afterSeq, in ascending seq order.
+ * This cursor is never a public room cursor. Live notification follows a successful commit.
+ * @typedef {object} EventStore
+ * @property {(query: z.infer<typeof EventQuery>) => Promise<import('../events/contracts.mjs').HarnessEventValue[]>} read
+ */
+
+/**
+ * Omitted version reads the latest committed checkpoint. Writes go through RunRepository.commit.
+ * @typedef {object} CheckpointStore
+ * @property {(query: z.infer<typeof CheckpointQuery>) => Promise<import('../schemas/contracts.mjs').CheckpointValue | null>} get
+ */
