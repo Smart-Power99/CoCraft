@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { api } from "../api/client";
 import type { RoomNotes, RoomOperation, RoomWork } from "../api/types";
 import { generateClientId } from "../lib/id";
+import { formatAiTime, formatDividerTime } from "../lib/time";
 import { formatErrorMessage } from "../lib/validation";
 import type { UndoAutoResult } from "../state/useRoom";
 import { ResultText, WorkPreview } from "./WorkPreview";
@@ -25,10 +26,10 @@ const operationLabels: Record<RoomOperation["kind"], string> = {
 };
 const statusLabels = { streaming: "进行中", done: "已完成", stopped: "已停止", failed: "失败" };
 
-function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+function Dialog({ title, className = "", onClose, children }: { title: string; className?: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { ref.current?.showModal(); }, []);
-  return createPortal(<dialog className="room-content-dialog" aria-label={title} ref={ref} onCancel={event => {
+  return createPortal(<dialog className={`room-content-dialog${className ? ` ${className}` : ""}`} aria-label={title} ref={ref} onCancel={event => {
     event.preventDefault();
     onClose();
   }}>
@@ -53,6 +54,7 @@ export function RoomContent({ roomId, operationsOpen, surface, open, onOperation
   const [readError, setReadError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [confirmUndoAuto, setConfirmUndoAuto] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const noteRequest = useRef<string | undefined>(undefined);
   const view = surface?.view;
@@ -78,6 +80,7 @@ export function RoomContent({ roomId, operationsOpen, surface, open, onOperation
   function switchSurface(next: RoomSurface) {
     setNotice("");
     setSource(undefined);
+    setConfirmUndoAuto(false);
     open(next);
   }
 
@@ -123,8 +126,8 @@ export function RoomContent({ roomId, operationsOpen, surface, open, onOperation
           <strong>{operationLabels[item.kind]}</strong><span>{item.author}</span>
           <span role="status" className={item.status === "failed" ? "room-create__err" : ""}>{statusLabels[item.status]}</span>
         </div>
-        {/* 生成、改版、提交是交给 AI 的活儿，办完了就用红铅笔划掉；采用和导出是记录，不划。 */}
-        {item.status === "done" && item.kind !== "adopt" && item.kind !== "export"
+        {/* 生成、改版、提交是交给 AI 的活儿，办完了就用红铅笔划掉；采用、取消采用、AI 总结、撤回和导出是记录，不划。 */}
+        {item.status === "done" && (item.kind === "generate" || item.kind === "revise" || item.kind === "submit")
           ? <p><span className="ll-strike">{item.text}</span></p> : <p>{item.text}</p>}
         {item.error && <p className="room-create__err">{item.error}</p>}
         <div className="chat-operations__links">
@@ -169,15 +172,104 @@ export function RoomContent({ roomId, operationsOpen, surface, open, onOperation
       </>}
     </Dialog>}
 
-    {view === "work" && <Dialog key="work" title="作品版本" onClose={close}>
+    {view === "work" && <Dialog key="work" title="作品版本" className="room-content-dialog--work" onClose={close}>
       {error}{actionError}
       {!workNow && !error && <p className="loading-line">读取作品…</p>}
       {workNow && <>
         <h3>{workNow.title}</h3>
+        <div className="work-dialog-meta">
+          <span className={`work-dialog-meta__badge ${workNow.adopted ? "work-dialog-meta__badge--adopted" : "work-dialog-meta__badge--pending"}`}>
+            {workNow.adopted ? "当前采用" : "待采用"}
+          </span>
+          {(workNow.origin === "auto" || workNow.author === "CoCraft AI") ? (
+            <span className="work-dialog-meta__badge work-dialog-meta__badge--auto">AI 总结</span>
+          ) : null}
+          {workNow.author ? <span>{workNow.author}</span> : null}
+          {workNow.createdAt ? <span className="ll-num">{formatDividerTime(workNow.createdAt)}</span> : null}
+        </div>
+        {workNow.versions && workNow.versions.length > 1 && (
+          <div className="work-versions" aria-label="版本列表">
+            <p className="work-versions__label">共 {workNow.versions.length} 个版本，点选切换查看</p>
+            <ul className="work-versions__list">
+              {workNow.versions.map((ver, idx) => {
+                const isCurrent = ver.id === workNow.id;
+                const versionNumber = workNow.versions!.length - idx;
+                const labelAuthor = ver.origin === "auto" ? "AI 总结" : ver.author;
+                const timeText = ver.createdAt ? formatAiTime(ver.createdAt) : "";
+                return (
+                  <li key={ver.id}>
+                    <button
+                      type="button"
+                      className={`work-version-btn${isCurrent ? " is-current" : ""}`}
+                      aria-pressed={isCurrent}
+                      onClick={() => switchSurface({ view: "work", id: ver.id })}
+                    >
+                      <span className="ll-num">v{versionNumber}</span>
+                      <span>{labelAuthor}</span>
+                      {timeText ? <span className="ll-num">{timeText}</span> : null}
+                      {ver.adopted ? <span className="work-version-btn__adopted">采用</span> : null}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
         <WorkPreview text={workNow.text} />
+        {confirmUndoAuto && workNow.autoUndo && (
+          <div className="work-dialog-undo-confirm" role="region" aria-label="确认撤回 AI 总结">
+            <p>撤回这次 AI 总结？方案会恢复到上一版，这一版会保留在历史里。</p>
+            <div className="work-dialog-undo-confirm__actions">
+              <button
+                type="button"
+                className="btn btn--secondary btn--compact"
+                disabled={busy}
+                onClick={() => setConfirmUndoAuto(false)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="btn btn--danger btn--compact"
+                disabled={busy}
+                onClick={() => void (async () => {
+                  if (!onUndoAuto) return;
+                  setNotice("");
+                  setBusy(true);
+                  try {
+                    const result = await onUndoAuto(workNow.id);
+                    setConfirmUndoAuto(false);
+                    if (result.ok) {
+                      setRefresh((value) => value + 1);
+                    } else {
+                      setNotice(result.error);
+                    }
+                  } finally {
+                    setBusy(false);
+                  }
+                })()}
+              >
+                {busy ? "撤回中…" : "确认撤回"}
+              </button>
+            </div>
+          </div>
+        )}
         <div className="room-content-dialog__actions">
           {workNow.baseId && <button type="button" className="btn btn--ghost btn--compact"
             onClick={() => switchSurface({ view: "work", id: workNow.baseId! })}>查看基于版本</button>}
+          {canWrite && workNow.autoUndo && onUndoAuto && !confirmUndoAuto && (
+            <button
+              type="button"
+              className="btn btn--danger-outline btn--compact"
+              disabled={busy}
+              onClick={() => {
+                setNotice("");
+                setConfirmUndoAuto(true);
+              }}
+            >
+              撤回
+            </button>
+          )}
           {canWrite && <button type="button" className="btn btn--secondary btn--compact"
             onClick={() => switchSurface({ view: "start", text: "", baseId: workNow.id })}>继续改版</button>}
           {canWrite && <button type="button" className="btn btn--primary btn--compact" disabled={busy || workNow.adopted}

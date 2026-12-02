@@ -364,11 +364,13 @@ export function RoomPage({ roomId, isDesktop, studio = false, modelDialogue = fa
             initialTab={panelTab}
             isDesktop={isDesktop && !studioRoom}
             room={room}
+            auto={auto}
             myUserId={me.id}
             myRole={role}
             members={members}
             onClose={() => setPanelOpen(false)}
             onRenameRoom={renameRoom}
+            onSetAuto={setAutoEnabled}
             onChangeMemberRole={changeMemberRole}
             onRemoveMember={removeMember}
             onLeaveRoom={leaveRoom}
