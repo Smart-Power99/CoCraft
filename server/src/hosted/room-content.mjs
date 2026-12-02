@@ -21,7 +21,7 @@ const draftInput = z.object({ clientId, draftId: z.uuid().optional(), text: work
 const liveStart = z.object({ id: clientId, baseId: z.uuid() });
 const liveUpdate = z.object({ text: z.string().max(30_000), cursor: z.int().min(0).max(30_000), revision: z.int().min(1) });
 const livePublish = z.object({ clientId, text: workText });
-const firstHeading = /^#{1,3}[ \t]+([^\r\n]+)(?:\r?\n|$)/;
+const workMarkers = /^ {0,3}(?:(`{3,}|~{3,})([^\r\n]*)|#{1,3}[ \t]+([^\r\n]+))(?:\r?\n|$)/gm;
 const autoAuthor = "CoCraft AI";
 const operationKinds = new Map([
   ["work.adopted", "adopt"],
@@ -31,8 +31,30 @@ const operationKinds = new Map([
   ["work.exported", "export"],
 ]);
 
-function workTitle(markdown, fallback) {
-  return Array.from(markdown.match(firstHeading)?.[1]?.trim() || fallback).slice(0, 80).join("");
+function workHeading(markdown) {
+  let fence = null;
+  for (const match of markdown.matchAll(workMarkers)) {
+    const [, marker, info, heading] = match;
+    if (fence) {
+      if (marker?.startsWith(fence) && !info.trim()) fence = null;
+    } else if (marker) {
+      fence = marker;
+    } else {
+      const title = heading.replace(/[ \t]+#+[ \t]*$/, "").trim();
+      if (title) return { title, start: match.index, end: match.index + match[0].length };
+    }
+  }
+  return null;
+}
+
+const shorten = (text, limit) => Array.from(text).slice(0, limit).join("");
+
+function workTitle(markdown, fallback, heading = workHeading(markdown)) {
+  return shorten(heading?.title ?? fallback, 80);
+}
+
+function workAttribution(origin, author) {
+  return origin === "auto" ? { origin, author: autoAuthor } : { origin: "manual", author };
 }
 
 export function createRoomContent({ db, rooms, messages, events, ai }) {
@@ -75,13 +97,30 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
     SELECT m.id, json_extract(t.data, '$.baseId')
       FROM chain JOIN messages m ON m.id=chain.parent JOIN messages t ON t.id=m.reply_to
   ) SELECT id FROM chain WHERE parent IS NULL`);
-  const stageVersions = db.prepare(`
-    SELECT m.id, m.seq, substr(m.text, 1, 2400) AS preview, t.text AS title,
-      u.nickname AS author, c.message_id IS NOT NULL AS adopted
-    FROM messages m JOIN messages t ON t.id=m.reply_to JOIN users u ON u.id=m.author_id
-    LEFT JOIN room_confirmations c ON c.room_id=m.room_id AND c.message_id=m.id
-    WHERE m.room_id=? AND m.purpose='operation' AND m.kind='ai' AND m.status='done'
-    ORDER BY adopted DESC, m.seq DESC LIMIT 60`);
+  const versionTree = `WITH RECURSIVE links AS MATERIALIZED (
+    SELECT m.id, m.seq, json_extract(t.data, '$.baseId') AS baseId
+    FROM messages m JOIN messages t ON t.room_id=m.room_id AND t.id=m.reply_to
+    WHERE m.room_id=$roomId AND m.purpose='operation' AND m.kind='ai' AND m.status='done'
+  ), tree(id, seq, rootId) AS (
+    SELECT id, seq, id FROM links WHERE baseId IS NULL
+    UNION ALL
+    SELECT child.id, child.seq, parent.rootId FROM tree parent JOIN links child ON child.baseId=parent.id
+  )`;
+  const stageVersions = db.prepare(`${versionTree}, ranked AS (
+    SELECT tree.*, c.message_id IS NOT NULL AS adopted, c.created_at AS adoptedAt, c.confirmed_by,
+      count(*) OVER (PARTITION BY tree.rootId) AS versionCount,
+      max(tree.seq) OVER (PARTITION BY tree.rootId) AS latestSeq
+    FROM tree LEFT JOIN room_confirmations c ON c.room_id=$roomId AND c.message_id=tree.id
+  ), cards AS (
+    SELECT * FROM ranked WHERE adopted OR seq=latestSeq ORDER BY adopted DESC, seq DESC LIMIT 12
+  )
+  SELECT cards.id, cards.rootId, cards.adopted, cards.versionCount, cards.adoptedAt, byUser.nickname AS adoptedBy,
+    m.text, m.created_at AS createdAt, t.text AS fallbackTitle,
+    json_extract(t.data, '$.origin') AS origin, author.nickname AS author
+  FROM cards JOIN messages m ON m.id=cards.id JOIN messages t ON t.id=m.reply_to
+  LEFT JOIN users author ON author.id=m.author_id
+  LEFT JOIN users byUser ON byUser.id=cards.confirmed_by
+  ORDER BY cards.adopted DESC, cards.seq DESC`);
   const publishedResult = db.prepare("SELECT id FROM messages WHERE room_id=? AND reply_to=? AND purpose='operation' AND kind='ai'");
 
   function discussion(roomId, id) {
@@ -103,22 +142,17 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
   }
 
   function stage(roomId) {
-    const adopted = new Map();
-    const proposals = new Set();
-    const works = [];
-    for (const row of stageVersions.all(roomId)) {
-      const root = workRoot.get(roomId, row.id).id;
-      if (row.adopted) adopted.set(root, row.seq);
-      else {
-        if (proposals.has(root) || (adopted.get(root) ?? 0) >= row.seq) continue;
-        proposals.add(root);
-      }
-      works.push({
-        id: row.id, rootId: root, title: workTitle(row.preview, row.title), preview: row.preview.replace(firstHeading, "").trim(),
-        adopted: Boolean(row.adopted), author: row.author,
-      });
-      if (works.length === 12) break;
-    }
+    const works = stageVersions.all({ roomId }).map(row => {
+      const { id, rootId, text, fallbackTitle, origin, author, createdAt, adoptedAt, adoptedBy, versionCount } = row;
+      const heading = workHeading(text);
+      const body = heading ? text.slice(0, heading.start) + text.slice(heading.end) : text;
+      const adopted = Boolean(row.adopted);
+      return {
+        id, rootId, title: workTitle(text, fallbackTitle, heading), ...workAttribution(origin, author),
+        adopted, preview: shorten(body.trim(), 2400), ...(adopted && { text }),
+        createdAt, adoptedAt, adoptedBy, versionCount,
+      };
+    });
     const pending = operations.all(roomId).filter(item => item.status === "streaming")
       .map(({ id, text, author }) => ({ id, title: text, author }));
     return { works, pending };

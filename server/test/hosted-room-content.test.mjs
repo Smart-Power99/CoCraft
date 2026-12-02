@@ -20,6 +20,15 @@ async function nextMessage(stream) {
   assert.fail("SSE 提前断开");
 }
 
+function addVersion(messages, roomId, authorId, { title, text, baseId, origin }) {
+  const trigger = messages.add(roomId, {
+    kind: "user", authorId, purpose: "operation", text: title, data: { baseId, origin },
+  });
+  return messages.add(roomId, {
+    kind: "ai", authorId, purpose: "operation", text, status: "done", replyTo: trigger.id,
+  });
+}
+
 test("编辑可以取消房主确认的讨论消息，并发重试只产生一次修订", { timeout: 15_000 }, async t => {
   const { app, owner, room, call } = await contentRoom(t);
   const editor = await register(app, await createInvite(app, room, owner), "阿王");
@@ -108,11 +117,8 @@ test("操作记录展示 AI 总结与撤回，并合并同一次总结的版本�
   const { version, auto, undo } = app.withDatabase(db => {
     const messages = createMessages(db);
     return transaction(db, () => {
-      const trigger = messages.add(roomId, {
-        kind: "user", authorId, purpose: "operation", text: "野餐", data: { origin: "auto" },
-      });
-      const version = messages.add(roomId, {
-        kind: "ai", authorId, purpose: "operation", text: "## 野餐\n\n九点集合", status: "done", replyTo: trigger.id,
+      const version = addVersion(messages, roomId, authorId, {
+        title: "野餐", text: "## 野餐\n\n九点集合", origin: "auto",
       });
       const auto = messages.add(roomId, {
         kind: "system", authorId: null, event: "work.auto", replyTo: version.id,
@@ -132,4 +138,74 @@ test("操作记录展示 AI 总结与撤回，并合并同一次总结的版本�
     { id: undo.id, kind: "undo", status: "done", author: "房主", text: undo.text, resultId: version.id },
     { id: auto.id, kind: "auto", status: "done", author: "CoCraft AI", text: auto.text, resultId: version.id },
   ]);
+});
+
+test("舞台返回采用版全文与元数据，并保留同根的最新待采用版", { timeout: 15_000 }, async t => {
+  const { app, owner, room, call } = await contentRoom(t);
+  const editor = await register(app, await createInvite(app, room, owner), "阿王");
+  assert.equal((await call("/workbench", "POST", {})).status, 200);
+  const opening = "前言\n\n```sh\n# 命令注释\n```\n\n## 展览日程 ##\n\n";
+  const text = opening + "日".repeat(30_000 - opening.length - 1) + "终";
+  const publish = async (clientId, text, baseId) => {
+    const result = await call("/works", "POST", { clientId, text, baseId });
+    assert.equal(result.status, 201);
+    return result.data.id;
+  };
+  const firstId = await publish("stage-first", text);
+  await publish("stage-middle", "# 旧提案\n\n旧方案", firstId);
+  const newestId = await publish("stage-newest", "# 更新提案\n\n新方案", firstId);
+  const adopt = async (messageId, user) => {
+    assert.equal((await call("/confirmations", "POST", { messageId }, user)).status, 204);
+  };
+
+  await adopt(firstId, editor);
+  const { confirmed: [confirmation] } = (await call("/notes")).data;
+  const result = await call("/stage");
+  assert.equal(result.status, 200);
+  const { works: [first, newest], pending } = result.data;
+  assert.equal(result.data.works.length, 2);
+  assert.deepEqual(pending, []);
+  assert.equal(first.id, firstId);
+  assert.equal(first.title, "展览日程");
+  assert.equal(first.text, text);
+  assert.equal(first.preview.length, 2400);
+  assert.match(first.preview, /# 命令注释/);
+  assert.doesNotMatch(first.preview, /## 展览日程/);
+  assert.equal(first.createdAt, new Date(first.createdAt).toISOString());
+  assert.equal(first.rootId, firstId);
+  assert.equal(first.author, "房主");
+  assert.equal(first.origin, "manual");
+  assert.equal(first.adopted, true);
+  assert.equal(confirmation.confirmedBy, "阿王");
+  assert.equal(first.adoptedBy, confirmation.confirmedBy);
+  assert.equal(first.adoptedAt, confirmation.confirmedAt);
+  assert.equal(first.versionCount, 3);
+  assert.deepEqual(newest, {
+    id: newestId, rootId: firstId, title: "更新提案", author: "房主", origin: "manual", adopted: false,
+    preview: "新方案", createdAt: new Date(newest.createdAt).toISOString(), adoptedAt: null, adoptedBy: null, versionCount: 3,
+  });
+  await adopt(newestId, owner);
+  assert.deepEqual((await call("/stage")).data.works.map(item => [item.id, item.adopted]), [[newestId, true]]);
+});
+
+test("舞台先按作品根挑选版本，再取最多 12 张卡片", { timeout: 15_000 }, async t => {
+  const { app, owner, room, call } = await contentRoom(t);
+  const roomId = room.split("/").at(-1);
+  const authorId = owner.data.me.id;
+  const { roots, latest } = app.withDatabase(db => {
+    const messages = createMessages(db);
+    return transaction(db, () => {
+      const roots = Array.from({ length: 13 }, (_, i) =>
+        addVersion(messages, roomId, authorId, { title: `计划 ${i + 1}`, text: "正文" }));
+      let latest = roots[0];
+      for (let i = 0; i < 65; i++) {
+        latest = addVersion(messages, roomId, authorId, { title: "更新计划", text: "新版正文", baseId: latest.id });
+      }
+      return { roots, latest };
+    });
+  });
+  const { works } = (await call("/stage")).data;
+  assert.deepEqual(works.map(work => work.id), [latest.id, ...roots.slice(-11).reverse().map(root => root.id)]);
+  assert.equal(works[0].title, "更新计划");
+  assert.equal(works[0].versionCount, 66);
 });
