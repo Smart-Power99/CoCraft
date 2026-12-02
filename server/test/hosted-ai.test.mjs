@@ -76,13 +76,22 @@ test("回复分支隔离上下文，切回时恢复旧续聊，评价与分支�
   assert.deepEqual(liveBranch.data.messages.map(item => item.id), [first.data.message.id, alternative]);
   assert.deepEqual(liveBranch.data.messages.at(-1).branches,
     { index: 2, count: 2, previousId: original.id, nextId: null });
-  expectError(await call(`/ai/${original.id}/select`, "POST", {}), 409, "ai_busy");
+  expectError(await call(`/ai/${alternative}/select`, "POST", {}), 409, "ai_busy");
   expectError(await app.call(chat + `/ai/${original.id}/select`, "POST", {}, other.cookie), 404, "not_found");
+  const switched = await call(`/ai/${original.id}/select`, "POST", {});
+  assert.equal(switched.status, 200);
+  assert.equal(switched.data.messages.at(-1).id, oldTail.id);
+  const privateBusy = await send("private-busy", "个人对话同时只能生成一条", oldTail.id);
+  expectError(privateBusy, 409, "ai_busy");
+  assert.equal(privateBusy.data.error.message, "房间里已有 1 个 AI 回答在进行，请稍后再试");
   const newModel = await upstream.next();
   assert.deepEqual(newModel.body.messages.slice(1).map(item => item.content), ["第一问"]);
   newModel.write("新回复");
   newModel.done();
   await finalOf(stream, alternative);
+  const resumed = await call(`/ai/${alternative}/select`, "POST", {});
+  assert.equal(resumed.status, 200);
+  assert.equal(resumed.data.messages.at(-1).id, alternative);
 
   expectError(await send("stale-branch", "来自另一个标签页", oldTail.id), 409, "branch_changed");
   const next = await send("new-branch-turn", "新回复的后续", alternative);
@@ -272,7 +281,9 @@ test("个人对话隔离，聊天笔记和作品操作复用身份、权限与�
   notesRequest.done();
   await waitFor(stream, frame => frame.event === "message" && frame.data.purpose === "notes" && frame.data.status === "done");
   const notes = (await get(room + "/notes", viewer)).data;
-  assert.deepEqual(notes.confirmed, [{ id: decision.id, text: "沿用原尺寸", work: false }]);
+  const { confirmedAt } = notes.confirmed[0];
+  assert.equal(confirmedAt, new Date(confirmedAt).toISOString());
+  assert.deepEqual(notes.confirmed, [{ id: decision.id, text: "沿用原尺寸", work: false, confirmedBy: "小林", confirmedAt }]);
   assert.deepEqual(notes.note.sources, [{ id: source.id, author: "小林", text: source.text }]);
   assert.match(notes.note.text, /待办[\s\S]*封面改成蓝色/);
   assert.deepEqual((await get(room + "/operations")).data.operations, []);
@@ -300,9 +311,15 @@ test("个人对话隔离，聊天笔记和作品操作复用身份、权限与�
   assert.equal(revision.operation.sourceId, source.id);
   assert.deepEqual(revision.input, { request: source.text, source: source.text, version: "# 原稿" });
   const workPath = room + "/works/" + revision.operation.resultId;
-  assert.deepEqual((await get(workPath, viewer)).data, {
-    id: revision.operation.resultId, title: source.text, text: "# 蓝色封面", baseId: first.resultId, adopted: false,
+  const { versions, author, origin, createdAt, autoUndo, ...work } = (await get(workPath, viewer)).data;
+  assert.deepEqual(work, {
+    id: revision.operation.resultId, title: "蓝色封面", text: "# 蓝色封面", baseId: first.resultId, adopted: false,
   });
+  assert.equal(author, "小林");
+  assert.equal(origin, "manual");
+  assert.equal(createdAt, revision.operation.createdAt);
+  assert.equal(autoUndo, false);
+  assert.deepEqual(versions.map(item => item.id), [revision.operation.resultId, first.resultId]);
   assert.equal((await get(room + "/source/" + source.id, viewer)).data.id, source.id);
   const failed = (await finishOperation({ clientId: "failure-mode", text: "上游失败" }, null)).operation;
   assert.equal(failed.status, "failed");
@@ -310,6 +327,16 @@ test("个人对话隔离，聊天笔记和作品操作复用身份、权限与�
   expectError(await post(room + "/confirmations", { messageId: revision.operation.resultId }, viewer), 403, "forbidden");
   assert.equal((await post(room + "/confirmations", { messageId: first.resultId })).status, 204);
   assert.equal((await post(room + "/confirmations", { messageId: revision.operation.resultId })).status, 204);
+  const adoption = await waitFor(stream, frame => frame.event === "message"
+    && frame.data.event === "work.adopted" && frame.data.replyTo === revision.operation.resultId);
+  assert.equal(adoption.data.text, "小林 采用了「蓝色封面」");
+  const { operations: [adopt] } = (await get(room + "/operations")).data;
+  assert.equal(adopt.kind, "adopt");
+  assert.equal(adopt.text, adoption.data.text);
+  assert.equal(adopt.resultId, revision.operation.resultId);
+  const { confirmed: [confirmedWork] } = (await get(room + "/notes")).data;
+  assert.equal(confirmedWork.work, true);
+  assert.equal(confirmedWork.text, "蓝色封面");
   assert.equal((await get(room + "/works/" + first.resultId)).data.adopted, false);
   assert.equal((await get(workPath)).data.adopted, true);
   const exported = await post(room + "/export", {}, viewer);
@@ -443,7 +470,7 @@ test("直接编辑同步段落和行号，私下编辑在发布前隔离，保�
 
 test("AI 组装房间历史和指定技能，向所有成员合并推送文本，重连带快照", { timeout: 15_000 }, async t => {
   const up = await fakeUpstream(t);
-  const app = await hosted(t, up.env);
+  const app = await hosted(t, { ...up.env, COCRAFT_ROOM_AI_CONCURRENCY_MAX: "1" });
   await mkdir(join(app.skillsDir, "planning"));
   await writeFile(join(app.skillsDir, "planning/SKILL.md"),
     "---\nname: planning\ndescription: 制定计划\n---\n保留原话并列出分歧。\n");
@@ -782,6 +809,117 @@ test("每日个人与全站额度、全站生成容量均在保存前检查", { 
   assert.equal((await app.call(otherRoom, "GET", undefined, editor.cookie)).data.rev, 2);
   assert.equal(await usage(app, owner), 2);
   assert.equal(await usage(app, editor), 0);
+  await stream.close();
+});
+
+test("同房间并发回复各自流式完成，房间和全站上限分别生效", { timeout: 15_000 }, async t => {
+  const up = await fakeUpstream(t);
+  const app = await hosted(t, { ...up.env, COCRAFT_AI_CONCURRENCY: "3" });
+  await app.start();
+  const owner = await app.setup();
+  const room = await createRoom(app, owner);
+  const otherRoom = await createRoom(app, owner, "第二个房间");
+  const get = () => app.call(room, "GET", undefined, owner.cookie);
+  const { aiConcurrency, rev } = (await get()).data;
+  assert.equal(aiConcurrency, 3);
+  const stream = await subscribe(app, room, owner, rev);
+
+  const posted = await Promise.all(Array.from({ length: aiConcurrency + 1 }, (_, index) =>
+    ask(app, room, owner, `parallel-ask-${index}`, `并发提问 ${index}`)));
+  const active = posted.filter(item => item.status === 201).map(item => item.data)
+    .sort((left, right) => left.message.seq - right.message.seq);
+  assert.equal(active.length, aiConcurrency);
+  const extra = posted.find(item => item.status !== 201);
+  expectError(extra, 409, "ai_busy");
+  assert.equal(extra.data.error.message, "房间里已有 3 个 AI 回答在进行，请稍后再试");
+  expectError(await ask(app, otherRoom, owner, "global-busy", "全站并发已满"), 503, "ai_capacity");
+  expectError(await app.call(room + "/notes", "POST", { clientId: "parallel-notes" }, owner.cookie), 409, "ai_busy");
+
+  const running = [];
+  for (const _ of active) {
+    const request = await up.next();
+    const asked = active.find(({ message }) => request.input.messages.at(-1).content.endsWith(message.text));
+    assert.ok(asked);
+    assert.deepEqual(request.input.messages, active.filter(item => item.message.seq <= asked.message.seq)
+      .map(({ message }) => ({
+        role: "user", content: (message.id === asked.message.id ? "房主（向 CoCraft AI 提问）：" : "房主：") + message.text,
+      })));
+    const id = asked.aiMessage.id;
+    const prefix = `正在回答 ${asked.message.text}`;
+    request.write(prefix);
+    assert.equal((await deltaOf(stream, id)).data.text, prefix);
+    running.push({ request, id, prefix });
+  }
+  const { messages, rev: latestRev } = (await get()).data;
+  const live = Object.fromEntries(messages.filter(item => item.status === "streaming")
+    .map(({ id, text }) => [id, text]));
+  assert.deepEqual(live, Object.fromEntries(running.map(({ id, prefix }) => [id, prefix])));
+  const reconnected = await subscribe(app, room, owner, latestRev);
+  for (const { aiMessage } of active) {
+    const frame = await waitFor(reconnected, item => item.event === "snapshot");
+    assert.deepEqual(frame.data, { id: aiMessage.id, text: live[aiMessage.id], reasoning: "" });
+  }
+  await reconnected.close();
+
+  for (const { request, id, prefix } of running.reverse()) {
+    request.write("，已完成。");
+    request.done();
+    const { data } = await finalOf(stream, id);
+    assert.equal(data.status, "done");
+    assert.equal(data.text, prefix + "，已完成。");
+  }
+  assert.equal((await get()).data.messages.filter(item => item.status === "done").length, aiConcurrency);
+  await stream.close();
+});
+
+test("并发时按回复停止和重试，降低房间上限只限制后续任务", { timeout: 15_000 }, async t => {
+  const up = await fakeUpstream(t);
+  const app = await hosted(t, up.env);
+  await app.start();
+  const owner = await app.setup();
+  const room = await createRoom(app, owner);
+  const editor = await register(app, await createInvite(app, room, owner), "编辑");
+  const get = () => app.call(room, "GET", undefined, owner.cookie);
+  const stream = await subscribe(app, room, owner, (await get()).data.rev);
+  const first = await ask(app, room, editor, "parallel-first", "需要停止的回复");
+  assert.equal(first.status, 201);
+  const firstId = first.data.aiMessage.id;
+  const firstModel = await up.next();
+  const second = await ask(app, room, owner, "parallel-second", "保持生成的回复");
+  assert.equal(second.status, 201);
+  const two = second.data.aiMessage;
+  const secondModel = await up.next();
+
+  const setLimit = aiConcurrency => app.call(room, "PATCH", { aiConcurrency }, owner.cookie);
+  assert.equal((await setLimit(1)).status, 200);
+  const busy = await ask(app, room, owner, "parallel-third", "当前上限已满");
+  expectError(busy, 409, "ai_busy");
+  assert.equal(busy.data.error.message, "房间里已有 2 个 AI 回答在进行，请稍后再试");
+  expectError(await operate(app, room, owner, two, "retry"), 409, "cannot_retry");
+  expectError(await operate(app, room, editor, two, "stop"), 403, "forbidden");
+  firstModel.write("保留这段");
+  await deltaOf(stream, firstId);
+  const firstAi = first.data.aiMessage;
+  assert.equal((await operate(app, room, editor, firstAi, "stop")).status, 202);
+  const stopped = (await finalOf(stream, firstId)).data;
+  assert.equal(stopped.status, "stopped");
+  assert.equal(stopped.text, "保留这段");
+  await bounded(firstModel.closed, "停止后上游仍连接");
+  assert.equal((await get()).data.messages.find(item => item.id === two.id).status, "streaming");
+  expectError(await operate(app, room, editor, firstAi, "retry"), 409, "ai_busy");
+
+  assert.equal((await setLimit(2)).status, 200);
+  const retry = await operate(app, room, editor, firstAi, "retry");
+  assert.equal(retry.status, 201);
+  assert.equal(retry.data.aiMessage.replyTo, firstAi.replyTo);
+  const retryModel = await up.next();
+  assert.doesNotMatch(JSON.stringify(retryModel.input), /保持生成的回复/);
+  secondModel.write("第二条完成");
+  secondModel.done();
+  assert.equal((await finalOf(stream, two.id)).data.text, "第二条完成");
+  retryModel.write("重试完成");
+  retryModel.done();
+  assert.equal((await finalOf(stream, retry.data.aiMessage.id)).data.text, "重试完成");
   await stream.close();
 });
 

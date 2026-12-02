@@ -176,7 +176,7 @@ export function openDatabase(directory) {
     transaction(db, () => {
       const { user_version: version } = db.prepare("PRAGMA user_version").get();
       // The unique (room_id, rev) constraint supplies the replay index.
-      if (version > 8) throw new Error("数据库版本高于当前服务支持的版本");
+      if (version > 10) throw new Error("数据库版本高于当前服务支持的版本");
       if (version === 0) db.exec(schema);
       if (version < 2) db.exec(roomContentSchema);
       if (version < 3) db.exec(preferencesSchema);
@@ -188,6 +188,12 @@ export function openDatabase(directory) {
       if (version < 8) {
         const hasReasoning = db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'reasoning'").get();
         db.exec((hasReasoning ? "" : reasoningAndImagesSchema) + "PRAGMA user_version = 8;");
+      }
+      if (version < 10) {
+        const hasConcurrency = db.prepare("SELECT 1 FROM pragma_table_info('rooms') WHERE name = 'ai_concurrency'").get();
+        if (!hasConcurrency) db.exec(`ALTER TABLE rooms ADD COLUMN ai_concurrency INTEGER NOT NULL DEFAULT 3
+          CHECK (typeof(ai_concurrency) = 'integer' AND ai_concurrency >= 1);`);
+        db.exec("PRAGMA user_version = 10;");
       }
     });
     return db;

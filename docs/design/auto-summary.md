@@ -126,9 +126,8 @@ type AutoPreview = {
 | DELETE | `/api/rooms/:id/confirmations/:messageId` | 写权限。幂等（本来就没确认 → 204）。 |
 
 - 讨论消息：删除确认记录，写 system 消息 `purpose='notes'`、`event='notes.unconfirmed'`、`reply_to=<消息 id>`、text「阿王 取消了一条结论」。
-- 作品版本（取消采用）：删除记录；如果同一作品根在它之前还有被采用过的版本（按历史 `work.adopted` 事件倒序找，版本仍存在），
-  **不自动恢复**——取消采用就是"这个作品现在没有采用版"。写 system 消息 `purpose='operation'`、`event='work.unadopted'`、
-  `reply_to=<版本 id>`、text「阿王 取消采用「标题」」。
+- 作品版本（取消采用）：删除采用记录，作品进入待采用状态，历史版本保留。写 system 消息 `purpose='operation'`、
+  `event='work.unadopted'`、`reply_to=<版本 id>`、text「阿王 取消采用「标题」」。
 - `GET /api/rooms/:id/notes` 的 `confirmed[]` 增加 `confirmedBy: string`（昵称）、`confirmedAt: string`（ISO）。
 - 操作记录 `operations` 里 `work.unadopted` 显示为 `kind: "unadopt"`，`work.auto` 显示为 `kind: "auto"`，`work.auto.undone` 为 `kind: "undo"`。
 - 导出确认事项不受影响（只导出仍有效的记录）。
@@ -153,7 +152,8 @@ type StageWork = {
 type StageSnapshot = { works: StageWork[]; pending: { id: string; title: string; author: string }[] };
 ```
 
-- 标题：版本正文里第一个 `#`/`##`/`###` 标题优先，否则用触发消息文字（现有 `workTitle` 逻辑）。
+- 标题优先取正文首个 `#`/`##`/`###` 标题，缺省时取触发消息文字。预览去掉该标题后最多保留 2400 个字符。
+- 舞台最多展示 12 张作品卡片，采用版优先，两组均按版本创建顺序从新到旧。每根展示当前采用版。最新完成版晚于采用版时也展示它，尚未采用的作品展示最新完成版。
 - `GET /works/:id` 的 `RoomWork` 增加 `origin`、`author`、`createdAt`、`versions: { id, createdAt, author, origin, adopted }[]`（同根全部版本，新→旧，最多 50）。
 - 版本是 AI 总结生成的、且仍是当前采用版时，`RoomWork` 增加 `autoUndo: boolean`（true 表示可以撤回）。
 
@@ -180,8 +180,9 @@ type StageSnapshot = { works: StageWork[]; pending: { id: string; title: string;
 - 每个回复的上下文照旧截到它自己的触发消息为止；同时进行的另一条回复还没写完，不进上下文。
 - AI 总结（第 1 节）**不占**聊天回复的名额，也不被它们阻塞：每个房间单独一条串行通道，同一时间最多一轮总结。
   操作（生成/改版）和聊天笔记仍占聊天名额。
-- 接口：`GET /api/rooms/:id` 返回 `aiConcurrency: number`、`aiConcurrencyMax: number`；`PATCH /api/rooms/:id` 接受 `{ aiConcurrency }`（仅房主，越界 400）；
-  变更后广播房间更新（沿用改名时的事件/修订号机制）。
+- `GET /api/rooms/:id` 在响应顶层返回 `aiConcurrency: number` 和 `aiConcurrencyMax: number`。个人对话两项均为 1。
+  `PATCH /api/rooms/:id` 接受 `{ aiConcurrency }`（仅房主，越界 400），响应带更新后的并发配置。变更后广播带修订号的
+  `room.ai_concurrency_changed` 系统消息，其 `data` 包含 `{ by, aiConcurrency }`。
 - 前端：`streamingAiMessage` 改为列表；时间线里可以同时有多条 AI 回复在流式输出；输入框只在**本房间进行中的数量达到上限**时
   才禁止 @AI（并提示「AI 正在回答 3/3，稍等一下」），重试/切换分支按钮只看那条消息自己的状态；房主在房间设置里用步进器设置「AI 同时回答数」，
   旁边说明「数字越大越费额度」。
