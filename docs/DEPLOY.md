@@ -185,6 +185,8 @@ WantedBy=multi-user.target
 
 ## 本地前后端联调
 
-在仓库根目录运行 `pnpm dev:hosted`。默认 API 地址为 `http://127.0.0.1:4318`，数据与开发用密钥都在 `data-dev/`。首次启动会打印 `/setup` 使用的设置码。开发服务使用本机模拟的 LiteLLM 模型。群聊可体验 CoCraft AI 的回复和确认步骤。
+在仓库根目录运行 `pnpm dev:hosted`。默认 API 地址为 `http://127.0.0.1:4318`，数据与开发用密钥都在 `data-dev/`。首次启动会打印 `/setup` 使用的设置码。开发服务默认启动本机 LiteLLM 假网关，群聊可体验 CoCraft AI 的回复、确认和自动总结。
+
+也可运行 `node --env-file=/绝对路径/.env.local-dev server/scripts/dev-hosted.mjs`。配置 `COCRAFT_DEFAULT_GATEWAY_URL` 及对应的模型和密钥后，开发服务会直接使用该网关，兼容 `WE_FAMILY_` 前缀。
 
 运行 `pnpm build` 后可以直接通过 4318 打开 hosted 网页。需要前端热更新时，在另一个终端运行 `pnpm --filter @cocraft/web dev:hosted` 并打开 `http://127.0.0.1:5174`。若修改了开发 API 端口，同步设置前端的 `COCRAFT_API_URL`。
