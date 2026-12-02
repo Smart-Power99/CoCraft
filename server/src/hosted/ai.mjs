@@ -8,7 +8,7 @@ import { createChatModel } from "./gateway.mjs";
 import { fail } from "./http.mjs";
 import { rateLimit } from "./limits.mjs";
 import { readSkillPreferences } from "./models.mjs";
-import { requireWriter, roleName } from "./rooms.mjs";
+import { requireWriter, roleName, roomAiSettings } from "./rooms.mjs";
 
 const deltaInterval = 80;
 const replyTimeout = 180_000;
@@ -31,6 +31,10 @@ const actionProposal = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("generate"), text: actionText }),
   z.strictObject({ kind: z.literal("revise"), text: actionText, baseId: z.uuid() }),
 ]);
+
+function failRoomBusy(count) {
+  fail("ai_busy", `房间里已有 ${count} 个 AI 回答在进行，请稍后再试`);
+}
 
 const modelError = { code: "model_error", message: "模型未能完成回复，请重试或检查模型设置" };
 const personalChunk = z.object({
@@ -195,6 +199,7 @@ export const postInput = z.object({
 
 export function createAi({ db, config, rooms, messages, models, events, skills, storage }) {
   const active = new Map();
+  const activeByRoom = new Map();
   const localSkillOptions = skillInstructions(skills);
   const automatic = new Map();
   const takePost = rateLimit(20, 60_000);
@@ -205,6 +210,7 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
     WHERE work.room_id=? AND work.kind='ai' AND work.purpose='operation' AND work.status='done'
     ORDER BY work.seq DESC LIMIT 12`);
   const readUser = db.prepare("SELECT * FROM users WHERE id=?");
+  const roomReplyCount = roomId => activeByRoom.get(roomId)?.size ?? 0;
 
   function preferredSkill(user, fallback = "auto") {
     const { defaultSkill, disabled } = readSkillPreferences(user);
@@ -213,7 +219,8 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
   }
 
   function verifyReply(room, user, skill, groupAi, effort) {
-    if (active.has(room.id) || messages.isStreaming(room.id)) fail("ai_busy");
+    const count = roomReplyCount(room.id);
+    if (count >= roomAiSettings(room, config.roomAiConcurrencyMax).aiConcurrency) failRoomBusy(count);
     if (active.size >= config.aiConcurrency) fail("ai_capacity");
     if (groupAi) {
       const { instructions, disabledSkills, ...serverModel } = models.roomAgent.select();
@@ -408,7 +415,7 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
       const connection = personalReply ? {
         ...settings,
         fetch: observePersonalResponse(settings.fetch, observation, () => {
-          if (data.reasoningStarted || job.text || signal.aborted || active.get(room.id) !== job) return;
+          if (data.reasoningStarted || job.text || signal.aborted || active.get(job.id) !== job) return;
           data.reasoningStarted = true;
           // Persist only the state change so reconnecting clients can restore it.
           const message = transaction(db, () => messages.updateData(job.roomId, job.id, data));
@@ -508,7 +515,10 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
       console.error("Hosted 无法保存 CoCraft AI 回复状态");
     } finally {
       clearTimeout(job.timer);
-      active.delete(room.id);
+      active.delete(job.id);
+      const roomJobs = activeByRoom.get(job.roomId);
+      roomJobs.delete(job.id);
+      if (!roomJobs.size) activeByRoom.delete(job.roomId);
     }
   }
 
@@ -526,7 +536,13 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
       purpose: assistant.purpose,
       controller: new AbortController(), stoppedBy: null, interrupted: false,
     };
-    active.set(room.id, job);
+    active.set(job.id, job);
+    let roomJobs = activeByRoom.get(room.id);
+    if (!roomJobs) {
+      roomJobs = new Set();
+      activeByRoom.set(room.id, roomJobs);
+    }
+    roomJobs.add(job.id);
     job.done = generate(job, room, trigger, settings, isAutomatic);
   }
 
@@ -566,14 +582,14 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
 
   function requireReplyPermission(room, user, message) {
     requireWriter(room);
-    if (room.role !== "owner" && message.author.id !== user.id) fail("forbidden");
+    if (room.role !== "owner" && message.author?.id !== user.id) fail("forbidden");
   }
 
   function withLiveText(page) {
     return {
       ...page, messages: page.messages.map(message => {
-        const job = message.status === "streaming" ? active.get(message.roomId) : null;
-        return job?.id === message.id && !job.purpose ? { ...message, ...outputOf(job) } : message;
+        const job = message.status === "streaming" ? active.get(message.id) : null;
+        return job && !job.purpose ? { ...message, ...outputOf(job) } : message;
       }),
     };
   }
@@ -646,8 +662,8 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
       const message = reply(room, id);
       if (message.status !== "streaming") fail("not_streaming");
       requireReplyPermission(room, user, message);
-      const job = active.get(room.id);
-      if (job?.id !== id || job.stoppedBy) fail("not_streaming");
+      const job = active.get(id);
+      if (!job || job.stoppedBy) fail("not_streaming");
       job.stoppedBy = user.id;
       job.controller.abort();
     },
@@ -677,7 +693,7 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
       const message = reply(room, id);
       requireReplyPermission(room, user, message);
       const changed = transaction(db, () => {
-        if (active.has(room.id) || messages.isStreaming(room.id)) fail("ai_busy", "停止当前生成后再切换回复。");
+        if (active.has(id)) failRoomBusy(roomReplyCount(room.id));
         return messages.selectModel(room.id, messages.modelTip(room.id, id));
       });
       const branch = modelSnapshot(room.id, messages.modelState(room.id), message.replyTo);
@@ -709,8 +725,12 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
       return null;
     },
     snapshots(roomId) {
-      const job = active.get(roomId);
-      return job && !job.purpose ? [{ id: job.id, ...outputOf(job) }] : [];
+      const snapshots = [];
+      for (const id of activeByRoom.get(roomId) ?? []) {
+        const job = active.get(id);
+        if (!job.purpose) snapshots.push({ id, ...outputOf(job) });
+      }
+      return snapshots;
     },
     recover() {
       transaction(db, () => {
