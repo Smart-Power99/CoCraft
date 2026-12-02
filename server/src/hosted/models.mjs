@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { getLiteLLMModels } from "../shared/litellm.mjs";
+import { getLiteLLMModels, reasoningEfforts } from "../shared/litellm.mjs";
 import { now } from "./db.mjs";
 import { createUserGateway, ownGatewayURL } from "./gateway.mjs";
 import { fail } from "./http.mjs";
@@ -16,6 +16,7 @@ export const modelInput = z.union([
   z.object({
     source: z.literal("own"), ...gatewayFields, chatModel: modelId,
     models: z.array(modelId).min(1).max(50).optional(),
+    reasoningEfforts: reasoningEfforts.optional(),
     activate: z.boolean().default(true),
   }),
   z.strictObject({ source: z.literal("own") }),
@@ -30,6 +31,9 @@ export const skillPreferenceInput = z.object({
 export function readSkillPreferences(user) {
   return { disabled: JSON.parse(user.disabled_skills), defaultSkill: user.default_skill };
 }
+
+const readReasoning = user => JSON.parse(user.gateway_reasoning);
+const effortsFor = (reasoning, model) => Object.hasOwn(reasoning, model) ? reasoning[model] : [];
 
 export function quotaClock(timeZone) {
   const date = new Intl.DateTimeFormat("en-CA", {
@@ -87,9 +91,13 @@ export function createModels(db, config, skills) {
   function me(user) {
     const time = Date.now();
     const day = clock.dayAt(time);
+    const reasoningEffortsByModel = readReasoning(user);
+    const configured = effortsFor(reasoningEffortsByModel, user.gateway_model);
+    const activeEfforts = user.model_source === "own" ? configured : config.defaultGateway?.reasoningEfforts;
     const own = user.gateway_url && user.gateway_model ? {
       baseURL: user.gateway_url, chatModel: user.gateway_model, hasApiKey: Boolean(user.gateway_key_enc),
       models: JSON.parse(user.gateway_models),
+      ...(Object.keys(reasoningEffortsByModel).length > 0 && { reasoningEffortsByModel }),
     } : null;
     return {
       id: user.id, name: user.nickname, isAdmin: Boolean(user.is_admin),
@@ -97,6 +105,7 @@ export function createModels(db, config, skills) {
       model: {
         source: user.model_source, defaultAvailable: Boolean(config.defaultGateway),
         userGatewayAllowed: config.userGatewayAllowed, own,
+        ...(activeEfforts?.length > 0 && { reasoningEfforts: activeEfforts }),
         quota: { used: used(user.id, day), limit: config.dailyLimit, resetsAt: clock.resetsAt(time, day) },
       },
     };
@@ -126,10 +135,14 @@ export function createModels(db, config, skills) {
         if (!models.includes(input.chatModel) || new Set(models).size !== models.length) {
           fail("invalid_input", "模型 ID 不能重复，默认模型须在已保存列表里");
         }
+        const previousEfforts = baseURL === user.gateway_url ? Object.entries(readReasoning(user)) : [];
+        const efforts = new Map(previousEfforts.filter(([id]) => models.includes(id)));
+        if (input.reasoningEfforts?.length) efforts.set(input.chatModel, [...new Set(input.reasoningEfforts)]);
+        else if (input.reasoningEfforts) efforts.delete(input.chatModel);
         db.prepare(`UPDATE users SET model_source = ?, gateway_url = ?, gateway_model = ?,
-          gateway_key_enc = ?, gateway_models = ?, updated_at = ? WHERE id = ?`)
+          gateway_key_enc = ?, gateway_models = ?, gateway_reasoning = ?, updated_at = ? WHERE id = ?`)
           .run(input.activate ? "own" : user.model_source, baseURL, input.chatModel,
-            encrypted, JSON.stringify(models), now(), user.id);
+            encrypted, JSON.stringify(models), JSON.stringify(Object.fromEntries(efforts)), now(), user.id);
       }
       return me(readUser.get(user.id));
     },
@@ -166,7 +179,8 @@ export function createModels(db, config, skills) {
           try { apiKey = keys.decrypt(user.gateway_key_enc); }
           catch { fail("model_not_configured", "个人网关的密钥已失效，请在设置里重新填写"); }
         }
-        return { baseURL: user.gateway_url, apiKey, chatModel: user.gateway_model, fetch: userGateway.fetch };
+        return { baseURL: user.gateway_url, apiKey, chatModel: user.gateway_model, fetch: userGateway.fetch,
+          reasoningEfforts: effortsFor(readReasoning(user), user.gateway_model) };
       }
       if (!config.defaultGateway) fail("default_model_unavailable");
       return { ...config.defaultGateway, usage: sharedUsage(user) };

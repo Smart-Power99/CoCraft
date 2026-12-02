@@ -3,6 +3,8 @@ import { z } from "zod";
 
 const loopbackHosts = new Set(["127.0.0.1", "localhost", "[::1]"]);
 export const defaultGateway = "http://127.0.0.1:4000/v1";
+export const reasoningEffort = z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
+export const reasoningEfforts = z.array(reasoningEffort).max(reasoningEffort.options.length);
 
 export function parseGatewayURL(value, { allowHTTP = hostname => loopbackHosts.has(hostname) } = {}) {
   const url = new URL(value);

@@ -107,6 +107,35 @@ const roomAgentSchema = `
     WHERE json_extract(data, '$.partner') = 'lobehub';
 `;
 
+const modelChatSchema = `
+  ALTER TABLE rooms ADD COLUMN model_head_id TEXT REFERENCES messages(id);
+  ALTER TABLE rooms ADD COLUMN model_branch_rev INTEGER NOT NULL DEFAULT 0;
+  CREATE INDEX message_children ON messages(room_id, reply_to, seq);
+
+  WITH questions AS (
+    SELECT m.id, m.room_id, m.seq, lag(m.id) OVER (PARTITION BY m.room_id ORDER BY m.seq) AS previous_id
+    FROM messages m JOIN rooms r ON r.id = m.room_id
+    WHERE r.private_chat = 1 AND m.kind = 'user' AND m.purpose IS NULL
+      AND NOT EXISTS (SELECT 1 FROM room_workbenches WHERE chat_id = r.id)
+  )
+  UPDATE messages AS m SET reply_to = (
+    SELECT coalesce(
+      (SELECT a.id FROM messages a WHERE a.room_id = q.room_id AND a.reply_to = q.previous_id
+        AND a.kind = 'ai' AND a.seq < q.seq ORDER BY a.seq DESC LIMIT 1),
+      q.previous_id
+    ) FROM questions q WHERE q.id = m.id
+  ) WHERE m.id IN (SELECT id FROM questions);
+
+  UPDATE rooms AS r SET model_head_id = (
+    SELECT coalesce(
+      (SELECT a.id FROM messages a WHERE a.room_id = r.id AND a.reply_to = q.id
+        AND a.kind = 'ai' ORDER BY a.seq DESC LIMIT 1),
+      q.id
+    ) FROM messages q
+    WHERE q.room_id = r.id AND q.kind = 'user' AND q.purpose IS NULL ORDER BY q.seq DESC LIMIT 1
+  ) WHERE r.private_chat = 1 AND NOT EXISTS (SELECT 1 FROM room_workbenches WHERE chat_id = r.id);
+`;
+
 export function transaction(db, work) {
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -127,12 +156,14 @@ export function openDatabase(directory) {
     transaction(db, () => {
       const { user_version: version } = db.prepare("PRAGMA user_version").get();
       // The unique (room_id, rev) constraint supplies the replay index.
-      if (version > 5) throw new Error("数据库版本高于当前服务支持的版本");
+      if (version > 7) throw new Error("数据库版本高于当前服务支持的版本");
       if (version === 0) db.exec(schema);
       if (version < 2) db.exec(roomContentSchema);
       if (version < 3) db.exec(preferencesSchema);
       if (version < 4) db.exec(workbenchesSchema);
-      if (version < 5) db.exec(roomAgentSchema + "PRAGMA user_version = 5;");
+      if (version < 5) db.exec(roomAgentSchema);
+      if (version < 6) db.exec("ALTER TABLE users ADD COLUMN gateway_reasoning TEXT NOT NULL DEFAULT '{}';");
+      if (version < 7) db.exec(modelChatSchema + "PRAGMA user_version = 7;");
     });
     return db;
   } catch (error) {

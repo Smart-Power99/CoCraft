@@ -10,6 +10,7 @@ import type { Message, PendingMessage, Role, Skill } from "../api/types";
 import { formatDividerTime, isSameDay } from "../lib/time";
 import { AiMessageBlock } from "./AiMessageBlock";
 import { PendingMessageRow, UserMessageRow } from "./MessageBubble";
+import type { ModelReplyAction } from "./ModelReplyControls";
 
 type TimelineProps = {
   roomId: string;
@@ -31,6 +32,9 @@ type TimelineProps = {
   onOpenInvites?: () => void;
   privateChat?: boolean;
   compactFeed?: boolean;
+  modelDialogue?: boolean;
+  branchRevision?: number;
+  onReplyAction?: (message: Message, action: ModelReplyAction) => Promise<void>;
   confirmedMessageId?: string;
   /** 房间里所有已被确认为结论的消息。 */
   confirmedIds?: ReadonlySet<string>;
@@ -80,6 +84,9 @@ export function Timeline({
   onOpenInvites,
   privateChat = false,
   compactFeed = false,
+  modelDialogue = false,
+  branchRevision,
+  onReplyAction,
   confirmedMessageId,
   confirmedIds,
   freshConfirmed,
@@ -90,6 +97,18 @@ export function Timeline({
   const prevLastKeyRef = useRef<string | null>(null);
   const prependingHeightRef = useRef<number | null>(null);
   const loadingOlderLockRef = useRef(false);
+  const branchAnchor = useRef<{ id: string; top: number; revision?: number; restoreFocus: boolean } | null>(null);
+
+  function holdBranchPosition(message: Message) {
+    const prompt = message.replyTo && document.getElementById(`message-${message.replyTo}`);
+    if (!prompt || !message.replyTo) return;
+    branchAnchor.current = {
+      id: message.replyTo,
+      top: prompt.getBoundingClientRect().top,
+      revision: branchRevision,
+      restoreFocus: Boolean(document.activeElement?.matches(":focus-visible")),
+    };
+  }
 
   const scrollToBottom = useCallback(
     (behavior: ScrollBehavior = "auto") => {
@@ -121,6 +140,22 @@ export function Timeline({
     : lastServerMsg
       ? `m:${lastServerMsg.id}:${lastServerMsg.rev}:${lastServerMsg.text.length}`
       : "empty";
+
+  useLayoutEffect(() => {
+    const position = branchAnchor.current;
+    if (!position || position.revision === branchRevision) return;
+    const el = scrollRef.current;
+    const prompt = document.getElementById(`message-${position.id}`);
+    if (!el || !prompt) return;
+    branchAnchor.current = null;
+    el.scrollTop += prompt.getBoundingClientRect().top - position.top;
+    isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_BOTTOM_PX;
+    prevLastKeyRef.current = lastKey;
+    if (position.restoreFocus) {
+      const reply = messages.find(item => item.kind === "ai" && item.replyTo === position.id);
+      if (reply) document.getElementById(`message-${reply.id}`)?.focus({ preventScroll: true });
+    }
+  }, [branchRevision, isNearBottomRef, lastKey, messages, scrollRef]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -230,9 +265,22 @@ export function Timeline({
                     skills={skills}
                     canRetry={myRole === "owner" || msg.author?.id === myUserId}
                     hasStreamingAi={hasStreamingAi}
-                    onRetry={onRetryAi}
+                    onRetry={async id => {
+                      if (modelDialogue) holdBranchPosition(msg);
+                      await onRetryAi(id);
+                    }}
                     onApprove={myRole === "viewer" ? undefined : onApproveAi}
                     privateChat={privateChat}
+                    modelDialogue={modelDialogue}
+                    onReplyAction={onReplyAction && (async action => {
+                      if (action.type !== "feedback") holdBranchPosition(msg);
+                      try {
+                        await onReplyAction(msg, action);
+                      } catch (error) {
+                        branchAnchor.current = null;
+                        throw error;
+                      }
+                    })}
                   />
                 ) : (
                   <UserMessageRow

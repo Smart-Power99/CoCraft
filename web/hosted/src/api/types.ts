@@ -5,6 +5,18 @@ export type UserRef = {
   name: string;
 };
 
+export const reasoningEffortLabels = {
+  none: "关闭",
+  minimal: "极低",
+  low: "低",
+  medium: "中",
+  high: "高",
+  xhigh: "极高",
+  max: "最高",
+} as const;
+
+export type ReasoningEffort = keyof typeof reasoningEffortLabels;
+
 export type Me = {
   id: string;
   name: string;
@@ -14,11 +26,13 @@ export type Me = {
     source: "default" | "own";
     defaultAvailable: boolean;
     userGatewayAllowed: boolean;
+    reasoningEfforts?: ReasoningEffort[];
     own: {
       baseURL: string;
       chatModel: string;
       models: string[];
       hasApiKey: boolean;
+      reasoningEffortsByModel?: Record<string, ReasoningEffort[]>;
     } | null;
     quota: {
       used: number;
@@ -138,6 +152,9 @@ export type SystemEvent =
   | "notes.confirmed";
 
 export type AiStatus = "streaming" | "done" | "stopped" | "failed";
+export type FeedbackVote = "up" | "down";
+
+export type ReplyBranches = { index: number; count: number; previousId: string | null; nextId: string | null };
 
 export type AiProposal =
   | { kind: "notes" | "generate"; text: string }
@@ -161,7 +178,13 @@ export type Message = {
   error: { code: string; message: string } | null;
   stoppedBy: UserRef | null;
   event: SystemEvent | null;
+  branches?: ReplyBranches;
   data: (Record<string, unknown> & {
+    reasoningStarted?: boolean;
+    reasoningEffort?: ReasoningEffort;
+    reasoningTokens?: number;
+    guardrail?: "filtered" | "refused";
+    feedback?: FeedbackVote;
     automatic?: boolean;
     proposal?: AiProposal;
     approval?: { by: UserRef; triggerId: string };
@@ -199,6 +222,12 @@ export type RoomSnapshotResponse = {
   messages: Message[];
   hasMore: boolean;
   rev: number;
+  branchRevision?: number;
+};
+
+export type ChatBranch = Pick<RoomSnapshotResponse, "messages" | "hasMore" | "rev"> & {
+  branchRevision: number;
+  anchorId: string | null;
 };
 
 export type UpdateModelPayload =
@@ -209,6 +238,7 @@ export type UpdateModelPayload =
       baseURL: string;
       chatModel: string;
       models: string[];
+      reasoningEfforts?: ReasoningEffort[];
       activate: boolean;
       apiKey?: string;
     };
@@ -218,6 +248,8 @@ export type PendingMessage = {
   text: string;
   askAi: boolean;
   skill: string | null;
+  reasoningEffort?: ReasoningEffort;
+  parentId?: string | null;
   createdAt: string;
   state: "sending" | "failed";
 };

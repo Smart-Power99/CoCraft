@@ -6,6 +6,8 @@
 
 ## 视觉方向 v2：Looseleaf 纸张手绘风
 
+H5 的页面背景、顶栏、侧栏和导航使用 Looseleaf。只有「新对话」内的提问气泡、回复、过程状态和输入组件采用 assistant-ui Elements 的样式，定义在 `web/hosted/src/styles/model-dialogue.css`。 [Message pair](https://www.assistant-ui.com/elements/message-pair) · [Composer](https://www.assistant-ui.com/elements/composer)
+
 界面是一本摊在灰绿桌垫上的手账：每种职责的界面是一张不同的纸，线是手绘的墨线，拍板盖章，办完的划掉。样式、素材和用法见 `web/hosted/src/styles/tokens.css` 与 `web/hosted/looseleaf/README.md`。
 
 **这一节改了什么、没改什么**

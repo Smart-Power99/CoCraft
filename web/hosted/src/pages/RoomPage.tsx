@@ -3,6 +3,7 @@ import { api } from "../api/client";
 import type { Message } from "../api/types";
 import { BrandMark } from "../components/BrandMark";
 import { Composer } from "../components/Composer";
+import type { ModelReplyAction } from "../components/ModelReplyControls";
 import type { RoomSurface } from "../components/RoomContent";
 import { RoomStudio } from "../components/RoomStudio";
 import { RoomPanel } from "../components/RoomPanel";
@@ -17,9 +18,10 @@ type RoomPageProps = {
   roomId: string;
   isDesktop: boolean;
   studio?: boolean;
+  modelDialogue?: boolean;
 };
 
-export function RoomPage({ roomId, isDesktop, studio = false }: RoomPageProps) {
+export function RoomPage({ roomId, isDesktop, studio = false, modelDialogue = false }: RoomPageProps) {
   const {
     me,
     skills,
@@ -49,6 +51,9 @@ export function RoomPage({ roomId, isDesktop, studio = false }: RoomPageProps) {
     retryPendingMessage,
     stopAi,
     retryAi,
+    branchRevision,
+    selectReply,
+    rateReply,
     approveAiProposal,
     renameRoom,
     changeMemberRole,
@@ -97,6 +102,13 @@ export function RoomPage({ roomId, isDesktop, studio = false }: RoomPageProps) {
     },
     [retryAi],
   );
+
+  async function replyAction(message: Message, action: ModelReplyAction) {
+    if (action.type === "select") return selectReply(action.id);
+    if (action.type === "feedback") return rateReply(message.id, action.vote);
+    const error = await retryAi(message.id, "regenerate");
+    if (error) throw error;
+  }
 
   const openInvites = useCallback(() => {
     setPanelTab("invites");
@@ -154,7 +166,7 @@ export function RoomPage({ roomId, isDesktop, studio = false }: RoomPageProps) {
         : "你已不在这个房间，或房间不存在"
     : "";
 
-  const chat = room && role ? <div className="room-chat-layer">
+  const chat = room && role ? <div className={modelDialogue ? "room-chat-layer model-dialogue" : "room-chat-layer"}>
       {connectionStatus === "reconnecting" ? (
         <div className="status-banner status-banner--warn" role="status">
           连接断开了，正在重连…
@@ -215,6 +227,9 @@ export function RoomPage({ roomId, isDesktop, studio = false }: RoomPageProps) {
         onOpenInvites={openInvites}
         privateChat={privateChat}
         compactFeed={studioRoom}
+        modelDialogue={modelDialogue}
+        branchRevision={branchRevision}
+        onReplyAction={modelDialogue ? replyAction : undefined}
         confirmedMessageId={confirmedMessage}
         confirmedIds={confirmedIds}
         freshConfirmed={freshConfirmed}
@@ -227,6 +242,7 @@ export function RoomPage({ roomId, isDesktop, studio = false }: RoomPageProps) {
         skills={skills}
         isDesktop={isDesktop}
         privateChat={privateChat}
+        modelDialogue={modelDialogue}
         streamingAiMessage={streamingAiMessage}
         stoppingId={stoppingId}
         onStopAi={stopAi}

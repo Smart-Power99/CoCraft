@@ -11,6 +11,7 @@ const roleInput = z.object({ role });
 const inviteInput = roleInput.extend({ expiresIn: z.enum(["1d", "7d", "30d"]) });
 const readInput = z.object({ seq: z.int().min(0) });
 const emptyInput = z.object({});
+const feedbackInput = z.object({ vote: z.enum(["up", "down"]).nullable() });
 
 function queryInteger(value, field, min = 0, max = Number.MAX_SAFE_INTEGER) {
   const number = Number(value);
@@ -20,7 +21,7 @@ function queryInteger(value, field, min = 0, max = Number.MAX_SAFE_INTEGER) {
   return number;
 }
 
-export function createRoomRoutes({ auth, rooms, invites, messages, events, models, ai, content }) {
+export function createRoomRoutes({ auth, rooms, invites, events, models, ai, content }) {
   return async function route({ path, url, req, res, body, authenticate, network }) {
     const { method } = req;
     if (path === "/api/rooms") {
@@ -63,7 +64,8 @@ export function createRoomRoutes({ auth, rooms, invites, messages, events, model
     };
     const initial = access();
     if (initial.room.private_chat && action !== undefined &&
-      !["messages", "events", "read"].includes(action) && !/^ai\/[^/]+\/(stop|retry)$/.test(action)) fail("not_found");
+      !["messages", "events", "read"].includes(action) &&
+      !/^ai\/[^/]+\/(stop|retry|regenerate|select|feedback)$/.test(action)) fail("not_found");
     if (initial.room.private_chat && action === undefined && method !== "GET") fail("not_found");
     // A request can pause while reading its body. Mutations call access again
     // immediately before touching room state.
@@ -71,7 +73,7 @@ export function createRoomRoutes({ auth, rooms, invites, messages, events, model
       if (method === "GET") {
         const { id, role, seq: rev } = initial.room;
         return json(res, 200, {
-          room: roomDetail(initial.room), role, members: rooms.members(id), ...ai.page(messages.page(id)), rev,
+          room: roomDetail(initial.room), role, members: rooms.members(id), ...ai.page(initial.room), rev,
         });
       }
       if (method === "PATCH") {
@@ -86,7 +88,7 @@ export function createRoomRoutes({ auth, rooms, invites, messages, events, model
       if (method === "GET") {
         const before = queryInteger(url.searchParams.get("before") ?? Number.MAX_SAFE_INTEGER, "before", 1);
         const limit = queryInteger(url.searchParams.get("limit") ?? "50", "limit", 1, 100);
-        return json(res, 200, ai.page(messages.page(roomId, before, limit)));
+        return json(res, 200, ai.page(initial.room, before, limit));
       }
       if (method === "POST") {
         const input = await body(postInput);
@@ -105,7 +107,7 @@ export function createRoomRoutes({ auth, rooms, invites, messages, events, model
       const after = queryInteger(req.headers["last-event-id"] || (url.searchParams.get("after") ?? "0"), "after");
       const edits = !initial.room.private_chat && url.searchParams.get("workEdits") === "1"
         ? content.liveEdits.list(roomId) : undefined;
-      return events.subscribe(roomId, initial, res, after, ai.snapshots(roomId), edits);
+      return events.subscribe(roomId, initial, res, after, ai.snapshots(roomId), edits, ai.branchAfter(initial.room, after));
     }
     if (action === "workbench") {
       if (method === "GET") return json(res, 200, { chat: rooms.getWorkbench(roomId, initial.user.id) });
@@ -115,14 +117,23 @@ export function createRoomRoutes({ auth, rooms, invites, messages, events, model
         return json(res, 200, { chat: rooms.openWorkbench(roomId, user) });
       }
     }
-    const reply = action?.match(/^ai\/([^/]+)\/(stop|retry)$/);
+    const reply = action?.match(/^ai\/([^/]+)\/(stop|retry|regenerate|select)$/);
     if (reply && method === "POST") {
       await body(emptyInput);
       const { room, user } = access();
       const [, id, operation] = reply;
-      if (operation === "retry") return json(res, 201, { aiMessage: ai.retry(room, user, id) });
+      if (operation === "retry" || operation === "regenerate") {
+        return json(res, 201, ai.retry(room, user, id, operation === "regenerate"));
+      }
+      if (operation === "select") return json(res, 200, ai.selectBranch(room, user, id));
       ai.stop(room, user, id);
       return json(res, 202, {});
+    }
+    const feedbackId = action?.match(/^ai\/([^/]+)\/feedback$/)?.[1];
+    if (feedbackId && method === "PUT") {
+      const { vote } = await body(feedbackInput);
+      const { room, user } = access();
+      return json(res, 200, { message: ai.feedback(room, user, feedbackId, vote) });
     }
     if (action === "invites") {
       if (method === "GET") return json(res, 200, { invites: invites.list(initial.room, initial.user.id) });

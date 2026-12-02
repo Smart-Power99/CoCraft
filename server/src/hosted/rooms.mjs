@@ -25,7 +25,8 @@ const summaryInfo = `SELECT r.id, r.name, r.updated_at, membership.role,
   LEFT JOIN users author ON author.id = last.author_id
   WHERE membership.user_id = ?`;
 
-const activeRoom = `SELECT r.*, m.role FROM rooms r
+const activeRoom = `SELECT r.*, m.role,
+  (r.private_chat = 1 AND NOT EXISTS (SELECT 1 FROM room_workbenches WHERE chat_id = r.id)) AS model_chat FROM rooms r
   LEFT JOIN members m ON m.room_id = r.id AND m.user_id = ? WHERE r.id = ?`;
 
 function toSummary(row) {

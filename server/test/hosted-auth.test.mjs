@@ -31,7 +31,7 @@ test("首次设置只创建一个管理员，持久化的是密码哈希和会�
   assert.deepEqual((await app.call("/api/me", "GET", undefined, created.cookie)).data, { me });
 
   app.withDatabase(db => {
-    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 5);
+    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 7);
     const user = db.prepare("SELECT nickname_key, password_hash FROM users").get();
     assert.equal(user.nickname_key, "team");
     assert.match(user.password_hash, /^scrypt\$32768\$8\$1\$[A-Za-z0-9_-]{22}\$[A-Za-z0-9_-]{43}$/);
@@ -185,6 +185,10 @@ test("旧账号的模型迁入列表，多个模型及默认选项保存后可�
     ALTER TABLE users DROP COLUMN gateway_models;
     ALTER TABLE users DROP COLUMN disabled_skills;
     ALTER TABLE users DROP COLUMN default_skill;
+    ALTER TABLE users DROP COLUMN gateway_reasoning;
+    ALTER TABLE rooms DROP COLUMN model_head_id;
+    ALTER TABLE rooms DROP COLUMN model_branch_rev;
+    DROP INDEX message_children;
     DROP TABLE room_agent;
     DROP TABLE room_workbenches;
     PRAGMA user_version = 2;
@@ -194,19 +198,26 @@ test("旧账号的模型迁入列表，多个模型及默认选项保存后可�
   const modelList = ["old-model", "new-model"];
   await set({ source: "default" });
   const next = { ...own, models: modelList, chatModel: "new-model", activate: false };
-  const saved = await set(next);
+  const saved = await set({ ...next, reasoningEfforts: ["medium", "high"] });
   assert.equal(saved.status, 200);
   assert.equal(saved.data.me.model.source, "default");
   assert.deepEqual(saved.data.me.model.own.models, modelList);
+  assert.deepEqual(saved.data.me.model.own.reasoningEffortsByModel, { "new-model": ["medium", "high"] });
+  assert.equal(saved.data.me.model.reasoningEfforts, undefined);
   assert.equal(saved.data.me.model.own.hasApiKey, true);
   expectError(await set({ ...next, chatModel: "unknown" }), 400, "invalid_input");
   expectError(await set({ ...next, models: ["new-model", "new-model"] }), 400, "invalid_input");
+  expectError(await set({ ...next, reasoningEfforts: ["custom"] }), 400, "invalid_input");
   await app.stop();
   await app.start();
   const active = await set({ source: "own" });
   assert.equal(active.data.me.model.source, "own");
   assert.equal(active.data.me.model.own.chatModel, "new-model");
   assert.deepEqual(active.data.me.model.own.models, modelList);
+  assert.deepEqual(active.data.me.model.reasoningEfforts, ["medium", "high"]);
+  assert.equal((await set({ ...next, chatModel: "old-model" })).data.me.model.reasoningEfforts, undefined);
+  assert.deepEqual((await set(next)).data.me.model.reasoningEfforts, ["medium", "high"]);
+  assert.equal((await set({ ...next, reasoningEfforts: [] })).data.me.model.reasoningEfforts, undefined);
 });
 
 test("网关 lookup 拒绝特殊用途地址并把通过检查的结果直接交给套接字", async () => {

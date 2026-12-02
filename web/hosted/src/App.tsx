@@ -64,11 +64,11 @@ function AppShell() {
     );
   } else if (route.name === "room") {
     content = <RoomPage key={route.roomId} roomId={route.roomId} isDesktop={isDesktop} studio />;
-  } else if (isDesktop) {
+  } else if (isDesktop || route.name === "chat") {
     const activeChatId = route.name === "chat" ? route.roomId : null;
     content = (
-      <div className="shell-desktop">
-        <aside className="rail" aria-label="房间导航">
+      <div className={isDesktop ? "shell-desktop" : undefined}>
+        {isDesktop && <aside className="rail" aria-label="房间导航">
           <div className="rail__head">
             <a
               href="/"
@@ -97,11 +97,11 @@ function AppShell() {
               设置
             </button>
           </div>
-        </aside>
+        </aside>}
 
-        <main className="shell-main">
+        <main className={isDesktop ? "shell-main" : undefined}>
           {route.name === "chat" ? (
-            <RoomPage key={route.roomId} roomId={route.roomId} isDesktop />
+            <RoomPage key={route.roomId} roomId={route.roomId} isDesktop={isDesktop} modelDialogue />
           ) : route.name === "settings" ? (
             <SettingsPage isDesktop />
           ) : (
@@ -112,9 +112,7 @@ function AppShell() {
     );
   } else {
     // Mobile (< 1024px)
-    if (route.name === "chat") {
-      content = <RoomPage key={route.roomId} roomId={route.roomId} isDesktop={false} />;
-    } else if (route.name === "settings") {
+    if (route.name === "settings") {
       content = <SettingsPage isDesktop={false} />;
     } else {
       content = (

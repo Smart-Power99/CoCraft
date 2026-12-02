@@ -32,6 +32,7 @@ const errors = {
   gateway_unreachable: [502, "无法读取模型列表，请检查网关地址、网络和密钥"],
   not_streaming: [409, "这条回复已经结束"],
   cannot_retry: [409, "这条回复不能重试"],
+  branch_changed: [409, "当前对话分支已切换，请确认后重新发送。"],
   work_edit_busy: [409, "已经有人在编辑这份作品"],
   work_edit_expired: [409, "实时编辑会话已结束"],
   owner_cannot_leave: [409, "房主不能离开房间"],

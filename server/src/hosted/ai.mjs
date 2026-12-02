@@ -1,6 +1,7 @@
+import { parseJsonEventStream } from "@ai-sdk/provider-utils";
 import { APICallError, isStepCount, streamText, tool } from "ai";
 import { z } from "zod";
-import { connectLiteLLM } from "../shared/litellm.mjs";
+import { connectLiteLLM, reasoningEffort } from "../shared/litellm.mjs";
 import { transaction } from "./db.mjs";
 import { fail } from "./http.mjs";
 import { rateLimit } from "./limits.mjs";
@@ -26,6 +27,48 @@ const actionProposal = z.discriminatedUnion("kind", [
 ]);
 
 const modelError = { code: "model_error", message: "模型未能完成回复，请重试或检查模型设置" };
+const personalChunk = z.object({
+  choices: z.array(z.object({
+    delta: z.object({ reasoning_content: z.string().nullish(), refusal: z.string().nullish() }).nullish(),
+    finish_reason: z.string().nullish(),
+  })).optional(),
+  usage: z.object({
+    completion_tokens_details: z.object({ reasoning_tokens: z.int().min(0).nullish() }).nullish(),
+  }).nullish(),
+});
+
+function observePersonalResponse(gatewayFetch = globalThis.fetch, observation, onReasoning) {
+  return async (url, init) => {
+    const response = await gatewayFetch(url, init);
+    if (!response.ok || !response.body || !response.headers.get("content-type")?.includes("text/event-stream")) return response;
+    // Observe fields the OpenAI chat adapter buffers, discards, or normalizes to a default.
+    const reader = parseJsonEventStream({ stream: response.clone().body, schema: personalChunk }).getReader();
+    observation.pending.push((async () => {
+      let reasoningTokens;
+      try {
+        while (!init?.signal?.aborted) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value.success) continue;
+          const { choices, usage } = value.value;
+          const choice = choices?.[0];
+          if (choice?.delta?.reasoning_content?.trim()) onReasoning();
+          if (choice?.delta?.refusal && observation.refusal.length < 4000) {
+            observation.refusal += choice.delta.refusal.slice(0, 4000 - observation.refusal.length);
+          }
+          if (choice?.finish_reason === "content_filter") observation.filtered = true;
+          reasoningTokens = usage?.completion_tokens_details?.reasoning_tokens ?? reasoningTokens;
+        }
+      } catch {
+        if (!init?.signal?.aborted) console.error("Hosted 无法读取模型回复状态");
+      } finally {
+        if (reasoningTokens !== undefined) observation.reasoningTokens = (observation.reasoningTokens ?? 0) + reasoningTokens;
+        void reader.cancel().catch(() => {});
+      }
+    })());
+    return response;
+  };
+}
 
 function generationError(error) {
   if (!APICallError.isInstance(error)) return modelError;
@@ -38,10 +81,13 @@ function generationError(error) {
   };
 }
 
-function contextHistory(messages, trigger, privateChat = false) {
+function contextHistory(messages, trigger, privateChat = false, modelChat = false) {
   const newestFirst = [];
   let remaining = historyLimit;
-  for (const row of messages.history(trigger.roomId, trigger.seq).slice(0, privateChat ? 24 : 40)) {
+  const history = modelChat ? messages.modelHistory(trigger.roomId, trigger.id)
+    : messages.history(trigger.roomId, trigger.seq).slice(0, privateChat ? 24 : 40);
+  for (const row of history) {
+    if (privateChat && row.kind === "ai" && !row.text.trim()) continue;
     const actor = row.id === trigger.id && trigger.askAi ? `${row.author_name}（向 CoCraft AI 提问）` : row.author_name;
     const text = row.id === trigger.id && !privateChat ? row.text.replace(mention, "$1").trim() : row.text;
     const content = row.kind === "user" && !privateChat ? `${actor}：${text}` : text;
@@ -84,6 +130,8 @@ export const postInput = z.object({
   text: z.string(),
   askAi: z.boolean().default(false),
   skill: z.string().optional(),
+  reasoningEffort: reasoningEffort.optional(),
+  parentId: z.uuid().nullable().optional(),
 });
 
 export function createAi({ db, config, rooms, messages, models, events, skills }) {
@@ -105,7 +153,7 @@ export function createAi({ db, config, rooms, messages, models, events, skills }
       (skills.has(defaultSkill) && !disabled.includes(defaultSkill))) ? defaultSkill : fallback;
   }
 
-  function verifyReply(room, user, skill, groupAi) {
+  function verifyReply(room, user, skill, groupAi, effort) {
     if (active.has(room.id) || messages.isStreaming(room.id)) fail("ai_busy");
     if (active.size >= config.aiConcurrency) fail("ai_capacity");
     if (groupAi) {
@@ -121,19 +169,23 @@ export function createAi({ db, config, rooms, messages, models, events, skills }
       };
     }
     const local = models.selectForReply(user);
+    if (effort && !local.reasoningEfforts?.includes(effort)) {
+      fail("invalid_input", "当前模型不支持这档思考强度，请重新选择后发送。");
+    }
     const disabled = new Set(readSkillPreferences(user).disabled);
     if (skill !== "auto" && skill !== "none" && !skills.has(skill)) fail("invalid_input", "没有找到这个技能");
     if (disabled.has(skill)) fail("invalid_input", "该技能已停用，请在设置中启用");
     const options = skill === "auto" && disabled.size
       ? skillInstructions(new Map([...skills].filter(([slug]) => !disabled.has(slug))))(skill)
       : localSkillOptions(skill);
-    return { ...local, options, skill };
+    return { ...local, options, skill, reasoningEffort: effort };
   }
 
   function reserveReply(trigger, settings, isAutomatic = false) {
     const assistant = messages.add(trigger.roomId, {
       kind: "ai", authorId: trigger.author.id, skill: settings.skill, replyTo: trigger.id, status: "streaming",
-      purpose: trigger.purpose, data: settings.groupAi ? { groupAi: true, ...(isAutomatic && { automatic: true }) } : null,
+      purpose: trigger.purpose, data: settings.groupAi ? { groupAi: true, ...(isAutomatic && { automatic: true }) }
+        : settings.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : null,
     });
     models.reserve(assistant.id, settings);
     return assistant;
@@ -176,7 +228,7 @@ export function createAi({ db, config, rooms, messages, models, events, skills }
       input = { request: trigger.text, source: source?.text, version: version?.text };
     } else if (room.private_chat) {
       instructions = "这是 CoCraft 的个人对话，直接回答用户。";
-      input = { messages: contextHistory(messages, trigger, true) };
+      input = { messages: contextHistory(messages, trigger, true, room.model_chat) };
     } else {
       const members = rooms.members(room.id).map(member => `${member.name}（${roleName[member.role]}）`);
       instructions = [
@@ -209,6 +261,9 @@ export function createAi({ db, config, rooms, messages, models, events, skills }
     const timeout = AbortSignal.timeout(replyTimeout);
     const signal = AbortSignal.any([job.controller.signal, timeout]);
     const publicReply = Boolean(settings.groupAi && !job.purpose);
+    const personalReply = Boolean(room.private_chat && !job.purpose);
+    const data = settings.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {};
+    const observation = { pending: [], refusal: "", filtered: false };
     let error = null;
     let tail = "";
     let marked = false;
@@ -255,9 +310,20 @@ export function createAi({ db, config, rooms, messages, models, events, skills }
         if (held) receive(held);
         held = "";
       };
+      const connection = personalReply ? {
+        ...settings,
+        fetch: observePersonalResponse(settings.fetch, observation, () => {
+          if (data.reasoningStarted || job.text || signal.aborted || active.get(room.id) !== job) return;
+          data.reasoningStarted = true;
+          // Persist only the state change so reconnecting clients can restore it.
+          const message = transaction(db, () => messages.updateData(job.roomId, job.id, data));
+          events.message(message);
+        }),
+      } : settings;
       const result = streamText({
-        model: connectLiteLLM(settings).chat(settings.chatModel),
+        model: connectLiteLLM(connection).chat(settings.chatModel),
         temperature: settings.temperature, maxOutputTokens: settings.maxOutputTokens,
+        ...(settings.reasoningEffort && { providerOptions: { openai: { reasoningEffort: settings.reasoningEffort } } }),
         ...request, abortSignal: signal, maxRetries: 0,
         onError: () => {}, telemetry: { isEnabled: false },
       });
@@ -270,6 +336,7 @@ export function createAi({ db, config, rooms, messages, models, events, skills }
           continue;
         }
         if (part.type === "finish" && part.finishReason === "error") error = modelError;
+        if (personalReply && part.type === "finish-step" && part.finishReason === "content-filter") observation.filtered = true;
         if (part.type === "start-step") {
           step++;
           holding = guardFirstStep && step === 0;
@@ -312,15 +379,29 @@ export function createAi({ db, config, rooms, messages, models, events, skills }
       error ??= generationError(cause);
     }
 
+    await Promise.all(observation.pending);
+    if (observation.reasoningTokens !== undefined) data.reasoningTokens = observation.reasoningTokens;
+    const refusal = observation.refusal.trim();
+    if (!error && !signal.aborted) {
+      if (observation.filtered) {
+        job.text = "";
+        data.guardrail = "filtered";
+      } else if (refusal) {
+        job.text = refusal;
+        data.guardrail = "refused";
+      }
+    }
+    const personalData = personalReply && Object.keys(data).length ? data : null;
     try {
-      if (job.stoppedBy) finish(job, { status: "stopped", stoppedBy: job.stoppedBy });
+      if (job.stoppedBy) finish(job, { status: "stopped", stoppedBy: job.stoppedBy, data: personalData });
       else {
         if (job.interrupted) error = interrupted;
         else if (timeout.aborted) error = timedOut;
-        else if (!error && !job.text.trim() && !proposal) error = settings.groupAi
+        else if (!error && !job.text.trim() && !proposal && !data.guardrail) error = settings.groupAi
           ? emptyReply : { ...emptyReply, message: "模型没有返回文字，请重试或检查模型设置" };
-        if (error) finish(job, { status: "failed", error });
-        else finish(job, { status: "done", data: proposal ? { groupAi: true, ...(isAutomatic && { automatic: true }), proposal } : null });
+        if (error) finish(job, { status: "failed", error, data: personalData });
+        else finish(job, { status: "done", data: proposal
+          ? { groupAi: true, ...(isAutomatic && { automatic: true }), proposal } : personalData });
       }
     } catch {
       console.error("Hosted 无法保存 CoCraft AI 回复状态");
@@ -386,14 +467,33 @@ export function createAi({ db, config, rooms, messages, models, events, skills }
     if (room.role !== "owner" && message.author.id !== user.id) fail("forbidden");
   }
 
+  function withLiveText(page) {
+    return {
+      ...page, messages: page.messages.map(message => {
+        const job = message.status === "streaming" ? active.get(message.roomId) : null;
+        return job?.id === message.id && !job.purpose ? { ...message, text: job.text } : message;
+      }),
+    };
+  }
+
+  function modelSnapshot(roomId, state, anchorId = null) {
+    return withLiveText({ ...messages.modelPage(roomId, state.head),
+      branchRevision: state.revision, rev: state.rev, anchorId });
+  }
+
   return {
     post(room, user, input, { purpose, sourceId, baseId, proposal } = {}) {
       requireWriter(room);
       const existing = messages.existing(room.id, user.id, input.clientId);
       const text = input.text.trim();
+      const effort = input.reasoningEffort;
+      if (input.parentId !== undefined && !room.model_chat) fail("invalid_input");
+      if (effort && (!room.private_chat || purpose)) fail("invalid_input", "思考强度只用于模型对话。");
       const mentioned = !purpose && !room.private_chat && mention.test(text);
       if (existing) {
-        if (purpose !== existing.purpose || (mentioned && text !== existing.text) || (purpose && (text !== existing.text ||
+        if (purpose !== existing.purpose || effort !== existing.data?.reasoningEffort ||
+          (input.parentId !== undefined && (input.parentId !== existing.replyTo || text !== existing.text)) ||
+          (mentioned && text !== existing.text) || (purpose && (text !== existing.text ||
           sourceId !== (existing.replyTo ?? undefined) || baseId !== (existing.data?.baseId ?? undefined)))) {
           fail("invalid_input", "这次提交编号已被使用");
         }
@@ -407,7 +507,9 @@ export function createAi({ db, config, rooms, messages, models, events, skills }
         : input.skill ?? preferredSkill(user, "none");
       const { message, aiMessage, settings, approved } = transaction(db, () => {
         if (proposal && messages.get(room.id, proposal.id).data.approval) return {};
-        const settings = askAi ? verifyReply(room, user, skill, groupAi) : null;
+        const head = room.model_chat ? messages.modelState(room.id).head : null;
+        if (input.parentId !== undefined && input.parentId !== head) fail("branch_changed");
+        const settings = askAi ? verifyReply(room, user, skill, groupAi, effort) : null;
         takePost(`${user.id}:${room.id}`);
         if (room.private_chat && room.seq === 0) {
           const name = Array.from(text.replace(/\s+/g, " ")).slice(0, 32).join("");
@@ -415,10 +517,11 @@ export function createAi({ db, config, rooms, messages, models, events, skills }
         }
         const message = messages.add(room.id, {
           kind: "user", authorId: user.id, clientId: input.clientId, text, askAi, skill, purpose,
-          replyTo: sourceId, data: baseId || (askAi && groupAi)
+          replyTo: room.model_chat ? head : sourceId, data: effort ? { reasoningEffort: effort } : baseId || (askAi && groupAi)
             ? { ...(baseId && { baseId }), ...(askAi && groupAi && { groupAi: true }) } : null,
         });
         const aiMessage = settings ? reserveReply(message, settings) : null;
+        if (room.model_chat && aiMessage) messages.extendModel(room.id, aiMessage.id);
         const approved = proposal && messages.updateData(room.id, proposal.id, {
           ...proposal.data, approval: { by: message.author, triggerId: message.id },
         });
@@ -440,27 +543,62 @@ export function createAi({ db, config, rooms, messages, models, events, skills }
       job.stoppedBy = user.id;
       job.controller.abort();
     },
-    retry(room, user, id) {
+    retry(room, user, id, regenerate = false) {
       const message = reply(room, id);
+      if (regenerate && !room.model_chat) fail("not_found");
       requireReplyPermission(room, user, message);
-      if (message.status !== "failed" && message.status !== "stopped") fail("cannot_retry");
+      if (regenerate ? message.status !== "done" : message.status !== "failed" && message.status !== "stopped") fail("cannot_retry");
       const trigger = messages.get(room.id, message.replyTo);
+      if (trigger?.kind !== "user") fail("cannot_retry");
       const isAutomatic = message.data?.automatic === true;
       const { assistant, settings } = transaction(db, () => {
         const settings = verifyReply(room, user, message.skill ?? "auto",
-          (!room.private_chat && !trigger.purpose) || trigger.data?.groupAi === true);
-        return { assistant: reserveReply(trigger, settings, isAutomatic), settings };
+          (!room.private_chat && !trigger.purpose) || trigger.data?.groupAi === true, trigger.data?.reasoningEffort);
+        if (room.model_chat) takePost(`${user.id}:${room.id}`);
+        const assistant = reserveReply(trigger, settings, isAutomatic);
+        if (room.model_chat) messages.selectModel(room.id, assistant.id);
+        return { assistant, settings };
       });
+      const branch = room.model_chat ? modelSnapshot(room.id, messages.modelState(room.id), trigger.id) : null;
+      if (branch) events.branch(room.id, branch);
       start(room, trigger, assistant, settings, isAutomatic);
-      return assistant;
+      return { aiMessage: assistant, ...(branch && { branch }) };
     },
-    page(page) {
-      return {
-        ...page, messages: page.messages.map(message => {
-          const job = message.status === "streaming" ? active.get(message.roomId) : null;
-          return job?.id === message.id && !job.purpose ? { ...message, text: job.text } : message;
-        }),
-      };
+    selectBranch(room, user, id) {
+      if (!room.model_chat) fail("not_found");
+      const message = reply(room, id);
+      requireReplyPermission(room, user, message);
+      const changed = transaction(db, () => {
+        if (active.has(room.id) || messages.isStreaming(room.id)) fail("ai_busy", "停止当前生成后再切换回复。");
+        return messages.selectModel(room.id, messages.modelTip(room.id, id));
+      });
+      const branch = modelSnapshot(room.id, messages.modelState(room.id), message.replyTo);
+      if (changed) events.branch(room.id, branch);
+      return branch;
+    },
+    feedback(room, user, id, vote) {
+      if (!room.model_chat) fail("not_found");
+      const message = reply(room, id);
+      requireReplyPermission(room, user, message);
+      if (message.status !== "done" || !message.text) fail("invalid_input", "这条回复暂不能评价。");
+      if ((message.data?.feedback ?? null) === vote) return message;
+      const data = { ...message.data };
+      if (vote) data.feedback = vote;
+      else delete data.feedback;
+      const updated = transaction(db, () => messages.updateData(room.id, id, data));
+      events.message(updated, "chat-feedback");
+      return updated;
+    },
+    page(room, before, limit) {
+      if (!room.model_chat) return withLiveText(messages.page(room.id, before, limit));
+      return withLiveText({ ...messages.modelPage(room.id, room.model_head_id, before, limit),
+        branchRevision: room.model_branch_rev });
+    },
+    branchAfter(room, after) {
+      if (room.model_chat && after < room.model_branch_rev) {
+        return modelSnapshot(room.id, { head: room.model_head_id, revision: room.model_branch_rev, rev: room.seq });
+      }
+      return null;
     },
     snapshots(roomId) {
       const job = active.get(roomId);

@@ -54,6 +54,24 @@
   gap: 10px;
 }
 
+.composer__toolbar--model {
+  height: auto;
+  min-height: 44px;
+  flex-wrap: wrap;
+}
+
+.composer__toolbar--model .ask-ai-toggle {
+  min-height: 44px;
+}
+
+.composer__effort.input {
+  width: auto;
+  min-height: 44px;
+  max-width: 100%;
+  color: var(--ll-ink-soft);
+  font-size: 16px;
+}
+
 /* 「问 AI」开关：一道很淡的铅笔框；打开后被荧光笔擦过。 */
 .ask-ai-toggle {
   --ll-frame: url("../looseleaf/materials/frame/toggle-rest.svg");
@@ -381,6 +399,107 @@
 .ai-status-bar__stop {
   flex: none;
   min-height: 36px;
+}
+
+.ai-block--personal .ai-block__head {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.ai-block--personal .ai-block__title {
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+
+.ai-block--personal .ai-block__body:first-child {
+  padding-top: 10px;
+}
+
+.model-restriction {
+  display: grid;
+  gap: 3px;
+  margin: 4px 0 10px;
+  color: var(--ll-ink-soft);
+  font-size: 14px;
+}
+
+.model-restriction strong {
+  color: var(--ll-red);
+}
+
+.ai-block--personal .md-body :is(th, td) {
+  min-inline-size: 5em;
+}
+
+.personal-run {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0;
+  min-height: 24px;
+  color: var(--ll-pencil-text);
+  font-size: 14px;
+}
+
+.personal-run__elapsed {
+  flex: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.personal-run__loader {
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(3, 3px);
+  grid-auto-rows: 3px;
+  gap: 2px;
+  padding-inline: 4px;
+}
+
+.personal-run__loader > span {
+  background: currentColor;
+  border-radius: 1px;
+  opacity: .65;
+  animation: ai-dot-pulse 1.4s ease-in-out infinite;
+}
+
+.personal-run__loader > span:nth-child(3n + 2) { animation-delay: 140ms; }
+.personal-run__loader > span:nth-child(3n) { animation-delay: 280ms; }
+
+.personal-run__pencil,
+.personal-run__writing > span {
+  display: inline-block;
+  flex: none;
+  width: 21px;
+  height: 21px;
+  background: url("../looseleaf/materials/doodle/pencil-64.svg") center / contain no-repeat;
+}
+
+.personal-run__writing {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.personal-run__writing > span {
+  width: 16px;
+  height: 16px;
+  transform-origin: 82% 84%;
+  animation: ll-pencil-write 900ms ease-in-out infinite;
+}
+
+.personal-run__stop.btn {
+  min-width: 68px;
+  min-height: 44px;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .personal-run__loader > span, .personal-run__writing > span {
+    animation: none;
+  }
 }
 
 @keyframes ll-pencil-write {
@@ -1389,6 +1508,24 @@ textarea.studio-work-editor:focus {
 
 .settings-connection-fields {
   padding: 2px 14px 16px;
+}
+
+.settings-efforts {
+  min-width: 0;
+  border: 0;
+  padding: 0 14px 12px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-efforts__choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
+  gap: 0 8px;
+}
+
+.settings-efforts .settings-check {
+  min-height: 44px;
 }
 
 .settings-footer {

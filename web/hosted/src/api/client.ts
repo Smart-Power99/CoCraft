@@ -1,11 +1,14 @@
 import {
   ApiError,
+  type ChatBranch,
   type ChatSummary,
   type Invite,
   type InvitePreview,
+  type FeedbackVote,
   type Me,
   type Member,
   type Message,
+  type ReasoningEffort,
   type RoomDetail,
   type RoomAgentConfig,
   type RoomSnapshotResponse,
@@ -254,7 +257,7 @@ export const api = {
     id: string,
     before: number,
     limit = 50,
-  ): Promise<{ messages: Message[]; hasMore: boolean }> {
+  ): Promise<{ messages: Message[]; hasMore: boolean; branchRevision?: number }> {
     const query = new URLSearchParams({
       before: String(before),
       limit: String(limit),
@@ -269,6 +272,8 @@ export const api = {
       text: string;
       askAi?: boolean;
       skill?: string;
+      reasoningEffort?: ReasoningEffort;
+      parentId?: string | null;
     },
   ): Promise<{ message: Message; aiMessage: Message | null }> {
     return request(`/api/rooms/${encodeURIComponent(id)}/messages`, {
@@ -291,13 +296,23 @@ export const api = {
     );
   },
 
-  retryAi(roomId: string, messageId: string): Promise<{ aiMessage: Message }> {
+  retryAi(roomId: string, messageId: string, operation: "retry" | "regenerate" = "retry"):
+    Promise<{ aiMessage: Message; branch?: ChatBranch }> {
     return request(
-      `/api/rooms/${encodeURIComponent(roomId)}/ai/${encodeURIComponent(messageId)}/retry`,
+      `/api/rooms/${encodeURIComponent(roomId)}/ai/${encodeURIComponent(messageId)}/${operation}`,
       { method: "POST", body: {} },
     );
   },
 
+  selectReply(roomId: string, messageId: string): Promise<ChatBranch> {
+    return request(`/api/rooms/${encodeURIComponent(roomId)}/ai/${encodeURIComponent(messageId)}/select`,
+      { method: "POST", body: {} });
+  },
+
+  rateReply(roomId: string, messageId: string, vote: FeedbackVote | null): Promise<{ message: Message }> {
+    return request(`/api/rooms/${encodeURIComponent(roomId)}/ai/${encodeURIComponent(messageId)}/feedback`,
+      { method: "PUT", body: { vote } });
+  },
   updateMemberRole(
     roomId: string,
     userId: string,

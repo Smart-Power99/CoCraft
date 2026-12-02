@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { test } from "node:test";
+import { createMessages } from "../src/hosted/messages.mjs";
 import { quotaClock } from "../src/hosted/models.mjs";
 import { bounded, createInvite, createRoom, expectError, hosted, register } from "./hosted-helpers.mjs";
 
@@ -35,8 +36,9 @@ async function fakeUpstream(t) {
     const request = {
       body, system, input, chunk, closed,
       write(text) { chunk({ role: "assistant", content: text }); },
-      done(reason = "stop") {
+      done(reason = "stop", usage) {
         chunk({}, reason);
+        if (usage) res.write("data: " + JSON.stringify({ choices: [], usage }) + "\n\n");
         res.end("data: [DONE]\n\n");
       },
       reject() {
@@ -83,7 +85,7 @@ async function subscribe(app, room, person, after) {
   return stream;
 }
 
-async function waitFor(stream, select) {
+async function waitFor(stream, select, label = "指定 SSE 事件") {
   return bounded((async () => {
     for (let count = 0; count < 100; count++) {
       const frame = await stream.next();
@@ -91,12 +93,179 @@ async function waitFor(stream, select) {
       if (select(frame)) return frame;
     }
     assert.fail("未找到预期的 SSE 事件");
-  })(), "等待指定 SSE 事件超时");
+  })(), `等待${label}超时`);
 }
 
 const deltaOf = (stream, id) => waitFor(stream, frame => frame.event === "delta" && frame.data.id === id);
 const finalOf = (stream, id) => waitFor(stream, frame => frame.event === "message"
   && frame.data.id === id && frame.data.status !== "streaming");
+
+test("回复分支隔离上下文，切回时恢复旧续聊，评价与分支选择可以持久化", { timeout: 15_000 }, async t => {
+  const upstream = await fakeUpstream(t);
+  const app = await hosted(t, upstream.env);
+  await app.start();
+  const owner = await app.setup();
+  const room = await createRoom(app, owner);
+  const other = await register(app, await createInvite(app, room, owner, "editor"), "小周");
+  const chat = "/api/rooms/" + (await app.call("/api/me/chats", "POST", {}, owner.cookie)).data.chat.id;
+  const call = (suffix = "", method = "GET", body) => app.call(chat + suffix, method, body, owner.cookie);
+  const send = (clientId, text, parentId) => call("/messages", "POST", { clientId, text, parentId, skill: "none" });
+  const view = async () => (await call()).data;
+  const stream = await subscribe(app, chat, owner, 0);
+
+  const first = await send("branch-first", "第一问", null);
+  const initial = await upstream.next();
+  initial.write("原回复");
+  initial.done();
+  const original = (await finalOf(stream, first.data.aiMessage.id)).data;
+
+  const follow = await send("branch-follow", "原回复的后续", original.id);
+  const followModel = await upstream.next();
+  assert.deepEqual(followModel.body.messages.slice(1).map(item => item.content), ["第一问", "原回复", "原回复的后续"]);
+  followModel.write("旧分支的续聊");
+  followModel.done();
+  const oldTail = (await finalOf(stream, follow.data.aiMessage.id)).data;
+  const before = await view();
+
+  const rerun = await call(`/ai/${original.id}/regenerate`, "POST", {});
+  assert.equal(rerun.status, 201, JSON.stringify(rerun.data));
+  const alternative = rerun.data.aiMessage.id;
+  const liveBranch = await waitFor(stream, frame => frame.event === "chat-branch");
+  assert.deepEqual(liveBranch.data.messages.map(item => item.id), [first.data.message.id, alternative]);
+  assert.deepEqual(liveBranch.data.messages.at(-1).branches,
+    { index: 2, count: 2, previousId: original.id, nextId: null });
+  expectError(await call(`/ai/${original.id}/select`, "POST", {}), 409, "ai_busy");
+  expectError(await app.call(chat + `/ai/${original.id}/select`, "POST", {}, other.cookie), 404, "not_found");
+  const newModel = await upstream.next();
+  assert.deepEqual(newModel.body.messages.slice(1).map(item => item.content), ["第一问"]);
+  newModel.write("新回复");
+  newModel.done();
+  await finalOf(stream, alternative);
+
+  expectError(await send("stale-branch", "来自另一个标签页", oldTail.id), 409, "branch_changed");
+  const next = await send("new-branch-turn", "新回复的后续", alternative);
+  const nextModel = await upstream.next();
+  assert.deepEqual(nextModel.body.messages.slice(1).map(item => item.content), ["第一问", "新回复", "新回复的后续"]);
+  nextModel.write("新分支的续聊");
+  nextModel.done();
+  const newTail = (await finalOf(stream, next.data.aiMessage.id)).data;
+
+  const mark = vote => call(`/ai/${alternative}/feedback`, "PUT", { vote });
+  assert.equal((await mark("up")).data.message.data.feedback, "up");
+  assert.equal((await mark("down")).data.message.data.feedback, "down");
+  const old = await call(`/ai/${original.id}/select`, "POST", {});
+  assert.deepEqual(old.data.messages.map(item => item.text), ["第一问", "原回复", "原回复的后续", "旧分支的续聊"]);
+  assert.deepEqual(old.data.messages[1].branches, { index: 1, count: 2, previousId: null, nextId: alternative });
+  const page = (await call(`/messages?before=${oldTail.seq}&limit=2`)).data;
+  assert.deepEqual(page.messages.map(item => item.text), ["原回复", "原回复的后续"]);
+  assert.equal(page.hasMore, true);
+  const reconnected = await subscribe(app, chat, owner, before.rev);
+  assert.deepEqual((await reconnected.next()).data.messages.map(item => item.id), old.data.messages.map(item => item.id));
+  await Promise.all([stream.close(), reconnected.close()]);
+  await app.stop();
+  await app.start();
+  assert.equal((await view()).messages.at(-1).id, oldTail.id);
+  const restored = await call(`/ai/${alternative}/select`, "POST", {});
+  assert.equal(restored.data.messages.at(-1).id, newTail.id);
+  assert.equal(restored.data.messages[1].data.feedback, "down");
+  assert.equal((await mark(null)).data.message.data.feedback, undefined);
+});
+
+test("SQLite 版本 6 的模型会话迁移主线和旧重试记录，群聊工作区仍走原时间线", { timeout: 15_000 }, async t => {
+  const app = await hosted(t);
+  await app.start();
+  const owner = await app.setup();
+  const chat = (await app.call("/api/me/chats", "POST", {}, owner.cookie)).data.chat.id;
+  const group = await createRoom(app, owner);
+  const bench = (await app.call(group + "/workbench", "POST", {}, owner.cookie)).data.chat.id;
+  await app.stop();
+  const ids = app.withDatabase(db => {
+    const messages = createMessages(db);
+    const add = (id, kind, text, replyTo = null) => messages.add(id, {
+      kind, text, replyTo, authorId: owner.data.me.id, status: kind === "ai" ? "done" : null,
+    }).id;
+    const first = add(chat, "user", "旧提问");
+    const original = add(chat, "ai", "原回答", first);
+    const next = add(chat, "user", "旧追问");
+    const last = add(chat, "ai", "旧追问回答", next);
+    const lateRetry = add(chat, "ai", "后来重试的回答", first);
+    const benchQuestion = add(bench, "user", "工作区提问");
+    const benchReply = add(bench, "ai", "工作区回复", benchQuestion);
+    db.exec(`
+      ALTER TABLE rooms DROP COLUMN model_head_id;
+      ALTER TABLE rooms DROP COLUMN model_branch_rev;
+      DROP INDEX message_children;
+      PRAGMA user_version = 6;
+    `);
+    return { first, original, next, last, lateRetry, benchQuestion, benchReply };
+  });
+  await app.start();
+  const path = "/api/rooms/" + chat;
+  const migrated = (await app.call(path, "GET", undefined, owner.cookie)).data;
+  assert.deepEqual(migrated.messages.map(item => item.id), [ids.first, ids.original, ids.next, ids.last]);
+  assert.equal(migrated.messages[2].replyTo, ids.original);
+  assert.equal(migrated.messages[1].branches.nextId, ids.lateRetry);
+  const selected = (await app.call(path + `/ai/${ids.lateRetry}/select`, "POST", {}, owner.cookie)).data;
+  assert.deepEqual(selected.messages.map(item => item.id), [ids.first, ids.lateRetry]);
+  const workbench = (await app.call("/api/rooms/" + bench, "GET", undefined, owner.cookie)).data;
+  assert.deepEqual(workbench.messages.map(item => item.id), [ids.benchQuestion, ids.benchReply]);
+  assert.equal(workbench.branchRevision, undefined);
+});
+
+test("模型对话把选定档位传给网关，重试保留档位，拒绝和过滤可单独回放", { timeout: 15_000 }, async t => {
+  const upstream = await fakeUpstream(t);
+  const app = await hosted(t, { ...upstream.env, COCRAFT_DEFAULT_REASONING_EFFORTS: "low,medium,high" });
+  await app.start();
+  const owner = await app.setup();
+  assert.deepEqual(owner.data.me.model.reasoningEfforts, ["low", "medium", "high"]);
+  const room = await createRoom(app, owner);
+  const path = "/api/rooms/" + (await app.call("/api/me/chats", "POST", {}, owner.cookie)).data.chat.id;
+  const post = (target, clientId, reasoningEffort) => app.call(target + "/messages", "POST",
+    { clientId, text: "示例问题", reasoningEffort, askAi: true, skill: "none" }, owner.cookie);
+  expectError(await post(room, "group-effort", "low"), 400, "invalid_input");
+  expectError(await post(path, "unsupported-effort", "xhigh"), 400, "invalid_input");
+
+  const stream = await subscribe(app, path, owner, 0);
+  const original = await post(path, "effort-medium", "medium");
+  assert.equal(original.status, 201, JSON.stringify(original.data));
+  assert.equal(original.data.aiMessage.data.reasoningEffort, "medium");
+  const first = await upstream.next();
+  assert.equal(first.body.reasoning_effort, "medium");
+  assert.equal((await post(path, "effort-medium", "medium")).status, 200);
+  expectError(await post(path, "effort-medium", "low"), 400, "invalid_input");
+  first.reject();
+  const failed = (await finalOf(stream, original.data.aiMessage.id)).data;
+  assert.equal(failed.status, "failed");
+  assert.equal(failed.data.reasoningEffort, "medium");
+  assert.equal(failed.data.guardrail, undefined);
+
+  const retry = await operate(app, path, owner, failed, "retry");
+  assert.equal(retry.status, 201, JSON.stringify(retry.data));
+  const second = await upstream.next();
+  assert.equal(second.body.reasoning_effort, "medium");
+  second.chunk({ role: "assistant", refusal: "无法完成这个请求。" });
+  second.chunk({ refusal: "可以先给出公开信息。" });
+  second.done("stop", { prompt_tokens: 11, completion_tokens: 19, total_tokens: 30,
+    completion_tokens_details: { reasoning_tokens: 7 } });
+  const refused = (await finalOf(stream, retry.data.aiMessage.id)).data;
+  assert.equal(refused.status, "done");
+  assert.equal(refused.text, "无法完成这个请求。可以先给出公开信息。");
+  assert.deepEqual(refused.data, { reasoningEffort: "medium", reasoningTokens: 7, guardrail: "refused" });
+
+  const next = await post(path, "default-effort");
+  const third = await upstream.next();
+  assert.equal(third.body.reasoning_effort, undefined);
+  third.write("filtered-upstream-fixture");
+  third.done("content_filter");
+  const filtered = (await finalOf(stream, next.data.aiMessage.id)).data;
+  assert.equal(filtered.status, "done");
+  assert.equal(filtered.text, "");
+  assert.deepEqual(filtered.data, { guardrail: "filtered" });
+  const history = (await app.call(path, "GET", undefined, owner.cookie)).data.messages;
+  assert.deepEqual(history.find(message => message.id === refused.id).data, refused.data);
+  assert.deepEqual(history.find(message => message.id === filtered.id), filtered);
+  await stream.close();
+});
 
 test("个人对话隔离，聊天笔记和作品操作复用身份、权限与事件流", { timeout: 15_000 }, async t => {
   const upstream = await fakeUpstream(t);
@@ -112,6 +281,7 @@ test("个人对话隔离，聊天笔记和作品操作复用身份、权限与�
   const chatPath = "/api/rooms/" + chat.id;
   assert.equal((await get(chatPath)).data.room.privateChat, true);
   expectError(await get(chatPath, viewer), 404, "not_found");
+  expectError(await get(chatPath + "/events?after=0", viewer), 404, "not_found");
   expectError(await post(chatPath + "/invites", { role: "editor", expiresIn: "7d" }), 404, "not_found");
   assert.deepEqual((await get("/api/me/chats", viewer)).data.chats, []);
   assert.equal((await get("/api/rooms")).data.rooms.length, 1);
@@ -121,9 +291,28 @@ test("个人对话隔离，聊天笔记和作品操作复用身份、权限与�
   const personalModel = await upstream.next();
   assert.match(personalModel.body.messages[0].content, /个人对话/);
   assert.deepEqual(personalModel.body.messages.at(-1), { role: "user", content: "我的私人问题" });
-  personalModel.write("私下回复");
+  const id = greeting.data.aiMessage.id;
+  assert.equal(greeting.data.aiMessage.data, null);
+  personalModel.chunk({ role: "assistant", reasoning_content: "private-reasoning-fixture" });
+  const thinking = await waitFor(privateStream, frame => frame.event === "message"
+    && frame.data.id === id && frame.data.data?.reasoningStarted, "个人 Agent 思考状态");
+  assert.equal(thinking.data.status, "streaming");
+  assert.equal(thinking.data.text, "");
+  assert.doesNotMatch(JSON.stringify(thinking.data), /private-reasoning-fixture/);
+  const snapshot = (await get(chatPath)).data;
+  assert.equal(snapshot.messages.find(item => item.id === id).data.reasoningStarted, true);
+  const reconnected = await subscribe(app, chatPath, owner, snapshot.rev);
+  assert.deepEqual(await reconnected.next(), { event: "snapshot", data: { id, text: "" } });
+  personalModel.write("私下");
+  const delta = await waitFor(reconnected, frame => frame.event === "delta" && frame.data.id === id, "重连后的首段正文");
+  assert.equal(delta.data.text, "私下");
+  personalModel.write("回复");
   personalModel.done();
-  assert.equal((await finalOf(privateStream, greeting.data.aiMessage.id)).data.text, "私下回复");
+  const complete = await finalOf(privateStream, id);
+  assert.equal(complete.data.text, "私下回复");
+  assert.equal(complete.data.status, "done");
+  assert.doesNotMatch(JSON.stringify(complete.data), /private-reasoning-fixture/);
+  await reconnected.close();
   assert.equal((await get("/api/me/chats")).data.chats[0].name, "我的私人问题");
   await privateStream.close();
 
@@ -411,11 +600,13 @@ test("群聊助手可主动回复，操作建议需编辑者确认，重复确�
   assert.match(upstream.system, /主动参与/);
   assert.deepEqual(upstream.input.messages.at(-1), { role: "user", content: "小林：大家觉得怎么安排野餐？" });
   const automatic = (await waitFor(stream, frame => frame.event === "message" && frame.data.data?.automatic)).data;
+  upstream.chunk({ role: "assistant", reasoning_content: "room-reasoning-fixture" });
   upstream.write("建议先定一份流程表。\n@@CO");
   assert.equal((await deltaOf(stream, automatic.id)).data.text, "建议先定一份流程表。");
   upstream.write('CRAFT_ACTION {"kind":"generate","text":"写一份周末野餐流程表"}');
   upstream.done();
   const proposed = (await finalOf(stream, automatic.id)).data;
+  assert.equal(proposed.data.reasoningStarted, undefined);
   assert.equal(proposed.text, "建议先定一份流程表。");
   assert.deepEqual(proposed.data.proposal, { kind: "generate", text: "写一份周末野餐流程表" });
   assert.deepEqual((await get("/operations")).data.operations, []);

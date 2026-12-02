@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { z } from "zod";
 import { coCraftEnv } from "../shared/env.mjs";
-import { parseGatewayURL } from "../shared/litellm.mjs";
+import { parseGatewayURL, reasoningEfforts } from "../shared/litellm.mjs";
 
 const integer = (fallback, min = 0, max = Number.MAX_SAFE_INTEGER) => z
   .string().regex(/^\d+$/).transform(Number).pipe(z.int().min(min).max(max)).default(fallback);
@@ -23,6 +23,8 @@ const environment = common.extend({
   COCRAFT_DEFAULT_GATEWAY_URL: z.string().trim().default(""),
   COCRAFT_DEFAULT_GATEWAY_KEY: z.string().trim().default(""),
   COCRAFT_DEFAULT_CHAT_MODEL: z.string().trim().default(""),
+  COCRAFT_DEFAULT_REASONING_EFFORTS: z.string().transform(value => value.split(",").map(level => level.trim()).filter(Boolean))
+    .pipe(reasoningEfforts).default([]),
   COCRAFT_DAILY_LIMIT: integer(30),
   COCRAFT_DAILY_TOTAL_LIMIT: integer(0),
   COCRAFT_ALLOW_USER_GATEWAY: flag(true),
@@ -74,7 +76,9 @@ function defaultGateway(env) {
   }
   const apiKey = env.COCRAFT_DEFAULT_GATEWAY_KEY;
   const chatModel = env.COCRAFT_DEFAULT_CHAT_MODEL;
-  return baseURL && apiKey && chatModel ? { baseURL, apiKey, chatModel } : null;
+  return baseURL && apiKey && chatModel
+    ? { baseURL, apiKey, chatModel, reasoningEfforts: [...new Set(env.COCRAFT_DEFAULT_REASONING_EFFORTS)] }
+    : null;
 }
 
 export function readConfig(env = process.env) {

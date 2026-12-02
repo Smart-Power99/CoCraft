@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from "react";
 import { api } from "../api/client";
-import { isApiError, type Me, type UpdateModelPayload } from "../api/types";
+import { isApiError, reasoningEffortLabels, type Me, type ReasoningEffort, type UpdateModelPayload } from "../api/types";
 import { formatErrorMessage } from "../lib/validation";
 import { useApp } from "../state/AppContext";
 
 const modelLimit = 50;
+const effortChoices = Object.keys(reasoningEffortLabels) as ReasoningEffort[];
 
 export function ModelSettings({ model }: { model: Me["model"] }) {
   const { setMe, handleUnauthenticated } = useApp();
@@ -14,6 +15,7 @@ export function ModelSettings({ model }: { model: Me["model"] }) {
   const [clearKey, setClearKey] = useState(false);
   const [models, setModels] = useState(model.own?.models ?? []);
   const [chatModel, setChatModel] = useState(model.own?.chatModel ?? "");
+  const [effortDraft, setEffortDraft] = useState<{ model: string; levels: ReasoningEffort[] }>();
   const [newModel, setNewModel] = useState("");
   const [catalog, setCatalog] = useState<string[]>([]);
   const [pending, setPending] = useState<"read" | "save" | "source" | null>(null);
@@ -21,10 +23,16 @@ export function ModelSettings({ model }: { model: Me["model"] }) {
 
   const busy = pending !== null;
   const newId = newModel.trim();
+  const modelEfforts = model.own?.reasoningEffortsByModel;
+  const selectedEfforts = baseURL.trim() === model.own?.baseURL && modelEfforts && Object.hasOwn(modelEfforts, chatModel)
+    ? modelEfforts[chatModel] ?? [] : [];
+  const editedEfforts = effortDraft?.model === chatModel ? effortDraft.levels : undefined;
+  const efforts = editedEfforts ?? selectedEfforts;
   const changed =
     baseURL.trim() !== (model.own?.baseURL ?? "") || Boolean(key.trim()) || clearKey ||
     chatModel !== (model.own?.chatModel ?? "") || models.length !== (model.own?.models.length ?? 0) ||
-    models.some((id, index) => id !== model.own?.models[index]);
+    models.some((id, index) => id !== model.own?.models[index]) ||
+    Boolean(editedEfforts && effortChoices.some(level => editedEfforts.includes(level) !== selectedEfforts.includes(level)));
   const keyChange = clearKey ? "" : key.trim() || undefined;
   const available = catalog.filter(id => !models.includes(id));
   const { used, limit } = model.quota;
@@ -60,6 +68,7 @@ export function ModelSettings({ model }: { model: Me["model"] }) {
         setBaseURL(me.model.own.baseURL);
         setModels(me.model.own.models);
         setChatModel(me.model.own.chatModel);
+        setEffortDraft(undefined);
         setKey("");
         setClearKey(false);
         setShowKey(false);
@@ -86,6 +95,13 @@ export function ModelSettings({ model }: { model: Me["model"] }) {
     setModels(next);
     if (chatModel === id) setChatModel(next[0] ?? "");
     setFeedback(null);
+  }
+
+  function toggleEffort(level: ReasoningEffort) {
+    const active = new Set(efforts);
+    if (active.has(level)) active.delete(level);
+    else active.add(level);
+    setEffortDraft({ model: chatModel, levels: effortChoices.filter(choice => active.has(choice)) });
   }
 
   return (
@@ -150,7 +166,7 @@ export function ModelSettings({ model }: { model: Me["model"] }) {
                   <label className="field__label" htmlFor="set-gw-url">网关地址</label>
                   <input id="set-gw-url" className="input input--mono" type="url" maxLength={2048}
                     placeholder="https://gateway.example.com/v1" value={baseURL} disabled={busy}
-                    onChange={event => { setBaseURL(event.target.value); setCatalog([]); setFeedback(null); }} />
+                    onChange={event => { setBaseURL(event.target.value); setEffortDraft(undefined); setCatalog([]); setFeedback(null); }} />
                   <p className="field__hint">使用 HTTPS 公网地址</p>
                 </div>
                 <div className="field">
@@ -197,12 +213,29 @@ export function ModelSettings({ model }: { model: Me["model"] }) {
                 )}
               </div>
             </form>
+            {chatModel && (
+              <details className="settings-connection">
+                <summary>思考强度</summary>
+                <fieldset className="settings-efforts" aria-label="默认模型支持的思考档位">
+                  <p className="field__hint">勾选默认模型「{chatModel}」在网关支持的档位。</p>
+                  <div className="settings-efforts__choices">
+                    {effortChoices.map(level => (
+                      <label className="settings-check" key={level}>
+                        <input type="checkbox" checked={efforts.includes(level)} disabled={busy}
+                          onChange={() => toggleEffort(level)} />
+                        {reasoningEffortLabels[level]}
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              </details>
+            )}
             <div className="settings-footer">
               <button type="button" className="btn btn--primary"
                 disabled={busy || !changed || !baseURL.trim() || !chatModel}
                 onClick={() => void persist({
                   source: "own", baseURL: baseURL.trim(), apiKey: keyChange,
-                  models, chatModel, activate: model.source === "own" || !model.defaultAvailable,
+                  models, chatModel, reasoningEfforts: editedEfforts, activate: model.source === "own" || !model.defaultAvailable,
                 }, "save")}>{pending === "save" ? "保存中…" : "保存更改"}</button>
               {changed && <span className="field__hint">有未保存的更改</span>}
             </div>

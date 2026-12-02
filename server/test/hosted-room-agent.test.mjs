@@ -60,11 +60,19 @@ test("SQLite 版本 4 的历史建议保留，并继续识别为群聊助手消�
   const roomId = room.split("/").at(-1);
   await app.stop();
   const old = app.withDatabase(db => {
-    db.exec("DROP TABLE room_agent; PRAGMA user_version = 4;");
-    return createMessages(db).add(roomId, {
+    const message = createMessages(db).add(roomId, {
       kind: "ai", authorId: admin.data.me.id, text: "建议整理笔记", status: "done",
       data: { partner: "lobehub", proposal: { kind: "notes", text: "整理分工" } },
     });
+    db.exec(`
+      DROP TABLE room_agent;
+      ALTER TABLE users DROP COLUMN gateway_reasoning;
+      ALTER TABLE rooms DROP COLUMN model_head_id;
+      ALTER TABLE rooms DROP COLUMN model_branch_rev;
+      DROP INDEX message_children;
+      PRAGMA user_version = 4;
+    `);
+    return message;
   });
   await app.start();
   const { data } = await app.call(room, "GET", undefined, admin.cookie);

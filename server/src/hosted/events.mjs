@@ -54,9 +54,9 @@ export function createEvents(messages, auth) {
   heartbeat.unref();
 
   return {
-    subscribe(roomId, { user, idHash }, res, after, snapshots = [], edits) {
+    subscribe(roomId, { user, idHash }, res, after, snapshots = [], edits, branch) {
       if ((byUser.get(user.id)?.size ?? 0) >= connectionLimit) fail("rate_limited", "实时连接已达上限");
-      const replay = messages.replay(roomId, after);
+      const replay = branch ? [] : messages.replay(roomId, after);
       res.writeHead(200, {
         "Content-Type": "text/event-stream; charset=utf-8",
         "Cache-Control": "no-store", "X-Accel-Buffering": "no",
@@ -68,6 +68,7 @@ export function createEvents(messages, auth) {
       add(byRoom, roomId, connection);
       add(byUser, user.id, connection);
       res.once("close", () => detach(connection));
+      if (branch) send(connection, frame("chat-branch", branch, branch.rev));
       // A synchronous replay and registration leaves no gap for live mutations.
       const liveText = new Map(snapshots.map(({ id, text }) => [id, text]));
       for (const message of replay) {
@@ -80,15 +81,19 @@ export function createEvents(messages, auth) {
       }
       if (edits) send(connection, frame("work-edits", edits));
     },
-    message(message) {
+    message(message, eventName = "message") {
       if (!message) return;
       const group = byRoom.get(message.roomId);
       if (!group) return;
-      const event = frame("message", message, message.rev);
+      const event = frame(eventName, message, message.rev);
       for (const connection of group) {
         if (message.status !== "streaming") connection.snapshotLengths.delete(message.id);
         send(connection, event);
       }
+    },
+    branch(roomId, branch) {
+      const event = frame("chat-branch", branch, branch.rev);
+      for (const connection of byRoom.get(roomId) ?? []) send(connection, event);
     },
     delta(roomId, id, text, offset) {
       for (const connection of byRoom.get(roomId) ?? []) {

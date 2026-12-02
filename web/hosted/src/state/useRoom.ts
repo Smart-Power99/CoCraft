@@ -3,10 +3,13 @@ import { api } from "../api/client";
 import {
   isApiError,
   type ApiError,
+  type ChatBranch,
+  type FeedbackVote,
   type LiveWorkEdit,
   type Member,
   type Message,
   type PendingMessage,
+  type ReasoningEffort,
   type Role,
   type RoomDetail,
 } from "../api/types";
@@ -33,17 +36,19 @@ export type SendResult =
 
 const BACKOFF_MS = [1000, 2000, 4000, 8000];
 
-function upsertMessage(list: Message[], incoming: Message): Message[] {
+function upsertMessage(list: Message[], incoming: Message, modelChat = false): Message[] {
   const idx = list.findIndex((m) => m.id === incoming.id);
   if (idx >= 0) {
     const existing = list[idx]!;
-    if (incoming.rev < existing.rev) {
+    if (incoming.rev < existing.rev || (incoming.rev === existing.rev &&
+      incoming.status === "streaming" && existing.status === "streaming" && existing.text.length > incoming.text.length)) {
       return list;
     }
     const next = list.slice();
-    next[idx] = incoming;
+    next[idx] = existing.branches && !incoming.branches ? { ...incoming, branches: existing.branches } : incoming;
     return next.sort((a, b) => a.seq - b.seq);
   }
+  if (modelChat && incoming.replyTo !== (list.at(-1)?.id ?? null)) return list;
   const next = [...list, incoming];
   next.sort((a, b) => a.seq - b.seq);
   return next;
@@ -88,9 +93,11 @@ export function useRoom(roomId: string) {
   const [revoked, setRevoked] = useState<RevokedState | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>("connected");
   const [stoppingId, setStoppingId] = useState<string | null>(null);
+  const [branchRevision, setBranchRevision] = useState<number>();
 
   const esRef = useRef<EventSource | null>(null);
   const lastRevRef = useRef(0);
+  const modelBranchRef = useRef<number | undefined>(undefined);
   const roomRef = useRef<RoomDetail | null>(null);
   const meRef = useRef(me);
   const connectionStatusRef = useRef<ConnectionStatus>("connected");
@@ -150,6 +157,19 @@ export function useRoom(roomId: string) {
     [clearTimers, closeStream, refreshRooms, setConnStatus],
   );
 
+  const applyBranch = useCallback((branch: ChatBranch) => {
+    if (modelBranchRef.current === undefined || branch.branchRevision <= modelBranchRef.current) return;
+    modelBranchRef.current = branch.branchRevision;
+    lastRevRef.current = Math.max(lastRevRef.current, branch.rev);
+    setMessages(previous => {
+      const parent = branch.messages[0]?.replyTo;
+      const index = parent ? previous.findIndex(item => item.id === parent) : -1;
+      return [...previous.slice(0, index + 1), ...branch.messages];
+    });
+    setHasMore(branch.hasMore);
+    setBranchRevision(branch.branchRevision);
+  }, []);
+
   const syncRoomMeta = useCallback(async () => {
     try {
       const snap = await api.getRoom(roomId);
@@ -171,7 +191,7 @@ export function useRoom(roomId: string) {
           ) {
             continue;
           }
-          merged = upsertMessage(merged, m);
+          merged = upsertMessage(merged, m, snap.branchRevision !== undefined);
         }
         return merged;
       });
@@ -211,10 +231,12 @@ export function useRoom(roomId: string) {
       setMembers(snap.members);
       lastRevRef.current = Math.max(lastRevRef.current, snap.rev);
       setContentRevision(current => Math.max(current, snap.rev));
-      setMessages((prev) => {
+      if (snap.branchRevision !== undefined && snap.branchRevision > (modelBranchRef.current ?? -1)) {
+        applyBranch({ ...snap, branchRevision: snap.branchRevision, anchorId: null });
+      } else setMessages((prev) => {
         let merged = prev;
         for (const m of snap.messages) {
-          merged = upsertMessage(merged, m);
+          merged = upsertMessage(merged, m, snap.branchRevision !== undefined);
         }
         return merged;
       });
@@ -233,7 +255,7 @@ export function useRoom(roomId: string) {
       }
       scheduleReconnect();
     }
-  }, [enterRevoked, handleUnauthenticated, roomId, scheduleReconnect]);
+  }, [applyBranch, enterRevoked, handleUnauthenticated, roomId, scheduleReconnect]);
 
   const connectStream = useCallback(() => {
     if (revokedRef.current || !mountedRef.current) return;
@@ -287,20 +309,21 @@ export function useRoom(roomId: string) {
         if (msg.kind === "ai" && msg.status !== "streaming") void refreshMe();
         return;
       }
-      setMessages((prev) => upsertMessage(prev, msg));
+      setMessages((prev) => upsertMessage(prev, msg, modelBranchRef.current !== undefined));
       if (msg.clientId) {
         setPendingMessages((prev) => prev.filter((p) => p.clientId !== msg.clientId));
       }
 
       if (msg.kind === "ai") {
-        const assistant = roomRef.current?.privateChat ? "AI" : "CoCraft AI";
+        const assistant = roomRef.current?.privateChat ? "模型" : "CoCraft AI";
         if (msg.data?.approval) {
           announce("已确认执行 CoCraft AI 的建议");
         } else if (msg.status === "streaming") {
-          announce(`${assistant} 开始回复`);
+          announce(msg.data?.reasoningStarted ? "正在思考" : `${assistant} 开始回复`);
         } else {
           setStoppingId((cur) => (cur === msg.id ? null : cur));
-          if (msg.status === "done") announce(`${assistant} 已完成回复`);
+          if (msg.data?.guardrail) announce("这次回复受到模型限制");
+          else if (msg.status === "done") announce(`${assistant} 已完成回复`);
           else if (msg.status === "stopped") announce(`${assistant} 回复已停止`);
           else if (msg.status === "failed") announce(`${assistant} 回复失败`);
           void refreshMe();
@@ -350,6 +373,23 @@ export function useRoom(roomId: string) {
       }
 
       scheduleRefreshRooms();
+    });
+
+    es.addEventListener("chat-branch", (event) => {
+      if (esRef.current !== es || !mountedRef.current) return;
+      try {
+        const branch: ChatBranch = JSON.parse(event.data);
+        applyBranch(branch);
+      } catch { /* Ignore malformed event data. */ }
+    });
+
+    es.addEventListener("chat-feedback", (event) => {
+      if (esRef.current !== es || !mountedRef.current) return;
+      try {
+        const message: Message = JSON.parse(event.data);
+        lastRevRef.current = Math.max(lastRevRef.current, message.rev);
+        setMessages(previous => upsertMessage(previous, message, true));
+      } catch { /* Ignore malformed event data. */ }
     });
 
     es.addEventListener("work-edits", (event) => {
@@ -447,6 +487,7 @@ export function useRoom(roomId: string) {
     };
   }, [
     announce,
+    applyBranch,
     closeStream,
     enterRevoked,
     probeAfterClosed,
@@ -484,6 +525,8 @@ export function useRoom(roomId: string) {
       setMessages(sorted);
       setPendingMessages([]);
       setHasMore(snap.hasMore);
+      modelBranchRef.current = snap.branchRevision;
+      setBranchRevision(snap.branchRevision);
       lastRevRef.current = snap.rev;
       setContentRevision(snap.rev);
       setLoading(false);
@@ -606,7 +649,7 @@ export function useRoom(roomId: string) {
     setLoadingMore(true);
     try {
       const res = await api.getRoomMessages(roomId, oldestSeq, 50);
-      if (!mountedRef.current) return false;
+      if (!mountedRef.current || res.branchRevision !== modelBranchRef.current) return false;
       setMessages((prev) => mergeOlderMessages(prev, res.messages));
       setHasMore(res.hasMore);
       return res.messages.length > 0;
@@ -626,6 +669,8 @@ export function useRoom(roomId: string) {
       text: string,
       askAi: boolean,
       skill: string | null,
+      reasoningEffort?: ReasoningEffort,
+      parentId?: string | null,
     ): Promise<SendResult> => {
       try {
         const res = await api.postRoomMessage(roomId, {
@@ -633,13 +678,15 @@ export function useRoom(roomId: string) {
           text,
           askAi: askAi || undefined,
           skill: askAi ? (skill ?? undefined) : undefined,
+          reasoningEffort,
+          parentId,
         });
         if (!mountedRef.current) return { ok: true };
         setPendingMessages((prev) => prev.filter((p) => p.clientId !== clientId));
         setMessages((prev) => {
-          let next = upsertMessage(prev, res.message);
+          let next = upsertMessage(prev, res.message, modelBranchRef.current !== undefined);
           if (res.aiMessage) {
-            next = upsertMessage(next, res.aiMessage);
+            next = upsertMessage(next, res.aiMessage, modelBranchRef.current !== undefined);
           }
           return next;
         });
@@ -714,20 +761,23 @@ export function useRoom(roomId: string) {
   );
 
   const sendMessage = useCallback(
-    async (text: string, askAi: boolean, skill: string | null): Promise<SendResult> => {
+    async (text: string, askAi: boolean, skill: string | null, reasoningEffort?: ReasoningEffort): Promise<SendResult> => {
       const clientId = generateClientId();
+      const parentId = modelBranchRef.current === undefined ? undefined : messages.at(-1)?.id ?? null;
       const pending: PendingMessage = {
         clientId,
         text,
         askAi,
         skill: askAi ? skill : null,
+        reasoningEffort,
+        parentId,
         createdAt: new Date().toISOString(),
         state: "sending",
       };
       setPendingMessages((prev) => [...prev, pending]);
-      return submitMessageWithClientId(clientId, text, askAi, skill);
+      return submitMessageWithClientId(clientId, text, askAi, skill, reasoningEffort, parentId);
     },
-    [submitMessageWithClientId],
+    [messages, submitMessageWithClientId],
   );
 
   const retryPendingMessage = useCallback(
@@ -737,7 +787,7 @@ export function useRoom(roomId: string) {
       setPendingMessages((prev) =>
         prev.map((p) => (p.clientId === clientId ? { ...p, state: "sending" } : p)),
       );
-      return submitMessageWithClientId(target.clientId, target.text, target.askAi, target.skill);
+      return submitMessageWithClientId(target.clientId, target.text, target.askAi, target.skill, target.reasoningEffort, target.parentId);
     },
     [pendingMessages, submitMessageWithClientId],
   );
@@ -758,11 +808,12 @@ export function useRoom(roomId: string) {
   );
 
   const retryAi = useCallback(
-    async (messageId: string): Promise<ApiError | null> => {
+    async (messageId: string, operation: "retry" | "regenerate" = "retry"): Promise<ApiError | null> => {
       try {
-        const res = await api.retryAi(roomId, messageId);
+        const res = await api.retryAi(roomId, messageId, operation);
         if (!mountedRef.current) return null;
-        setMessages((prev) => upsertMessage(prev, res.aiMessage));
+        if (res.branch) applyBranch(res.branch);
+        else setMessages((prev) => upsertMessage(prev, res.aiMessage));
         void refreshMe();
         return null;
       } catch (err) {
@@ -783,8 +834,38 @@ export function useRoom(roomId: string) {
         return null;
       }
     },
-    [handleUnauthenticated, refreshMe, reportGlobalQuotaExhausted, roomId],
+    [applyBranch, handleUnauthenticated, refreshMe, reportGlobalQuotaExhausted, roomId],
   );
+
+  const selectReply = useCallback(async (messageId: string) => {
+    const branch = await api.selectReply(roomId, messageId);
+    if (!mountedRef.current) return;
+    applyBranch(branch);
+    const { anchorId, branchRevision: revision } = branch;
+    if (!anchorId || branch.messages.some(item => item.id === anchorId) || !branch.hasMore) return;
+
+    // A restored branch can have a long continuation after the question being compared.
+    setLoadingMore(true);
+    try {
+      let page: Pick<ChatBranch, "messages" | "hasMore"> = branch;
+      while (page.hasMore && !page.messages.some(item => item.id === anchorId)) {
+        const oldest = page.messages[0];
+        if (!oldest || modelBranchRef.current !== revision) return;
+        const older = await api.getRoomMessages(roomId, oldest.seq, 50);
+        if (!mountedRef.current || older.branchRevision !== revision || modelBranchRef.current !== revision) return;
+        setMessages(previous => mergeOlderMessages(previous, older.messages));
+        setHasMore(older.hasMore);
+        page = older;
+      }
+    } finally {
+      if (mountedRef.current) setLoadingMore(false);
+    }
+  }, [applyBranch, roomId]);
+
+  const rateReply = useCallback(async (messageId: string, vote: FeedbackVote | null) => {
+    const { message } = await api.rateReply(roomId, messageId, vote);
+    if (mountedRef.current) setMessages(previous => upsertMessage(previous, message, true));
+  }, [roomId]);
 
   const approveAiProposal = useCallback(async (messageId: string) => {
     try {
@@ -867,6 +948,9 @@ export function useRoom(roomId: string) {
     retryPendingMessage,
     stopAi,
     retryAi,
+    branchRevision,
+    selectReply,
+    rateReply,
     approveAiProposal,
     renameRoom,
     changeMemberRole,

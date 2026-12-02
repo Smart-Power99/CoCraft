@@ -22,6 +22,12 @@ const selectMessage = `SELECT m.*, author.nickname AS author_name, stopper.nickn
   LEFT JOIN users author ON author.id = m.author_id
   LEFT JOIN users stopper ON stopper.id = m.stopped_by`;
 
+const lineage = `WITH RECURSIVE lineage(id, parent_id) AS (
+  SELECT id, reply_to FROM messages WHERE room_id = ?1 AND id = ?2
+  UNION ALL
+  SELECT m.id, m.reply_to FROM messages m JOIN lineage l ON l.parent_id = m.id WHERE m.room_id = ?1
+)`;
+
 export const replayLimit = 500;
 
 export function createMessages(db) {
@@ -38,6 +44,22 @@ export function createMessages(db) {
     WHERE m.room_id = ? AND m.seq <= ? AND m.purpose IS NULL
       AND (m.kind = 'user' OR (m.kind = 'ai' AND m.status IN ('done', 'stopped')))
     ORDER BY m.seq DESC LIMIT 40`);
+  const modelHistory = db.prepare(`${lineage}
+    SELECT m.id, m.kind, m.text FROM lineage l JOIN messages m ON m.id = l.id
+    WHERE m.kind = 'user' OR (m.kind = 'ai' AND m.status IN ('done', 'stopped'))
+    ORDER BY m.seq DESC LIMIT 24`);
+  const modelPage = db.prepare(`${lineage}
+    ${selectMessage} JOIN lineage l ON l.id = m.id WHERE m.seq < ?3 ORDER BY m.seq DESC LIMIT ?4`);
+  const modelTip = db.prepare(`WITH RECURSIVE descendants(id, seq) AS (
+    SELECT id, seq FROM messages WHERE room_id = ?1 AND id = ?2
+    UNION ALL
+    SELECT m.id, m.seq FROM messages m JOIN descendants d ON d.id = m.reply_to WHERE m.room_id = ?1
+  ) SELECT id FROM descendants ORDER BY seq DESC LIMIT 1`);
+  const versions = db.prepare("SELECT id FROM messages WHERE room_id = ? AND reply_to = ? AND kind = 'ai' ORDER BY seq");
+  const modelState = db.prepare("SELECT model_head_id AS head, model_branch_rev AS revision, seq AS rev FROM rooms WHERE id = ?");
+  const extendModel = db.prepare("UPDATE rooms SET model_head_id = ? WHERE id = ?");
+  const selectModel = db.prepare(`UPDATE rooms SET model_head_id = ?, seq = seq + 1, model_branch_rev = seq + 1
+    WHERE id = ? AND model_head_id IS NOT ?`);
   const latestPurpose = db.prepare(`SELECT id FROM messages
     WHERE room_id=? AND purpose=? AND kind='ai' AND (? IS NULL OR status=?)
     ORDER BY seq DESC LIMIT 1`);
@@ -57,6 +79,11 @@ export function createMessages(db) {
       return row ? toMessage(row) : null;
     },
     history: (roomId, throughSeq) => history.all(roomId, throughSeq),
+    modelHistory: (roomId, throughId) => modelHistory.all({ 1: roomId, 2: throughId }),
+    modelState: roomId => modelState.get(roomId),
+    extendModel: (roomId, id) => extendModel.run(id, roomId),
+    selectModel: (roomId, id) => Boolean(selectModel.run(id, roomId, id).changes),
+    modelTip: (roomId, id) => modelTip.get({ 1: roomId, 2: id })?.id,
     latestPurpose(roomId, purpose, status = null) {
       const row = latestPurpose.get(roomId, purpose, status, status);
       return row && get(roomId, row.id);
@@ -91,6 +118,19 @@ export function createMessages(db) {
     page(roomId, before = Number.MAX_SAFE_INTEGER, limit = 50) {
       const rows = page.all(roomId, before, limit + 1);
       return { messages: rows.slice(0, limit).reverse().map(toMessage), hasMore: rows.length > limit };
+    },
+    modelPage(roomId, head, before = Number.MAX_SAFE_INTEGER, limit = 50) {
+      const rows = modelPage.all({ 1: roomId, 2: head, 3: before, 4: limit + 1 });
+      const messages = rows.slice(0, limit).reverse().map(row => {
+        const message = toMessage(row);
+        if (message.kind !== "ai") return message;
+        const siblings = versions.all(roomId, message.replyTo);
+        if (siblings.length < 2) return message;
+        const index = siblings.findIndex(({ id }) => id === message.id);
+        return { ...message, branches: { index: index + 1, count: siblings.length,
+          previousId: siblings[index - 1]?.id ?? null, nextId: siblings[index + 1]?.id ?? null } };
+      });
+      return { messages, hasMore: rows.length > limit };
     },
     replay(roomId, after) {
       const rows = replay.all(roomId, after, replayLimit + 1);
