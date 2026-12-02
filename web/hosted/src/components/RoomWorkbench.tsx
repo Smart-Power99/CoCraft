@@ -147,7 +147,8 @@ function WorkbenchThread({ chatId, roomId, me, skills, isDesktop, canWrite, work
       {replyError && <p className="status-banner status-banner--warn" role="alert">{replyError}</p>}
       <Timeline roomId={chatId} ownerId={me.id} myUserId={me.id} myRole="owner" privateChat
         skills={skills} messages={chat.messages} pendingMessages={chat.pendingMessages} hasMore={chat.hasMore}
-        loadingMore={chat.loadingMore} hasStreamingAi={chat.streamingAiMessage !== null}
+        loadingMore={chat.loadingMore} hasStreamingAi={chat.streamingAiMessages.length > 0}
+        stoppingIds={chat.stoppingIds}
         scrollRef={scrollRef} isNearBottomRef={nearBottom} onLoadOlder={chat.loadOlderMessages}
         onRetryPending={id => void chat.retryPendingMessage(id)}
         onRetryAi={async id => {
@@ -156,8 +157,8 @@ function WorkbenchThread({ chatId, roomId, me, skills, isDesktop, canWrite, work
           if (error) setReplyError(formatErrorMessage(error));
         }} />
       <Composer me={me} role="owner" skills={skills} isDesktop={isDesktop} roomId={roomId} privateChat
-        placeholder="和 Agent 创作…" streamingAiMessage={chat.streamingAiMessage}
-        stoppingId={chat.stoppingId} onStopAi={chat.stopAi} onSend={chat.sendMessage}
+        placeholder="和 Agent 创作…" streamingAiMessages={chat.streamingAiMessages}
+        stoppingIds={chat.stoppingIds} onStopAi={chat.stopAi} onSend={chat.sendMessage}
         onFocusInput={() => {
           if (nearBottom.current) scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
         }} />

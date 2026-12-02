@@ -110,6 +110,8 @@ export type RoomDetail = {
   ownerId: string;
   createdAt: string;
   privateChat?: boolean;
+  aiConcurrency?: number;
+  aiConcurrencyMax?: number;
 };
 
 export type ChatSummary = { id: string; name: string };
@@ -155,6 +157,8 @@ export type Member = {
 export type SystemEvent =
   | "room.created"
   | "room.renamed"
+  | "room.updated"
+  | "room.ai_concurrency_changed"
   | "member.joined"
   | "member.left"
   | "member.removed"

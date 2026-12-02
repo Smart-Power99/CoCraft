@@ -26,12 +26,14 @@ type TimelineProps = {
   skills: Skill[];
   hasMore: boolean;
   loadingMore: boolean;
-  hasStreamingAi: boolean;
+  hasStreamingAi?: boolean;
+  stoppingIds?: ReadonlySet<string>;
   scrollRef: RefObject<HTMLDivElement | null>;
   isNearBottomRef: RefObject<boolean>;
   onLoadOlder: () => Promise<boolean>;
   onRetryPending: (clientId: string) => void;
   onRetryAi: (messageId: string) => Promise<void>;
+  onStopAi?: (messageId: string) => Promise<void>;
   onApproveAi?: (messageId: string) => Promise<void>;
   onOpenInvites?: () => void;
   privateChat?: boolean;
@@ -81,12 +83,14 @@ export function Timeline({
   skills,
   hasMore,
   loadingMore,
-  hasStreamingAi,
+  hasStreamingAi = false,
+  stoppingIds,
   scrollRef,
   isNearBottomRef,
   onLoadOlder,
   onRetryPending,
   onRetryAi,
+  onStopAi,
   onApproveAi,
   onOpenInvites,
   privateChat = false,
@@ -305,6 +309,9 @@ export function Timeline({
                     message={msg}
                     skills={skills}
                     canRetry={myRole === "owner" || msg.author?.id === myUserId}
+                    canStop={myRole === "owner" || msg.author?.id === myUserId}
+                    isStopping={Boolean(stoppingIds?.has(msg.id))}
+                    onStop={onStopAi}
                     hasStreamingAi={hasStreamingAi}
                     onRetry={async id => {
                       if (modelDialogue) holdBranchPosition(msg);

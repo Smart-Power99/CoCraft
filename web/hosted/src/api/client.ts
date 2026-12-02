@@ -343,11 +343,18 @@ export const api = {
     return request(`/api/rooms/${encodeURIComponent(id)}/export`, { method: "POST" });
   },
 
-  renameRoom(id: string, name: string): Promise<{ room: RoomDetail }> {
+  updateRoom(
+    id: string,
+    payload: { name?: string; aiConcurrency?: number },
+  ): Promise<{ room: RoomDetail }> {
     return request(`/api/rooms/${encodeURIComponent(id)}`, {
       method: "PATCH",
-      body: { name },
+      body: payload,
     });
+  },
+
+  renameRoom(id: string, name: string): Promise<{ room: RoomDetail }> {
+    return this.updateRoom(id, { name });
   },
 
   getRoomMessages(

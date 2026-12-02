@@ -50,7 +50,7 @@ export function formatErrorMessage(error: unknown, fallback = "操作失败，�
     case "nickname_taken":
       return "这个昵称已经有人用了，换一个吧。";
     case "ai_busy":
-      return "AI 还在回复上一条，等它结束再问。";
+      return "房间里 AI 正在忙碌，请稍后再试。";
     case "ai_capacity":
       return "现在用 AI 的人太多，稍后再试。";
     default:

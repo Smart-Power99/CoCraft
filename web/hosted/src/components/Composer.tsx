@@ -59,8 +59,9 @@ type ComposerProps = {
   privateChat?: boolean;
   modelDialogue?: boolean;
   placeholder?: string;
-  streamingAiMessage: Message | null;
-  stoppingId: string | null;
+  streamingAiMessages: Message[];
+  aiConcurrency?: number;
+  stoppingIds: ReadonlySet<string>;
   onStopAi: (messageId: string) => Promise<void>;
   onSend: (
     text: string,
@@ -86,8 +87,9 @@ export function Composer({
   privateChat = false,
   modelDialogue = false,
   placeholder,
-  streamingAiMessage,
-  stoppingId,
+  streamingAiMessages,
+  aiConcurrency,
+  stoppingIds,
   onStopAi,
   onSend,
   onFocusInput,
@@ -356,9 +358,13 @@ export function Composer({
   const privateModelError = source === "own"
     ? !own?.baseURL || !own.chatModel ? "你的网关还没设置完整。" : ""
     : !defaultAvailable ? "管理员还没有配置默认模型。" : "";
+  const activeStreamingCount = streamingAiMessages.length;
+  const maxConcurrency = privateChat ? 1 : Math.max(1, aiConcurrency ?? 3);
+  const singleStreaming = streamingAiMessages[0] ?? null;
+  const atConcurrencyLimit = !privateChat && activeStreamingCount >= maxConcurrency;
   let precheck = "";
   if (askAi) {
-    if (streamingAiMessage && !privateChat) precheck = "CoCraft AI 正在回复上一条，请稍等。";
+    if (atConcurrencyLimit) precheck = `AI 正在回答 ${activeStreamingCount}/${maxConcurrency}，稍等一下`;
     else if (privateChat && privateModelError) precheck = privateModelError;
     else if ((!privateChat || source === "default") && quota.used >= quota.limit) precheck = "今天的共享 AI 额度已用完。";
   }
@@ -367,7 +373,7 @@ export function Composer({
   const firstUploadError = draftAttachments.find(item => item.status === "error") ?? null;
   const allAttachmentsReady = draftAttachments.every(item => item.status === "uploaded" && item.uploaded !== null);
   const canSend = (length > 0 || (canAttach && hasAttachments)) && length <= MAX_LENGTH && !precheck
-    && !(privateChat && streamingAiMessage) && (!canAttach || allAttachmentsReady)
+    && !(privateChat && activeStreamingCount > 0) && (!canAttach || allAttachmentsReady)
     && (!mentioned || Boolean(trimmed.replace(mention, "$1").trim()));
   const showVisionHint = askAi && hasAttachments && !me.model.vision && !precheck;
 
@@ -436,8 +442,15 @@ export function Composer({
     else void triggerSend();
   }
 
-  const canStopAi = streamingAiMessage && (role === "owner" || streamingAiMessage.author?.id === me.id);
-  const isStopping = streamingAiMessage !== null && stoppingId === streamingAiMessage.id;
+  const stoppableStreaming = streamingAiMessages.filter(
+    item => role === "owner" || item.author?.id === me.id,
+  );
+  const singleStopTarget = stoppableStreaming.length === 1 && activeStreamingCount === 1
+    ? stoppableStreaming[0]!
+    : null;
+  const canStopPrivate = Boolean(singleStreaming && (role === "owner" || singleStreaming.author?.id === me.id));
+  const isStoppingPrivate = Boolean(singleStreaming && stoppingIds.has(singleStreaming.id));
+  const isStoppingSingle = Boolean(singleStopTarget && stoppingIds.has(singleStopTarget.id));
 
   const imagePickButton = canAttach && <>
     <input ref={fileInputRef} type="file" accept="image/*" multiple className="sr-only" tabIndex={-1}
@@ -543,15 +556,15 @@ export function Composer({
         {length} / {MAX_LENGTH}
       </span>
     )}
-    {privateChat && streamingAiMessage && canStopAi ? (
+    {privateChat && singleStreaming && canStopPrivate ? (
       <button type="button" className="btn btn--danger-outline btn--compact personal-run__stop"
-        aria-label={isStopping ? "正在停止" : "停止生成"}
-        title={modelDialogue ? (isStopping ? "正在停止" : "停止生成") : undefined}
-        disabled={isStopping} onClick={() => void onStopAi(streamingAiMessage.id)}>
+        aria-label={isStoppingPrivate ? "正在停止" : "停止生成"}
+        title={modelDialogue ? (isStoppingPrivate ? "正在停止" : "停止生成") : undefined}
+        disabled={isStoppingPrivate} onClick={() => void onStopAi(singleStreaming.id)}>
         {modelDialogue && <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
           <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" />
         </svg>}
-        <span className={modelDialogue ? "sr-only" : undefined}>{isStopping ? "停止中…" : "停止"}</span>
+        <span className={modelDialogue ? "sr-only" : undefined}>{isStoppingPrivate ? "停止中…" : "停止"}</span>
       </button>
     ) : (
       <button type="button" className={`composer__send${askAi ? " is-ai" : ""}`}
@@ -568,17 +581,21 @@ export function Composer({
 
   return (
     <div className="composer-wrap">
-      {streamingAiMessage && !privateChat && (
+      {activeStreamingCount > 0 && !privateChat && (
         <div className="ai-status-bar" role="status">
           <div className="ai-status-bar__inner">
             <div className="ai-status-bar__left">
               <span className="ai-status-dot" aria-hidden="true" />
-              <span className="ai-status-bar__text">CoCraft AI 正在回复</span>
+              <span className="ai-status-bar__text">
+                {activeStreamingCount > 1
+                  ? `CoCraft AI 正在回答 ${activeStreamingCount}/${maxConcurrency}`
+                  : "CoCraft AI 正在回复"}
+              </span>
             </div>
-            {canStopAi && (
+            {singleStopTarget && (
               <button type="button" className="btn btn--danger-outline btn--compact ai-status-bar__stop"
-                disabled={isStopping} onClick={() => void onStopAi(streamingAiMessage.id)}>
-                {isStopping ? "正在停止…" : "停止"}
+                disabled={isStoppingSingle} onClick={() => void onStopAi(singleStopTarget.id)}>
+                {isStoppingSingle ? "正在停止…" : "停止"}
               </button>
             )}
           </div>
@@ -620,7 +637,7 @@ export function Composer({
             </div>}
             {precheck && <div className="composer__notice composer__notice--warn" role="status">
               <span>{precheck}</span>
-              {privateChat && userGatewayAllowed && !streamingAiMessage && (
+              {privateChat && userGatewayAllowed && activeStreamingCount === 0 && (
                 <button type="button" className="btn-link btn-link--compact" onClick={() => navigate("/settings")}>去设置</button>
               )}
             </div>}

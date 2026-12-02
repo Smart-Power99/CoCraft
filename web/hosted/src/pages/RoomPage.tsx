@@ -44,8 +44,8 @@ export function RoomPage({ roomId, isDesktop, studio = false, modelDialogue = fa
     loadingMore,
     revoked,
     connectionStatus,
-    stoppingId,
-    streamingAiMessage,
+    stoppingIds,
+    streamingAiMessages,
     reload,
     loadOlderMessages,
     sendMessage,
@@ -57,6 +57,7 @@ export function RoomPage({ roomId, isDesktop, studio = false, modelDialogue = fa
     rateReply,
     approveAiProposal,
     renameRoom,
+    updateRoomConcurrency,
     changeMemberRole,
     removeMember,
     leaveRoom,
@@ -270,12 +271,14 @@ export function RoomPage({ roomId, isDesktop, studio = false, modelDialogue = fa
         skills={skills}
         hasMore={hasMore}
         loadingMore={loadingMore}
-        hasStreamingAi={streamingAiMessage !== null}
+        hasStreamingAi={privateChat && streamingAiMessages.length > 0}
+        stoppingIds={stoppingIds}
         scrollRef={timelineScrollRef}
         isNearBottomRef={isNearBottomRef}
         onLoadOlder={loadOlderMessages}
         onRetryPending={(cid) => void retryPendingMessage(cid)}
         onRetryAi={handleRetryAi}
+        onStopAi={privateChat ? undefined : stopAi}
         onApproveAi={privateChat ? undefined : approveAiProposal}
         onOpenInvites={openInvites}
         privateChat={privateChat}
@@ -298,8 +301,9 @@ export function RoomPage({ roomId, isDesktop, studio = false, modelDialogue = fa
         roomId={room.id}
         privateChat={privateChat}
         modelDialogue={modelDialogue}
-        streamingAiMessage={streamingAiMessage}
-        stoppingId={stoppingId}
+        streamingAiMessages={streamingAiMessages}
+        aiConcurrency={room.aiConcurrency}
+        stoppingIds={stoppingIds}
         onStopAi={stopAi}
         onSend={sendMessage}
         onFocusInput={handleFocusInput}
