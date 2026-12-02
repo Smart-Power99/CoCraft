@@ -21,7 +21,7 @@ test("首次设置只创建一个管理员，持久化的是密码哈希和会�
   assert.equal(me.name, "Team");
   assert.equal(me.isAdmin, true);
   assert.deepEqual(me.model, {
-    source: "default", defaultAvailable: false, userGatewayAllowed: true, own: null,
+    source: "default", defaultAvailable: false, vision: false, userGatewayAllowed: true, own: null,
     quota: { used: 0, limit: 30, resetsAt: me.model.quota.resetsAt },
   });
   assert.match(me.model.quota.resetsAt, /T16:00:00\.000Z$/);
@@ -31,7 +31,7 @@ test("首次设置只创建一个管理员，持久化的是密码哈希和会�
   assert.deepEqual((await app.call("/api/me", "GET", undefined, created.cookie)).data, { me });
 
   app.withDatabase(db => {
-    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 7);
+    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 8);
     const user = db.prepare("SELECT nickname_key, password_hash FROM users").get();
     assert.equal(user.nickname_key, "team");
     assert.match(user.password_hash, /^scrypt\$32768\$8\$1\$[A-Za-z0-9_-]{22}\$[A-Za-z0-9_-]{43}$/);
@@ -128,6 +128,7 @@ test("Hosted 静态资源支持 SPA 回退、CSP、缓存和 gzip", { timeout: 1
   assert.equal(html.status, 200);
   assert.match(html.data, /CoCraft hosted/);
   assert.equal(html.headers.get("Cache-Control"), "no-store");
+  assert.match(html.headers.get("Content-Security-Policy"), /img-src 'self' data: blob:/);
   assert.match(html.headers.get("Content-Security-Policy"), /form-action 'self'; frame-ancestors 'none'/);
   assert.equal(html.headers.get("Referrer-Policy"), "no-referrer");
   assert.equal(html.headers.get("X-Frame-Options"), "DENY");
@@ -158,7 +159,7 @@ test("个人网关校验地址和换址密钥，数据库加密保存，响应�
   const result = await set(config);
   assert.equal(result.status, 200);
   assert.deepEqual(result.data.me.model.own, {
-    baseURL: "https://gateway.example.test/studio/v1", chatModel: "chat", hasApiKey: true, models: ["chat"],
+    baseURL: "https://gateway.example.test/studio/v1", chatModel: "chat", hasApiKey: true, models: ["chat"], vision: false,
   });
   const stored = app.withDatabase(db => db.prepare("SELECT gateway_key_enc FROM users").get().gateway_key_enc);
   assert.match(stored, /^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);

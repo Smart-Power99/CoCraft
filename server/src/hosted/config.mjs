@@ -25,12 +25,26 @@ const environment = common.extend({
   COCRAFT_DEFAULT_CHAT_MODEL: z.string().trim().default(""),
   COCRAFT_DEFAULT_REASONING_EFFORTS: z.string().transform(value => value.split(",").map(level => level.trim()).filter(Boolean))
     .pipe(reasoningEfforts).default([]),
+  COCRAFT_DEFAULT_VISION: flag(false),
   COCRAFT_DAILY_LIMIT: integer(30),
   COCRAFT_DAILY_TOTAL_LIMIT: integer(0),
   COCRAFT_ALLOW_USER_GATEWAY: flag(true),
   COCRAFT_ROOM_MAX_MEMBERS: integer(10, 1),
   COCRAFT_AI_CONCURRENCY: integer(4, 1),
   COCRAFT_TIMEZONE: z.string().trim().min(1).default("Asia/Shanghai"),
+  COCRAFT_STORAGE: z.enum(["local", "s3"]).default("local"),
+  COCRAFT_UPLOAD_MAX_BYTES: integer(10 * 1024 * 1024, 1),
+});
+const s3Environment = z.object({
+  COCRAFT_S3_ENDPOINT: z.string().trim().refine(value => {
+    const url = URL.parse(value);
+    return url && ["http:", "https:"].includes(url.protocol) && url.pathname === "/"
+      && !url.username && !url.password && !/[?#]/.test(value);
+  }),
+  COCRAFT_S3_BUCKET: z.string().trim().regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/),
+  COCRAFT_S3_ACCESS_KEY: z.string().trim().regex(/^[A-Za-z0-9_.-]+$/),
+  COCRAFT_S3_SECRET_KEY: z.string().min(1),
+  COCRAFT_S3_REGION: z.string().trim().regex(/^[A-Za-z0-9-]+$/).default("us-east-1"),
 });
 
 function parseEnv(schema, env) {
@@ -77,8 +91,21 @@ function defaultGateway(env) {
   const apiKey = env.COCRAFT_DEFAULT_GATEWAY_KEY;
   const chatModel = env.COCRAFT_DEFAULT_CHAT_MODEL;
   return baseURL && apiKey && chatModel
-    ? { baseURL, apiKey, chatModel, reasoningEfforts: [...new Set(env.COCRAFT_DEFAULT_REASONING_EFFORTS)] }
+    ? { baseURL, apiKey, chatModel, reasoningEfforts: [...new Set(env.COCRAFT_DEFAULT_REASONING_EFFORTS)], vision: env.COCRAFT_DEFAULT_VISION }
     : null;
+}
+
+function storageConfig(driver, env) {
+  if (driver === "local") return { driver };
+  const vars = parseEnv(s3Environment, coCraftEnv(env));
+  return {
+    driver,
+    endpoint: new URL(vars.COCRAFT_S3_ENDPOINT).origin,
+    bucket: vars.COCRAFT_S3_BUCKET,
+    accessKey: vars.COCRAFT_S3_ACCESS_KEY,
+    secretKey: vars.COCRAFT_S3_SECRET_KEY,
+    region: vars.COCRAFT_S3_REGION,
+  };
 }
 
 export function readConfig(env = process.env) {
@@ -103,5 +130,7 @@ export function readConfig(env = process.env) {
     roomMaxMembers: vars.COCRAFT_ROOM_MAX_MEMBERS,
     aiConcurrency: vars.COCRAFT_AI_CONCURRENCY,
     timeZone,
+    storage: storageConfig(vars.COCRAFT_STORAGE, env),
+    uploadMaxBytes: vars.COCRAFT_UPLOAD_MAX_BYTES,
   };
 }

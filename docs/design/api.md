@@ -4,9 +4,9 @@
 
 ## 1. 约定
 
-- 所有接口都在 `/api` 下，请求和响应都是 UTF-8 JSON。时间使用 ISO 8601 格式的 UTC 字符串，ID 是 UUID 字符串。
+- 所有接口都在 `/api` 下。上传请求和图片读取响应使用原始图片字节，其他请求和响应使用 UTF-8 JSON。时间使用 ISO 8601 格式的 UTC 字符串，ID 是 UUID 字符串。
 - 鉴权靠 HttpOnly cookie `cocraft_session`。前端用 `fetch` 发请求即可，同源请求会自动带上 cookie。
-- **写请求**（POST/PUT/PATCH/DELETE）必须带 `Content-Type: application/json` 和一个 JSON 请求体，没有参数时传 `{}`。浏览器会自动带上 `Origin` 头，服务端据此校验来源。
+- **写请求**（POST/PUT/PATCH/DELETE）都要通过 `Origin` 校验。图片上传使用对应的图片 `Content-Type`，其他写请求使用 `application/json`，没有参数时传 `{}`。
 - 请求成功时返回 2xx。204 没有响应体。
 - 请求失败时，返回 HTTP 状态码和下面的结构：
 
@@ -25,6 +25,8 @@
 | `not_member` ★ | 403 | 已不是房间成员（被移出或已离开），显示"已不在房间"的拦截页 |
 | `not_found` ★ | 404 | 资源不存在；房间不存在时也显示拦截页 |
 | `invalid_input` | 400 | 参数校验没通过，message 会说明是哪一项 |
+| `upload_too_large` | 413 | 图片体积超过上传上限 |
+| `unsupported_media_type` | 415 | 图片格式不受支持，或与声明的类型不一致 |
 | `bad_origin` | 403 | 请求来源无效 |
 | `rate_limited` | 429 | 操作太频繁 |
 | `setup_done` | 409 | 已经完成首次设置，前端跳转到登录页 |
@@ -59,8 +61,9 @@
 | 昵称 | 1–20 个字符，去掉首尾空格并做 NFKC 规范化后计算；不能包含控制字符和 `@` |
 | 密码 | 8–128 个字符 |
 | 房间名 | 1–40 个字符 |
-| 消息正文 | 去掉首尾空格后 1–4000 个字符 |
+| 消息正文 | 去掉首尾空格后最多 4000 个字符，无附件时至少 1 个字符 |
 | `clientId` | 8–64 个字符，只能包含 `[A-Za-z0-9_-]` |
+| `attachments` | 最多 9 个互异的文件 ID，数组顺序为显示顺序 |
 
 ## 2. 数据结构（TypeScript）
 
@@ -68,13 +71,21 @@
 type Role = "owner" | "editor" | "viewer";          // 界面显示：房主 / 编辑 / 只读
 type UserRef = { id: string; name: string };
 
+type FileRef = {
+  id: string; mediaType: "image/jpeg" | "image/png" | "image/webp" | "image/gif";
+  size: number;                            // 清理元数据后的字节数
+  width: number; height: number;          // 像素
+  url: string;                             // "/api/files/<id>"，同源访问
+};
+
 type Me = {
   id: string; name: string; isAdmin: boolean;
   model: {
     source: "default" | "own";
     defaultAvailable: boolean;          // 管理员是否已配置默认模型
+    vision: boolean;                    // 当前选用的模型是否启用图片
     userGatewayAllowed: boolean;        // 是否允许填写自己的网关
-    own: { baseURL: string; chatModel: string; hasApiKey: boolean } | null;
+    own: { baseURL: string; chatModel: string; hasApiKey: boolean; vision: boolean } | null;
     quota: { used: number; limit: number; resetsAt: string };  // 今天的默认模型用量
   };
 };
@@ -86,7 +97,7 @@ type RoomSummary = {
   lastMessage: {
     kind: "user" | "ai" | "system";
     authorName: string | null;          // ai 消息为 "AI"；system 消息为 null
-    preview: string;                    // 服务端截断到 80 个字符，并把换行替换为空格
+    preview: string;                    // 最多 80 个字符，无正文时图片摘要为 "[图片]" 或 "[3 张图片]"
     createdAt: string;
   } | null;
   updatedAt: string;
@@ -105,6 +116,9 @@ type Message = {
   rev: number;                          // 最后一次变化的顺序号
   kind: "user" | "ai" | "system";
   text: string;                         // ai 消息生成中时，是目前已有的文本；system 消息是服务端拼好的中文，例如"阿周 加入了房间"
+  attachments: FileRef[];               // 按发送顺序，无附件时为 []
+  reasoning: string;                    // AI 思考内容，最多 32,000 个字符，按 Unicode 码点计。其他消息为 ""
+  reasoningMs: number | null;           // 从首段思考到首段正文的整数毫秒数。缺少首段思考或正文时为 null
   createdAt: string; updatedAt: string;
   author: UserRef | null;               // user：发言人；ai：提问人；system：触发人（可能为 null）
   clientId: string | null;              // 仅 user 消息
@@ -167,11 +181,13 @@ system 消息的 `data` 字段：
 | `GET /api/me` | — | `{ me }`；未登录时返回 401 |
 | `PATCH /api/me` | `{ nickname }` | `{ me }`（新昵称也是新的登录名） |
 | `PUT /api/me/password` | `{ currentPassword, newPassword }` | 204；该用户的其他会话全部失效 |
-| `PUT /api/me/model` | `{ source: "default" }`，或者 `{ source: "own", baseURL, chatModel, apiKey? }` | `{ me }`。`apiKey` 不传表示保留原密钥，传 `""` 表示清除 |
+| `PUT /api/me/model` | `{ source: "default" }`，或者 `{ source: "own", baseURL, chatModel, apiKey?, vision?: boolean }` | `{ me }`。`apiKey` 不传表示保留原密钥，传 `""` 表示清除 |
 | `POST /api/me/model/check` | `{ baseURL, apiKey? }` | `{ models: string[] }`。不传 apiKey 并且地址和已保存的相同时，使用已保存的密钥 |
 | `GET /api/skills` | — | `{ skills: Skill[] }` |
 
 登录、邀请注册和首次设置共用限流计数。已有个人网关密钥时，修改地址须提供 `apiKey`，可显式传 `""` 清空密钥。
+
+新建个人模型设置时，`vision` 默认关闭。地址和模型均相同时，省略 `vision` 会保留原设置。切换到默认模型时，已保存的个人设置仍可从 `me.model.own` 读取。
 
 ### 房间
 
@@ -179,15 +195,34 @@ system 消息的 `data` 字段：
 | --- | --- | --- |
 | `GET /api/rooms` | — | `{ rooms: RoomSummary[] }`，按 updatedAt 从新到旧排列 |
 | `POST /api/rooms` | `{ name }` | 201 `{ room: RoomSummary }`；创建者成为房主，并写入一条 `room.created` 消息 |
-| `GET /api/rooms/:id` | — | `{ room: { id, name, ownerId, createdAt }, role, members: Member[], messages: Message[], hasMore, rev }`。messages 是最近 50 条，按 seq 从旧到新排列；正在生成的 AI 消息带有当前已生成的文本；`rev` 是房间当前的计数器 |
+| `GET /api/rooms/:id` | — | `{ room: { id, name, ownerId, createdAt }, role, members: Member[], messages: Message[], hasMore, rev }`。messages 是最近 50 条，按 seq 从旧到新排列。正在生成的 AI 消息带有内存中的正文、思考和已确定的 `reasoningMs`。`rev` 是房间当前的计数器 |
 | `PATCH /api/rooms/:id` | `{ name }` | `{ room: { id, name, ownerId, createdAt } }`，只有房主可以操作 |
-| `GET /api/rooms/:id/messages?before=<seq>&limit=<1..100>` | — | `{ messages: Message[], hasMore }`，按 seq 从旧到新排列；limit 默认 50 |
-| `POST /api/rooms/:id/messages` | `{ clientId, text, askAi?: boolean, skill?: string }` | 201 `{ message, aiMessage: Message \| null }`。skill 只在 askAi 为 true 时有效，默认是 `"auto"`。**同一用户在同一房间重复提交相同的 clientId 时**，返回 200 和已有的那条消息，`aiMessage` 为 null |
+| `GET /api/rooms/:id/messages?before=<seq>&limit=<1..100>` | — | `{ messages: Message[], hasMore }`，按 seq 从旧到新排列。limit 默认 50。正在生成的消息与房间详情一样返回当前内容 |
+| `POST /api/rooms/:id/messages` | `{ clientId, text?: string, attachments?: string[], askAi?: boolean, skill?: string }` | 201 `{ message, aiMessage: Message \| null }`。skill 只在 askAi 为 true 时有效，默认是 `"auto"`。**同一用户在同一房间重复提交相同的 clientId 时**，返回 200 和已有的那条消息，`aiMessage` 为 null |
 | `POST /api/rooms/:id/read` | `{ seq }` | 204，把已读位置推进到 seq |
 | `POST /api/rooms/:id/ai/:messageId/stop` | `{}` | 202 `{}`，最终结果通过 SSE 推送 |
 | `POST /api/rooms/:id/ai/:messageId/retry` | `{}` | 201 `{ aiMessage }` |
 
-在首段文本到达前停止回复时，`status` 仍为 `stopped`，`text` 为空。主动停止计入默认模型额度；失败（包括服务重启中断）且尚未收到文本时，退还原扣费日期的额度。重试使用操作者的模型设置和额度，新消息沿用原提问人、`replyTo` 和技能。
+主动停止时，`status` 为 `stopped`，已生成的正文和思考都会保留。如果停止时仍处于思考阶段，`text` 为空，`reasoningMs` 为 `null`。模型正常结束但始终没有正文时，`status` 为 `failed`，错误码为 `empty_reply`，思考内容保留。
+
+主动停止计入默认模型额度。失败（包括服务重启中断）时，思考和文本片段都未收到才退还原扣费日期的额度。重试使用操作者的模型设置和额度，新消息沿用原提问人、`replyTo` 和技能。
+
+`skill: "auto"` 时，技能正文总长不超过 6,000 个字符会将所有技能的名称、说明和正文放入同一次模型请求。总长超过上限时，模型可先调用 `load_skill` 读取选中的技能，再生成回复。
+
+### 图片
+
+| 方法和路径 | 请求 | 响应 |
+| --- | --- | --- |
+| `POST /api/rooms/:id/uploads` | 图片原始字节，`Content-Type` 与图片格式一致 | 201 `{ file: FileRef }`，仅房主和编辑可以上传 |
+| `GET /api/files/:id` | 同源会话 cookie，可带 `If-None-Match` | 200 原始图片字节，或 304，响应体为空 |
+
+单张图片默认上限为 10 MiB，宽高各最多 16,384 像素。每人每天最多成功上传 200 张，按服务配置的时区计算。每人在所有房间中同时最多保留 20 张已上传、未发送的图片。超过任一数量上限返回 429 `rate_limited`。未发送的图片超过 24 小时后由后台任务清理。
+
+发消息时，`attachments` 使用上传返回的 `file.id`，可省略或发送空数组。每个文件必须由当前用户上传到本房间，且仍处于未发送状态，否则返回 400 `invalid_input`。有附件时可省略 `text` 或传空字符串。消息和附件绑定同时保存，按同一个 `clientId` 重试时返回原消息及其附件。发送响应、房间详情、分页历史和 SSE 的 `message` 都使用 `FileRef[]`。
+
+AI 上下文用 `[发了 N 张图片]` 标记带图消息。启用视觉后，服务端还会从 AI 上下文最近的 3 条消息中选最多 4 张图片直接发给模型，优先选择较新的消息，保留同一条消息里的附件顺序。
+
+读取时必须是文件所在房间的当前成员。未发送的图片只有上传者可以读取。权限校验先于 ETag 判断。响应包含图片的 `Content-Type`、`Content-Disposition: inline`、`X-Content-Type-Options: nosniff`、带引号的 SHA-256 `ETag` 和 `Cache-Control: private, no-cache`，使浏览器每次复用缓存时都复验成员权限。
 
 ### 成员
 
@@ -219,24 +254,27 @@ system 消息的 `data` 字段：
 
 1. `retry: 3000`
 2. **补发**：rev 大于起点的消息按 rev 顺序逐条发送。每条格式为 `id: <rev>`、`event: message`、`data: <Message JSON>`。如果需要补发的消息超过 500 条，改为只发送一条 `event: reset`，然后断开连接。
-3. **快照**：对房间里每条正在生成的 AI 消息，发送 `event: snapshot`，`data: { "id": "...", "text": "目前已生成的全文" }`，不带 id 行。
+3. **快照**：对房间里每条正在生成的 AI 消息发送 `event: snapshot`。`data` 为 `{ id, text, reasoning }`，包含截至当前的正文和思考。事件不带 id 行。
 4. **实时事件**：
 
 | event | 带 id 行 | data | 含义 |
 | --- | --- | --- | --- |
 | `message` | 是，值为 rev | Message | 消息新增或变化，客户端按 id 新增或覆盖 |
-| `delta` | 否 | `{ id, text }` | 给正在生成的 AI 消息**追加**一段文本 |
-| `snapshot` | 否 | `{ id, text }` | 用这段文本**替换**正在生成的 AI 消息的当前文本 |
+| `delta` | 否 | `{ id, text }` | 给正在生成的 AI 消息的 `text` **追加**一段正文 |
+| `reasoning` | 否 | `{ id, text }` | 给正在生成的 AI 消息的 `reasoning` **追加**一段思考 |
+| `snapshot` | 否 | `{ id, text, reasoning }` | **替换**正在生成的 AI 消息当前的正文和思考 |
 | `revoked` | 否 | `{ reason: "removed" \| "left" }` | 当前用户被移出或已离开房间，服务端随后断开 |
 | `reset` | 否 | `{ reason }` | 客户端落后太多，需要重新 GET 房间 |
 | 注释 `: ping` | — | — | 每 20 秒发送一次的心跳 |
+
+`delta` 和 `reasoning` 都按 80 毫秒合并推送。生成结束时，`message` 提供完整的正文、思考和 `reasoningMs`。旧版客户端可继续处理已订阅的事件和已使用的字段。
 
 ### 客户端处理流程（规范）
 
 1. 调用 `GET /api/rooms/:id`，渲染页面，令 `lastRev = rev`。
 2. 建立连接：`new EventSource('/api/rooms/' + id + '/events?after=' + lastRev)`。
 3. 收到 `message`：按 id 新增或覆盖消息。如果本地有一条待确认消息的 clientId 与之相同，就用这条消息替换它。然后令 `lastRev = max(lastRev, Number(event.lastEventId))`。
-4. 收到 `delta`：如果对应消息处于 streaming 状态，就把文本追加上去；如果找不到这条消息，忽略即可，后面会有 snapshot。收到 `snapshot`：直接覆盖文本。
+4. 收到 `delta` 或 `reasoning` 时，把 `data.text` 分别追加到生成中消息的 `text` 或 `reasoning`。找不到消息时可忽略增量，重连会发送快照。收到 `snapshot` 时，用 `data.text` 和 `data.reasoning` 覆盖两个字段。
 5. 收到 `revoked`：关闭连接，显示"已不在房间"的拦截页。收到 `reset`：关闭连接，回到第 1 步。
 6. 断线时：EventSource 会自动重连并带上 Last-Event-ID。如果超过 1.5 秒仍未恢复连接，显示"连接已断开，正在重连…"。如果 `readyState` 变为 CLOSED（服务端返回了非 200），调用 `GET /api/rooms/:id` 判断原因：401 跳转登录页；403 或 404 显示拦截页；其他情况按 1、2、4、8 秒（最长 8 秒）退避，然后带上 `after=lastRev` 重新建立连接。页面从后台切回前台、而连接已经关闭时，立即重连。
 7. 离开房间页面时，关闭 EventSource。

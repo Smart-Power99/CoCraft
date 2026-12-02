@@ -1,5 +1,6 @@
 import { lookup } from "node:dns";
 import { BlockList, isIP } from "node:net";
+import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { Agent, fetch, Headers } from "undici";
 import { parseGatewayURL } from "../shared/litellm.mjs";
 import { fail } from "./http.mjs";
@@ -63,6 +64,13 @@ export function ownGatewayURL(value, { keepPath = false } = {}) {
   const url = new URL(value);
   if (keepPath && url.pathname !== "/") return url.href.replace(/\/+$/, "");
   return parseGatewayURL(value, { allowHTTP: () => false });
+}
+
+export function createChatModel({ baseURL, apiKey, chatModel, fetch: gatewayFetch = globalThis.fetch }) {
+  return createOpenAICompatible({
+    name: "litellm", baseURL, apiKey, includeUsage: true,
+    fetch: (url, init) => gatewayFetch(url, { ...init, redirect: "error" }),
+  }).chatModel(chatModel);
 }
 
 export function createUserGateway() {

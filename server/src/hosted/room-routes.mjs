@@ -21,11 +21,17 @@ function queryInteger(value, field, min = 0, max = Number.MAX_SAFE_INTEGER) {
   return number;
 }
 
-export function createRoomRoutes({ auth, rooms, invites, events, models, ai, content }) {
+export function createRoomRoutes({ auth, rooms, invites, messages, events, models, ai, content, files }) {
   return async function route({ path, url, req, res, body, authenticate, network }) {
     const { method } = req;
     if (path === "/api/rooms") {
-      if (method === "GET") return json(res, 200, { rooms: rooms.list(authenticate().user.id) });
+      if (method === "GET") {
+        const list = rooms.list(authenticate().user.id);
+        for (const { id, lastMessage } of list) {
+          if (lastMessage?.kind === "user" && !lastMessage.preview) lastMessage.preview = messages.imagePreview(id);
+        }
+        return json(res, 200, { rooms: list });
+      }
       if (method === "POST") {
         const { name } = await body(roomInput);
         const { room, message } = rooms.create(authenticate().user, name);
@@ -69,6 +75,10 @@ export function createRoomRoutes({ auth, rooms, invites, events, models, ai, con
     if (initial.room.private_chat && action === undefined && method !== "GET") fail("not_found");
     // A request can pause while reading its body. Mutations call access again
     // immediately before touching room state.
+    if (action === "uploads" && method === "POST") {
+      const file = await files.upload(req, initial, access);
+      return json(res, 201, { file });
+    }
     if (action === undefined) {
       if (method === "GET") {
         const { id, role, seq: rev } = initial.room;

@@ -25,3 +25,15 @@ export function getAvatarBucket(key: string): 1 | 2 | 3 | 4 | 5 {
   const index = (hash >>> 0) % 5;
   return (index + 1) as 1 | 2 | 3 | 4 | 5;
 }
+
+/**
+ * Deterministic 0..mod-1 bucket for CSS irregular bubble radius or subtle slip tilt.
+ */
+export function hashBucket(key: string, mod: number): number {
+  let hash = 2166136261;
+  for (let i = 0; i < key.length; i++) {
+    hash ^= key.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0) % mod;
+}

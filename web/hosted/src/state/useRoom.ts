@@ -6,6 +6,7 @@ import {
   type ChatBranch,
   type FeedbackVote,
   type LiveWorkEdit,
+  type PendingAttachment,
   type Member,
   type Message,
   type PendingMessage,
@@ -30,22 +31,51 @@ export type SendResult =
   | {
       ok: false;
       networkError: false;
-      restoreDraft: { text: string; askAi: boolean; skill: string | null };
+      restoreDraft: { text: string; askAi: boolean; skill: string | null; attachments: PendingAttachment[] };
       error: ApiError;
     };
 
 const BACKOFF_MS = [1000, 2000, 4000, 8000];
 
-function upsertMessage(list: Message[], incoming: Message, modelChat = false): Message[] {
+function revokeAttachmentPreviews(attachments: PendingAttachment[] | undefined) {
+  if (!attachments) return;
+  for (const item of attachments) {
+    if (item.previewUrl && item.previewUrl.startsWith("blob:")) {
+      URL.revokeObjectURL(item.previewUrl);
+    }
+  }
+}
+
+function normalizeMessage(m: Message): Message {
+  return {
+    ...m,
+    attachments: Array.isArray(m.attachments) ? m.attachments : [],
+    reasoning: typeof m.reasoning === "string" ? m.reasoning : "",
+    reasoningMs: typeof m.reasoningMs === "number" ? m.reasoningMs : null,
+  };
+}
+
+function upsertMessage(list: Message[], rawIncoming: Message, modelChat = false): Message[] {
+  const incoming = normalizeMessage(rawIncoming);
   const idx = list.findIndex((m) => m.id === incoming.id);
   if (idx >= 0) {
     const existing = list[idx]!;
     if (incoming.rev < existing.rev || (incoming.rev === existing.rev &&
-      incoming.status === "streaming" && existing.status === "streaming" && existing.text.length > incoming.text.length)) {
+      incoming.status === "streaming" && existing.status === "streaming" &&
+      existing.text.length > incoming.text.length && existing.reasoning.length > incoming.reasoning.length)) {
       return list;
     }
+    let merged = incoming;
+    if (incoming.rev === existing.rev && existing.status === "streaming" && incoming.status === "streaming") {
+      merged = {
+        ...incoming,
+        text: existing.text.length > incoming.text.length ? existing.text : incoming.text,
+        reasoning: existing.reasoning.length > incoming.reasoning.length ? existing.reasoning : incoming.reasoning,
+        reasoningMs: incoming.reasoningMs ?? existing.reasoningMs,
+      };
+    }
     const next = list.slice();
-    next[idx] = existing.branches && !incoming.branches ? { ...incoming, branches: existing.branches } : incoming;
+    next[idx] = existing.branches && !merged.branches ? { ...merged, branches: existing.branches } : merged;
     return next.sort((a, b) => a.seq - b.seq);
   }
   if (modelChat && incoming.replyTo !== (list.at(-1)?.id ?? null)) return list;
@@ -98,6 +128,8 @@ export function useRoom(roomId: string) {
   const esRef = useRef<EventSource | null>(null);
   const lastRevRef = useRef(0);
   const modelBranchRef = useRef<number | undefined>(undefined);
+  const roomIdRef = useRef(roomId);
+  const pendingAttachmentsRef = useRef<Map<string, PendingAttachment[]>>(new Map());
   const roomRef = useRef<RoomDetail | null>(null);
   const meRef = useRef(me);
   const connectionStatusRef = useRef<ConnectionStatus>("connected");
@@ -133,6 +165,20 @@ export function useRoom(roomId: string) {
       window.clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
     }
+  }, []);
+
+  roomIdRef.current = roomId;
+
+  const releasePendingPreviews = useCallback((clientId: string, revoke: boolean) => {
+    const list = pendingAttachmentsRef.current.get(clientId);
+    if (!list) return;
+    pendingAttachmentsRef.current.delete(clientId);
+    if (revoke) revokeAttachmentPreviews(list);
+  }, []);
+
+  useEffect(() => () => {
+    for (const list of pendingAttachmentsRef.current.values()) revokeAttachmentPreviews(list);
+    pendingAttachmentsRef.current.clear();
   }, []);
 
   const closeStream = useCallback(() => {
@@ -427,7 +473,7 @@ export function useRoom(roomId: string) {
       );
     });
 
-    es.addEventListener("snapshot", (event) => {
+    es.addEventListener("reasoning", (event) => {
       if (esRef.current !== es || !mountedRef.current) return;
       const msgEvent = event as MessageEvent<string>;
       let payload: { id: string; text: string };
@@ -438,7 +484,30 @@ export function useRoom(roomId: string) {
       }
       if (!payload.id || typeof payload.text !== "string") return;
       setMessages((prev) =>
-        prev.map((m) => (m.id === payload.id ? { ...m, text: payload.text } : m)),
+        prev.map((m) =>
+          m.id === payload.id && m.status === "streaming"
+            ? { ...m, reasoning: m.reasoning + payload.text }
+            : m,
+        ),
+      );
+    });
+
+    es.addEventListener("snapshot", (event) => {
+      if (esRef.current !== es || !mountedRef.current) return;
+      const msgEvent = event as MessageEvent<string>;
+      let payload: { id: string; text: string; reasoning?: string };
+      try {
+        payload = JSON.parse(msgEvent.data) as { id: string; text: string; reasoning?: string };
+      } catch {
+        return;
+      }
+      if (!payload.id || typeof payload.text !== "string") return;
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === payload.id
+            ? { ...m, text: payload.text, reasoning: payload.reasoning ?? m.reasoning }
+            : m,
+        ),
       );
     });
 
@@ -671,17 +740,25 @@ export function useRoom(roomId: string) {
       skill: string | null,
       reasoningEffort?: ReasoningEffort,
       parentId?: string | null,
+      attachments: PendingAttachment[] = [],
+      handoffOnPreconditionError = false,
     ): Promise<SendResult> => {
+      const targetRoomId = roomId;
+      const attachmentIds = attachments.map((item) => item.id);
       try {
-        const res = await api.postRoomMessage(roomId, {
+        const res = await api.postRoomMessage(targetRoomId, {
           clientId,
           text,
+          attachments: attachmentIds.length > 0 ? attachmentIds : undefined,
           askAi: askAi || undefined,
           skill: askAi ? (skill ?? undefined) : undefined,
           reasoningEffort,
           parentId,
         });
-        if (!mountedRef.current) return { ok: true };
+        releasePendingPreviews(clientId, true);
+        if (!mountedRef.current || roomIdRef.current !== targetRoomId) {
+          return { ok: true };
+        }
         setPendingMessages((prev) => prev.filter((p) => p.clientId !== clientId));
         setMessages((prev) => {
           let next = upsertMessage(prev, res.message, modelBranchRef.current !== undefined);
@@ -696,7 +773,10 @@ export function useRoom(roomId: string) {
         scheduleRefreshRooms();
         return { ok: true };
       } catch (err) {
-        if (!mountedRef.current) return { ok: false, networkError: true };
+        if (!mountedRef.current || roomIdRef.current !== targetRoomId) {
+          releasePendingPreviews(clientId, true);
+          return { ok: false, networkError: true };
+        }
         if (isApiError(err)) {
           if (err.code === "network_error") {
             setPendingMessages((prev) =>
@@ -706,21 +786,23 @@ export function useRoom(roomId: string) {
             return { ok: false, networkError: true };
           }
           if (err.status === 401) {
+            releasePendingPreviews(clientId, true);
             setPendingMessages((prev) => prev.filter((p) => p.clientId !== clientId));
             handleUnauthenticated(true);
             return {
               ok: false,
               networkError: false,
-              restoreDraft: { text, askAi, skill },
+              restoreDraft: { text, askAi, skill, attachments: [] },
               error: err,
             };
           }
           if (err.code === "not_member" || err.code === "not_found") {
+            releasePendingPreviews(clientId, true);
             enterRevoked("not_found");
             return {
               ok: false,
               networkError: false,
-              restoreDraft: { text, askAi, skill },
+              restoreDraft: { text, askAi, skill, attachments: [] },
               error: err,
             };
           }
@@ -734,11 +816,17 @@ export function useRoom(roomId: string) {
           ) {
             void refreshMe();
           }
+          releasePendingPreviews(clientId, !handoffOnPreconditionError);
           setPendingMessages((prev) => prev.filter((p) => p.clientId !== clientId));
           return {
             ok: false,
             networkError: false,
-            restoreDraft: { text, askAi, skill },
+            restoreDraft: {
+              text,
+              askAi,
+              skill,
+              attachments: handoffOnPreconditionError ? attachments : [],
+            },
             error: err,
           };
         }
@@ -754,6 +842,7 @@ export function useRoom(roomId: string) {
       enterRevoked,
       handleUnauthenticated,
       refreshMe,
+      releasePendingPreviews,
       reportGlobalQuotaExhausted,
       roomId,
       scheduleRefreshRooms,
@@ -761,12 +850,22 @@ export function useRoom(roomId: string) {
   );
 
   const sendMessage = useCallback(
-    async (text: string, askAi: boolean, skill: string | null, reasoningEffort?: ReasoningEffort): Promise<SendResult> => {
+    async (
+      text: string,
+      askAi: boolean,
+      skill: string | null,
+      reasoningEffort?: ReasoningEffort,
+      attachments: PendingAttachment[] = [],
+    ): Promise<SendResult> => {
       const clientId = generateClientId();
       const parentId = modelBranchRef.current === undefined ? undefined : messages.at(-1)?.id ?? null;
+      if (attachments.length > 0) {
+        pendingAttachmentsRef.current.set(clientId, attachments);
+      }
       const pending: PendingMessage = {
         clientId,
         text,
+        attachments,
         askAi,
         skill: askAi ? skill : null,
         reasoningEffort,
@@ -775,7 +874,7 @@ export function useRoom(roomId: string) {
         state: "sending",
       };
       setPendingMessages((prev) => [...prev, pending]);
-      return submitMessageWithClientId(clientId, text, askAi, skill, reasoningEffort, parentId);
+      return submitMessageWithClientId(clientId, text, askAi, skill, reasoningEffort, parentId, attachments);
     },
     [messages, submitMessageWithClientId],
   );
@@ -787,7 +886,15 @@ export function useRoom(roomId: string) {
       setPendingMessages((prev) =>
         prev.map((p) => (p.clientId === clientId ? { ...p, state: "sending" } : p)),
       );
-      return submitMessageWithClientId(target.clientId, target.text, target.askAi, target.skill, target.reasoningEffort, target.parentId);
+      return submitMessageWithClientId(
+        target.clientId,
+        target.text,
+        target.askAi,
+        target.skill,
+        target.reasoningEffort,
+        target.parentId,
+        target.attachments,
+      );
     },
     [pendingMessages, submitMessageWithClientId],
   );

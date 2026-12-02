@@ -1,15 +1,14 @@
 import {
   ApiError,
   type ChatBranch,
-  type ChatSummary,
-  type Invite,
+  type ChatSummary,  type FileRef,
+  type ImageMediaType,  type Invite,
   type InvitePreview,
   type FeedbackVote,
   type Me,
   type Member,
   type Message,
-  type ReasoningEffort,
-  type RoomDetail,
+  type ReasoningEffort,  type RoomDetail,
   type RoomAgentConfig,
   type RoomSnapshotResponse,
   type RoomSummary,
@@ -71,20 +70,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   }
 
   if (!response.ok) {
-    const errObj =
-      parsed &&
-      typeof parsed === "object" &&
-      "error" in parsed &&
-      parsed.error &&
-      typeof parsed.error === "object"
-        ? (parsed.error as { code?: unknown; message?: unknown })
-        : null;
-    const code = typeof errObj?.code === "string" ? errObj.code : `http_${response.status}`;
-    const message =
-      typeof errObj?.message === "string" && errObj.message.trim()
-        ? errObj.message
-        : defaultMessageForStatus(response.status);
-    throw new ApiError(response.status, code, message);
+    throw parseErrorPayload(response.status, parsed);
   }
 
   return parsed as T;
@@ -94,9 +80,114 @@ function defaultMessageForStatus(status: number): string {
   if (status === 401) return "登录已过期，请重新登录。";
   if (status === 403) return "当前没有权限执行这个操作。";
   if (status === 404) return "找不到对应的内容。";
+  if (status === 413) return "图片体积超过上传上限。";
+  if (status === 415) return "仅支持 JPEG、PNG、WebP 和 GIF 图片。";
   if (status === 429) return "操作太频繁，请稍后再试。";
   if (status >= 500) return "服务器暂时出错，请稍后再试。";
   return `请求失败（HTTP ${status}）。`;
+}
+
+function parseErrorPayload(status: number, parsed: unknown): ApiError {
+  const errObj =
+    parsed &&
+    typeof parsed === "object" &&
+    "error" in parsed &&
+    parsed.error &&
+    typeof parsed.error === "object"
+      ? (parsed.error as { code?: unknown; message?: unknown })
+      : null;
+  const code = typeof errObj?.code === "string" ? errObj.code : `http_${status}`;
+  const message =
+    typeof errObj?.message === "string" && errObj.message.trim()
+      ? errObj.message
+      : defaultMessageForStatus(status);
+  return new ApiError(status, code, message);
+}
+
+type UploadOptions = {
+  signal?: AbortSignal;
+  onProgress?: (percent: number) => void;
+};
+
+function uploadRawImage(
+  path: string,
+  blob: Blob,
+  mediaType: ImageMediaType,
+  options: UploadOptions = {},
+): Promise<{ file: FileRef }> {
+  const { signal, onProgress } = options;
+  if (signal?.aborted) {
+    return Promise.reject(new DOMException("Aborted", "AbortError"));
+  }
+
+  return new Promise<{ file: FileRef }>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    let settled = false;
+
+    const cleanup = () => {
+      signal?.removeEventListener("abort", handleAbort);
+    };
+
+    const failWith = (error: unknown) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    };
+
+    const handleAbort = () => {
+      xhr.abort();
+      failWith(new DOMException("Aborted", "AbortError"));
+    };
+
+    signal?.addEventListener("abort", handleAbort, { once: true });
+
+    xhr.open("POST", path, true);
+    xhr.setRequestHeader("Content-Type", mediaType);
+
+    xhr.upload.onprogress = (event) => {
+      if (settled || !event.lengthComputable || event.total <= 0) return;
+      const pct = Math.min(99, Math.max(0, Math.round((event.loaded / event.total) * 100)));
+      onProgress?.(pct);
+    };
+
+    xhr.onload = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+
+      let parsed: unknown = null;
+      if (xhr.responseText) {
+        try {
+          parsed = JSON.parse(xhr.responseText);
+        } catch {
+          parsed = null;
+        }
+      }
+
+      if (xhr.status >= 200 && xhr.status < 300) {
+        if (parsed && typeof parsed === "object" && "file" in parsed) {
+          onProgress?.(100);
+          resolve(parsed as { file: FileRef });
+          return;
+        }
+        reject(new ApiError(xhr.status, "invalid_response", "上传响应格式异常，请重试。"));
+        return;
+      }
+
+      reject(parseErrorPayload(xhr.status, parsed));
+    };
+
+    xhr.onerror = () => {
+      failWith(new ApiError(0, "network_error", "网络连接失败，请检查网络后重试。"));
+    };
+
+    xhr.onabort = () => {
+      failWith(new DOMException("Aborted", "AbortError"));
+    };
+
+    xhr.send(blob);
+  });
 }
 
 export const api = {
@@ -269,7 +360,8 @@ export const api = {
     id: string,
     payload: {
       clientId: string;
-      text: string;
+      text?: string;
+      attachments?: string[];
       askAi?: boolean;
       skill?: string;
       reasoningEffort?: ReasoningEffort;
@@ -280,6 +372,20 @@ export const api = {
       method: "POST",
       body: payload,
     });
+  },
+
+  uploadRoomImage(
+    roomId: string,
+    blob: Blob,
+    mediaType: ImageMediaType,
+    options?: UploadOptions,
+  ): Promise<{ file: FileRef }> {
+    return uploadRawImage(
+      `/api/rooms/${encodeURIComponent(roomId)}/uploads`,
+      blob,
+      mediaType,
+      options,
+    );
   },
 
   markRoomRead(id: string, seq: number): Promise<void> {

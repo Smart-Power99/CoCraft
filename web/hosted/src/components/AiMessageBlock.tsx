@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { reasoningEffortLabels, type Message, type Skill } from "../api/types";
@@ -11,6 +11,20 @@ import { ModelReplyControls, ReplyBranchPicker, type ModelReplyAction } from "./
 import { PersonalRunStatus } from "./PersonalRunStatus";
 
 const actionLabels = { notes: "整理聊天笔记", generate: "生成作品草稿", revise: "生成更新版本" };
+
+function computeElapsedSeconds(createdAt: string, nowMs: number): number {
+  const createdMs = Date.parse(createdAt);
+  if (!Number.isFinite(createdMs)) return 0;
+  return Math.max(0, Math.floor((nowMs - createdMs) / 1000));
+}
+
+function formatReasoningSummary(reasoningMs: number | null): string {
+  if (reasoningMs === null || !Number.isFinite(reasoningMs) || reasoningMs < 0) {
+    return "思考过程";
+  }
+  const seconds = Math.max(1, Math.round(reasoningMs / 1000));
+  return `思考了 ${seconds} 秒`;
+}
 const modelErrors = new Set(["gateway_error", "model_error", "model_not_configured", "default_model_unavailable",
   "quota_exceeded", "quota_exceeded_global", "user_gateway_disabled"]);
 
@@ -44,7 +58,11 @@ export function AiMessageBlock({
   const [approvalError, setApprovalError] = useState("");
   const [actionPending, setActionPending] = useState(false);
   const [actionError, setActionError] = useState("");
+  const [reasoningExpanded, setReasoningExpanded] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const copyTimerRef = useRef<number | null>(null);
+  const reasoningScrollRef = useRef<HTMLDivElement | null>(null);
+  const reasoningPanelId = useId();
 
   useEffect(() => {
     return () => {
@@ -53,6 +71,7 @@ export function AiMessageBlock({
       }
     };
   }, []);
+
 
   const skill = message.skill;
   const skillLabel = skill && skill !== "auto" && skill !== "none"
@@ -67,6 +86,28 @@ export function AiMessageBlock({
   const isStopped = status === "stopped";
   const isFailed = status === "failed";
   const hasText = message.text.length > 0;
+  // 个人对话与模型对话不展示思考文本，只有房间公开回复带思考过程。
+  const reasoning = privateChat || modelDialogue ? "" : message.reasoning ?? "";
+  const hasReasoning = reasoning.length > 0;
+  const isThinking = isStreaming && !hasText && hasReasoning;
+  useEffect(() => {
+    if (!isThinking) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isThinking]);
+
+  useLayoutEffect(() => {
+    if (!isThinking) return;
+    const el = reasoningScrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [isThinking, reasoning]);
+
+  const thinkingSeconds = isThinking ? computeElapsedSeconds(message.createdAt, nowMs) : 0;
+  const reasoningSummary = formatReasoningSummary(message.reasoningMs ?? null);
   const showWriting = isStreaming && privateChat && hasText;
   const effort = privateChat ? message.data?.reasoningEffort : undefined;
   const reasoningTokens = privateChat ? message.data?.reasoningTokens : undefined;
@@ -164,6 +205,47 @@ export function AiMessageBlock({
       </header>}
 
       <div className="ai-block__body">
+        {hasReasoning ? (
+          <div
+            className={`ai-reasoning${isThinking ? " ai-reasoning--thinking" : ""}`}
+            aria-label="思考过程"
+          >
+            {isThinking ? (
+              <>
+                <div className="ai-reasoning__head">正在思考 · {thinkingSeconds} 秒</div>
+                <div
+                  ref={reasoningScrollRef}
+                  className="ai-reasoning__draft ai-reasoning__draft--live"
+                >
+                  {reasoning}
+                </div>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="ai-reasoning__toggle"
+                  aria-expanded={reasoningExpanded}
+                  aria-controls={reasoningPanelId}
+                  onClick={() => setReasoningExpanded((prev) => !prev)}
+                >
+                  <span className="ai-reasoning__toggle-text">{reasoningSummary}</span>
+                  <span className="ai-reasoning__caret" aria-hidden="true">
+                    ▸
+                  </span>
+                </button>
+                {reasoningExpanded ? (
+                  <div
+                    id={reasoningPanelId}
+                    className="ai-reasoning__draft ai-reasoning__draft--full"
+                  >
+                    {reasoning}
+                  </div>
+                ) : null}
+              </>
+            )}
+          </div>
+        ) : null}
         {isStreaming && !hasText ? (
           privateChat ? (
             <PersonalRunStatus createdAt={message.createdAt} thinking={Boolean(message.data?.reasoningStarted)} />

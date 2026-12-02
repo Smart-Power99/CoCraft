@@ -1,21 +1,74 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { reasoningEffortLabels, type Me, type Message, type ReasoningEffort, type Role, type Skill } from "../api/types";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type ClipboardEvent,
+  type DragEvent,
+  type KeyboardEvent,
+} from "react";
+import { api } from "../api/client";
+import {
+  isApiError,
+  reasoningEffortLabels,
+  type FileRef,
+  type Me,
+  type Message,
+  type PendingAttachment,
+  type ReasoningEffort,
+  type Role,
+  type Skill,
+} from "../api/types";
+import { generateClientId } from "../lib/id";
+import {
+  MAX_ATTACHMENTS,
+  extractClipboardImages,
+  extractDropImages,
+  isSupportedImageCandidate,
+  prepareImageForUpload,
+} from "../lib/image";
 import { navigate } from "../lib/router";
 import { formatErrorMessage } from "../lib/validation";
 import type { SendResult } from "../state/useRoom";
+import { useApp } from "../state/AppContext";
+
+type ComposerAttachment = {
+  localId: string;
+  file: File | null;
+  previewUrl: string;
+  status: "preparing" | "uploading" | "uploaded" | "error";
+  progress: number;
+  uploaded: FileRef | null;
+  error: string | null;
+};
+
+function revokeBlobUrl(url: string | undefined) {
+  if (url && url.startsWith("blob:")) {
+    URL.revokeObjectURL(url);
+  }
+}
 
 type ComposerProps = {
   me: Me;
   role: Role;
   skills: Skill[];
   isDesktop: boolean;
+  roomId: string;
   privateChat?: boolean;
   modelDialogue?: boolean;
   placeholder?: string;
   streamingAiMessage: Message | null;
   stoppingId: string | null;
   onStopAi: (messageId: string) => Promise<void>;
-  onSend: (text: string, askAi: boolean, skill: string | null, effort?: ReasoningEffort) => Promise<SendResult>;
+  onSend: (
+    text: string,
+    askAi: boolean,
+    skill: string | null,
+    effort?: ReasoningEffort,
+    attachments?: PendingAttachment[],
+  ) => Promise<SendResult>;
   onFocusInput: () => void;
 };
 
@@ -29,6 +82,7 @@ export function Composer({
   role,
   skills: catalog,
   isDesktop,
+  roomId,
   privateChat = false,
   modelDialogue = false,
   placeholder,
@@ -46,6 +100,210 @@ export function Composer({
   const [selectedSkill, setSkill] = useState<string | null>(null);
   const [effortSelection, setEffortSelection] = useState<{ model: string; level: ReasoningEffort }>();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const draftAttachmentsRef = useRef<ComposerAttachment[]>([]);
+  const controllersRef = useRef<Map<string, AbortController>>(new Map());
+  const roomIdRef = useRef(roomId);
+  const roleRef = useRef(role);
+  const dragDepthRef = useRef(0);
+  const [draftAttachments, setDraftAttachments] = useState<ComposerAttachment[]>([]);
+  const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const { handleUnauthenticated } = useApp();
+
+  roomIdRef.current = roomId;
+  roleRef.current = role;
+  const canAttach = !modelDialogue;
+
+  const updateAttachment = useCallback(
+    (localId: string, updater: (item: ComposerAttachment) => ComposerAttachment) => {
+      setDraftAttachments(prev => {
+        let changed = false;
+        const next = prev.map(item => {
+          if (item.localId !== localId) return item;
+          changed = true;
+          return updater(item);
+        });
+        if (!changed) return prev;
+        draftAttachmentsRef.current = next;
+        return next;
+      });
+    },
+    [],
+  );
+
+  const cancelAndClearAttachments = useCallback(() => {
+    for (const controller of controllersRef.current.values()) controller.abort();
+    controllersRef.current.clear();
+    for (const item of draftAttachmentsRef.current) revokeBlobUrl(item.previewUrl);
+    draftAttachmentsRef.current = [];
+    setDraftAttachments([]);
+    setAttachmentNotice(null);
+  }, []);
+
+  const startUpload = useCallback(
+    async (localId: string, file: File) => {
+      if (roleRef.current === "viewer") return;
+      const prevController = controllersRef.current.get(localId);
+      if (prevController) prevController.abort();
+      const controller = new AbortController();
+      controllersRef.current.set(localId, controller);
+      const targetRoomId = roomIdRef.current;
+
+      updateAttachment(localId, item => ({ ...item, status: "preparing", progress: 0, error: null }));
+      try {
+        const prepared = await prepareImageForUpload(file, controller.signal);
+        if (controller.signal.aborted || roomIdRef.current !== targetRoomId) return;
+        updateAttachment(localId, item => ({ ...item, status: "uploading", progress: 0, error: null }));
+        const res = await api.uploadRoomImage(targetRoomId, prepared.blob, prepared.mediaType, {
+          signal: controller.signal,
+          onProgress: percent => {
+            if (controller.signal.aborted || roomIdRef.current !== targetRoomId) return;
+            updateAttachment(localId, item =>
+              item.status === "uploading" ? { ...item, progress: percent } : item);
+          },
+        });
+        if (controller.signal.aborted || roomIdRef.current !== targetRoomId) return;
+        updateAttachment(localId, item => ({
+          ...item, status: "uploaded", progress: 100, uploaded: res.file, error: null,
+        }));
+      } catch (err) {
+        if (controller.signal.aborted || (err instanceof DOMException && err.name === "AbortError")
+          || roomIdRef.current !== targetRoomId) return;
+        if (isApiError(err) && err.status === 401) {
+          handleUnauthenticated(true);
+          return;
+        }
+        const message = isApiError(err) ? formatErrorMessage(err)
+          : err instanceof Error && err.message ? err.message : "上传失败，请重试。";
+        updateAttachment(localId, item => ({ ...item, status: "error", error: message }));
+      } finally {
+        if (controllersRef.current.get(localId) === controller) controllersRef.current.delete(localId);
+      }
+    },
+    [handleUnauthenticated, updateAttachment],
+  );
+
+  const enqueueFiles = useCallback((candidates: File[], initialRejected = 0) => {
+    if (roleRef.current === "viewer") return;
+    const valid: File[] = [];
+    let rejected = initialRejected;
+    for (const file of candidates) {
+      if (isSupportedImageCandidate(file)) valid.push(file);
+      else rejected += 1;
+    }
+    const currentCount = draftAttachmentsRef.current.length;
+    const remaining = Math.max(0, MAX_ATTACHMENTS - currentCount);
+    if (valid.length === 0) {
+      if (rejected > 0) setAttachmentNotice("仅支持 JPEG、PNG、WebP 和 GIF 图片。");
+      return;
+    }
+    if (remaining === 0) {
+      setAttachmentNotice(`每条消息最多发送 ${MAX_ATTACHMENTS} 张图片。`);
+      return;
+    }
+    const accepted = valid.slice(0, remaining);
+    const overflow = valid.length - accepted.length;
+    if (overflow > 0 && rejected > 0) {
+      setAttachmentNotice(`每条消息最多发送 ${MAX_ATTACHMENTS} 张图片，已跳过不支持的文件和超出部分。`);
+    } else if (overflow > 0) {
+      setAttachmentNotice(`每条消息最多发送 ${MAX_ATTACHMENTS} 张图片，已保留前 ${MAX_ATTACHMENTS} 张。`);
+    } else if (rejected > 0) {
+      setAttachmentNotice("已跳过不支持的文件，仅支持 JPEG、PNG、WebP 和 GIF 图片。");
+    } else {
+      setAttachmentNotice(null);
+    }
+    const newItems: ComposerAttachment[] = accepted.map(file => ({
+      localId: generateClientId(), file, previewUrl: URL.createObjectURL(file),
+      status: "preparing", progress: 0, uploaded: null, error: null,
+    }));
+    const nextList = [...draftAttachmentsRef.current, ...newItems];
+    draftAttachmentsRef.current = nextList;
+    setDraftAttachments(nextList);
+    setSubmitError(undefined);
+    for (const item of newItems) {
+      if (item.file) void startUpload(item.localId, item.file);
+    }
+  }, [startUpload]);
+
+  const removeAttachment = useCallback((localId: string) => {
+    const controller = controllersRef.current.get(localId);
+    if (controller) {
+      controller.abort();
+      controllersRef.current.delete(localId);
+    }
+    const target = draftAttachmentsRef.current.find(item => item.localId === localId);
+    if (target) revokeBlobUrl(target.previewUrl);
+    setDraftAttachments(prev => {
+      const next = prev.filter(item => item.localId !== localId);
+      draftAttachmentsRef.current = next;
+      return next;
+    });
+    setAttachmentNotice(null);
+  }, []);
+
+  const retryAttachment = useCallback((localId: string) => {
+    const target = draftAttachmentsRef.current.find(item => item.localId === localId);
+    if (!target || !target.file || target.status !== "error") return;
+    setAttachmentNotice(null);
+    void startUpload(target.localId, target.file);
+  }, [startUpload]);
+
+  useEffect(() => {
+    setSubmitError(undefined);
+    return () => cancelAndClearAttachments();
+  }, [cancelAndClearAttachments, roomId]);
+
+  useEffect(() => {
+    if (role === "viewer") cancelAndClearAttachments();
+  }, [cancelAndClearAttachments, role]);
+
+  const handleFileInputChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const selected = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = "";
+    if (selected.length > 0) enqueueFiles(selected);
+  };
+
+  const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (role === "viewer") return;
+    const { files, rejectedCount, shouldPreventDefault } = extractClipboardImages(e.clipboardData);
+    if (files.length === 0 && rejectedCount === 0) return;
+    if (shouldPreventDefault) e.preventDefault();
+    enqueueFiles(files, rejectedCount);
+  };
+
+  const hasDraggedFiles = (e: DragEvent<HTMLDivElement>) =>
+    Array.from(e.dataTransfer.types).includes("Files");
+
+  const handleDragEnter = (e: DragEvent<HTMLDivElement>) => {
+    if (role === "viewer" || !hasDraggedFiles(e)) return;
+    e.preventDefault();
+    dragDepthRef.current += 1;
+    setIsDragging(true);
+  };
+
+  const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
+    if (role === "viewer" || !hasDraggedFiles(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+  };
+
+  const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    if (role === "viewer" || !hasDraggedFiles(e)) return;
+    e.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setIsDragging(false);
+  };
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    if (role === "viewer" || !hasDraggedFiles(e)) return;
+    e.preventDefault();
+    dragDepthRef.current = 0;
+    setIsDragging(false);
+    const { files, rejectedCount } = extractDropImages(e.dataTransfer);
+    if (files.length > 0 || rejectedCount > 0) enqueueFiles(files, rejectedCount);
+  };
+
   const trimmed = text.trim();
   const length = Array.from(trimmed).length;
   const mentioned = !privateChat && mention.test(trimmed);
@@ -71,8 +329,14 @@ export function Composer({
     else if (privateChat && privateModelError) precheck = privateModelError;
     else if ((!privateChat || source === "default") && quota.used >= quota.limit) precheck = "今天的共享 AI 额度已用完。";
   }
-  const canSend = length > 0 && length <= MAX_LENGTH && !precheck && !(privateChat && streamingAiMessage)
+  const hasAttachments = draftAttachments.length > 0;
+  const hasUploading = draftAttachments.some(item => item.status === "preparing" || item.status === "uploading");
+  const firstUploadError = draftAttachments.find(item => item.status === "error") ?? null;
+  const allAttachmentsReady = draftAttachments.every(item => item.status === "uploaded" && item.uploaded !== null);
+  const canSend = (length > 0 || (canAttach && hasAttachments)) && length <= MAX_LENGTH && !precheck
+    && !(privateChat && streamingAiMessage) && (!canAttach || allAttachmentsReady)
     && (!mentioned || Boolean(trimmed.replace(mention, "$1").trim()));
+  const showVisionHint = askAi && hasAttachments && !me.model.vision && !precheck;
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -82,12 +346,38 @@ export function Composer({
   }, [text]);
 
   async function triggerSend() {
-    if (!canSend) return;
+    if (!canSend) {
+      if (canAttach && hasUploading) setAttachmentNotice("图片还在上传，完成后即可发送。");
+      else if (canAttach && firstUploadError) setAttachmentNotice("有图片上传失败，请重试或移除后再发送。");
+      return;
+    }
+    const sendRoomId = roomIdRef.current;
+    const sendingAttachments: PendingAttachment[] = canAttach
+      ? draftAttachments.map(item => ({ ...item.uploaded!, previewUrl: item.previewUrl }))
+      : [];
     setSubmitError(undefined);
+    setAttachmentNotice(null);
     setText("");
-    const result = await onSend(trimmed, askAi, privateChat ? skill : null, effort);
+    // previewUrl 的所有权移交给 useRoom，这里不回收。
+    draftAttachmentsRef.current = [];
+    setDraftAttachments([]);
+    const result = await onSend(trimmed, askAi, privateChat ? skill : null, effort, sendingAttachments);
     if (!result.ok && !result.networkError) {
+      if (roomIdRef.current !== sendRoomId) {
+        for (const att of result.restoreDraft.attachments) revokeBlobUrl(att.previewUrl);
+        return;
+      }
       setText(draft => draft || result.restoreDraft.text);
+      if (result.restoreDraft.attachments.length > 0) {
+        const restored: ComposerAttachment[] = result.restoreDraft.attachments.map(att => ({
+          localId: generateClientId(), file: null, previewUrl: att.previewUrl ?? att.url,
+          status: "uploaded", progress: 100,
+          uploaded: { id: att.id, mediaType: att.mediaType, size: att.size, width: att.width, height: att.height, url: att.url },
+          error: null,
+        }));
+        draftAttachmentsRef.current = restored;
+        setDraftAttachments(restored);
+      }
       setSubmitError({
         text: formatErrorMessage(result.error),
         settings: privateChat && userGatewayAllowed &&
@@ -116,6 +406,21 @@ export function Composer({
   const canStopAi = streamingAiMessage && (role === "owner" || streamingAiMessage.author?.id === me.id);
   const isStopping = streamingAiMessage !== null && stoppingId === streamingAiMessage.id;
 
+  const imagePickButton = canAttach && <>
+    <input ref={fileInputRef} type="file" accept="image/*" multiple className="sr-only" tabIndex={-1}
+      aria-hidden="true" onChange={handleFileInputChange} />
+    <button type="button" className="image-pick-btn" disabled={draftAttachments.length >= MAX_ATTACHMENTS}
+      aria-label="选择图片" onClick={() => fileInputRef.current?.click()}>
+      <svg width="16" height="16" viewBox="0 0 18 18" fill="none" aria-hidden="true" focusable="false">
+        <rect x="2.2" y="3.2" width="13.6" height="11.6" rx="2" stroke="currentColor" strokeWidth="1.6" />
+        <circle cx="6.2" cy="7.2" r="1.3" fill="currentColor" />
+        <path d="M3.2 13.4L7.1 9.8L10 12.2L12.1 10.4L14.8 13.4" stroke="currentColor" strokeWidth="1.5"
+          strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+      <span>{hasAttachments ? `图片 ${draftAttachments.length}/${MAX_ATTACHMENTS}` : "图片"}</span>
+    </button>
+  </>;
+
   const tools = privateChat && <div className="composer__toolbar composer__toolbar--model">
     <button type="button" className="ask-ai-toggle" aria-expanded={showSkills}
       onClick={() => setShowSkills(value => !value)}>技能</button>
@@ -129,6 +434,8 @@ export function Composer({
         {reasoningEfforts.map(level => <option key={level} value={level}>思考 · {reasoningEffortLabels[level]}</option>)}
       </select>
     )}
+    {imagePickButton}
+    {hasUploading ? <span className="composer__toolbar-note">图片上传中…</span> : null}
   </div>;
   const skillPicker = privateChat && showSkills && <div className="skill-area">
     <div className="skill-strip" role="group" aria-label="选择技能">
@@ -157,8 +464,46 @@ export function Composer({
       }}
       onFocus={onFocusInput}
       onKeyDown={handleKeyDown}
+      onPaste={canAttach ? handlePaste : undefined}
     />
   </>;
+  const attachmentStrip = canAttach && hasAttachments ? (
+    <div className="composer-attachments" aria-label="待发送图片">
+      <div className="composer-attachments__strip" role="list">
+        {draftAttachments.map((item, idx) => (
+          <div key={item.localId} role="listitem"
+            className={`composer-thumb${item.status === "error" ? " is-error" : ""}${item.status === "preparing" || item.status === "uploading" ? " is-busy" : ""}`}>
+            <img src={item.previewUrl} alt={`待发送图片 ${idx + 1}`} className="composer-thumb__img" />
+            {item.status === "preparing" || item.status === "uploading" ? (
+              <div className="composer-thumb__progress" role="status">
+                <span className="composer-thumb__pct">
+                  {item.status === "preparing" ? "处理中" : `${item.progress}%`}
+                </span>
+                <span className="composer-thumb__bar" aria-hidden="true">
+                  <span className="composer-thumb__bar-fill"
+                    style={{ width: `${item.status === "preparing" ? 18 : Math.max(8, item.progress)}%` }} />
+                </span>
+              </div>
+            ) : null}
+            {item.status === "error" ? (
+              <div className="composer-thumb__error-mask">
+                {item.file ? (
+                  <button type="button" className="composer-thumb__retry"
+                    aria-label={`重新上传第 ${idx + 1} 张图片`} onClick={() => retryAttachment(item.localId)}>重试</button>
+                ) : <span className="composer-thumb__failed-label">失败</span>}
+              </div>
+            ) : null}
+            <button type="button" className="composer-thumb__remove"
+              aria-label={`移除第 ${idx + 1} 张图片`} onClick={() => removeAttachment(item.localId)}>×</button>
+          </div>
+        ))}
+      </div>
+      {firstUploadError?.error ? (
+        <p className="composer-attachments__err" role="alert">{firstUploadError.error}</p>
+      ) : null}
+    </div>
+  ) : null;
+
   const send = <div className="composer__send-col">
     {length > COUNT_THRESHOLD && (
       <span className={`composer__counter${length > MAX_LENGTH ? " is-over" : ""}`} aria-live="polite">
@@ -210,12 +555,33 @@ export function Composer({
       {role === "viewer" ? (
         <div className="viewer-bar" role="note">你是只读成员，可以查看讨论，不能发言。</div>
       ) : (
-        <div className="composer">
+        <div className={`composer${isDragging ? " is-dragging" : ""}`}
+          onDragEnter={canAttach ? handleDragEnter : undefined}
+          onDragOver={canAttach ? handleDragOver : undefined}
+          onDragLeave={canAttach ? handleDragLeave : undefined}
+          onDrop={canAttach ? handleDrop : undefined}>
           <div className="composer__inner">
+            {isDragging ? (
+              <div className="composer-drop-hint" aria-hidden="true"><span>松开即可添加图片</span></div>
+            ) : null}
             {!modelDialogue && <>{tools}{skillPicker}</>}
+            {attachmentStrip}
             {suggestMention && <div className="composer__mention">
               <button type="button" className="btn btn--secondary btn--compact"
                 onMouseDown={event => event.preventDefault()} onClick={insertMention}>@CoCraft AI</button>
+            </div>}
+            {showVisionHint && <div className="composer__notice composer__notice--warn" role="status">
+              <span>
+                {me.model.source === "own"
+                  ? "当前模型未开启看图，AI 只会看到文字和图片数量。"
+                  : "当前默认模型不支持看图，AI 只会看到文字和图片数量。"}
+              </span>
+              {me.model.source === "own" || userGatewayAllowed ? (
+                <button type="button" className="btn-link btn-link--compact" onClick={() => navigate("/settings")}>去设置</button>
+              ) : null}
+            </div>}
+            {attachmentNotice && <div className="composer__notice composer__notice--warn" role="status">
+              <span>{attachmentNotice}</span>
             </div>}
             {precheck && <div className="composer__notice composer__notice--warn" role="status">
               <span>{precheck}</span>

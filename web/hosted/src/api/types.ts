@@ -1,3 +1,4 @@
+
 export type Role = "owner" | "editor" | "viewer";
 
 export type UserRef = {
@@ -15,8 +16,20 @@ export const reasoningEffortLabels = {
   max: "最高",
 } as const;
 
-export type ReasoningEffort = keyof typeof reasoningEffortLabels;
+export type ReasoningEffort = keyof typeof reasoningEffortLabels;export type ImageMediaType = "image/jpeg" | "image/png" | "image/webp" | "image/gif";
 
+export type FileRef = {
+  id: string;
+  mediaType: ImageMediaType;
+  size: number;
+  width: number;
+  height: number;
+  url: string;
+};
+
+export type PendingAttachment = FileRef & {
+  previewUrl?: string;
+};
 export type Me = {
   id: string;
   name: string;
@@ -25,6 +38,7 @@ export type Me = {
   model: {
     source: "default" | "own";
     defaultAvailable: boolean;
+    vision: boolean;
     userGatewayAllowed: boolean;
     reasoningEfforts?: ReasoningEffort[];
     own: {
@@ -32,8 +46,7 @@ export type Me = {
       chatModel: string;
       models: string[];
       hasApiKey: boolean;
-      reasoningEffortsByModel?: Record<string, ReasoningEffort[]>;
-    } | null;
+      reasoningEffortsByModel?: Record<string, ReasoningEffort[]>;      vision: boolean;    } | null;
     quota: {
       used: number;
       limit: number;
@@ -150,7 +163,6 @@ export type SystemEvent =
   | "work.submitted"
   | "work.exported"
   | "notes.confirmed";
-
 export type AiStatus = "streaming" | "done" | "stopped" | "failed";
 export type FeedbackVote = "up" | "down";
 
@@ -167,6 +179,9 @@ export type Message = {
   rev: number;
   kind: "user" | "ai" | "system";
   text: string;
+  attachments: FileRef[];
+  reasoning: string;
+  reasoningMs: number | null;
   createdAt: string;
   updatedAt: string;
   author: UserRef | null;
@@ -227,8 +242,7 @@ export type RoomSnapshotResponse = {
 
 export type ChatBranch = Pick<RoomSnapshotResponse, "messages" | "hasMore" | "rev"> & {
   branchRevision: number;
-  anchorId: string | null;
-};
+  anchorId: string | null;};
 
 export type UpdateModelPayload =
   | { source: "default" }
@@ -241,11 +255,13 @@ export type UpdateModelPayload =
       reasoningEfforts?: ReasoningEffort[];
       activate: boolean;
       apiKey?: string;
+      vision?: boolean;
     };
 
 export type PendingMessage = {
   clientId: string;
   text: string;
+  attachments: PendingAttachment[];
   askAi: boolean;
   skill: string | null;
   reasoningEffort?: ReasoningEffort;

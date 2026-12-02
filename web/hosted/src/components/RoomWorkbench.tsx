@@ -155,7 +155,7 @@ function WorkbenchThread({ chatId, roomId, me, skills, isDesktop, canWrite, work
           const error = await chat.retryAi(id);
           if (error) setReplyError(formatErrorMessage(error));
         }} />
-      <Composer me={me} role="owner" skills={skills} isDesktop={isDesktop} privateChat
+      <Composer me={me} role="owner" skills={skills} isDesktop={isDesktop} roomId={roomId} privateChat
         placeholder="和 Agent 创作…" streamingAiMessage={chat.streamingAiMessage}
         stoppingId={chat.stoppingId} onStopAi={chat.stopAi} onSend={chat.sendMessage}
         onFocusInput={() => {

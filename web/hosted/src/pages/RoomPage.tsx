@@ -241,6 +241,7 @@ export function RoomPage({ roomId, isDesktop, studio = false, modelDialogue = fa
         role={role}
         skills={skills}
         isDesktop={isDesktop}
+        roomId={room.id}
         privateChat={privateChat}
         modelDialogue={modelDialogue}
         streamingAiMessage={streamingAiMessage}

@@ -34,7 +34,64 @@ HTTP 会明文传输密码、会话 cookie、邀请链接和消息。用 HTTP �
 ## 模型对话的思考强度
 
 平台模型通过 `COCRAFT_DEFAULT_REASONING_EFFORTS` 声明网关支持的档位，例如 `low,medium,high`。个人网关在「设置 → 模型管理 → 思考强度」为默认模型勾选档位，保存后可在「新对话」的输入区选择。每个模型的档位单独保存，留空时沿用网关默认配置。
+## 房间图片存储
 
+默认使用 `COCRAFT_STORAGE=local`，图片保存在 `$COCRAFT_DATA_DIR/files`，对应 Compose 的 `./data/files`。`COCRAFT_UPLOAD_MAX_BYTES` 默认是 `10485760`（10 MiB）。每天的上传限额按 `COCRAFT_TIMEZONE` 的自然日计算。默认模型支持图片输入时，可用 `COCRAFT_DEFAULT_VISION=1` 启用，默认值为 `0`。
+
+### 使用现有 MinIO
+
+在运行 MinIO 的服务器上，用已有的管理员凭据执行以下命令。示例使用 MinIO `RELEASE.2023-03-20T20-16-18Z` 和 mc `RELEASE.2023-03-20T17-17-53Z`。先在当前 shell 中设置供命令使用的 `MINIO_ADMIN_USER` 和 `MINIO_ADMIN_PASSWORD`。[mc 发布记录](https://github.com/minio/mc/releases/tag/RELEASE.2023-03-20T17-17-53Z)
+
+```sh
+umask 077
+COCRAFT_S3_USER=cocraft-app
+COCRAFT_S3_SECRET="$(openssl rand -hex 32)"
+mc alias set cocraft-admin http://127.0.0.1:9000 "$MINIO_ADMIN_USER" "$MINIO_ADMIN_PASSWORD" --api S3v4 --path on
+mc mb --ignore-existing cocraft-admin/cocraft
+
+cat > cocraft-images-policy.json <<'JSON'
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": ["arn:aws:s3:::cocraft"] },
+    {
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"],
+      "Resource": ["arn:aws:s3:::cocraft/rooms/*"]
+    }
+  ]
+}
+JSON
+
+mc admin user add cocraft-admin "$COCRAFT_S3_USER" "$COCRAFT_S3_SECRET"
+mc admin policy create cocraft-admin cocraft-images ./cocraft-images-policy.json
+mc admin policy attach cocraft-admin cocraft-images --user "$COCRAFT_S3_USER"
+```
+
+`s3:ListBucket` 用于启动时的 `HeadBucket` 检查。对象权限只覆盖 `cocraft/rooms/`。在 CoCraft 的 `.env` 中填写专用账号及其刚生成的密钥。[MinIO HeadBucket 实现](https://github.com/minio/minio/blob/RELEASE.2023-03-20T20-16-18Z/cmd/bucket-handlers.go#L1140-L1171)
+
+```dotenv
+COCRAFT_STORAGE=s3
+COCRAFT_S3_ENDPOINT=http://127.0.0.1:9000
+COCRAFT_S3_BUCKET=cocraft
+COCRAFT_S3_ACCESS_KEY=cocraft-app
+COCRAFT_S3_SECRET_KEY=<COCRAFT_S3_SECRET 的值>
+COCRAFT_S3_REGION=us-east-1
+```
+
+应用和 MinIO 直接运行在同一台主机上时可使用上述回环地址。使用 Compose 默认网络时，地址应填写 app 容器可达的 MinIO 内网地址。MinIO 只监听 Linux 宿主机回环时，可以用下面的 Compose 覆盖文件让 app 使用宿主机网络，或者按「不用 Docker」直接启动应用。宿主机网络下，默认网关也应填写宿主机可达的地址。[Docker 宿主机网络](https://docs.docker.com/engine/network/drivers/host/)
+
+```yaml
+# compose.host.yml
+services:
+  app:
+    network_mode: host
+    ports: !reset []
+    environment:
+      PORT: "${PORT:-4318}"
+```
+
+使用覆盖文件时运行 `docker compose -f docker-compose.yml -f compose.host.yml up -d app`。CoCraft 启动时检查桶的连通性和权限。浏览器统一通过 CoCraft API 读取图片。
 ## 备份、恢复与升级
 
 通过 `VACUUM INTO` 创建一致的在线备份。每次指定新的目标文件名，把备份复制到容器数据卷以外的位置。
@@ -46,6 +103,8 @@ docker compose cp "app:/data/$backup_file" "./$backup_file"
 ```
 
 备份和 `COCRAFT_SECRET` 都需要保留，分别存放在受控位置。更换 SECRET 后，用户需重新填写个人网关密钥。邀请列表也无法复制旧链接，已分享的链接仍按原有效期和撤销状态处理。
+
+为房间图片备份并恢复同一批次的存储对象。本地存储对应数据目录中的 `files/`，S3 对应配置的桶及其 `rooms/` 前缀。已有图片的部署切换存储驱动前，应复制对应对象并保留各自的存储键。
 
 恢复前先停止 `app`，将当前 `data` 目录整体改名留作回退。新建空的 `data`，把备份复制为 `data/hosted.sqlite`，把目录及数据库文件的所有者设为容器用户，再启动 `app`。使用和备份匹配的 SECRET。空目录可避免旧的 WAL 文件与恢复的数据混用。
 

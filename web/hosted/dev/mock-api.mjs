@@ -101,6 +101,7 @@ const state = {
   users: new Map(), // id -> user
   sessions: new Map(), // token -> { userId, createdAt }
   rooms: new Map(), // id -> room
+  artifacts: new Map(), // id -> artifact
   invites: new Map(), // token -> invite
   sseClients: new Map(), // roomId -> Set<{ res, userId }>
   activeAi: new Map(), // roomId -> { messageId, timer, aborted }
@@ -162,6 +163,7 @@ function userRef(userId) {
 
 function createRoomRecord({ name, ownerId, createdAt = new Date().toISOString() }) {
   const id = uid();
+  const defaultUnavailable = process.env.MOCK_DEFAULT_UNAVAILABLE === "1";
   const room = {
     id,
     name,
@@ -169,6 +171,17 @@ function createRoomRecord({ name, ownerId, createdAt = new Date().toISOString() 
     seq: 0,
     createdAt,
     updatedAt: createdAt,
+    auto: {
+      enabled: true,
+      status: defaultUnavailable ? "unavailable" : "idle",
+      artifactId: null,
+      phase: null,
+      messageIds: [],
+      likely: false,
+      startedAt: null,
+    },
+    autoJob: null,
+    autoQueue: [],
     members: new Map(), // userId -> { userId, role, joinedAt, lastReadSeq }
     messages: [], // Message[]
   };
@@ -180,6 +193,269 @@ function createRoomRecord({ name, ownerId, createdAt = new Date().toISOString() 
   });
   state.rooms.set(id, room);
   return room;
+}
+
+function serializeAuto(room) {
+  return {
+    enabled: room.auto.enabled,
+    status: room.auto.status,
+    artifactId: room.auto.artifactId,
+    phase: room.auto.phase,
+    messageIds: [...room.auto.messageIds],
+    likely: room.auto.likely,
+    startedAt: room.auto.startedAt,
+  };
+}
+
+function likelyRelevant(text) {
+  const compact = String(text ?? "").replace(/\s+/g, "");
+  if (compact.length < 4) return false;
+  if (/\d|[一二三四五六七八九十两半][点号日月天人个元块位张晚]/.test(compact)) return true;
+  if (
+    /今天|明天|后天|大后天|今晚|明早|周[一二三四五六日天]|星期[一二三四五六日天]|下周|这周|月底|上午|下午|晚上|中午/.test(
+      compact,
+    )
+  ) {
+    return true;
+  }
+  if (
+    /去|到|集合|见面|出发|回来|住|订|买|带|负责|分工|预算|费用|AA|aa|改成|换成|改到|推迟|提前|取消|不去了|定了|确定/.test(
+      compact,
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function resetAutoToIdle(room) {
+  room.auto.status = "idle";
+  room.auto.artifactId = null;
+  room.auto.phase = null;
+  room.auto.messageIds = [];
+  room.auto.likely = false;
+  room.auto.startedAt = null;
+}
+
+function cancelAutoJob(room, emitCancelled = false) {
+  const prevJob = room.autoJob;
+  const prevIds = [...room.auto.messageIds];
+  const wasActive = room.auto.status === "pending" || room.auto.status === "working";
+  if (prevJob) {
+    prevJob.cancelled = true;
+    for (const timer of prevJob.timers) clearTimeout(timer);
+    prevJob.timers = [];
+    room.autoJob = null;
+  }
+  room.autoQueue = [];
+  if (wasActive) {
+    resetAutoToIdle(room);
+    broadcast(room.id, "auto", serializeAuto(room));
+    if (emitCancelled && prevIds.length > 0) {
+      broadcast(room.id, "auto.done", {
+        messageIds: prevIds,
+        outcome: "cancelled",
+        artifactId: null,
+        versionId: null,
+      });
+    }
+  }
+}
+
+function sameBlock(a, b) {
+  return a === b || (Boolean(a) && Boolean(b) && a.type === b.type && a.text === b.text);
+}
+
+function diffBlocks(before, after) {
+  const oldMap = new Map(before.map((b) => [b.id, b]));
+  const newSet = new Set(after.map((b) => b.id));
+  const removedBefore = new Map();
+  let removed = [];
+  for (const b of before) {
+    if (newSet.has(b.id)) {
+      if (removed.length) removedBefore.set(b.id, removed);
+      removed = [];
+    } else {
+      removed.push({ id: b.id, status: "removed", from: b, to: null });
+    }
+  }
+  const entries = [];
+  let added = 0;
+  let changed = 0;
+  let removedCount = 0;
+  for (const b of after) {
+    const pre = removedBefore.get(b.id);
+    if (pre) {
+      removedCount += pre.length;
+      entries.push(...pre);
+    }
+    const prev = oldMap.get(b.id) ?? null;
+    if (!prev) {
+      added += 1;
+      entries.push({ id: b.id, status: "added", from: null, to: b });
+    } else if (!sameBlock(prev, b)) {
+      changed += 1;
+      entries.push({ id: b.id, status: "changed", from: prev, to: b });
+    } else {
+      entries.push({ id: b.id, status: "same", from: prev, to: b });
+    }
+  }
+  if (removed.length) {
+    removedCount += removed.length;
+    entries.push(...removed);
+  }
+  return { entries, stats: { added, removed: removedCount, changed } };
+}
+
+function merge3Blocks(base, ours, theirs, resolutions = {}) {
+  const baseMap = new Map(base.map((b) => [b.id, b]));
+  const oursMap = new Map(ours.map((b) => [b.id, b]));
+  const theirsMap = new Map(theirs.map((b) => [b.id, b]));
+  const order = [];
+  const seen = new Set();
+  for (const list of [theirs, ours, base]) {
+    for (const b of list) {
+      if (!seen.has(b.id)) {
+        seen.add(b.id);
+        order.push(b.id);
+      }
+    }
+  }
+  const conflicts = [];
+  const merged = [];
+  for (const id of order) {
+    const b = baseMap.get(id) ?? null;
+    const o = oursMap.get(id) ?? null;
+    const t = theirsMap.get(id) ?? null;
+    if (sameBlock(o, t)) {
+      if (o) merged.push(o);
+      continue;
+    }
+    if (sameBlock(b, o)) {
+      if (t) merged.push(t);
+      continue;
+    }
+    if (sameBlock(b, t)) {
+      if (o) merged.push(o);
+      continue;
+    }
+    const res = resolutions[id];
+    if (res === "mine") {
+      if (o) merged.push(o);
+    } else if (res === "theirs") {
+      if (t) merged.push(t);
+    } else if (res && typeof res === "object" && typeof res.text === "string") {
+      merged.push({ id, type: res.type || "paragraph", text: res.text });
+    } else {
+      const kind = !o ? "deleted_changed" : !t ? "changed_deleted" : "both_changed";
+      conflicts.push({ blockId: id, kind, base: b, mine: o, theirs: t });
+    }
+  }
+  return { conflicts, blocks: merged };
+}
+
+function createArtifactRecord({ roomId, title, createdBy, blocks, authorKind = "user", origin = "create", message = "新建作品", sourceMessages, createdAt = new Date().toISOString() }) {
+  const id = uid();
+  const v1 = {
+    id: uid(),
+    n: 1,
+    parentId: null,
+    title,
+    authorKind,
+    author: authorKind === "ai" ? null : createdBy,
+    message,
+    stats: { added: blocks.length, removed: 0, changed: 0 },
+    merged: false,
+    revertedFrom: null,
+    origin,
+    ...(sourceMessages ? { sourceMessages } : {}),
+    createdAt,
+    blocks: blocks.map((b) => ({ ...b })),
+  };
+  const artifact = {
+    id,
+    roomId,
+    kind: "doc",
+    title,
+    createdBy,
+    updatedAt: createdAt,
+    versions: [v1],
+    drafts: new Map(), // userId -> Draft
+    presence: new Map(), // userId -> Presence
+  };
+  state.artifacts.set(id, artifact);
+  return { artifact, version: v1 };
+}
+
+function appendArtifactVersion(artifact, { title, blocks, authorKind = "user", author = null, message = "", merged = false, revertedFrom = null, origin = "push", sourceMessages, createdAt = new Date().toISOString() }) {
+  const head = artifact.versions[artifact.versions.length - 1];
+  const { stats } = diffBlocks(head.blocks, blocks);
+  const version = {
+    id: uid(),
+    n: head.n + 1,
+    parentId: head.id,
+    title: title ?? head.title,
+    authorKind,
+    author,
+    message,
+    stats,
+    merged,
+    revertedFrom,
+    origin,
+    ...(sourceMessages ? { sourceMessages } : {}),
+    createdAt,
+    blocks: blocks.map((b) => ({ ...b })),
+  };
+  artifact.versions.push(version);
+  artifact.title = version.title;
+  artifact.updatedAt = createdAt;
+  return version;
+}
+
+function versionSummary(v) {
+  const { blocks: _blocks, ...summary } = v;
+  return summary;
+}
+
+function serializeArtifactSummary(artifact) {
+  const head = artifact.versions[artifact.versions.length - 1];
+  return {
+    id: artifact.id,
+    roomId: artifact.roomId,
+    kind: artifact.kind,
+    title: artifact.title,
+    head: {
+      id: head.id,
+      n: head.n,
+      createdAt: head.createdAt,
+      author: head.author,
+      authorKind: head.authorKind,
+    },
+    createdBy: artifact.createdBy,
+    updatedAt: artifact.updatedAt,
+  };
+}
+
+function serializeArtifactSnapshot(artifact, userId, role) {
+  const head = artifact.versions[artifact.versions.length - 1];
+  const myDraft = artifact.drafts.get(userId) ?? null;
+  const drafts = Array.from(artifact.drafts.values()).map((d) => ({
+    userId: d.userId,
+    name: d.name,
+    baseN: d.baseN,
+    rev: d.rev,
+    changed: d.changed,
+    updatedAt: d.updatedAt,
+  }));
+  return {
+    artifact: serializeArtifactSummary(artifact),
+    head,
+    myDraft,
+    drafts,
+    proposals: [],
+    presence: Array.from(artifact.presence.values()),
+    role,
+  };
 }
 
 function appendMessage(room, partial) {
@@ -380,6 +656,89 @@ function seedDemoData() {
 1. 确认周六 11:00 集合是否大家都方便。
 2. 明确具体入园门（南门地铁最近）与餐食预算。`,
     createdAt: min(18),
+  });
+
+  // Add ordinary chat messages that get auto-organized into the room's artifact
+  const autoSrc1 = appendMessage(picnic, {
+    kind: "user",
+    text: "刚刚看天气预报周六北京要下雨，不如明天去上海吧，虹桥站 10:00 集合！",
+    author: userRef(lin.id),
+    createdAt: min(6),
+  });
+  const autoSrc2 = appendMessage(picnic, {
+    kind: "user",
+    text: "好呀！明天去上海我没问题，我顺便订一下静安寺附近的午饭。",
+    author: userRef(zhou.id),
+    createdAt: min(5),
+  });
+  const autoSrc3 = appendMessage(picnic, {
+    kind: "user",
+    text: "那高铁票大家自己买 G11 次，预算先按每人 600 元准备。",
+    author: userRef(lin.id),
+    createdAt: min(4),
+  });
+
+  const { artifact: planDoc } = createArtifactRecord({
+    roomId: picnic.id,
+    title: "行程方案",
+    createdBy: userRef(lin.id),
+    origin: "create",
+    message: "新建行程方案",
+    createdAt: min(35),
+    blocks: [
+      { id: "blkHead1", type: "heading", text: "# 行程方案" },
+      { id: "blkTime1", type: "paragraph", text: "## 时间与地点\n周六上午 11:00 在奥森南园南门集合。" },
+      { id: "blkTraff", type: "paragraph", text: "## 交通方式\n地铁 8 号线森林公园南门站 B 口出。" },
+      { id: "blkTask1", type: "list", text: "## 分工\n- 阿周：带 2×2m 防潮垫与冷泡茶\n- 午餐主食：待认领" },
+    ],
+  });
+  appendArtifactVersion(planDoc, {
+    title: "行程方案",
+    authorKind: "user",
+    author: userRef(zhou.id),
+    origin: "push",
+    message: "补充离场提醒和预算",
+    createdAt: min(16),
+    blocks: [
+      { id: "blkHead1", type: "heading", text: "# 行程方案" },
+      { id: "blkTime1", type: "paragraph", text: "## 时间与地点\n周六上午 11:00 在奥森南园南门集合，18:00 前离场。" },
+      { id: "blkTraff", type: "paragraph", text: "## 交通方式\n地铁 8 号线森林公园南门站 B 口出。" },
+      { id: "blkTask1", type: "list", text: "## 分工\n- 阿周：带 2×2m 防潮垫与冷泡茶\n- 午餐主食与水果：待认领" },
+      { id: "blkBudg1", type: "paragraph", text: "## 预算\n暂定每人 100 元。" },
+    ],
+  });
+  const autoV3 = appendArtifactVersion(planDoc, {
+    title: "行程方案",
+    authorKind: "ai",
+    author: null,
+    origin: "auto",
+    sourceMessages: [autoSrc1.id, autoSrc2.id, autoSrc3.id],
+    message: "明天去上海，10:00 虹桥站集合",
+    createdAt: min(3),
+    blocks: [
+      { id: "blkHead1", type: "heading", text: "# 行程方案" },
+      { id: "blkTime1", type: "paragraph", text: "## 时间与地点\n明天上午 10:00 在上海虹桥站集合（乘坐 G11 次高铁）。" },
+      { id: "blkTask1", type: "list", text: "## 分工\n- 阿周：预订静安寺附近的午饭\n- 全体成员：自行购买 G11 次高铁票" },
+      { id: "blkBudg1", type: "paragraph", text: "## 预算\n每人 600 元。" },
+      { id: "blkNote1", type: "paragraph", text: "## 待定\n下午行程安排（待大家补充）。" },
+    ],
+  });
+
+  appendMessage(picnic, {
+    kind: "system",
+    text: `AI 根据聊天更新了「行程方案」v${autoV3.n}：明天去上海，10:00 虹桥站集合`,
+    author: null,
+    event: "artifact.auto",
+    data: {
+      artifactId: planDoc.id,
+      versionId: autoV3.id,
+      n: autoV3.n,
+      summary: autoV3.message,
+      stats: autoV3.stats,
+      messageIds: [autoSrc1.id, autoSrc2.id, autoSrc3.id],
+      created: false,
+    },
+    createdAt: min(3),
   });
 
   // Mark read for lin up to second-to-last so demo shows realistic state
@@ -583,6 +942,405 @@ function startSimulatedAi(room, aiMsg, promptText) {
   };
 
   job.timer = setTimeout(tick, 400);
+}
+
+function makeMockBlockId() {
+  return `blk${crypto.randomBytes(4).toString("hex").slice(0, 5)}`;
+}
+
+function scheduleJobTimer(job, fn, delayMs) {
+  const timer = setTimeout(() => {
+    job.timers = job.timers.filter((t) => t !== timer);
+    if (job.cancelled) return;
+    fn();
+  }, delayMs);
+  job.timers.push(timer);
+  return timer;
+}
+
+function drainAutoQueue(room) {
+  if (!room.auto.enabled || room.auto.status !== "idle") return;
+  if (room.autoQueue.length === 0) return;
+  const queued = room.autoQueue.splice(0, room.autoQueue.length);
+  for (const item of queued) {
+    enqueueAutoMessage(room, item.msg, item.user);
+  }
+}
+
+function enqueueAutoMessage(room, userMsg, user) {
+  if (!room.auto.enabled || room.auto.status === "unavailable" || room.auto.status === "limit") {
+    return;
+  }
+  const text = userMsg.text || "";
+  if (text.includes("[auto-limit]")) {
+    cancelAutoJob(room, false);
+    room.auto.status = "limit";
+    broadcast(room.id, "auto", serializeAuto(room));
+    return;
+  }
+  if (text.includes("[auto-unavailable]")) {
+    cancelAutoJob(room, false);
+    room.auto.status = "unavailable";
+    broadcast(room.id, "auto", serializeAuto(room));
+    return;
+  }
+
+  if (room.auto.status === "working") {
+    room.autoQueue.push({ msg: userMsg, user });
+    return;
+  }
+
+  let job = room.autoJob;
+  if (room.auto.status === "pending" && job && job.stage === "pending") {
+    for (const t of job.timers) clearTimeout(t);
+    job.timers = [];
+    job.batch.push({ msg: userMsg, user });
+  } else {
+    job = {
+      stage: "pending",
+      batch: [{ msg: userMsg, user }],
+      timers: [],
+      cancelled: false,
+    };
+    room.autoJob = job;
+  }
+
+  const batchMsgs = job.batch.map((item) => item.msg);
+  room.auto.status = "pending";
+  room.auto.artifactId = null;
+  room.auto.phase = "waiting";
+  room.auto.messageIds = batchMsgs.map((m) => m.id);
+  room.auto.likely = batchMsgs.some((m) => likelyRelevant(m.text));
+  room.auto.startedAt = null;
+  broadcast(room.id, "auto", serializeAuto(room));
+
+  const waitMs = batchMsgs.some((m) => m.text.includes("[auto-slow]")) ? 2500 : 1200;
+  scheduleJobTimer(job, () => runAutoWorkingPhase(room, job), waitMs);
+}
+
+function runAutoWorkingPhase(room, job) {
+  if (job.cancelled || !room.auto.enabled) return;
+  const batchMsgs = job.batch.map((item) => item.msg);
+  const messageIds = batchMsgs.map((m) => m.id);
+  const combinedRaw = batchMsgs.map((m) => m.text).join(" ");
+  const compactLen = combinedRaw.replace(/\s+/g, "").length;
+
+  // Pre-filter: total non-whitespace length < 4 skips without auto.done
+  if (compactLen < 4) {
+    room.autoJob = null;
+    resetAutoToIdle(room);
+    broadcast(room.id, "auto", serializeAuto(room));
+    drainAutoQueue(room);
+    return;
+  }
+
+  job.stage = "working";
+  const roomArtifacts = Array.from(state.artifacts.values())
+    .filter((a) => a.roomId === room.id)
+    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  const targetArtifact = roomArtifacts[0] ?? null;
+
+  room.auto.status = "working";
+  room.auto.artifactId = targetArtifact?.id ?? null;
+  room.auto.phase = "reading";
+  room.auto.messageIds = messageIds;
+  room.auto.likely = batchMsgs.some((m) => likelyRelevant(m.text));
+  room.auto.startedAt = new Date().toISOString();
+  broadcast(room.id, "auto", serializeAuto(room));
+
+  const readingMs = combinedRaw.includes("[auto-slow]") ? 1200 : 650;
+  const thinkingMs = combinedRaw.includes("[auto-slow]") ? 3500 : 2100;
+
+  scheduleJobTimer(
+    job,
+    () => {
+      if (job.cancelled || !room.auto.enabled) return;
+      room.auto.phase = "thinking";
+      broadcast(room.id, "auto", serializeAuto(room));
+
+      scheduleJobTimer(
+        job,
+        () => {
+          if (job.cancelled || !room.auto.enabled) return;
+
+          if (combinedRaw.includes("[auto-fail]")) {
+            room.autoJob = null;
+            resetAutoToIdle(room);
+            broadcast(room.id, "auto", serializeAuto(room));
+            broadcast(room.id, "auto.done", {
+              messageIds,
+              outcome: "failed",
+              artifactId: targetArtifact?.id ?? null,
+              versionId: null,
+            });
+            drainAutoQueue(room);
+            return;
+          }
+
+          if (combinedRaw.includes("天气")) {
+            room.autoJob = null;
+            resetAutoToIdle(room);
+            broadcast(room.id, "auto", serializeAuto(room));
+            broadcast(room.id, "auto.done", {
+              messageIds,
+              outcome: "no_change",
+              artifactId: targetArtifact?.id ?? null,
+              versionId: null,
+            });
+            drainAutoQueue(room);
+            return;
+          }
+
+          startAutoWritingPhase(room, job, targetArtifact);
+        },
+        thinkingMs,
+      );
+    },
+    readingMs,
+  );
+}
+
+function startAutoWritingPhase(room, job, targetArtifact) {
+  if (job.cancelled || !room.auto.enabled) return;
+  const batchMsgs = job.batch.map((item) => item.msg);
+  const messageIds = batchMsgs.map((m) => m.id);
+  const lastUser = job.batch[job.batch.length - 1]?.user ?? null;
+  const combinedRaw = batchMsgs.map((m) => m.text).join("；");
+  const cleanText =
+    combinedRaw.replace(/\[auto-[a-z-]+\]/g, "").trim() || combinedRaw.trim() || "聊天补充";
+
+  room.auto.phase = "writing";
+  broadcast(room.id, "auto", serializeAuto(room));
+
+  const frames = [];
+  let commitFn;
+
+  if (!targetArtifact) {
+    const title = `${room.name}方案`;
+    const headText = `# ${title}`;
+    const bodyText = `## 安排\n${cleanText}`;
+    const bodyChars = Array.from(bodyText);
+
+    frames.push({
+      artifactId: null,
+      baseVersionId: null,
+      title,
+      blocks: [{ id: "P0000001", type: "heading", text: headText }],
+      newIds: ["P0000001"],
+      changedIds: [],
+      removedIds: [],
+      typingId: "P0000001",
+    });
+
+    for (let end = 6; end < bodyChars.length; end += 6) {
+      frames.push({
+        artifactId: null,
+        baseVersionId: null,
+        title,
+        blocks: [
+          { id: "P0000001", type: "heading", text: headText },
+          { id: "P0000002", type: "paragraph", text: bodyChars.slice(0, end).join("") },
+        ],
+        newIds: ["P0000001", "P0000002"],
+        changedIds: [],
+        removedIds: [],
+        typingId: "P0000002",
+      });
+    }
+    frames.push({
+      artifactId: null,
+      baseVersionId: null,
+      title,
+      blocks: [
+        { id: "P0000001", type: "heading", text: headText },
+        { id: "P0000002", type: "paragraph", text: bodyText },
+      ],
+      newIds: ["P0000001", "P0000002"],
+      changedIds: [],
+      removedIds: [],
+      typingId: "P0000002",
+    });
+
+    commitFn = () => {
+      const ownerRef = userRef(room.ownerId) ?? (lastUser ? userRef(lastUser.id) : null);
+      const { artifact } = createArtifactRecord({
+        roomId: room.id,
+        title,
+        createdBy: ownerRef,
+        authorKind: "ai",
+        origin: "create",
+        message: "新建空白方案",
+        blocks: [],
+      });
+      const version = appendArtifactVersion(artifact, {
+        title,
+        blocks: [
+          { id: makeMockBlockId(), type: "heading", text: headText },
+          { id: makeMockBlockId(), type: "paragraph", text: bodyText },
+        ],
+        authorKind: "ai",
+        author: null,
+        origin: "auto",
+        sourceMessages: messageIds,
+        message: cleanText.slice(0, 32),
+      });
+      return { artifact, version, created: true };
+    };
+  } else {
+    const head = targetArtifact.versions[targetArtifact.versions.length - 1];
+    const baseBlocks = head.blocks.map((b) => ({ ...b }));
+    const wantDelete =
+      (combinedRaw.includes("取消") ||
+        combinedRaw.includes("删掉") ||
+        combinedRaw.includes("[auto-delete]")) &&
+      baseBlocks.length >= 3;
+    const removedBlock = wantDelete ? baseBlocks[baseBlocks.length - 1] : null;
+    const removedIds = removedBlock ? [removedBlock.id] : [];
+    const workingBase = removedBlock ? baseBlocks.slice(0, -1) : baseBlocks;
+
+    const editIndex = workingBase.length >= 2 ? 1 : workingBase.length > 0 ? 0 : -1;
+    const wantAdd =
+      workingBase.length < 2 ||
+      combinedRaw.includes("新增") ||
+      combinedRaw.includes("待定") ||
+      combinedRaw.includes("[auto-add]");
+
+    const addition = `\n补充：${cleanText}`;
+    const addChars = Array.from(addition);
+    const modBlock = editIndex >= 0 ? workingBase[editIndex] : null;
+
+    if (modBlock) {
+      for (let end = 6; end < addChars.length; end += 6) {
+        const partialBlocks = workingBase.map((b, idx) =>
+          idx === editIndex ? { ...b, text: b.text + addChars.slice(0, end).join("") } : { ...b },
+        );
+        frames.push({
+          artifactId: targetArtifact.id,
+          baseVersionId: head.id,
+          title: head.title,
+          blocks: partialBlocks,
+          newIds: [],
+          changedIds: [modBlock.id],
+          removedIds,
+          typingId: modBlock.id,
+        });
+      }
+      const fullModBlocks = workingBase.map((b, idx) =>
+        idx === editIndex ? { ...b, text: b.text + addition } : { ...b },
+      );
+      frames.push({
+        artifactId: targetArtifact.id,
+        baseVersionId: head.id,
+        title: head.title,
+        blocks: fullModBlocks,
+        newIds: [],
+        changedIds: [modBlock.id],
+        removedIds,
+        typingId: modBlock.id,
+      });
+    }
+
+    const newBlockText = `## 新增事项\n${cleanText}`;
+    if (wantAdd) {
+      const baseWithMod = modBlock
+        ? workingBase.map((b, idx) => (idx === editIndex ? { ...b, text: b.text + addition } : { ...b }))
+        : workingBase;
+      const newChars = Array.from(newBlockText);
+      const changedIds = modBlock ? [modBlock.id] : [];
+      for (let end = 6; end < newChars.length; end += 6) {
+        frames.push({
+          artifactId: targetArtifact.id,
+          baseVersionId: head.id,
+          title: head.title,
+          blocks: [
+            ...baseWithMod,
+            { id: "P0000001", type: "paragraph", text: newChars.slice(0, end).join("") },
+          ],
+          newIds: ["P0000001"],
+          changedIds,
+          removedIds,
+          typingId: "P0000001",
+        });
+      }
+      frames.push({
+        artifactId: targetArtifact.id,
+        baseVersionId: head.id,
+        title: head.title,
+        blocks: [...baseWithMod, { id: "P0000001", type: "paragraph", text: newBlockText }],
+        newIds: ["P0000001"],
+        changedIds,
+        removedIds,
+        typingId: "P0000001",
+      });
+    }
+
+    commitFn = () => {
+      const latestHead = targetArtifact.versions[targetArtifact.versions.length - 1];
+      const latestBase = latestHead.blocks.map((b) => ({ ...b }));
+      const trimmed = removedBlock
+        ? latestBase.filter((b) => b.id !== removedBlock.id)
+        : latestBase;
+      const finalBlocks = modBlock
+        ? trimmed.map((b) => (b.id === modBlock.id ? { ...b, text: b.text + addition } : b))
+        : trimmed;
+      if (wantAdd) {
+        finalBlocks.push({ id: makeMockBlockId(), type: "paragraph", text: newBlockText });
+      }
+      const version = appendArtifactVersion(targetArtifact, {
+        title: latestHead.title,
+        blocks: finalBlocks,
+        authorKind: "ai",
+        author: null,
+        origin: "auto",
+        sourceMessages: messageIds,
+        message: cleanText.slice(0, 32),
+      });
+      return { artifact: targetArtifact, version, created: false };
+    };
+  }
+
+  let frameIndex = 0;
+  const emitNextFrame = () => {
+    if (job.cancelled || !room.auto.enabled) return;
+    if (frameIndex < frames.length) {
+      broadcast(room.id, "auto.preview", frames[frameIndex++]);
+      scheduleJobTimer(job, emitNextFrame, 150);
+      return;
+    }
+
+    const { artifact, version, created } = commitFn();
+    const sysMsg = appendMessage(room, {
+      kind: "system",
+      text: created
+        ? `AI 根据聊天新建了方案「${artifact.title}」`
+        : `AI 根据聊天更新了「${artifact.title}」v${version.n}：${version.message}`,
+      author: null,
+      event: "artifact.auto",
+      data: {
+        artifactId: artifact.id,
+        versionId: version.id,
+        n: version.n,
+        summary: version.message,
+        stats: version.stats,
+        messageIds,
+        created,
+      },
+    });
+    // Per auto-live.md 1.3: artifact.auto is sent before auto.done
+    broadcast(room.id, "message", sysMsg, sysMsg.rev);
+    room.autoJob = null;
+    resetAutoToIdle(room);
+    broadcast(room.id, "auto", serializeAuto(room));
+    broadcast(room.id, "auto.done", {
+      messageIds,
+      outcome: "changed",
+      artifactId: artifact.id,
+      versionId: version.id,
+    });
+    drainAutoQueue(room);
+  };
+
+  emitNextFrame();
 }
 
 // ===== Request handler =====
@@ -933,6 +1691,297 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 201, { room: serializeRoomSummary(room, user.id) });
   }
 
+  // Artifact-scoped routes (/api/artifacts/:aid...)
+  const artifactMatch = pathname.match(/^\/api\/artifacts\/([^/]+)(\/.*)?$/);
+  if (artifactMatch) {
+    const aid = decodeURIComponent(artifactMatch[1]);
+    const asub = artifactMatch[2] || "";
+    const artifact = state.artifacts.get(aid);
+    if (!artifact) return sendError(res, 404, "not_found", "作品不存在。");
+    const room = state.rooms.get(artifact.roomId);
+    const member = room?.members.get(user.id);
+    if (!room || !member) return sendError(res, 403, "not_member", "你已不在这个房间。");
+
+    if (method === "GET" && asub === "") {
+      return sendJson(res, 200, serializeArtifactSnapshot(artifact, user.id, member.role));
+    }
+
+    if (method === "PATCH" && asub === "") {
+      if (member.role === "viewer") return sendError(res, 403, "forbidden", "只读成员不能改标题。");
+      const title = String(body.title ?? "").trim();
+      if (!title || title.length > 60) return sendError(res, 400, "invalid_input", "标题需在 1 到 60 个字之间。");
+      const head = artifact.versions[artifact.versions.length - 1];
+      const v = appendArtifactVersion(artifact, {
+        title,
+        blocks: head.blocks,
+        authorKind: "user",
+        author: userRef(user.id),
+        origin: "rename",
+        message: `把标题改为「${title}」`,
+      });
+      const sysMsg = appendMessage(room, {
+        kind: "system",
+        text: `${user.nickname} 更新了「${title}」v${v.n}`,
+        author: userRef(user.id),
+        event: "artifact.version",
+        data: { artifactId: artifact.id, n: v.n, by: userRef(user.id) },
+      });
+      broadcast(room.id, "message", sysMsg, sysMsg.rev);
+      return sendJson(res, 200, { artifact: serializeArtifactSummary(artifact) });
+    }
+
+    if (method === "GET" && asub === "/versions") {
+      const before = url.searchParams.get("before") ? Number(url.searchParams.get("before")) : Infinity;
+      const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") || 20)));
+      const list = artifact.versions
+        .filter((v) => v.n < before)
+        .slice()
+        .reverse();
+      const slice = list.slice(0, limit).map(versionSummary);
+      return sendJson(res, 200, { versions: slice, hasMore: list.length > slice.length });
+    }
+
+    const undoMatch = asub.match(/^\/versions\/(\d+)\/undo$/);
+    if (method === "POST" && undoMatch) {
+      if (member.role === "viewer") return sendError(res, 403, "forbidden", "只有编辑和房主可以撤回版本。");
+      const n = Number(undoMatch[1]);
+      if (n <= 1) return sendError(res, 409, "cannot_undo", "第 1 版不能撤回。");
+      const targetIdx = artifact.versions.findIndex((v) => v.n === n);
+      if (targetIdx < 1) return sendError(res, 404, "not_found", "找不到对应的版本。");
+      const target = artifact.versions[targetIdx];
+      const parent = artifact.versions[targetIdx - 1];
+      const head = artifact.versions[artifact.versions.length - 1];
+      const { conflicts, blocks } = merge3Blocks(target.blocks, parent.blocks, head.blocks, body.resolutions || {});
+      if (conflicts.length > 0) {
+        return sendJson(res, 409, {
+          error: { code: "conflict", message: `有 ${conflicts.length} 块和主线的改动冲突` },
+          conflicts,
+          head: versionSummary(head),
+        });
+      }
+      const msgText =
+        target.origin === "auto" ? `撤回 v${n}（AI 自动整理）` : `撤回 v${n}`;
+      const v = appendArtifactVersion(artifact, {
+        title: head.title,
+        blocks,
+        authorKind: "user",
+        author: userRef(user.id),
+        origin: "undo",
+        message: msgText,
+      });
+      const sysMsg = appendMessage(room, {
+        kind: "system",
+        text: `${user.nickname} 撤回了「${artifact.title}」v${n}（生成 v${v.n}）`,
+        author: userRef(user.id),
+        event: "artifact.version",
+        data: { artifactId: artifact.id, n: v.n, by: userRef(user.id) },
+      });
+      broadcast(room.id, "message", sysMsg, sysMsg.rev);
+      return sendJson(res, 201, { version: versionSummary(v) });
+    }
+
+    const verMatch = asub.match(/^\/versions\/(\d+)$/);
+    if (method === "GET" && verMatch) {
+      const n = Number(verMatch[1]);
+      const v = artifact.versions.find((item) => item.n === n);
+      if (!v) return sendError(res, 404, "not_found", "版本不存在。");
+      return sendJson(res, 200, { version: v });
+    }
+
+    if (method === "GET" && asub === "/diff") {
+      const toRef = url.searchParams.get("to") || "head";
+      const fromRef = url.searchParams.get("from");
+      const resolveRef = (ref) => {
+        if (ref === "head") return artifact.versions[artifact.versions.length - 1];
+        if (ref === "draft") return artifact.drafts.get(user.id) ?? null;
+        if (ref.startsWith("draft:")) return artifact.drafts.get(ref.slice(6)) ?? null;
+        if (ref.startsWith("v")) return artifact.versions.find((v) => v.n === Number(ref.slice(1))) ?? null;
+        return null;
+      };
+      const toObj = resolveRef(toRef);
+      if (!toObj) return sendError(res, 404, "not_found", "找不到目标版本。");
+      let fromVer = null;
+      if (fromRef) {
+        fromVer = resolveRef(fromRef);
+      } else if ("parentId" in toObj) {
+        fromVer = toObj.parentId ? artifact.versions.find((v) => v.id === toObj.parentId) ?? null : null;
+      } else if ("baseN" in toObj) {
+        fromVer = artifact.versions.find((v) => v.n === toObj.baseN) ?? null;
+      }
+      const { entries, stats } = diffBlocks(fromVer ? fromVer.blocks : [], toObj.blocks);
+      return sendJson(res, 200, {
+        from: fromVer && "n" in fromVer ? versionSummary(fromVer) : null,
+        entries,
+        stats,
+      });
+    }
+
+    if (method === "GET" && asub === "/blame") {
+      const head = artifact.versions[artifact.versions.length - 1];
+      const blocks = head.blocks.map((block) => {
+        for (let i = artifact.versions.length - 1; i >= 0; i--) {
+          const cur = artifact.versions[i];
+          const prev = i > 0 ? artifact.versions[i - 1] : null;
+          const curB = cur.blocks.find((b) => b.id === block.id);
+          const prevB = prev ? prev.blocks.find((b) => b.id === block.id) : null;
+          if (curB && (!prevB || !sameBlock(curB, prevB))) {
+            return { id: block.id, author: cur.author, authorKind: cur.authorKind, n: cur.n, at: cur.createdAt };
+          }
+        }
+        return { id: block.id, author: head.author, authorKind: head.authorKind, n: head.n, at: head.createdAt };
+      });
+      return sendJson(res, 200, { n: head.n, blocks });
+    }
+
+    if (method === "POST" && asub === "/revert") {
+      if (member.role === "viewer") return sendError(res, 403, "forbidden", "只读成员不能回退版本。");
+      const n = Number(body.n);
+      const target = artifact.versions.find((v) => v.n === n);
+      if (!target) return sendError(res, 404, "not_found", "版本不存在。");
+      const v = appendArtifactVersion(artifact, {
+        title: target.title,
+        blocks: target.blocks,
+        authorKind: "user",
+        author: userRef(user.id),
+        origin: "revert",
+        revertedFrom: n,
+        message: `回到 v${n}`,
+      });
+      const sysMsg = appendMessage(room, {
+        kind: "system",
+        text: `${user.nickname} 把「${artifact.title}」回到了 v${n}（v${v.n}）`,
+        author: userRef(user.id),
+        event: "artifact.reverted",
+        data: { artifactId: artifact.id, n: v.n, by: userRef(user.id) },
+      });
+      broadcast(room.id, "message", sysMsg, sysMsg.rev);
+      return sendJson(res, 201, { version: versionSummary(v) });
+    }
+
+    if (method === "PUT" && asub === "/draft") {
+      if (member.role === "viewer") return sendError(res, 403, "forbidden", "只读成员不能编辑草稿。");
+      const baseVer = artifact.versions.find((v) => v.id === body.baseVersionId);
+      if (!baseVer) return sendError(res, 409, "stale_base", "基线版本无效。");
+      const prevDraft = artifact.drafts.get(user.id);
+      const blocks = Array.isArray(body.blocks) ? body.blocks : [];
+      const { stats } = diffBlocks(baseVer.blocks, blocks);
+      const draft = {
+        userId: user.id,
+        name: user.nickname,
+        baseN: baseVer.n,
+        baseVersionId: baseVer.id,
+        rev: (prevDraft?.rev ?? 0) + 1,
+        changed: stats.added + stats.removed + stats.changed,
+        title: String(body.title ?? baseVer.title),
+        blocks,
+        updatedAt: new Date().toISOString(),
+      };
+      artifact.drafts.set(user.id, draft);
+      broadcast(room.id, "draft", {
+        artifactId: artifact.id,
+        userId: draft.userId,
+        rev: draft.rev,
+        baseN: draft.baseN,
+        changed: draft.changed,
+      });
+      return sendJson(res, 200, {
+        draft: {
+          userId: draft.userId,
+          name: draft.name,
+          baseN: draft.baseN,
+          rev: draft.rev,
+          changed: draft.changed,
+          updatedAt: draft.updatedAt,
+        },
+      });
+    }
+
+    if (method === "DELETE" && asub === "/draft") {
+      artifact.drafts.delete(user.id);
+      res.writeHead(204, { "Cache-Control": "no-store" });
+      return res.end();
+    }
+
+    const draftUserMatch = asub.match(/^\/drafts\/([^/]+)$/);
+    if (method === "GET" && draftUserMatch) {
+      const targetUid = decodeURIComponent(draftUserMatch[1]);
+      const draft = artifact.drafts.get(targetUid);
+      if (!draft) return sendError(res, 404, "no_draft", "对方没有草稿。");
+      return sendJson(res, 200, { draft });
+    }
+
+    if (method === "POST" && asub === "/push") {
+      if (member.role === "viewer") return sendError(res, 403, "forbidden", "只读成员不能推送。");
+      const draft = artifact.drafts.get(user.id);
+      if (!draft) return sendError(res, 404, "no_draft", "还没有草稿。");
+      const head = artifact.versions[artifact.versions.length - 1];
+      const baseVer = artifact.versions.find((v) => v.id === draft.baseVersionId) ?? head;
+      let nextBlocks = draft.blocks;
+      let merged = false;
+      if (head.id !== baseVer.id) {
+        const resMerge = merge3Blocks(baseVer.blocks, draft.blocks, head.blocks, body.resolutions || {});
+        if (resMerge.conflicts.length > 0) {
+          return sendJson(res, 409, {
+            error: { code: "conflict", message: `有 ${resMerge.conflicts.length} 块和主线的改动冲突` },
+            conflicts: resMerge.conflicts,
+            head: versionSummary(head),
+          });
+        }
+        nextBlocks = resMerge.blocks;
+        merged = true;
+      }
+      const v = appendArtifactVersion(artifact, {
+        title: draft.title,
+        blocks: nextBlocks,
+        authorKind: "user",
+        author: userRef(user.id),
+        origin: merged ? "merge" : "push",
+        merged,
+        message: String(body.message ?? "").trim() || "更新了方案",
+      });
+      artifact.drafts.delete(user.id);
+      const sysMsg = appendMessage(room, {
+        kind: "system",
+        text: `${user.nickname} 推了「${artifact.title}」v${v.n}${v.message ? `：${v.message}` : ""}`,
+        author: userRef(user.id),
+        event: "artifact.version",
+        data: { artifactId: artifact.id, n: v.n, by: userRef(user.id) },
+      });
+      broadcast(room.id, "message", sysMsg, sysMsg.rev);
+      return sendJson(res, 201, { version: versionSummary(v), merged });
+    }
+
+    if (method === "POST" && asub === "/rebase") {
+      if (member.role === "viewer") return sendError(res, 403, "forbidden", "只读成员不能同步主线。");
+      const draft = artifact.drafts.get(user.id);
+      if (!draft) return sendError(res, 404, "no_draft", "还没有草稿。");
+      const head = artifact.versions[artifact.versions.length - 1];
+      const baseVer = artifact.versions.find((v) => v.id === draft.baseVersionId) ?? head;
+      const resMerge = merge3Blocks(baseVer.blocks, draft.blocks, head.blocks, body.resolutions || {});
+      if (resMerge.conflicts.length > 0) {
+        return sendJson(res, 409, {
+          error: { code: "conflict", message: `有 ${resMerge.conflicts.length} 块和主线的改动冲突` },
+          conflicts: resMerge.conflicts,
+          head: versionSummary(head),
+        });
+      }
+      const { stats } = diffBlocks(head.blocks, resMerge.blocks);
+      const nextDraft = {
+        ...draft,
+        baseN: head.n,
+        baseVersionId: head.id,
+        rev: draft.rev + 1,
+        blocks: resMerge.blocks,
+        changed: stats.added + stats.removed + stats.changed,
+        updatedAt: new Date().toISOString(),
+      };
+      artifact.drafts.set(user.id, nextDraft);
+      return sendJson(res, 200, { draft: nextDraft });
+    }
+
+    return sendError(res, 404, "not_found", "接口不存在。");
+  }
+
   // Room-scoped routes
   const roomMatch = pathname.match(/^\/api\/rooms\/([^/]+)(\/.*)?$/);
   if (!roomMatch) {
@@ -1010,13 +2059,36 @@ const server = http.createServer(async (req, res) => {
       messages: recent,
       hasMore: total > recent.length,
       rev: room.seq,
+      auto: serializeAuto(room),
     });
   }
 
-  // Rename room
+  // Rename room / update autoOrganize
   if (method === "PATCH" && sub === "") {
     if (member.role !== "owner") {
-      return sendError(res, 403, "forbidden", "只有房主可以修改房间名。");
+      return sendError(res, 403, "forbidden", "只有房主可以修改房间设置。");
+    }
+    if (typeof body.autoOrganize === "boolean") {
+      if (room.auto.status === "unavailable") {
+        return sendError(res, 422, "default_model_unavailable", "管理员还没有配置默认模型。");
+      }
+      room.auto.enabled = body.autoOrganize;
+      if (!body.autoOrganize) {
+        cancelAutoJob(room, true);
+      }
+      const sysMsg = appendMessage(room, {
+        kind: "system",
+        text: `${user.nickname} ${body.autoOrganize ? "打开了自动整理" : "关闭了自动整理"}`,
+        author: userRef(user.id),
+        event: "room.auto_organize",
+        data: { by: userRef(user.id), autoOrganize: body.autoOrganize },
+      });
+      broadcast(room.id, "message", sysMsg, sysMsg.rev);
+      broadcast(room.id, "auto", serializeAuto(room));
+      return sendJson(res, 200, {
+        room: { id: room.id, name: room.name, ownerId: room.ownerId, createdAt: room.createdAt },
+        auto: serializeAuto(room),
+      });
     }
     const name = String(body.name ?? "").trim();
     if (!name || name.length > 40) {
@@ -1034,6 +2106,64 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 200, {
       room: { id: room.id, name: room.name, ownerId: room.ownerId, createdAt: room.createdAt },
     });
+  }
+
+  // Room artifacts list & create
+  if (method === "GET" && sub === "/artifacts") {
+    const list = Array.from(state.artifacts.values())
+      .filter((a) => a.roomId === room.id)
+      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+      .map(serializeArtifactSummary);
+    return sendJson(res, 200, { artifacts: list });
+  }
+
+  if (method === "POST" && sub === "/artifacts") {
+    if (member.role === "viewer") {
+      return sendError(res, 403, "forbidden", "只读成员不能新建作品。");
+    }
+    const title = String(body.title ?? "").trim();
+    if (!title || title.length > 60) {
+      return sendError(res, 400, "invalid_input", "标题需在 1 到 60 个字之间。");
+    }
+    const { artifact } = createArtifactRecord({
+      roomId: room.id,
+      title,
+      createdBy: userRef(user.id),
+      origin: "create",
+      message: "新建作品",
+      blocks: [{ id: "blkInit1", type: "heading", text: `# ${title}` }],
+    });
+    const sysMsg = appendMessage(room, {
+      kind: "system",
+      text: `${user.nickname} 新建了「${title}」`,
+      author: userRef(user.id),
+      event: "artifact.created",
+      data: { artifact: serializeArtifactSummary(artifact), by: userRef(user.id) },
+    });
+    broadcast(room.id, "message", sysMsg, sysMsg.rev);
+    return sendJson(res, 201, { artifact: serializeArtifactSummary(artifact), proposal: null });
+  }
+
+  if (method === "POST" && sub === "/presence") {
+    const aid = body.artifactId;
+    if (typeof aid === "string") {
+      const artifact = state.artifacts.get(aid);
+      if (artifact && artifact.roomId === room.id) {
+        const entry = {
+          userId: user.id,
+          name: user.nickname,
+          artifactId: aid,
+          view: body.view || "head",
+          blockId: body.blockId ?? null,
+          activity: body.activity || "viewing",
+          at: new Date().toISOString(),
+        };
+        artifact.presence.set(user.id, entry);
+        broadcast(room.id, "presence", entry);
+      }
+    }
+    res.writeHead(204, { "Cache-Control": "no-store" });
+    return res.end();
   }
 
   // Paginated older messages
@@ -1130,6 +2260,8 @@ const server = http.createServer(async (req, res) => {
       });
       broadcast(room.id, "message", aiMsg, aiMsg.rev);
       startSimulatedAi(room, aiMsg, text);
+    } else {
+      enqueueAutoMessage(room, userMsg, user);
     }
 
     return sendJson(res, 201, { message: userMsg, aiMessage: aiMsg });

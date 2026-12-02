@@ -136,6 +136,26 @@ const modelChatSchema = `
   ) WHERE r.private_chat = 1 AND NOT EXISTS (SELECT 1 FROM room_workbenches WHERE chat_id = r.id);
 `;
 
+const reasoningAndImagesSchema = `
+  ALTER TABLE messages ADD COLUMN reasoning TEXT NOT NULL DEFAULT '';
+  ALTER TABLE messages ADD COLUMN reasoning_ms INTEGER;
+  ALTER TABLE messages ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE users ADD COLUMN gateway_vision INTEGER NOT NULL DEFAULT 0 CHECK (gateway_vision IN (0, 1));
+  CREATE TABLE files (
+    id TEXT PRIMARY KEY, room_id TEXT NOT NULL REFERENCES rooms(id),
+    uploader_id TEXT NOT NULL REFERENCES users(id), storage_key TEXT NOT NULL,
+    media_type TEXT NOT NULL, size INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL,
+    sha256 TEXT NOT NULL, message_id TEXT REFERENCES messages(id), created_at TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'ready' CHECK (state IN ('uploading', 'ready', 'deleting'))
+  );
+  CREATE INDEX files_by_uploader ON files(uploader_id) WHERE message_id IS NULL AND state = 'ready';
+  CREATE INDEX files_pending ON files(state, created_at) WHERE message_id IS NULL;
+  CREATE TABLE upload_usage_daily (
+    uploader_id TEXT NOT NULL REFERENCES users(id), day TEXT NOT NULL, count INTEGER NOT NULL,
+    PRIMARY KEY (uploader_id, day)
+  );
+`;
+
 export function transaction(db, work) {
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -156,14 +176,19 @@ export function openDatabase(directory) {
     transaction(db, () => {
       const { user_version: version } = db.prepare("PRAGMA user_version").get();
       // The unique (room_id, rev) constraint supplies the replay index.
-      if (version > 7) throw new Error("数据库版本高于当前服务支持的版本");
+      if (version > 8) throw new Error("数据库版本高于当前服务支持的版本");
       if (version === 0) db.exec(schema);
       if (version < 2) db.exec(roomContentSchema);
       if (version < 3) db.exec(preferencesSchema);
       if (version < 4) db.exec(workbenchesSchema);
       if (version < 5) db.exec(roomAgentSchema);
       if (version < 6) db.exec("ALTER TABLE users ADD COLUMN gateway_reasoning TEXT NOT NULL DEFAULT '{}';");
-      if (version < 7) db.exec(modelChatSchema + "PRAGMA user_version = 7;");
+      if (version < 7) db.exec(modelChatSchema);
+      // 降级演练或独立构建可能已在低版本号上带出 v8 的列；重复执行会因列已存在而失败。
+      if (version < 8) {
+        const hasReasoning = db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'reasoning'").get();
+        db.exec((hasReasoning ? "" : reasoningAndImagesSchema) + "PRAGMA user_version = 8;");
+      }
     });
     return db;
   } catch (error) {

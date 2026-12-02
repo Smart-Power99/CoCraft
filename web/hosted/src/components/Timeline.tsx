@@ -9,7 +9,9 @@ import {
 import type { Message, PendingMessage, Role, Skill } from "../api/types";
 import { formatDividerTime, isSameDay } from "../lib/time";
 import { AiMessageBlock } from "./AiMessageBlock";
-import { PendingMessageRow, UserMessageRow } from "./MessageBubble";
+import { ImageLightbox } from "./ImageLightbox";
+import type { AttachmentLike } from "./MessageAttachments";
+import { PendingMessageRow, UserMessageRow, type OpenImageHandler } from "./MessageBubble";
 import type { ModelReplyAction } from "./ModelReplyControls";
 
 type TimelineProps = {
@@ -93,6 +95,22 @@ export function Timeline({
   onAction,
 }: TimelineProps) {
   const [showNewPill, setShowNewPill] = useState(false);
+  const [lightbox, setLightbox] = useState<{ images: AttachmentLike[]; index: number } | null>(null);
+  const lightboxTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  const handleOpenImage = useCallback<OpenImageHandler>((images, index, trigger) => {
+    lightboxTriggerRef.current = trigger;
+    setLightbox({ images, index });
+  }, []);
+
+  const handleCloseLightbox = useCallback(() => {
+    setLightbox(null);
+    const trigger = lightboxTriggerRef.current;
+    lightboxTriggerRef.current = null;
+    if (trigger && trigger.isConnected) {
+      trigger.focus();
+    }
+  }, []);
   const prevRoomIdRef = useRef<string | null>(null);
   const prevLastKeyRef = useRef<string | null>(null);
   const prependingHeightRef = useRef<number | null>(null);
@@ -291,6 +309,7 @@ export function Timeline({
                     skills={skills}
                     confirmed={confirmed}
                     stampFresh={stampFresh}
+                    onOpenImage={handleOpenImage}
                   />
                 )}
                 {actions && <div
@@ -341,6 +360,17 @@ export function Timeline({
         >
           有新消息 ↓
         </button>
+      ) : null}
+
+      {lightbox ? (
+        <ImageLightbox
+          images={lightbox.images}
+          index={lightbox.index}
+          onChangeIndex={(nextIndex) =>
+            setLightbox((prev) => (prev ? { ...prev, index: nextIndex } : null))
+          }
+          onClose={handleCloseLightbox}
+        />
       ) : null}
     </div>
   );

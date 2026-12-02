@@ -17,6 +17,7 @@ export const modelInput = z.union([
     source: z.literal("own"), ...gatewayFields, chatModel: modelId,
     models: z.array(modelId).min(1).max(50).optional(),
     reasoningEfforts: reasoningEfforts.optional(),
+    vision: z.boolean().optional(),
     activate: z.boolean().default(true),
   }),
   z.strictObject({ source: z.literal("own") }),
@@ -72,7 +73,7 @@ export function createModels(db, config, skills) {
   const charge = db.prepare(`INSERT INTO usage_daily (user_id, day, count) VALUES (?, ?, 1)
     ON CONFLICT(user_id, day) DO UPDATE SET count = count + 1`);
   const pendingUsage = db.prepare("INSERT INTO ai_pending_usage (message_id, user_id, day) VALUES (?, ?, ?)");
-  const markText = db.prepare("UPDATE ai_pending_usage SET has_text = 1 WHERE message_id = ?");
+  const markOutput = db.prepare("UPDATE ai_pending_usage SET has_text = 1 WHERE message_id = ?");
   const removePending = db.prepare("DELETE FROM ai_pending_usage WHERE message_id = ? RETURNING user_id, day, has_text");
   const refund = db.prepare("UPDATE usage_daily SET count = count - 1 WHERE user_id = ? AND day = ? AND count > 0");
 
@@ -98,12 +99,14 @@ export function createModels(db, config, skills) {
       baseURL: user.gateway_url, chatModel: user.gateway_model, hasApiKey: Boolean(user.gateway_key_enc),
       models: JSON.parse(user.gateway_models),
       ...(Object.keys(reasoningEffortsByModel).length > 0 && { reasoningEffortsByModel }),
+      vision: Boolean(user.gateway_vision),
     } : null;
     return {
       id: user.id, name: user.nickname, isAdmin: Boolean(user.is_admin),
       skillPreferences: readSkillPreferences(user),
       model: {
         source: user.model_source, defaultAvailable: Boolean(config.defaultGateway),
+        vision: user.model_source === "own" ? Boolean(own?.vision) : Boolean(config.defaultGateway?.vision),
         userGatewayAllowed: config.userGatewayAllowed, own,
         ...(activeEfforts?.length > 0 && { reasoningEfforts: activeEfforts }),
         quota: { used: used(user.id, day), limit: config.dailyLimit, resetsAt: clock.resetsAt(time, day) },
@@ -139,10 +142,13 @@ export function createModels(db, config, skills) {
         const efforts = new Map(previousEfforts.filter(([id]) => models.includes(id)));
         if (input.reasoningEfforts?.length) efforts.set(input.chatModel, [...new Set(input.reasoningEfforts)]);
         else if (input.reasoningEfforts) efforts.delete(input.chatModel);
+        // 看图能力只记在当前默认模型上，换了模型需要重新声明。
+        const sameModel = user.gateway_url === baseURL && user.gateway_model === input.chatModel;
+        const vision = input.vision ?? (sameModel && Boolean(user.gateway_vision));
         db.prepare(`UPDATE users SET model_source = ?, gateway_url = ?, gateway_model = ?,
-          gateway_key_enc = ?, gateway_models = ?, gateway_reasoning = ?, updated_at = ? WHERE id = ?`)
+          gateway_key_enc = ?, gateway_models = ?, gateway_reasoning = ?, gateway_vision = ?, updated_at = ? WHERE id = ?`)
           .run(input.activate ? "own" : user.model_source, baseURL, input.chatModel,
-            encrypted, JSON.stringify(models), JSON.stringify(Object.fromEntries(efforts)), now(), user.id);
+            encrypted, JSON.stringify(models), JSON.stringify(Object.fromEntries(efforts)), Number(vision), now(), user.id);
       }
       return me(readUser.get(user.id));
     },
@@ -180,7 +186,7 @@ export function createModels(db, config, skills) {
           catch { fail("model_not_configured", "个人网关的密钥已失效，请在设置里重新填写"); }
         }
         return { baseURL: user.gateway_url, apiKey, chatModel: user.gateway_model, fetch: userGateway.fetch,
-          reasoningEfforts: effortsFor(readReasoning(user), user.gateway_model) };
+          reasoningEfforts: effortsFor(readReasoning(user), user.gateway_model), vision: Boolean(user.gateway_vision) };
       }
       if (!config.defaultGateway) fail("default_model_unavailable");
       return { ...config.defaultGateway, usage: sharedUsage(user) };
@@ -191,7 +197,7 @@ export function createModels(db, config, skills) {
       charge.run(usage.userId, usage.day);
       pendingUsage.run(messageId, usage.userId, usage.day);
     },
-    markText: messageId => markText.run(messageId),
+    markOutput: messageId => markOutput.run(messageId),
     settle(messageId, failed) {
       const pending = removePending.get(messageId);
       if (failed && pending && !pending.has_text) refund.run(pending.user_id, pending.day);

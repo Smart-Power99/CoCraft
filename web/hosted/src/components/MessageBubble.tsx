@@ -1,6 +1,13 @@
 import type { Message, PendingMessage, Skill } from "../api/types";
 import { Stamp } from "../looseleaf/Stamp";
 import { Avatar } from "./Avatar";
+import { MessageAttachments, type AttachmentLike } from "./MessageAttachments";
+
+export type OpenImageHandler = (
+  images: AttachmentLike[],
+  index: number,
+  trigger: HTMLButtonElement | null,
+) => void;
 
 function getAskAiTag(skillSlug: string | null, skills: Skill[]): string {
   if (!skillSlug || skillSlug === "auto" || skillSlug === "none") return "问 CoCraft AI";
@@ -18,6 +25,7 @@ type UserMessageRowProps = {
   confirmed?: boolean;
   /** 章是刚落下的，播放盖章的动效。 */
   stampFresh?: boolean;
+  onOpenImage?: OpenImageHandler;
 };
 
 export function UserMessageRow({
@@ -28,20 +36,34 @@ export function UserMessageRow({
   skills,
   confirmed = false,
   stampFresh = false,
+  onOpenImage,
 }: UserMessageRowProps) {
   const askTag = message.askAi && !message.data?.groupAi ? getAskAiTag(message.skill, skills) : null;
   const stamp = confirmed
     ? <Stamp tone="red" fresh={stampFresh} seed={message.id} className="bubble__stamp">已确认</Stamp>
     : null;
   const stampClasses = confirmed ? " is-confirmed" : "";
+  const attachments = message.attachments ?? [];
+  const hasAttachments = attachments.length > 0;
+  const hasText = message.text.length > 0;
+  const attachmentStrip = hasAttachments ? (
+    <MessageAttachments attachments={attachments} seed={message.id} isSelf={isSelf} onOpenImage={onOpenImage} />
+  ) : null;
+  const textBubble = hasText || !hasAttachments ? (
+    <div className={`bubble ${isSelf ? "bubble--self" : "bubble--other"}${stampClasses}${stampFresh ? " ll-stamp-recoil" : ""}`}>
+      {askTag ? <span className="ask-tag">{askTag}</span> : null}
+      <div className="bubble__text">{message.text}</div>
+      {stamp}
+    </div>
+  ) : null;
 
   if (isSelf) {
     return (
       <div className={`msg-row msg-row--self${grouped ? " is-grouped" : ""}`}>
-        <div className={`bubble bubble--self${stampClasses}${stampFresh ? " ll-stamp-recoil" : ""}`}>
-          {askTag ? <span className="ask-tag">{askTag}</span> : null}
-          <div className="bubble__text">{message.text}</div>
-          {stamp}
+        <div className="msg-content-stack msg-content-stack--self">
+          {attachmentStrip}
+          {askTag && !textBubble ? <span className="ask-tag">{askTag}</span> : null}
+          {textBubble}
         </div>
       </div>
     );
@@ -64,10 +86,10 @@ export function UserMessageRow({
             {isOwnerAuthor ? <span className="badge badge--pine">房主</span> : null}
           </div>
         ) : null}
-        <div className={`bubble bubble--other${stampClasses}${stampFresh ? " ll-stamp-recoil" : ""}`}>
-          {askTag ? <span className="ask-tag">{askTag}</span> : null}
-          <div className="bubble__text">{message.text}</div>
-          {stamp}
+        <div className="msg-content-stack msg-content-stack--other">
+          {attachmentStrip}
+          {textBubble}
+          {askTag && !textBubble ? <span className="ask-tag">{askTag}</span> : null}
         </div>
       </div>
     </div>
@@ -97,10 +119,20 @@ export function PendingMessageRow({ pending, skills, onRetry }: PendingMessageRo
           发送失败，点按重试
         </button>
       )}
-      <div className={`bubble bubble--self${isSending ? " is-sending" : ""}`}>
-        {askTag ? <span className="ask-tag">{askTag}</span> : null}
-        <div className="bubble__text">{pending.text}</div>
-      </div>
+      {pending.attachments.length > 0 ? (
+        <MessageAttachments
+          attachments={pending.attachments}
+          seed={pending.clientId}
+          isSelf
+          isSending={isSending}
+        />
+      ) : null}
+      {(pending.text || pending.attachments.length === 0) && (
+        <div className={`bubble bubble--self${isSending ? " is-sending" : ""}`}>
+          {askTag ? <span className="ask-tag">{askTag}</span> : null}
+          <div className="bubble__text">{pending.text}</div>
+        </div>
+      )}
     </div>
   );
 }

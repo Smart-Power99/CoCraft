@@ -70,14 +70,13 @@ export function createEvents(messages, auth) {
       res.once("close", () => detach(connection));
       if (branch) send(connection, frame("chat-branch", branch, branch.rev));
       // A synchronous replay and registration leaves no gap for live mutations.
-      const liveText = new Map(snapshots.map(({ id, text }) => [id, text]));
+      const live = new Map(snapshots.map(snapshot => [snapshot.id, snapshot]));
       for (const message of replay) {
-        const text = liveText.get(message.id);
-        send(connection, frame("message", text === undefined ? message : { ...message, text }, message.rev));
+        send(connection, frame("message", { ...message, ...live.get(message.id) }, message.rev));
       }
-      for (const snapshot of snapshots) {
-        connection.snapshotLengths.set(snapshot.id, snapshot.text.length);
-        send(connection, frame("snapshot", snapshot));
+      for (const { id, text, reasoning } of snapshots) {
+        connection.snapshotLengths.set(id, { text: text.length, reasoning: reasoning.length });
+        send(connection, frame("snapshot", { id, text, reasoning }));
       }
       if (edits) send(connection, frame("work-edits", edits));
     },
@@ -95,13 +94,13 @@ export function createEvents(messages, auth) {
       const event = frame("chat-branch", branch, branch.rev);
       for (const connection of byRoom.get(roomId) ?? []) send(connection, event);
     },
-    delta(roomId, id, text, offset) {
+    delta(roomId, id, field, text, offset) {
+      const event = field === "text" ? "delta" : "reasoning";
       for (const connection of byRoom.get(roomId) ?? []) {
-        const known = connection.snapshotLengths.get(id) ?? 0;
+        const known = connection.snapshotLengths.get(id)?.[field] ?? 0;
         // A snapshot may already include part of the next merged delta.
         const remainder = text.slice(Math.max(0, known - offset));
-        if (known <= offset + text.length) connection.snapshotLengths.delete(id);
-        if (remainder) send(connection, frame("delta", { id, text: remainder }));
+        if (remainder) send(connection, frame(event, { id, text: remainder }));
       }
     },
     workEdit(roomId, rootId, edit) {

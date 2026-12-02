@@ -16,7 +16,7 @@ const memberInfo = `SELECT u.id, u.nickname AS name, m.role, m.joined_at AS join
 
 const summaryInfo = `SELECT r.id, r.name, r.updated_at, membership.role,
     (SELECT count(*) FROM members WHERE room_id = r.id) AS member_count,
-    last.kind, last.text, last.created_at, author.nickname AS author_name,
+    last.kind, last.text, last.status, last.created_at, author.nickname AS author_name,
     EXISTS(SELECT 1 FROM messages m
       WHERE m.room_id = r.id AND m.seq > membership.last_read_seq
         AND m.author_id <> membership.user_id AND m.kind IN ('user', 'ai') AND m.purpose IS NULL) AS unread
@@ -29,8 +29,12 @@ const activeRoom = `SELECT r.*, m.role,
   (r.private_chat = 1 AND NOT EXISTS (SELECT 1 FROM room_workbenches WHERE chat_id = r.id)) AS model_chat FROM rooms r
   LEFT JOIN members m ON m.room_id = r.id AND m.user_id = ? WHERE r.id = ?`;
 
+// AI 消息正文为空时（生成中、失败或停止得太早）给一个说法，不让列表只剩「AI：」
+const emptyAiPreview = { streaming: "正在回复…", failed: "[回复失败]", stopped: "[回复已停止]" };
+
 function toSummary(row) {
-  const preview = row.text?.replace(/\r\n|[\r\n\u2028\u2029]/g, " ");
+  const text = row.text?.trim() ? row.text : row.kind === "ai" ? emptyAiPreview[row.status] ?? "" : row.text ?? "";
+  const preview = text.replace(/\r\n|[\r\n\u2028\u2029]/g, " ");
   const authorName = row.kind === "ai" ? "AI" : row.kind === "user" ? row.author_name : null;
   return {
     id: row.id, name: row.name, role: row.role, memberCount: row.member_count,
