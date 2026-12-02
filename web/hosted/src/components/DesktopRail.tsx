@@ -38,7 +38,7 @@ export function DesktopRail({
   }, []);
 
   return (
-    <aside className={`rail${collapsed ? " is-collapsed" : ""}`} aria-label="房间导航">
+    <aside id="desktop-room-rail" className={`rail${collapsed ? " is-collapsed" : ""}`} aria-label="房间导航">
       <div className="rail__head">
         <a
           href="/"

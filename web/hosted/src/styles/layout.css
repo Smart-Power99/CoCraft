@@ -25,6 +25,51 @@
   padding-top: 52px;
 }
 
+.shell-desktop--studio:not(.is-rail-collapsed) {
+  gap: 0;
+}
+
+.shell-desktop--studio > .panel-resize {
+  flex: 0 0 16px;
+}
+
+.panel-resize {
+  position: relative;
+  z-index: 1;
+  touch-action: none;
+  user-select: none;
+}
+
+.panel-resize[aria-orientation="vertical"] {
+  cursor: col-resize;
+}
+
+.panel-resize[aria-orientation="horizontal"] {
+  cursor: row-resize;
+}
+
+.panel-resize::before {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: 2px;
+  height: min(48px, 100%);
+  transform: translate(-50%, -50%);
+  border-radius: 2px;
+  background: var(--ll-pencil);
+  opacity: 0.55;
+  content: "";
+}
+
+.panel-resize[aria-orientation="horizontal"]::before {
+  width: min(48px, 100%);
+  height: 2px;
+}
+
+.panel-resize:is(:hover, :focus-visible, [data-dragging])::before {
+  background: var(--ll-ink);
+  opacity: 1;
+}
+
 /* 左栏：一本便笺簿，右侧带活页叠纸边缘感，支持展开与收起。 */
 .rail {
   --ll-stock: var(--ll-pad);
@@ -48,6 +93,14 @@
 .rail.is-collapsed {
   --ll-tilt: -0.15deg;
   width: 62px;
+}
+
+.shell-desktop--studio > .rail:not(.is-collapsed) {
+  width: clamp(190px, var(--room-rail-size, 264px), min(380px, 29vw));
+}
+
+.shell-desktop--studio:has(> .panel-resize:is(:focus, [data-dragging])) > .rail {
+  transition: none;
 }
 
 /* 长尾夹夹在便笺簿上沿正中。 */

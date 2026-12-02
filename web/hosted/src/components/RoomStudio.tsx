@@ -33,11 +33,12 @@ import {
   AutoSkeleton,
 } from "./AutoStageFeedback";
 import { LiveWorkEditor } from "./LiveWorkEditor";
+import { PanelResizeHandle } from "./PanelResizeHandle";
 import { RoomContent, type RoomSurface } from "./RoomContent";
 import { RoomWorkbench } from "./RoomWorkbench";
 import { WorkPreview } from "./WorkPreview";
 
-type WorkspaceMode = "closed" | "floating" | "full";
+type WorkspaceMode = "closed" | "drawer" | "full";
 
 type RoomStudioProps = {
   roomId: string;
@@ -106,9 +107,9 @@ export function RoomStudio({
   const [editError, setEditError] = useState("");
   const [notice, setNotice] = useState("");
   const workspaceTrigger = useRef<HTMLButtonElement>(null);
-  const workspaceHeading = useRef<HTMLHeadingElement>(null);
   const chatToggle = useRef<HTMLButtonElement>(null);
   const full = workspace === "full";
+  const showStage = !full && (isDesktop || mobilePane === "stage");
   const showChat = full ? floatingChat : isDesktop || mobilePane === "chat";
   const [operationsOpen, setOperationsOpen] = useState(false);
   const [stage, setStage] = useState<StageSnapshot>();
@@ -265,18 +266,13 @@ export function RoomStudio({
   const showEditingAutoBanner = isUserEditing && isAutoWriting;
   const showHeaderWatching = isAutoActive && !auto.likely && !autoPreview;
 
-  function openWorkspace() {
-    setWorkspace("floating");
-    requestAnimationFrame(() => workspaceHeading.current?.focus());
-  }
-
   function collapseWorkspace() {
     setWorkspace("closed");
     requestAnimationFrame(() => workspaceTrigger.current?.focus());
   }
 
   function toggleFull() {
-    if (full) setWorkspace("floating");
+    if (full) setWorkspace("drawer");
     else {
       setFloatingChat(isDesktop);
       setWorkspace("full");
@@ -305,14 +301,12 @@ export function RoomStudio({
       if (publicly) {
         const session = await api.startLiveEdit(roomId, { id: generateClientId(), baseId: work.id });
         setDirect(session);
-        setFloatingChat(isDesktop);
-        setWorkspace("full");
       } else {
         setPrivateBase(await api.getWork(roomId, work.id, new AbortController().signal));
-        setWorkspace("full");
-        setFloatingChat(isDesktop);
       }
-      requestAnimationFrame(() => workspaceHeading.current?.focus());
+      setMobilePane("stage");
+      setWorkspace("drawer");
+      requestAnimationFrame(() => workspaceTrigger.current?.focus());
     } catch (cause) {
       setEditError(formatErrorMessage(cause));
     } finally {
@@ -362,15 +356,13 @@ export function RoomStudio({
 
   return <>
     {!isDesktop && !full && <nav className="studio-tabs" aria-label="房间分区">
-      <button type="button" aria-current={mobilePane === "stage" && workspace === "closed" ? "page" : undefined}
-        aria-controls="studio-stage" onClick={() => { setMobilePane("stage"); setWorkspace("closed"); }}>作品</button>
-      <button type="button" aria-current={mobilePane === "chat" && workspace === "closed" ? "page" : undefined}
+      <button type="button" aria-current={mobilePane === "stage" ? "page" : undefined}
+        aria-controls="studio-stage" onClick={() => setMobilePane("stage")}>作品</button>
+      <button type="button" aria-current={mobilePane === "chat" ? "page" : undefined}
         aria-controls="studio-chat" onClick={openChat}>房间聊天</button>
-      <button ref={workspaceTrigger} type="button" aria-current={workspace !== "closed" ? "page" : undefined}
-        aria-controls="studio-bench" aria-expanded={workspace !== "closed"} onClick={openWorkspace}>我的工作区</button>
     </nav>}
-    <div className={`studio-grid${full ? " is-workspace-full" : ""}${full && showChat ? " has-floating-chat" : ""}`}>
-      <section id="studio-stage" className="studio-stage" aria-label={`${roomName} · 作品`} hidden={full || (!isDesktop && mobilePane !== "stage")}>
+    <div className={`studio-grid is-workspace-${workspace}${full && showChat ? " has-floating-chat" : ""}`}>
+      <section id="studio-stage" className="studio-stage" aria-label={`${roomName} · 作品`} hidden={!showStage}>
         <header className="studio-panel-head studio-stage-head">
           <div className="studio-stage-title">
             <h2 id="studio-stage-title">作品</h2>
@@ -666,6 +658,8 @@ export function RoomStudio({
           revision={revision}
         />
       </section>
+      {isDesktop && showChat && <PanelResizeHandle label="调整房间聊天宽度"
+        controls="studio-chat" axis="x" sizeProperty="--studio-chat-size" fromEnd />}
       <section id="studio-chat" className="studio-chat" aria-labelledby="studio-chat-title" hidden={!showChat}>
         <header className="studio-panel-head studio-chat-head">
           <h2 id="studio-chat-title">房间聊天</h2>
@@ -676,39 +670,44 @@ export function RoomStudio({
         </header>
         {chat}
       </section>
-      {isDesktop && !full && <div className={`studio-dock${workspace !== "closed" ? " is-obscured" : ""}`} aria-hidden={workspace !== "closed" || undefined}>
-        <button ref={workspaceTrigger} type="button" className="btn btn--primary btn--compact"
-          tabIndex={workspace !== "closed" ? -1 : undefined}
-          aria-controls="studio-bench" aria-expanded={workspace !== "closed"} onClick={openWorkspace}>我的工作区</button>
-      </div>}
-      <section id="studio-bench" className="studio-bench" aria-labelledby="studio-bench-title" hidden={workspace === "closed"}>
+      {showStage && workspace === "drawer" && <PanelResizeHandle label="调整我的工作区高度"
+        controls="studio-bench" axis="y" sizeProperty="--studio-bench-size" fromEnd />}
+      <section id="studio-bench" className="studio-bench" aria-labelledby="studio-bench-title" hidden={!full && !showStage}>
         <header className="studio-panel-head studio-bench-head">
           <div className="studio-bench-heading">
-            <h2 id="studio-bench-title" ref={workspaceHeading} tabIndex={-1}>{direct ? "直接编辑" : "我的工作区"}</h2>
-            <span className="studio-private">{direct ? "房间成员实时可见" :
-              <><span className="studio-lock" aria-hidden="true" />仅自己可见</>}</span>
+            <h2 id="studio-bench-title">
+              <button ref={workspaceTrigger} type="button" className="studio-bench-toggle"
+                aria-controls="studio-bench-content" aria-expanded={workspace !== "closed"}
+                onClick={() => workspace === "closed" ? setWorkspace("drawer") : collapseWorkspace()}>
+                <span className="studio-bench-chevron" aria-hidden="true" />
+                {direct && workspace !== "closed" ? "直接编辑" : "我的工作区"}
+              </button>
+            </h2>
+            {workspace !== "closed" && <span className="studio-private">{direct ? "房间成员实时可见" :
+              <><span className="studio-lock" aria-hidden="true" />仅自己可见</>}</span>}
           </div>
-          <div className="studio-bench-window">
+          {workspace !== "closed" && <div className="studio-bench-window">
             {full && !showChat && <button ref={chatToggle} type="button" className="btn btn--secondary btn--compact"
               aria-controls="studio-chat" onClick={openChat}>显示聊天</button>}
             <button type="button" className="btn btn--secondary btn--compact"
-              onClick={toggleFull}>{full ? "还原浮窗" : "全屏"}</button>
-            <button type="button" className="btn btn--ghost btn--compact" onClick={collapseWorkspace}>收起</button>
-          </div>
+              onClick={toggleFull}>{full ? "还原抽屉" : "全屏"}</button>
+          </div>}
         </header>
-        {showEditingAutoBanner && workspace !== "closed" && <AutoEditingBanner />}
-        <div className="studio-bench-private" hidden={Boolean(direct)}>
-          <RoomWorkbench roomId={roomId} me={me} skills={skills} isDesktop={isDesktop} canWrite={canWrite}
-            works={stage?.works ?? []} seed={privateBase} onPublished={() => setRefresh(value => value + 1)} />
+        <div id="studio-bench-content" className="studio-bench-content" hidden={workspace === "closed"}>
+          {showEditingAutoBanner && <AutoEditingBanner />}
+          <div className="studio-bench-private" hidden={Boolean(direct)}>
+            <RoomWorkbench roomId={roomId} me={me} skills={skills} isDesktop={isDesktop} canWrite={canWrite}
+              works={stage?.works ?? []} seed={privateBase} onPublished={() => setRefresh(value => value + 1)} />
+          </div>
+          {direct && <LiveWorkEditor key={direct.id} roomId={roomId} session={direct} canWrite={canWrite}
+            onEnd={() => { setDirect(null); collapseWorkspace(); }} onPublished={() => {
+              setNotice("已发布新版本，等待采用。");
+              setDirect(null);
+              setRefresh(value => value + 1);
+              setMobilePane("stage");
+              collapseWorkspace();
+            }} />}
         </div>
-        {direct && <LiveWorkEditor key={direct.id} roomId={roomId} session={direct} canWrite={canWrite}
-          onEnd={() => { setDirect(null); collapseWorkspace(); }} onPublished={() => {
-            setNotice("已发布新版本，等待采用。");
-            setDirect(null);
-            setRefresh(value => value + 1);
-            setMobilePane("stage");
-            collapseWorkspace();
-          }} />}
       </section>
     </div>
   </>;

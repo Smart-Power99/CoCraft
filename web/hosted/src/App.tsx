@@ -3,6 +3,7 @@ import { Avatar } from "./components/Avatar";
 import { BrandMark } from "./components/BrandMark";
 import { DesktopRail } from "./components/DesktopRail";
 import { MobileRoomDrawer } from "./components/MobileRoomDrawer";
+import { PanelResizeHandle } from "./components/PanelResizeHandle";
 import { RoomList } from "./components/RoomList";
 import { useRailCollapsed } from "./lib/railState";
 import { navigate, useRoute } from "./lib/router";
@@ -100,6 +101,8 @@ function AppShell() {
           activeChatId={activeChatId}
           isSettings={route.name === "settings"}
         />
+        {isStudioRoute && !rail.collapsed && <PanelResizeHandle label="调整房间栏宽度"
+          controls="desktop-room-rail" axis="x" sizeProperty="--room-rail-size" />}
 
         <main className="shell-main">
           {route.name === "room" ? (

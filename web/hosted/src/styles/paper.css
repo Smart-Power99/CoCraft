@@ -736,10 +736,6 @@
   outline-offset: -3px;
 }
 
-.studio-grid {
-  gap: 10px;
-}
-
 .studio-grid > section:not([hidden]) {
   border: 0;
   border-radius: 1px;
@@ -770,7 +766,7 @@
   box-shadow: var(--ll-shadow-paper);
 }
 
-.studio-grid > .studio-bench {
+.studio-grid.is-workspace-full > .studio-bench {
   border: 1px solid color-mix(in srgb, var(--ll-pencil) 42%, transparent);
 }
 
@@ -992,31 +988,31 @@ textarea.studio-work-editor:focus {
  * 这里把墨线直接画在按钮自己的边框上：4px 透明边框，图形向外伸 12px 放笔尖，
  * 图片边带的宽度等于切片值（4 + 12 = 16）。伸出部分是透明的，不占布局。
  */
-.studio-grid :is(.studio-dock, .studio-bench-window, .studio-draft-actions, .studio-version-tools, .studio-chat-head) .btn {
+.studio-grid :is(.studio-bench-window, .studio-draft-actions, .studio-version-tools, .studio-chat-head) .btn {
   position: relative;
   border: 4px solid transparent;
   border-radius: 0;
   background: none;
 }
 
-.studio-grid :is(.studio-dock, .studio-bench-window, .studio-draft-actions, .studio-version-tools, .studio-chat-head) :is(.btn--primary, .btn--secondary, .btn--danger-outline) {
+.studio-grid :is(.studio-bench-window, .studio-draft-actions, .studio-version-tools, .studio-chat-head) :is(.btn--primary, .btn--secondary, .btn--danger-outline) {
   border-image-slice: 16 fill;
   border-image-width: 16px;
   border-image-outset: 12px;
   border-image-repeat: stretch;
 }
 
-.studio-grid :is(.studio-dock, .studio-bench-window, .studio-draft-actions, .studio-version-tools, .studio-chat-head) :is(.btn--primary, .btn--secondary, .btn--danger-outline):disabled {
+.studio-grid :is(.studio-bench-window, .studio-draft-actions, .studio-version-tools, .studio-chat-head) :is(.btn--primary, .btn--secondary, .btn--danger-outline):disabled {
   opacity: 1;
   color: var(--ll-pencil-text);
 }
 
-.studio-grid :is(.studio-dock, .studio-draft-actions, .studio-version-tools) .btn--primary {
+.studio-grid :is(.studio-draft-actions, .studio-version-tools) .btn--primary {
   border-image-source: url("../looseleaf/materials/frame/btn-default-rest.svg");
   color: var(--ll-ink);
 }
 
-.studio-grid :is(.studio-dock, .studio-bench-window, .studio-draft-actions, .studio-version-tools) .btn--primary:disabled {
+.studio-grid :is(.studio-bench-window, .studio-draft-actions, .studio-version-tools) .btn--primary:disabled {
   border-image-source: url("../looseleaf/materials/frame/btn-default-disabled.svg");
 }
 
@@ -1030,7 +1026,7 @@ textarea.studio-work-editor:focus {
 }
 
 @media (hover: hover) {
-  .studio-grid :is(.studio-dock, .studio-draft-actions, .studio-version-tools) .btn--primary:hover:not(:disabled) {
+  .studio-grid :is(.studio-draft-actions, .studio-version-tools) .btn--primary:hover:not(:disabled) {
     border-image-source: url("../looseleaf/materials/frame/btn-default-hover.svg");
   }
 
@@ -1039,7 +1035,7 @@ textarea.studio-work-editor:focus {
   }
 }
 
-.studio-grid :is(.studio-dock, .studio-draft-actions, .studio-version-tools) .btn--primary:active:not(:disabled) {
+.studio-grid :is(.studio-draft-actions, .studio-version-tools) .btn--primary:active:not(:disabled) {
   border-image-source: url("../looseleaf/materials/frame/btn-default-pressed.svg");
 }
 
@@ -1048,17 +1044,17 @@ textarea.studio-work-editor:focus {
 }
 
 /* 幽灵按钮在工具栏里就是一行字，悬停时被荧光笔擦过。 */
-.studio-grid :is(.studio-dock, .studio-bench-window, .studio-draft-actions, .studio-version-tools, .studio-chat-head) .btn--ghost {
+.studio-grid :is(.studio-bench-window, .studio-draft-actions, .studio-version-tools, .studio-chat-head) .btn--ghost {
   color: var(--ll-ink);
   border: 0;
 }
 
-.studio-grid :is(.studio-dock, .studio-bench-window, .studio-draft-actions, .studio-version-tools, .studio-chat-head) .btn--ghost:disabled {
+.studio-grid :is(.studio-bench-window, .studio-draft-actions, .studio-version-tools, .studio-chat-head) .btn--ghost:disabled {
   color: var(--ll-pencil-text);
 }
 
 @media (hover: hover) {
-  .studio-grid :is(.studio-dock, .studio-bench-window, .studio-draft-actions, .studio-version-tools, .studio-chat-head) .btn--ghost:hover:not(:disabled) {
+  .studio-grid :is(.studio-bench-window, .studio-draft-actions, .studio-version-tools, .studio-chat-head) .btn--ghost:hover:not(:disabled) {
     background-color: var(--ll-hi-select);
     border-radius: 3px 8px 4px 9px / 8px 3px 9px 4px;
   }
