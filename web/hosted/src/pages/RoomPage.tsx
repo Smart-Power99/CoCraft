@@ -376,7 +376,7 @@ export function RoomPage({ roomId, isDesktop, studio = false, modelDialogue = fa
           <div className="room-center">
             {studioRoom ? <RoomStudio roomId={room.id} roomName={room.name} liveEdits={liveEdits} me={me} skills={skills} isDesktop={isDesktop}
               connected={connectionStatus !== "reconnecting"} canWrite={role !== "viewer"} revision={contentRevision}
-              surface={surface} open={setSurface} onSource={openSource} onChatVisible={handleFocusInput} chat={chat} />
+              surface={surface} open={setSurface} onSource={openSource} onUnconfirmed={id => { markUnconfirmed(id); }} onChatVisible={handleFocusInput} chat={chat} />
               : chat}
           </div>
 

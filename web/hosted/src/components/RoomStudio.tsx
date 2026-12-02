@@ -24,11 +24,12 @@ type RoomStudioProps = {
   surface: RoomSurface;
   open: (surface: RoomSurface) => void;
   onSource: (id: string) => void;
+  onUnconfirmed?: (id: string) => void;
   onChatVisible: () => void;
   chat: ReactNode;
 };
 
-export function RoomStudio({ roomId, roomName, liveEdits, me, skills, isDesktop, connected, canWrite, revision, surface, open, onSource, onChatVisible, chat }: RoomStudioProps) {
+export function RoomStudio({ roomId, roomName, liveEdits, me, skills, isDesktop, connected, canWrite, revision, surface, open, onSource, onUnconfirmed, onChatVisible, chat }: RoomStudioProps) {
   const [mobilePane, setMobilePane] = useState<"stage" | "chat">("stage");
   const [workspace, setWorkspace] = useState<WorkspaceMode>("closed");
   const [floatingChat, setFloatingChat] = useState(false);
@@ -195,6 +196,8 @@ export function RoomStudio({ roomId, roomName, liveEdits, me, skills, isDesktop,
         </div>}
         <RoomContent roomId={roomId} operationsOpen={operationsOpen} surface={surface} open={open}
           onOperationStarted={() => { setRefresh(value => value + 1); setWorkspace("closed"); setMobilePane("stage"); }}
+          onStageRefresh={() => setRefresh(value => value + 1)}
+          onUnconfirmed={onUnconfirmed}
           onSource={id => {
             if (full) setFloatingChat(true);
             else { setWorkspace("closed"); setMobilePane("chat"); }
