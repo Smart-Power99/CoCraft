@@ -7,6 +7,11 @@ export const roleName = { owner: "房主", editor: "编辑", viewer: "只读" };
 export const requireOwner = room => { if (room.role !== "owner") fail("forbidden"); };
 export const requireWriter = room => { if (room.role === "viewer") fail("forbidden"); };
 
+export function roomAiSettings(room, max) {
+  const aiConcurrencyMax = room.private_chat ? 1 : max;
+  return { aiConcurrency: Math.min(room.ai_concurrency, aiConcurrencyMax), aiConcurrencyMax };
+}
+
 export function roomDetail({ id, name, owner_id: ownerId, created_at: createdAt, private_chat: privateChat }) {
   return { id, name, ownerId, createdAt, ...(privateChat ? { privateChat: true } : {}) };
 }
@@ -63,6 +68,7 @@ export function createRooms(db, messages) {
   const getMember = db.prepare(memberInfo + " AND m.user_id = ?");
   const listMembers = db.prepare(memberInfo + " ORDER BY CASE m.role WHEN 'owner' THEN 0 ELSE 1 END, m.joined_at, m.user_id");
   const insertMember = db.prepare("INSERT INTO members (room_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)");
+  const saveSettings = db.prepare("UPDATE rooms SET name = ?, ai_concurrency = ? WHERE id = ?");
 
   function requireMember(roomId, userId) {
     const room = membership.get(userId, roomId);
@@ -119,15 +125,21 @@ export function createRooms(db, messages) {
         return { room: toSummary(oneSummary.get(user.id, id)), message };
       });
     },
-    rename(room, user, value) {
+    update(room, user, input) {
       requireOwner(room);
-      const name = roomName(value);
-      if (name === room.name) return { room: roomDetail(room) };
+      const name = input.name === undefined ? room.name : roomName(input.name);
+      const aiConcurrency = input.aiConcurrency ?? room.ai_concurrency;
+      const rename = name !== room.name;
+      const changeConcurrency = aiConcurrency !== room.ai_concurrency;
+      if (!rename && !changeConcurrency) return { room, changes: [] };
       return transaction(db, () => {
-        db.prepare("UPDATE rooms SET name = ? WHERE id = ?").run(name, room.id);
+        saveSettings.run(name, aiConcurrency, room.id);
         const by = userRef(user.id, user.nickname);
-        const message = system(room.id, by, "room.renamed", `${by.name} 将房间改名为「${name}」`, { by, name });
-        return { room: roomDetail({ ...room, name }), message };
+        const changes = [];
+        if (rename) changes.push(system(room.id, by, "room.renamed", `${by.name} 将房间改名为「${name}」`, { by, name }));
+        if (changeConcurrency) changes.push(system(room.id, by, "room.ai_concurrency_changed",
+          `${by.name} 将 AI 同时回答数设为 ${aiConcurrency}`, { by, aiConcurrency }));
+        return { room: { ...room, name, ai_concurrency: aiConcurrency }, changes };
       });
     },
     markRead(room, userId, seq) {

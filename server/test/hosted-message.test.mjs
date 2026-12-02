@@ -33,6 +33,7 @@ test("版本 1 升级保留房间旧消息，并为消息补齐思考字段", { 
     DROP INDEX private_chats_by_owner;
     ALTER TABLE messages DROP COLUMN purpose;
     ALTER TABLE rooms DROP COLUMN private_chat;
+    ALTER TABLE rooms DROP COLUMN ai_concurrency;
     PRAGMA user_version = 1;
   `));
 
@@ -45,7 +46,32 @@ test("版本 1 升级保留房间旧消息，并为消息补齐思考字段", { 
     { kind: "system", reasoning: "", reasoningMs: null },
     { kind: "user", reasoning: "", reasoningMs: null },
   ]);
-  assert.equal(app.withDatabase(db => db.prepare("PRAGMA user_version").get().user_version), 8);
+  assert.equal(app.withDatabase(db => db.prepare("PRAGMA user_version").get().user_version), 10);
+});
+
+test("房间并发迁移支持 v8 和 v9，重复升级保留房主设置", { timeout: 15_000 }, async t => {
+  const app = await hosted(t);
+  await app.start();
+  const owner = await app.setup();
+  const room = await createRoom(app, owner);
+  const detail = () => app.call(room, "GET", undefined, owner.cookie);
+  const version = () => app.withDatabase(db => db.prepare("PRAGMA user_version").get().user_version);
+  for (const previous of [8, 9]) {
+    await app.stop();
+    app.withDatabase(db => db.exec(`ALTER TABLE rooms DROP COLUMN ai_concurrency; PRAGMA user_version = ${previous};`));
+    await app.start();
+    assert.equal(version(), 10);
+    const { status, data } = await detail();
+    assert.equal(status, 200);
+    assert.equal(data.aiConcurrency, 3);
+    assert.equal(data.aiConcurrencyMax, 8);
+  }
+  assert.equal((await app.call(room, "PATCH", { aiConcurrency: 5 }, owner.cookie)).status, 200);
+  await app.stop();
+  app.withDatabase(db => db.exec("PRAGMA user_version = 9"));
+  await app.start();
+  assert.equal(version(), 10);
+  assert.equal((await detail()).data.aiConcurrency, 5);
 });
 
 test("三人并发发送 60 条消息，seq 连续，三条 SSE 顺序相同且可断点重放", { timeout: 15_000 }, async t => {
