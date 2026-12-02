@@ -115,7 +115,7 @@ export type RoomDetail = {
 export type ChatSummary = { id: string; name: string };
 export type RoomOperation = {
   id: string;
-  kind: "generate" | "revise" | "submit" | "adopt" | "export";
+  kind: "generate" | "revise" | "submit" | "adopt" | "unadopt" | "auto" | "undo" | "export";
   status: AiStatus;
   text: string;
   author: string;
@@ -142,7 +142,7 @@ export type LiveWorkSession = { id: string; title: string; text: string; baseId:
 export type RoomNotes = {
   latest: { status: AiStatus; error: string | null } | null;
   note: { text: string; sources: { id: string; author: string; text: string }[] } | null;
-  confirmed: { id: string; text: string; work: boolean }[];
+  confirmed: { id: string; text: string; work: boolean; confirmedBy?: string; confirmedAt?: string }[];
 };
 
 export type Member = {
@@ -160,9 +160,13 @@ export type SystemEvent =
   | "member.removed"
   | "member.role_changed"
   | "work.adopted"
+  | "work.unadopted"
   | "work.submitted"
   | "work.exported"
-  | "notes.confirmed";
+  | "work.auto"
+  | "work.auto.undone"
+  | "notes.confirmed"
+  | "notes.unconfirmed";
 export type AiStatus = "streaming" | "done" | "stopped" | "failed";
 export type FeedbackVote = "up" | "down";
 

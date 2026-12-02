@@ -333,6 +333,12 @@ export const api = {
     return request(`/api/rooms/${encodeURIComponent(id)}/confirmations`, { method: "POST", body: { messageId } });
   },
 
+  unconfirm(id: string, messageId: string): Promise<void> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/confirmations/${encodeURIComponent(messageId)}`, {
+      method: "DELETE",
+    });
+  },
+
   exportConfirmed(id: string): Promise<{ content: string }> {
     return request(`/api/rooms/${encodeURIComponent(id)}/export`, { method: "POST" });
   },
