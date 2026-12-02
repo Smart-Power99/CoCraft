@@ -370,10 +370,10 @@ export function RoomStudio({
         aria-controls="studio-bench" aria-expanded={workspace !== "closed"} onClick={openWorkspace}>我的工作区</button>
     </nav>}
     <div className={`studio-grid${full ? " is-workspace-full" : ""}${full && showChat ? " has-floating-chat" : ""}`}>
-      <section id="studio-stage" className="studio-stage" aria-labelledby="studio-stage-title" hidden={full || (!isDesktop && mobilePane !== "stage")}>
+      <section id="studio-stage" className="studio-stage" aria-label={`${roomName} · 作品`} hidden={full || (!isDesktop && mobilePane !== "stage")}>
         <header className="studio-panel-head studio-stage-head">
           <div className="studio-stage-title">
-            <h2 id="studio-stage-title">{roomName}</h2>
+            <h2 id="studio-stage-title">作品</h2>
             <span className="studio-live" data-connected={connected}><span aria-hidden="true" />{connected ? "实时同步" : "重连中"}</span>
             {showHeaderWatching && (
               <span className="stage-auto-watching" role="status" aria-live="polite">

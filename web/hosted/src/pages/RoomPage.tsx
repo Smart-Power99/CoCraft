@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { Message } from "../api/types";
-import { BrandMark } from "../components/BrandMark";
 import { Composer } from "../components/Composer";
 import type { MessageActionKind } from "../components/MessageActionBubble";
 import type { ModelReplyAction } from "../components/ModelReplyControls";
@@ -326,7 +325,7 @@ export function RoomPage({ roomId, isDesktop, studio = false, modelDialogue = fa
     <div className={`room-page${isDesktop ? "" : " room-page--mobile"}${studioRoom ? " room-page--studio" : ""}`}>
       <header className="topbar topbar--room">
         <div className="topbar__left">
-          {!isDesktop || studioRoom ? (
+          {!isDesktop ? (
             <button
               type="button"
               className="icon-btn"
@@ -344,7 +343,6 @@ export function RoomPage({ roomId, isDesktop, studio = false, modelDialogue = fa
               </svg>
             </button>
           ) : null}
-          {studioRoom && isDesktop && <div className="studio-brand"><BrandMark /></div>}
           <h1 className={`topbar__title${studioRoom ? " studio-room-title" : ""}`}>{personalTitle || room?.name || "房间"}</h1>
         </div>
 

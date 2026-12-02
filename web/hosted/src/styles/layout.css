@@ -21,20 +21,33 @@
   background-size: 100% 100%, 160px 160px;
 }
 
-/* 左栏：一本便笺簿。 */
+.shell-desktop--studio {
+  padding-top: 52px;
+}
+
+/* 左栏：一本便笺簿，右侧带活页叠纸边缘感，支持展开与收起。 */
 .rail {
   --ll-stock: var(--ll-pad);
-  --ll-sheet-shadow: var(--ll-shadow-pad);
+  --ll-sheet-shadow:
+    2px 0 0 -1px var(--ll-paper-shade),
+    4px 0 0 -2px color-mix(in srgb, var(--ll-pencil-mark) 45%, transparent),
+    var(--ll-shadow-pad);
   --ll-tex-paper: var(--ll-tex-fibre), var(--ll-tex-slip), var(--ll-tex-cloud);
   --ll-tex-paper-size: 240px 240px, 128px 128px, 720px 720px;
   --ll-tilt: -0.25deg;
 
   display: flex;
   flex-direction: column;
-  width: 280px;
+  width: 264px;
   height: 100%;
   min-height: 0;
   flex: none;
+  transition: width 220ms var(--ll-ease-out);
+}
+
+.rail.is-collapsed {
+  --ll-tilt: -0.15deg;
+  width: 62px;
 }
 
 /* 长尾夹夹在便笺簿上沿正中。 */
@@ -49,26 +62,96 @@
   margin-left: -31px;
   pointer-events: none;
   background: url("../looseleaf/materials/prop/clip-binder.svg") center / contain no-repeat;
+  transition:
+    width 220ms var(--ll-ease-out),
+    height 220ms var(--ll-ease-out),
+    margin-left 220ms var(--ll-ease-out),
+    top 220ms var(--ll-ease-out);
+}
+
+.rail.is-collapsed::after {
+  width: 44px;
+  height: 48px;
+  margin-left: -22px;
+  top: -32px;
 }
 
 .rail__head {
   flex: none;
-  padding: 16px 16px 10px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 16px 10px 8px 18px;
+}
+
+.rail.is-collapsed .rail__head {
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 4px;
+  padding: 14px 6px 8px;
 }
 
 .rail__brand-link {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   min-height: var(--ll-hit);
   text-decoration: none;
+}
+
+.rail.is-collapsed .rail__brand-link {
+  width: 44px;
+  border-radius: 3px 8px 4px 9px / 8px 3px 9px 4px;
+}
+
+@media (hover: hover) {
+  .rail.is-collapsed .rail__brand-link:hover {
+    background-color: var(--ll-hi-select);
+  }
+}
+
+.rail__toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px 8px 4px 9px / 8px 3px 9px 4px;
+  background: transparent;
+  color: var(--ll-ink-soft);
+  transition:
+    background-color var(--ll-dur-fade) var(--ll-ease-out),
+    color var(--ll-dur-fade) var(--ll-ease-out);
+}
+
+@media (hover: hover) {
+  .rail__toggle:hover {
+    background-color: var(--ll-hi-select);
+    color: var(--ll-ink);
+  }
 }
 
 .rail__body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   overscroll-behavior: contain;
   padding: 0 12px 12px 14px;
+}
+
+.rail.is-collapsed .rail__body {
+  padding: 4px 0 10px;
+  scrollbar-width: none;
+}
+
+.rail.is-collapsed .rail__body::-webkit-scrollbar {
+  display: none;
 }
 
 /* 底部是我和设置，上面压一条铅笔线。 */
@@ -80,6 +163,14 @@
   justify-content: space-between;
   gap: 8px;
   padding: 10px 8px 12px 14px;
+}
+
+.rail.is-collapsed .rail__foot {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 6px 10px;
 }
 
 .rail__foot::before {
@@ -94,6 +185,224 @@
   opacity: 0.8;
   -webkit-mask: url("../looseleaf/materials/edge/edge-h-2.svg") center / 96px 5px repeat-x;
   mask: url("../looseleaf/materials/edge/edge-h-2.svg") center / 96px 5px repeat-x;
+}
+
+.rail.is-collapsed .rail__foot::before {
+  left: 10px;
+  right: 10px;
+}
+
+/* 收起态窄栏：新建「+」、房间首字圆形头像、未读点与个人对话入口。 */
+.room-list-block--collapsed {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.rail-mini-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-bottom: 2px;
+}
+
+.rail-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1.5px dashed transparent;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ll-ink);
+  transition:
+    background-color var(--ll-dur-fade) var(--ll-ease-out),
+    border-color var(--ll-dur-fade) var(--ll-ease-out);
+}
+
+.rail-mini-btn--create {
+  border-color: var(--ll-pencil);
+  background-color: color-mix(in srgb, var(--ll-slip) 75%, transparent);
+}
+
+.rail-mini-btn--settings {
+  border-radius: 3px 8px 4px 9px / 8px 3px 9px 4px;
+  color: var(--ll-ink-soft);
+}
+
+.rail-mini-btn.is-active-nav {
+  background-color: var(--ll-hi-select);
+  color: var(--ll-ink);
+}
+
+@media (hover: hover) {
+  .rail-mini-btn:hover {
+    background-color: var(--ll-hi-select);
+    border-color: var(--ll-ink);
+    color: var(--ll-ink);
+  }
+
+  .rail-mini-btn--settings:hover {
+    border-color: transparent;
+  }
+}
+
+.rail-mini-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.rail-mini-list__item {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+.rail-mini-room {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  text-decoration: none;
+  color: var(--ll-ink);
+  transition: background-color var(--ll-dur-fade) var(--ll-ease-out);
+}
+
+@media (hover: hover) {
+  .rail-mini-room:hover {
+    background-color: var(--ll-hi-select);
+  }
+}
+
+.rail-mini-room.is-active {
+  background-color: var(--ll-hi-select);
+}
+
+.rail-mini-room.is-active::before {
+  content: "";
+  position: absolute;
+  left: -8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 4px;
+  height: 22px;
+  border-radius: 0 3px 3px 0;
+  background-color: var(--ll-ink);
+}
+
+.rail-mini-room__unread {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  z-index: 2;
+  width: 9px;
+  height: 9px;
+  box-shadow: 0 0 0 2px var(--ll-pad);
+}
+
+.rail-mini-divider {
+  width: 34px;
+  height: 5px;
+  margin: 4px auto;
+  background-color: var(--ll-pencil);
+  opacity: 0.7;
+  -webkit-mask: url("../looseleaf/materials/edge/edge-h-2.svg") center / 96px 5px repeat-x;
+  mask: url("../looseleaf/materials/edge/edge-h-2.svg") center / 96px 5px repeat-x;
+}
+
+.rail-mini-chat__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background-color: var(--ll-paper-shade);
+  border: 1.5px solid var(--ll-pencil);
+  color: var(--ll-ink);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.rail-mini-room--chat.is-active .rail-mini-chat__badge {
+  border-color: var(--ll-ink);
+  background-color: var(--ll-slip);
+}
+
+.rail-mini-me {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  transition: background-color var(--ll-dur-fade) var(--ll-ease-out);
+}
+
+@media (hover: hover) {
+  .rail-mini-me:hover {
+    background-color: var(--ll-hi-select);
+  }
+}
+
+/* 收起态悬浮提示：浮在左栏右侧的一张手绘小纸签。 */
+.rail-tooltip {
+  position: fixed;
+  z-index: var(--ll-z-popover);
+  transform: translateY(-50%);
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 240px;
+  padding: 6px 11px;
+  border-radius: 3px 8px 4px 9px / 8px 3px 9px 4px;
+  background-color: var(--ll-slip);
+  border: 1.5px solid var(--ll-ink);
+  box-shadow: var(--ll-shadow-slip);
+  color: var(--ll-ink);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.rail-tooltip__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rail-tooltip__meta {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background-color: var(--ll-hi-select);
+  color: var(--ll-ink-soft);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rail,
+  .rail::after {
+    transition: none;
+  }
 }
 
 .rail__me {
@@ -441,6 +750,7 @@ li:last-child > .room-row::after {
   display: flex;
   flex-direction: column;
   flex: 1;
+  min-width: 0;
   min-height: 0;
   position: relative;
 }

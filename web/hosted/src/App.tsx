@@ -1,7 +1,9 @@
 import { useEffect } from "react";
 import { Avatar } from "./components/Avatar";
 import { BrandMark } from "./components/BrandMark";
+import { DesktopRail } from "./components/DesktopRail";
 import { RoomList } from "./components/RoomList";
+import { useRailCollapsed } from "./lib/railState";
 import { navigate, useRoute } from "./lib/router";
 import { installViewportSync, useIsDesktop } from "./lib/viewport";
 import { InvitePage } from "./pages/InvitePage";
@@ -15,6 +17,15 @@ function AppShell() {
   const route = useRoute();
   const isDesktop = useIsDesktop();
   const { booting, needsSetup, me, liveAnnouncement } = useApp();
+  const inDesktopShell = Boolean(
+    !booting &&
+      me &&
+      isDesktop &&
+      route.name !== "setup" &&
+      route.name !== "login" &&
+      route.name !== "invite",
+  );
+  const rail = useRailCollapsed(inDesktopShell);
 
   useEffect(() => {
     if (booting) return;
@@ -62,46 +73,29 @@ function AppShell() {
         <p className="loading-line">加载中…</p>
       </main>
     );
-  } else if (route.name === "room") {
-    content = <RoomPage key={route.roomId} roomId={route.roomId} isDesktop={isDesktop} studio />;
-  } else if (isDesktop || route.name === "chat") {
+  } else if (isDesktop) {
+    const activeRoomId = route.name === "room" ? route.roomId : null;
     const activeChatId = route.name === "chat" ? route.roomId : null;
+    const isStudioRoute = route.name === "room";
     content = (
-      <div className={isDesktop ? "shell-desktop" : undefined}>
-        {isDesktop && <aside className="rail" aria-label="房间导航">
-          <div className="rail__head">
-            <a
-              href="/"
-              className="rail__brand-link"
-              onClick={(e) => {
-                e.preventDefault();
-                navigate("/");
-              }}
-            >
-              <BrandMark />
-            </a>
-          </div>
-          <div className="rail__body">
-            <RoomList activeRoomId={null} activeChatId={activeChatId} />
-          </div>
-          <div className="rail__foot">
-            <div className="rail__me">
-              <Avatar userId={me.id} name={me.name} />
-              <span className="rail__me-name">{me.name}</span>
-            </div>
-            <button
-              type="button"
-              className={`btn btn--ghost btn--compact${route.name === "settings" ? " is-active-nav" : ""}`}
-              onClick={() => navigate("/settings")}
-            >
-              设置
-            </button>
-          </div>
-        </aside>}
+      <div
+        className={`shell-desktop${isStudioRoute ? " shell-desktop--studio" : ""}${rail.collapsed ? " is-rail-collapsed" : ""}`}
+      >
+        <DesktopRail
+          me={me}
+          collapsed={rail.collapsed}
+          onToggle={rail.toggle}
+          onExpand={rail.expand}
+          activeRoomId={activeRoomId}
+          activeChatId={activeChatId}
+          isSettings={route.name === "settings"}
+        />
 
-        <main className={isDesktop ? "shell-main" : undefined}>
-          {route.name === "chat" ? (
-            <RoomPage key={route.roomId} roomId={route.roomId} isDesktop={isDesktop} modelDialogue />
+        <main className="shell-main">
+          {route.name === "room" ? (
+            <RoomPage key={route.roomId} roomId={route.roomId} isDesktop studio />
+          ) : route.name === "chat" ? (
+            <RoomPage key={route.roomId} roomId={route.roomId} isDesktop modelDialogue />
           ) : route.name === "settings" ? (
             <SettingsPage isDesktop />
           ) : (
@@ -111,8 +105,12 @@ function AppShell() {
       </div>
     );
   } else {
-    // Mobile (< 1024px)
-    if (route.name === "settings") {
+    // Mobile / tablet (< 1024px)
+    if (route.name === "room") {
+      content = <RoomPage key={route.roomId} roomId={route.roomId} isDesktop={false} studio />;
+    } else if (route.name === "chat") {
+      content = <RoomPage key={route.roomId} roomId={route.roomId} isDesktop={false} modelDialogue />;
+    } else if (route.name === "settings") {
       content = <SettingsPage isDesktop={false} />;
     } else {
       content = (

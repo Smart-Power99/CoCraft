@@ -1,5 +1,7 @@
 .room-page--studio {
   --studio-inset: clamp(12px, 2vw, 24px);
+  --studio-pad-top: 10px;
+  --studio-pad-bottom: 12px;
   --studio-gap: 10px;
   --studio-chat-width: clamp(280px, 27%, 390px);
   --stage-paper: var(--ll-graph, #eef1e8);
@@ -9,8 +11,29 @@
   overflow: hidden;
 }
 
+.shell-desktop .room-page--studio {
+  --studio-inset: 0px;
+  --studio-pad-top: 0px;
+  --studio-pad-bottom: 0px;
+  --studio-chat-width: clamp(268px, 30%, 380px);
+  height: 100%;
+  min-height: 0;
+  overflow: visible;
+  padding-inline: 0;
+}
+
 .room-page--studio .topbar {
   padding-inline: clamp(8px, 2vw, 24px);
+}
+
+.shell-desktop .room-page--studio > .topbar--room {
+  margin-top: -46px;
+  height: 46px;
+  padding: 0 2px 4px;
+}
+
+.shell-desktop .room-page--studio .topbar__title {
+  font-size: 19px;
 }
 
 .room-page--studio .topbar__invite-btn::before {
@@ -54,9 +77,10 @@
   position: relative;
   grid-template-columns: minmax(0, 1fr) var(--studio-chat-width);
   grid-template-rows: minmax(0, 1fr) auto;
+  min-width: 0;
   min-height: 0;
   gap: var(--studio-gap);
-  padding: 10px var(--studio-inset) 12px;
+  padding: var(--studio-pad-top) var(--studio-inset) var(--studio-pad-bottom);
 }
 
 .studio-grid > section:not([hidden]) {
@@ -101,20 +125,20 @@
   z-index: 10;
   inset-inline-start: var(--studio-inset);
   inset-inline-end: calc(var(--studio-inset) + var(--studio-chat-width) + var(--studio-gap));
-  inset-block-end: 12px;
+  inset-block-end: var(--studio-pad-bottom);
   height: min(76%, 640px);
-  max-height: calc(100% - 22px);
+  max-height: calc(100% - var(--studio-pad-top) - var(--studio-pad-bottom));
   background: none;
   box-shadow: var(--ll-shadow-paper, 0 12px 34px rgb(31 37 33 / 22%));
 }
 
 .studio-grid.is-workspace-full {
   grid-template-rows: minmax(0, 1fr);
-  padding: 10px var(--studio-inset) 12px;
+  padding: var(--studio-pad-top) var(--studio-inset) var(--studio-pad-bottom);
 }
 
 .studio-grid.is-workspace-full > .studio-bench {
-  inset: 10px var(--studio-inset) 12px;
+  inset: var(--studio-pad-top) var(--studio-inset) var(--studio-pad-bottom);
   height: auto;
   max-height: none;
 }
@@ -122,7 +146,7 @@
 .studio-grid.is-workspace-full > .studio-chat {
   position: absolute;
   z-index: 15;
-  inset-block: 10px 12px;
+  inset-block: var(--studio-pad-top) var(--studio-pad-bottom);
   inset-inline-end: var(--studio-inset);
   width: var(--studio-chat-width);
   box-shadow: var(--ll-shadow-paper, 0 12px 34px rgb(31 37 33 / 22%));
@@ -817,17 +841,10 @@ textarea.studio-work-editor {
 }
 
 @media (min-width: 1024px) {
-  .room-page--studio:has(.studio-grid:not(.is-workspace-full)) .studio-room-title {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    clip-path: inset(50%);
-  }
-
   .room-page--studio .sheet-backdrop {
     align-items: flex-start;
     justify-content: end;
-    padding: 65px 16px 16px;
+    padding: 54px 16px 16px;
   }
 
   .room-page--studio .sheet {
