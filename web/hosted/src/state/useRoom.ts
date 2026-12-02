@@ -1,8 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
 import {
+  DEFAULT_ROOM_AUTO,
   isApiError,
+  normalizeAutoDone,
+  normalizeAutoPreview,
+  normalizeRoomAuto,
   type ApiError,
+  type AutoDoneEvent,
+  type AutoPreview,
   type ChatBranch,
   type FeedbackVote,
   type LiveWorkEdit,
@@ -12,13 +18,28 @@ import {
   type PendingMessage,
   type ReasoningEffort,
   type Role,
+  type RoomAuto,
   type RoomDetail,
 } from "../api/types";
 import { generateClientId } from "../lib/id";
 import { navigate } from "../lib/router";
+import { formatErrorMessage } from "../lib/validation";
 import { useApp } from "./AppContext";
 
 export type ConnectionStatus = "connected" | "reconnecting" | "reconnected";
+
+export type AutoNoticeState = {
+  id: number;
+  fading: boolean;
+};
+
+export type AutoDoneSignal = AutoDoneEvent & {
+  seq: number;
+};
+
+export type UndoAutoResult =
+  | { ok: true }
+  | { ok: false; conflict?: boolean; error: string };
 
 export type RevokedState = {
   reason: "removed" | "left" | "not_found";
@@ -113,6 +134,12 @@ export function useRoom(roomId: string) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [room, setRoom] = useState<RoomDetail | null>(null);
   const [role, setRole] = useState<Role | null>(null);
+  const [auto, setAuto] = useState<RoomAuto>(DEFAULT_ROOM_AUTO);
+  const [autoPreview, setAutoPreview] = useState<AutoPreview | null>(null);
+  const [autoNoChangeNotice, setAutoNoChangeNotice] = useState<AutoNoticeState | null>(null);
+  const [autoFailedNotice, setAutoFailedNotice] = useState<AutoNoticeState | null>(null);
+  const [failedAutoMessageIds, setFailedAutoMessageIds] = useState<Set<string>>(() => new Set());
+  const [lastAutoDone, setLastAutoDone] = useState<AutoDoneSignal | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [contentRevision, setContentRevision] = useState(0);
@@ -131,6 +158,16 @@ export function useRoom(roomId: string) {
   const roomIdRef = useRef(roomId);
   const pendingAttachmentsRef = useRef<Map<string, PendingAttachment[]>>(new Map());
   const roomRef = useRef<RoomDetail | null>(null);
+  const autoRef = useRef<RoomAuto>(DEFAULT_ROOM_AUTO);
+  const roundHadPlaceholderRef = useRef(false);
+  const noChangeSeqRef = useRef(0);
+  const noChangeFadeTimerRef = useRef<number | null>(null);
+  const noChangeClearTimerRef = useRef<number | null>(null);
+  const failedNoticeSeqRef = useRef(0);
+  const failedNoticeFadeTimerRef = useRef<number | null>(null);
+  const failedNoticeClearTimerRef = useRef<number | null>(null);
+  const failedAutoTimersRef = useRef<Map<string, number>>(new Map());
+  const autoDoneSeqRef = useRef(0);
   const meRef = useRef(me);
   const connectionStatusRef = useRef<ConnectionStatus>("connected");
   const disconnectTimerRef = useRef<number | null>(null);
@@ -145,12 +182,172 @@ export function useRoom(roomId: string) {
   const readDebounceTimerRef = useRef<number | null>(null);
 
   roomRef.current = room;
+  autoRef.current = auto;
   meRef.current = me;
 
   const setConnStatus = useCallback((next: ConnectionStatus) => {
     connectionStatusRef.current = next;
     setConnectionStatus(next);
   }, []);
+
+  const clearNoChangeTimers = useCallback(() => {
+    if (noChangeFadeTimerRef.current !== null) {
+      window.clearTimeout(noChangeFadeTimerRef.current);
+      noChangeFadeTimerRef.current = null;
+    }
+    if (noChangeClearTimerRef.current !== null) {
+      window.clearTimeout(noChangeClearTimerRef.current);
+      noChangeClearTimerRef.current = null;
+    }
+  }, []);
+
+  const clearNoChangeNotice = useCallback(() => {
+    clearNoChangeTimers();
+    setAutoNoChangeNotice(null);
+  }, [clearNoChangeTimers]);
+
+  const showNoChangeNotice = useCallback(() => {
+    clearNoChangeTimers();
+    const id = ++noChangeSeqRef.current;
+    setAutoNoChangeNotice({ id, fading: false });
+    const reduceMotion =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    noChangeFadeTimerRef.current = window.setTimeout(() => {
+      noChangeFadeTimerRef.current = null;
+      if (!mountedRef.current || noChangeSeqRef.current !== id) return;
+      if (reduceMotion) {
+        setAutoNoChangeNotice(null);
+        return;
+      }
+      setAutoNoChangeNotice((prev) => (prev && prev.id === id ? { ...prev, fading: true } : prev));
+      noChangeClearTimerRef.current = window.setTimeout(() => {
+        noChangeClearTimerRef.current = null;
+        if (!mountedRef.current || noChangeSeqRef.current !== id) return;
+        setAutoNoChangeNotice((prev) => (prev && prev.id === id ? null : prev));
+      }, 360);
+    }, 2500);
+  }, [clearNoChangeTimers]);
+
+  const clearFailedNoticeTimers = useCallback(() => {
+    if (failedNoticeFadeTimerRef.current !== null) {
+      window.clearTimeout(failedNoticeFadeTimerRef.current);
+      failedNoticeFadeTimerRef.current = null;
+    }
+    if (failedNoticeClearTimerRef.current !== null) {
+      window.clearTimeout(failedNoticeClearTimerRef.current);
+      failedNoticeClearTimerRef.current = null;
+    }
+  }, []);
+
+  const clearFailedNotice = useCallback(() => {
+    clearFailedNoticeTimers();
+    setAutoFailedNotice(null);
+  }, [clearFailedNoticeTimers]);
+
+  const showFailedNotice = useCallback(() => {
+    clearFailedNoticeTimers();
+    const id = ++failedNoticeSeqRef.current;
+    setAutoFailedNotice({ id, fading: false });
+    const reduceMotion =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    failedNoticeFadeTimerRef.current = window.setTimeout(() => {
+      failedNoticeFadeTimerRef.current = null;
+      if (!mountedRef.current || failedNoticeSeqRef.current !== id) return;
+      if (reduceMotion) {
+        setAutoFailedNotice(null);
+        return;
+      }
+      setAutoFailedNotice((prev) => (prev && prev.id === id ? { ...prev, fading: true } : prev));
+      failedNoticeClearTimerRef.current = window.setTimeout(() => {
+        failedNoticeClearTimerRef.current = null;
+        if (!mountedRef.current || failedNoticeSeqRef.current !== id) return;
+        setAutoFailedNotice((prev) => (prev && prev.id === id ? null : prev));
+      }, 360);
+    }, 4500);
+  }, [clearFailedNoticeTimers]);
+
+  const clearAllFailedAutoMessages = useCallback(() => {
+    for (const timer of failedAutoTimersRef.current.values()) {
+      window.clearTimeout(timer);
+    }
+    failedAutoTimersRef.current.clear();
+    setFailedAutoMessageIds(new Set());
+  }, []);
+
+  const clearFailedAutoMessages = useCallback((ids: string[]) => {
+    if (ids.length === 0) return;
+    let removedAny = false;
+    for (const id of ids) {
+      const timer = failedAutoTimersRef.current.get(id);
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        failedAutoTimersRef.current.delete(id);
+        removedAny = true;
+      }
+    }
+    if (!removedAny) return;
+    setFailedAutoMessageIds((prev) => {
+      let changed = false;
+      for (const id of ids) {
+        if (prev.has(id)) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return prev;
+      const next = new Set(prev);
+      for (const id of ids) next.delete(id);
+      return next;
+    });
+  }, []);
+
+  const markFailedAutoMessages = useCallback((ids: string[]) => {
+    if (ids.length === 0) return;
+    setFailedAutoMessageIds((prev) => {
+      const next = new Set(prev);
+      for (const id of ids) next.add(id);
+      return next;
+    });
+    for (const id of ids) {
+      const existing = failedAutoTimersRef.current.get(id);
+      if (existing !== undefined) {
+        window.clearTimeout(existing);
+      }
+      const timer = window.setTimeout(() => {
+        failedAutoTimersRef.current.delete(id);
+        if (!mountedRef.current) return;
+        setFailedAutoMessageIds((prev) => {
+          if (!prev.has(id)) return prev;
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+      }, 15_000);
+      failedAutoTimersRef.current.set(id, timer);
+    }
+  }, []);
+
+  const applyAutoState = useCallback(
+    (next: RoomAuto) => {
+      autoRef.current = next;
+      setAuto(next);
+      if (next.status === "pending" || next.status === "working") {
+        clearNoChangeNotice();
+        clearFailedNotice();
+        if (next.messageIds.length > 0) {
+          clearFailedAutoMessages(next.messageIds);
+        }
+        if (next.likely || next.phase === "writing") {
+          roundHadPlaceholderRef.current = true;
+        }
+      } else {
+        setAutoPreview(null);
+      }
+    },
+    [clearFailedAutoMessages, clearFailedNotice, clearNoChangeNotice],
+  );
 
   const clearTimers = useCallback(() => {
     if (disconnectTimerRef.current !== null) {
@@ -223,6 +420,9 @@ export function useRoom(roomId: string) {
       setRoom(snap.room);
       setRole(snap.role);
       setMembers(snap.members);
+      if (snap.auto !== undefined) {
+        applyAutoState(normalizeRoomAuto(snap.auto, autoRef.current));
+      }
       lastRevRef.current = Math.max(lastRevRef.current, snap.rev);
       setContentRevision(current => Math.max(current, snap.rev));
       setMessages((prev) => {
@@ -251,7 +451,7 @@ export function useRoom(roomId: string) {
         }
       }
     }
-  }, [enterRevoked, handleUnauthenticated, roomId]);
+  }, [applyAutoState, enterRevoked, handleUnauthenticated, roomId]);
 
   const connectStreamRef = useRef<() => void>(() => {});
   const loadRoomRef = useRef<() => Promise<void>>(async () => {});
@@ -275,6 +475,9 @@ export function useRoom(roomId: string) {
       setRoom(snap.room);
       setRole(snap.role);
       setMembers(snap.members);
+      if (snap.auto !== undefined) {
+        applyAutoState(normalizeRoomAuto(snap.auto, autoRef.current));
+      }
       lastRevRef.current = Math.max(lastRevRef.current, snap.rev);
       setContentRevision(current => Math.max(current, snap.rev));
       if (snap.branchRevision !== undefined && snap.branchRevision > (modelBranchRef.current ?? -1)) {
@@ -301,7 +504,7 @@ export function useRoom(roomId: string) {
       }
       scheduleReconnect();
     }
-  }, [applyBranch, enterRevoked, handleUnauthenticated, roomId, scheduleReconnect]);
+  }, [applyAutoState, applyBranch, enterRevoked, handleUnauthenticated, roomId, scheduleReconnect]);
 
   const connectStream = useCallback(() => {
     if (revokedRef.current || !mountedRef.current) return;
@@ -415,6 +618,22 @@ export function useRoom(roomId: string) {
           void syncRoomMeta();
         } else if (msg.event === "member.joined") {
           void syncRoomMeta();
+        } else if (
+          msg.event === "work.auto" ||
+          msg.event === "work.auto.undone" ||
+          msg.event === "work.adopted" ||
+          msg.event === "work.unadopted" ||
+          msg.event === "work.submitted"
+        ) {
+          setContentRevision((revision) => Math.max(revision + 1, msg.rev));
+          if (msg.event === "work.auto") {
+            setAutoPreview(null);
+            const rawSources = msg.auto?.sourceMessages ?? msg.data?.sourceMessages;
+            if (Array.isArray(rawSources)) {
+              const ids = rawSources.filter((item): item is string => typeof item === "string" && item.length > 0);
+              clearFailedAutoMessages(ids);
+            }
+          }
         }
       }
 
@@ -451,6 +670,61 @@ export function useRoom(roomId: string) {
       try {
         const { rootId, edit }: { rootId: string; edit: LiveWorkEdit | null } = JSON.parse(event.data);
         setLiveEdits(edits => [...edits.filter(item => item.rootId !== rootId), ...(edit ? [edit] : [])]);
+      } catch { /* Ignore malformed event data. */ }
+    });
+
+    es.addEventListener("auto", (event) => {
+      if (esRef.current !== es || !mountedRef.current) return;
+      try {
+        const parsed: unknown = JSON.parse((event as MessageEvent<string>).data);
+        applyAutoState(normalizeRoomAuto(parsed, autoRef.current));
+      } catch { /* Ignore malformed event data. */ }
+    });
+
+    es.addEventListener("auto.preview", (event) => {
+      if (esRef.current !== es || !mountedRef.current) return;
+      try {
+        const parsed: unknown = JSON.parse((event as MessageEvent<string>).data);
+        const preview = normalizeAutoPreview(parsed);
+        if (preview) {
+          roundHadPlaceholderRef.current = true;
+          setAutoPreview(preview);
+        }
+      } catch { /* Ignore malformed event data. */ }
+    });
+
+    es.addEventListener("auto.done", (event) => {
+      if (esRef.current !== es || !mountedRef.current) return;
+      try {
+        const parsed: unknown = JSON.parse((event as MessageEvent<string>).data);
+        const done = normalizeAutoDone(parsed);
+        if (!done) return;
+        setAutoPreview(null);
+        const hadPlaceholder = roundHadPlaceholderRef.current;
+        roundHadPlaceholderRef.current = false;
+        if (done.outcome === "changed") {
+          clearNoChangeNotice();
+          clearFailedNotice();
+          clearFailedAutoMessages(done.messageIds);
+          setContentRevision((revision) => revision + 1);
+          setLastAutoDone({ ...done, seq: ++autoDoneSeqRef.current });
+          if (done.title) {
+            announce(`CoCraft AI 已更新「${done.title}」`);
+          }
+        } else if (done.outcome === "no_change") {
+          clearFailedAutoMessages(done.messageIds);
+          if (hadPlaceholder) {
+            showNoChangeNotice();
+          }
+        } else if (done.outcome === "failed") {
+          markFailedAutoMessages(done.messageIds);
+          if (hadPlaceholder) {
+            showFailedNotice();
+          }
+        } else if (done.outcome === "cancelled") {
+          clearNoChangeNotice();
+          clearFailedNotice();
+        }
       } catch { /* Ignore malformed event data. */ }
     });
 
@@ -556,14 +830,21 @@ export function useRoom(roomId: string) {
     };
   }, [
     announce,
+    applyAutoState,
     applyBranch,
+    clearFailedAutoMessages,
+    clearFailedNotice,
+    clearNoChangeNotice,
     closeStream,
     enterRevoked,
+    markFailedAutoMessages,
     probeAfterClosed,
     refreshMe,
     roomId,
     scheduleRefreshRooms,
     setConnStatus,
+    showFailedNotice,
+    showNoChangeNotice,
     syncRoomMeta,
   ]);
 
@@ -573,6 +854,10 @@ export function useRoom(roomId: string) {
     const gen = ++loadGenRef.current;
     closeStream();
     clearTimers();
+    clearNoChangeNotice();
+    clearFailedNotice();
+    clearAllFailedAutoMessages();
+    roundHadPlaceholderRef.current = false;
     revokedRef.current = false;
     leavingSelfRef.current = false;
     lastReportedReadSeqRef.current = 0;
@@ -583,6 +868,10 @@ export function useRoom(roomId: string) {
     setRevoked(null);
     setConnStatus("connected");
     setStoppingId(null);
+    autoRef.current = DEFAULT_ROOM_AUTO;
+    setAuto(DEFAULT_ROOM_AUTO);
+    setAutoPreview(null);
+    setLastAutoDone(null);
 
     try {
       const snap = await api.getRoom(roomId);
@@ -590,6 +879,9 @@ export function useRoom(roomId: string) {
       setRoom(snap.room);
       setRole(snap.role);
       setMembers(snap.members);
+      if (snap.auto !== undefined) {
+        applyAutoState(normalizeRoomAuto(snap.auto, DEFAULT_ROOM_AUTO));
+      }
       const sorted = snap.messages.slice().sort((a, b) => a.seq - b.seq);
       setMessages(sorted);
       setPendingMessages([]);
@@ -619,6 +911,10 @@ export function useRoom(roomId: string) {
       }
     }
   }, [
+    applyAutoState,
+    clearAllFailedAutoMessages,
+    clearFailedNotice,
+    clearNoChangeNotice,
     clearTimers,
     closeStream,
     connectStream,
@@ -681,12 +977,24 @@ export function useRoom(roomId: string) {
       window.removeEventListener("online", onOnline);
       closeStream();
       clearTimers();
+      clearNoChangeTimers();
+      clearFailedNoticeTimers();
+      clearAllFailedAutoMessages();
       if (readDebounceTimerRef.current !== null) {
         window.clearTimeout(readDebounceTimerRef.current);
         readDebounceTimerRef.current = null;
       }
     };
-  }, [announce, clearTimers, closeStream, loadRoom, setConnStatus]);
+  }, [
+    announce,
+    clearAllFailedAutoMessages,
+    clearFailedNoticeTimers,
+    clearNoChangeTimers,
+    clearTimers,
+    closeStream,
+    loadRoom,
+    setConnStatus,
+  ]);
 
   // Report read position debounced 1s whenever visible and latest seq advances
   const latestSeq = messages.length > 0 ? messages[messages.length - 1]!.seq : 0;
@@ -996,6 +1304,67 @@ export function useRoom(roomId: string) {
     [refreshRooms, roomId],
   );
 
+  const setAutoEnabled = useCallback(
+    async (enabled: boolean) => {
+      const previous = autoRef.current;
+      const optimistic = normalizeRoomAuto(
+        {
+          ...previous,
+          enabled,
+          status:
+            !enabled && (previous.status === "pending" || previous.status === "working")
+              ? "idle"
+              : previous.status,
+        },
+        previous,
+      );
+      applyAutoState(optimistic);
+      try {
+        const res = await api.setAuto(roomId, enabled);
+        if (!mountedRef.current) return;
+        applyAutoState(normalizeRoomAuto(res, optimistic));
+      } catch (err) {
+        if (mountedRef.current) {
+          applyAutoState(previous);
+          if (isApiError(err) && err.status === 401) {
+            handleUnauthenticated(true);
+          }
+        }
+        throw err;
+      }
+    },
+    [applyAutoState, handleUnauthenticated, roomId],
+  );
+
+  const undoAutoVersion = useCallback(
+    async (versionId: string): Promise<UndoAutoResult> => {
+      try {
+        await api.undoAuto(roomId, versionId);
+        if (mountedRef.current) {
+          setContentRevision((revision) => revision + 1);
+          announce("已撤回 AI 总结");
+        }
+        return { ok: true };
+      } catch (err) {
+        if (isApiError(err)) {
+          if (err.status === 401) {
+            handleUnauthenticated(true);
+          }
+          if (err.status === 409 || err.code === "conflict") {
+            return {
+              ok: false,
+              conflict: true,
+              error: err.message?.trim() || "这一版之后已经有新的改动",
+            };
+          }
+          return { ok: false, error: formatErrorMessage(err) };
+        }
+        return { ok: false, error: "撤回失败，请稍后再试。" };
+      }
+    },
+    [announce, handleUnauthenticated, roomId],
+  );
+
   const changeMemberRole = useCallback(
     async (userId: string, nextRole: "editor" | "viewer") => {
       const res = await api.updateMemberRole(roomId, userId, nextRole);
@@ -1038,6 +1407,12 @@ export function useRoom(roomId: string) {
     loadError,
     room,
     role,
+    auto,
+    autoPreview,
+    autoNoChangeNotice,
+    autoFailedNotice,
+    failedAutoMessageIds,
+    lastAutoDone,
     members,
     messages,
     contentRevision,
@@ -1060,6 +1435,8 @@ export function useRoom(roomId: string) {
     rateReply,
     approveAiProposal,
     renameRoom,
+    setAutoEnabled,
+    undoAutoVersion,
     changeMemberRole,
     removeMember,
     leaveRoom,
