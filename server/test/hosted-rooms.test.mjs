@@ -4,7 +4,7 @@ import { tokenHash } from "../src/hosted/secrets.mjs";
 import { createInvite, createRoom, expectError, hosted, inviteApi, password, register } from "./hosted-helpers.mjs";
 
 test("房间和邀请的创建、预览、注册、加入、过期、撤销与人数上限", { timeout: 15_000 }, async t => {
-  const app = await hosted(t, { WE_FAMILY_ROOM_MAX_MEMBERS: "3" });
+  const app = await hosted(t, { COCRAFT_ROOM_MAX_MEMBERS: "3" });
   await app.start();
   const owner = await app.setup("小林");
   const room = await createRoom(app, owner, "  协作空间  ");

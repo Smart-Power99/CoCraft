@@ -5,6 +5,8 @@ import "./styles/common.css";
 import "./styles/layout.css";
 import "./styles/panel.css";
 import "./styles/room-content.css";
+import "./styles/room-studio.css";
+import "./styles/paper.css";
 import { App } from "./App";
 
 const root = document.getElementById("root");

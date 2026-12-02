@@ -9,6 +9,7 @@ export type Me = {
   id: string;
   name: string;
   isAdmin: boolean;
+  skillPreferences: SkillPreferences;
   model: {
     source: "default" | "own";
     defaultAvailable: boolean;
@@ -16,6 +17,7 @@ export type Me = {
     own: {
       baseURL: string;
       chatModel: string;
+      models: string[];
       hasApiKey: boolean;
     } | null;
     quota: {
@@ -31,6 +33,34 @@ export type Skill = {
   name: string;
   description: string;
 };
+
+export type SkillPreferences = {
+  disabled: string[];
+  defaultSkill: string | null;
+};
+
+type RoomAgentBehavior = {
+  instructions: string;
+  replyMode: "automatic" | "mention";
+  cooldownSeconds: number;
+  temperature: number | null;
+  maxOutputTokens: number | null;
+  disabledSkills: string[];
+};
+
+export type RoomAgentConfig = RoomAgentBehavior & {
+  source: "default" | "custom";
+  baseURL?: string;
+  chatModel?: string;
+  available: boolean;
+  hasApiKey: boolean;
+  platformModel: string | null;
+};
+
+export type UpdateRoomAgent = RoomAgentBehavior & (
+  | { source: "default" }
+  | { source: "custom"; baseURL: string; chatModel: string; apiKey?: string }
+);
 
 export type RoomSummary = {
   id: string;
@@ -58,7 +88,7 @@ export type RoomDetail = {
 export type ChatSummary = { id: string; name: string };
 export type RoomOperation = {
   id: string;
-  kind: "generate" | "revise" | "adopt" | "export";
+  kind: "generate" | "revise" | "submit" | "adopt" | "export";
   status: AiStatus;
   text: string;
   author: string;
@@ -68,6 +98,20 @@ export type RoomOperation = {
   resultId: string | null;
 };
 export type RoomWork = { id: string; title: string; text: string; baseId: string | null; adopted: boolean };
+export type StageWork = Pick<RoomWork, "id" | "title" | "adopted"> & { rootId: string; author: string; preview: string };
+export type StageSnapshot = {
+  works: StageWork[];
+  pending: { id: string; title: string; author: string }[];
+};
+export type LiveWorkEdit = {
+  rootId: string;
+  baseId: string;
+  author: string;
+  line: number;
+  section: string;
+  preview: string;
+};
+export type LiveWorkSession = { id: string; title: string; text: string; baseId: string; revision: number };
 export type RoomNotes = {
   latest: { status: AiStatus; error: string | null } | null;
   note: { text: string; sources: { id: string; author: string; text: string }[] } | null;
@@ -89,10 +133,15 @@ export type SystemEvent =
   | "member.removed"
   | "member.role_changed"
   | "work.adopted"
+  | "work.submitted"
   | "work.exported"
   | "notes.confirmed";
 
 export type AiStatus = "streaming" | "done" | "stopped" | "failed";
+
+export type AiProposal =
+  | { kind: "notes" | "generate"; text: string }
+  | { kind: "revise"; text: string; baseId: string; baseTitle: string };
 
 export type Message = {
   id: string;
@@ -112,7 +161,11 @@ export type Message = {
   error: { code: string; message: string } | null;
   stoppedBy: UserRef | null;
   event: SystemEvent | null;
-  data: Record<string, unknown> | null;
+  data: (Record<string, unknown> & {
+    automatic?: boolean;
+    proposal?: AiProposal;
+    approval?: { by: UserRef; triggerId: string };
+  }) | null;
   purpose?: "operation" | "notes";
 };
 
@@ -150,10 +203,13 @@ export type RoomSnapshotResponse = {
 
 export type UpdateModelPayload =
   | { source: "default" }
+  | { source: "own" }
   | {
       source: "own";
       baseURL: string;
       chatModel: string;
+      models: string[];
+      activate: boolean;
       apiKey?: string;
     };
 

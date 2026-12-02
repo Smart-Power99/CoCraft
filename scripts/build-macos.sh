@@ -11,17 +11,19 @@ node_arch="$arch"
 mkdir -p release
 stage="$(mktemp -d "$repo/release/.macos-XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
-contents="$stage/We Family.app/Contents"
+contents="$stage/CoCraft.app/Contents"
 mkdir -p "$contents"/{MacOS,Helpers,Resources/server}
 resources="$contents/Resources"
-runtime="${WE_FAMILY_NODE_BINARY:-$(node -p 'process.execPath')}"
-license="${WE_FAMILY_NODE_LICENSE:-$(dirname "$(dirname "$runtime")")/LICENSE}"
+configured_runtime="${COCRAFT_NODE_BINARY-${WE_FAMILY_NODE_BINARY:-}}"
+configured_license="${COCRAFT_NODE_LICENSE-${WE_FAMILY_NODE_LICENSE:-}}"
+runtime="${configured_runtime:-$(node -p 'process.execPath')}"
+license="${configured_license:-$(dirname "$(dirname "$runtime")")/LICENSE}"
 
 # Homebrew links Node to libraries outside the bundle. Use a standalone distribution.
 standalone() {
   [[ -x "$1" ]] && ! otool -L "$1" | tail -n +2 | awk '{print $1}' | grep -Ev '^(/usr/lib/|/System/Library/)' | grep -q .
 }
-if [[ -z "${WE_FAMILY_NODE_BINARY:-}" ]] && { ! standalone "$runtime" || [[ ! -f "$license" ]]; }; then
+if [[ -z "$configured_runtime" ]] && { ! standalone "$runtime" || [[ ! -f "$license" ]]; }; then
   version="v24.22.3"
   base="node-$version-darwin-$node_arch"
   url="https://nodejs.org/dist/$version"
@@ -32,7 +34,7 @@ if [[ -z "${WE_FAMILY_NODE_BINARY:-}" ]] && { ! standalone "$runtime" || [[ ! -f
   runtime="$stage/$base/bin/node"
   license="$stage/$base/LICENSE"
 fi
-standalone "$runtime" && [[ -s "$license" ]] || { echo "需要官方独立版 Node.js 24+ 和对应 LICENSE，可指定 WE_FAMILY_NODE_BINARY / WE_FAMILY_NODE_LICENSE。" >&2; exit 1; }
+standalone "$runtime" && [[ -s "$license" ]] || { echo "需要官方独立版 Node.js 24+ 和对应 LICENSE，可指定 COCRAFT_NODE_BINARY / COCRAFT_NODE_LICENSE。" >&2; exit 1; }
 "$runtime" -e 'const [major,minor]=process.versions.node.split(".").map(Number); if(process.arch !== process.argv[1] || major<24 || (major===24 && minor<11)) process.exit(1)' "$node_arch"
 cp "$runtime" "$contents/Helpers/node"
 cp "$license" "$resources/Node-LICENSE"
@@ -43,12 +45,12 @@ cp -R skills "$resources/skills"
 swift_cache="$repo/build/swift-modules"
 mkdir -p "$swift_cache"
 xcrun swiftc -parse-as-library -swift-version 5 -O -target "$arch-apple-macos14.0" \
-  -module-cache-path "$swift_cache" desktop/main.swift -o "$contents/MacOS/WeFamily"
+  -module-cache-path "$swift_cache" desktop/main.swift -o "$contents/MacOS/CoCraft"
 codesign --force --sign - --timestamp=none "$contents/Helpers/node"
-codesign --force --sign - --timestamp=none "$stage/We Family.app"
-codesign --verify --deep --strict "$stage/We Family.app"
-/usr/bin/ditto -c -k --keepParent "$stage/We Family.app" "$stage/We-Family-macOS-$arch.zip"
-if [[ -e "$repo/release/We Family.app" ]]; then mv "$repo/release/We Family.app" "$stage/previous.app"; fi
-mv "$stage/We Family.app" "$repo/release/We Family.app"
-mv "$stage/We-Family-macOS-$arch.zip" "$repo/release/We-Family-macOS-$arch.zip"
-echo "已构建 $repo/release/We Family.app"
+codesign --force --sign - --timestamp=none "$stage/CoCraft.app"
+codesign --verify --deep --strict "$stage/CoCraft.app"
+/usr/bin/ditto -c -k --keepParent "$stage/CoCraft.app" "$stage/CoCraft-macOS-$arch.zip"
+if [[ -e "$repo/release/CoCraft.app" ]]; then mv "$repo/release/CoCraft.app" "$stage/previous.app"; fi
+mv "$stage/CoCraft.app" "$repo/release/CoCraft.app"
+mv "$stage/CoCraft-macOS-$arch.zip" "$repo/release/CoCraft-macOS-$arch.zip"
+echo "已构建 $repo/release/CoCraft.app"

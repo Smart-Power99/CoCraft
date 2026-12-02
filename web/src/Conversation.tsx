@@ -17,7 +17,7 @@ const MarkdownText: TextMessagePartComponent = ({ text }) => <Markdown
   }}
 >{text}</Markdown>;
 const AssistantMessage = () => <MessagePrimitive.Root className="message assistant">
-  <span className="speaker">we-family</span>
+  <span className="speaker">CoCraft</span>
   <div className="prose"><MessagePrimitive.Parts components={{
     Text: MarkdownText,
     tools: { by_name: { load_skill: () => null } },
@@ -132,7 +132,7 @@ export function Conversation({ thread, skills, onActivity, onSaved, onSettings, 
                 onClick={() => setReferences(previous => previous.includes(item.id) ? previous.filter(id => id !== item.id) : [...previous, item.id])}>
                 {references.includes(item.id) ? "已选 · @图" + (references.indexOf(item.id) + 1) : "选作参考"}
               </button>
-              <a className="link" href={item.url} download={"we-family-" + item.id + "." + (item.mediaType === "image/jpeg" ? "jpg" : item.mediaType.split("/")[1])}>保存图片</a>
+              <a className="link" href={item.url} download={"cocraft-" + item.id + "." + (item.mediaType === "image/jpeg" ? "jpg" : item.mediaType.split("/")[1])}>保存图片</a>
             </div>
           </figure>)}</div> : <div className="empty"><h2>想画些什么？</h2></div>}
         </div></div>

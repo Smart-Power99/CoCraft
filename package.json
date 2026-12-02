@@ -1,5 +1,5 @@
 {
-  "name": "we-family",
+  "name": "cocraft",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -7,8 +7,8 @@
   "engines": { "node": ">=24.11.0" },
   "scripts": {
     "build": "pnpm -r build",
-    "dev:hosted": "pnpm --filter @we-family/server dev:hosted",
-    "test": "pnpm --filter @we-family/server test",
+    "dev:hosted": "pnpm --filter @cocraft/server dev:hosted",
+    "test": "pnpm --filter @cocraft/server test",
     "macos": "bash scripts/build-macos.sh"
   }
 }

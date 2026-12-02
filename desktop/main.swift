@@ -24,7 +24,7 @@ final class Studio: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         installMenu()
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1152, height: 768),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "We Family"
+        window.title = "CoCraft"
         window.minSize = NSSize(width: 360, height: 460)
         window.setFrameAutosaveName("Studio")
         window.center()
@@ -44,11 +44,14 @@ final class Studio: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         let files = FileManager.default
         let support: URL
         if smokeTest {
-            support = files.temporaryDirectory.appendingPathComponent("we-family-test-" + UUID().uuidString)
+            support = files.temporaryDirectory.appendingPathComponent("cocraft-test-" + UUID().uuidString)
             testDirectory = support
         } else {
-            support = try files.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                    appropriateFor: nil, create: true).appendingPathComponent("we-family")
+            let root = try files.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                     appropriateFor: nil, create: true)
+            let current = root.appendingPathComponent("cocraft")
+            let previous = root.appendingPathComponent("we-family")
+            support = files.fileExists(atPath: current.path) || !files.fileExists(atPath: previous.path) ? current : previous
         }
         try files.createDirectory(at: support, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let token = UUID().uuidString + UUID().uuidString
@@ -57,12 +60,12 @@ final class Studio: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         child.arguments = [resources.appendingPathComponent("server/index.mjs").path]
         child.currentDirectoryURL = support
         var env = ProcessInfo.processInfo.environment
-        env["WE_FAMILY_DESKTOP"] = "1"
+        env["COCRAFT_DESKTOP"] = "1"
         env["PORT"] = "0"
-        env["WE_FAMILY_TOKEN"] = token
-        env["WE_FAMILY_DATA_DIR"] = support.path
-        env["WE_FAMILY_WEB_DIR"] = resources.appendingPathComponent("web").path
-        env["WE_FAMILY_SKILLS_DIR"] = resources.appendingPathComponent("skills").path
+        env["COCRAFT_TOKEN"] = token
+        env["COCRAFT_DATA_DIR"] = support.path
+        env["COCRAFT_WEB_DIR"] = resources.appendingPathComponent("web").path
+        env["COCRAFT_SKILLS_DIR"] = resources.appendingPathComponent("skills").path
         child.environment = env
         let stdout = Pipe()
         let stdin = Pipe()
@@ -112,7 +115,7 @@ final class Studio: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
             return
         }
         let alert = NSAlert()
-        alert.messageText = "We Family 无法继续运行"
+        alert.messageText = "CoCraft 无法继续运行"
         alert.informativeText = message
         alert.addButton(withTitle: "退出")
         alert.beginSheetModal(for: window) { _ in NSApp.terminate(nil) }
@@ -197,9 +200,9 @@ final class Studio: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     }
     private func installMenu() {
         let menu = NSMenu()
-        let appItem = menu.addItem(withTitle: "We Family", action: nil, keyEquivalent: "")
+        let appItem = menu.addItem(withTitle: "CoCraft", action: nil, keyEquivalent: "")
         let app = NSMenu()
-        app.addItem(withTitle: "退出 We Family", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        app.addItem(withTitle: "退出 CoCraft", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = app
         let editItem = menu.addItem(withTitle: "编辑", action: nil, keyEquivalent: "")
         let edit = NSMenu(title: "编辑")

@@ -2,7 +2,10 @@ import { z } from "zod";
 import { json } from "../shared/http.mjs";
 import { now, transaction } from "./db.mjs";
 import { fail } from "./http.mjs";
+import { createLiveEdits } from "./live-edits.mjs";
+import { rateLimit } from "./limits.mjs";
 import { requireWriter } from "./rooms.mjs";
+import { tokenHash } from "./secrets.mjs";
 
 const clientId = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/);
 const submit = z.object({
@@ -11,12 +14,28 @@ const submit = z.object({
 });
 const confirm = z.object({ messageId: z.uuid() });
 const empty = z.object({});
+const workBodyLimit = 192 * 1024;
+const workText = z.string().trim().min(1).max(30_000);
+const draftInput = z.object({ clientId, draftId: z.uuid().optional(), text: workText.optional(), baseId: z.uuid().optional() })
+  .refine(value => value.draftId || value.text);
+const liveStart = z.object({ id: clientId, baseId: z.uuid() });
+const liveUpdate = z.object({ text: z.string().max(30_000), cursor: z.int().min(0).max(30_000), revision: z.int().min(1) });
+const livePublish = z.object({ clientId, text: workText });
+const firstHeading = /^#{1,3}[ \t]+([^\r\n]+)(?:\r?\n|$)/;
 
-export function createRoomContent({ db, messages, events, ai }) {
+function workTitle(markdown, fallback) {
+  return Array.from(markdown.match(firstHeading)?.[1]?.trim() || fallback).slice(0, 80).join("");
+}
+
+export function createRoomContent({ db, rooms, messages, events, ai }) {
+  const takeSubmission = rateLimit(20, 60_000);
+  const takeEdit = rateLimit(500, 60_000);
+  const liveEdits = createLiveEdits(db, events);
   const operations = db.prepare(`
     SELECT m.id, m.kind, m.status, m.error_message AS error, m.event, m.created_at AS createdAt,
       COALESCE(t.text,m.text) AS text, t.reply_to AS sourceId,
-      json_extract(t.data, '$.baseId') AS baseId, u.nickname AS author,
+      json_extract(t.data, '$.baseId') AS baseId, json_extract(t.data, '$.draftFingerprint') IS NOT NULL AS submitted,
+      u.nickname AS author,
       CASE WHEN m.kind='ai' AND m.status='done' THEN m.id
         WHEN m.event='work.adopted' THEN m.reply_to END AS resultId
     FROM messages m JOIN users u ON u.id=m.author_id
@@ -39,6 +58,14 @@ export function createRoomContent({ db, messages, events, ai }) {
     SELECT m.id, json_extract(t.data, '$.baseId')
       FROM chain JOIN messages m ON m.id=chain.parent JOIN messages t ON t.id=m.reply_to
   ) SELECT id FROM chain WHERE parent IS NULL`);
+  const stageVersions = db.prepare(`
+    SELECT m.id, m.seq, substr(m.text, 1, 2400) AS preview, t.text AS title,
+      u.nickname AS author, c.message_id IS NOT NULL AS adopted
+    FROM messages m JOIN messages t ON t.id=m.reply_to JOIN users u ON u.id=m.author_id
+    LEFT JOIN room_confirmations c ON c.room_id=m.room_id AND c.message_id=m.id
+    WHERE m.room_id=? AND m.purpose='operation' AND m.kind='ai' AND m.status='done'
+    ORDER BY adopted DESC, m.seq DESC LIMIT 60`);
+  const publishedResult = db.prepare("SELECT id FROM messages WHERE room_id=? AND reply_to=? AND purpose='operation' AND kind='ai'");
 
   function discussion(roomId, id) {
     const item = messages.get(roomId, id);
@@ -55,6 +82,76 @@ export function createRoomContent({ db, messages, events, ai }) {
     const baseId = trigger.data?.baseId ?? null;
     return { id, title: trigger.text, text: result.text, baseId,
       adopted: Boolean(hasConfirmation.get(roomId, id)) };
+  }
+
+  function stage(roomId) {
+    const adopted = new Map();
+    const proposals = new Set();
+    const works = [];
+    for (const row of stageVersions.all(roomId)) {
+      const root = workRoot.get(roomId, row.id).id;
+      if (row.adopted) adopted.set(root, row.seq);
+      else {
+        if (proposals.has(root) || (adopted.get(root) ?? 0) >= row.seq) continue;
+        proposals.add(root);
+      }
+      works.push({
+        id: row.id, rootId: root, title: workTitle(row.preview, row.title), preview: row.preview.replace(firstHeading, "").trim(),
+        adopted: Boolean(row.adopted), author: row.author,
+      });
+      if (works.length === 12) break;
+    }
+    const pending = operations.all(roomId).filter(item => item.status === "streaming")
+      .map(({ id, text, author }) => ({ id, title: text, author }));
+    return { works, pending };
+  }
+
+  function duplicateVersion(room, user, clientId, fingerprint) {
+    const existing = messages.existing(room.id, user.id, clientId);
+    if (!existing) return null;
+    if (existing.data?.draftFingerprint !== fingerprint) fail("invalid_input", "这次提交编号已被使用");
+    return publishedResult.get(room.id, existing.id).id;
+  }
+
+  function publishVersion(room, user, { clientId, text, baseId, fallbackTitle, draftFingerprint }) {
+    const outcome = transaction(db, () => {
+      const duplicate = duplicateVersion(room, user, clientId, draftFingerprint);
+      if (duplicate) return { id: duplicate, duplicate: true };
+      takeSubmission(`${user.id}:${room.id}`);
+      const title = workTitle(text, fallbackTitle);
+      const trigger = messages.add(room.id, {
+        kind: "user", authorId: user.id, purpose: "operation", clientId, text: title,
+        data: { draftFingerprint, baseId },
+      });
+      const version = messages.add(room.id, {
+        kind: "ai", authorId: user.id, purpose: "operation", status: "done",
+        text, replyTo: trigger.id,
+      });
+      const announcement = messages.add(room.id, {
+        kind: "system", authorId: user.id, event: "work.submitted", replyTo: version.id,
+        text: `${user.nickname} 提交了「${title}」`,
+      });
+      return { id: version.id, trigger, version, announcement };
+    });
+    if (outcome.version) {
+      events.message(outcome.trigger);
+      events.message(outcome.version);
+      events.message(outcome.announcement);
+    }
+    return outcome;
+  }
+
+  function publishDraft(room, user, input) {
+    const { clientId, draftId, baseId } = input;
+    const chat = rooms.getWorkbench(room.id, user.id);
+    if (!chat) fail("not_found", "请先打开你的工作区");
+    const draft = draftId && messages.get(chat.id, draftId);
+    if (draftId && (draft?.kind !== "ai" || draft.status !== "done")) fail("not_found", "没有找到可以提交的个人草稿");
+    const text = input.text ?? draft.text;
+    if (text.length > 30_000) fail("invalid_input", "草稿过长，请缩短内容再发布");
+    const fallbackTitle = baseId ? work(room.id, baseId).title : "个人草稿";
+    const draftFingerprint = tokenHash(JSON.stringify([draftId, baseId, text]));
+    return publishVersion(room, user, { clientId, text, baseId, fallbackTitle, draftFingerprint });
   }
 
   function notes(roomId) {
@@ -98,13 +195,62 @@ export function createRoomContent({ db, messages, events, ai }) {
     if (event) events.message(event);
   }
 
-  return async function serve(action, { req, res, body, access, initial }) {
+  async function serve(action, { req, res, body, access, initial }) {
     const { method } = req;
     const roomId = initial.room.id;
+    if (action === "stage" && method === "GET") return json(res, 200, stage(roomId));
+    if (action === "works" && method === "POST") {
+      const input = await body(draftInput, workBodyLimit);
+      const { room, user } = access();
+      requireWriter(room);
+      const result = publishDraft(room, user, input);
+      return json(res, result.duplicate ? 200 : 201, { id: result.id });
+    }
+    if (action === "live-edits" && method === "POST") {
+      const { id, baseId } = await body(liveStart);
+      const { room, user } = access();
+      requireWriter(room);
+      const base = work(room.id, baseId);
+      if (base.text.length > 30_000) fail("invalid_input", "作品过长，请先缩短再实时编辑");
+      return json(res, 200, liveEdits.begin(room.id, user, id, workRoot.get(room.id, baseId).id, base));
+    }
+    const editPath = /^live-edits\/([A-Za-z0-9_-]{8,64})(\/publish)?$/.exec(action ?? "");
+    if (editPath) {
+      const [, id, publish] = editPath;
+      if (!publish && method === "PATCH") {
+        const input = await body(liveUpdate, workBodyLimit);
+        const { room, user } = access();
+        requireWriter(room);
+        takeEdit(`${user.id}:${room.id}`);
+        liveEdits.update(room.id, user, id, input);
+        return res.writeHead(204).end();
+      }
+      if (!publish && method === "DELETE") {
+        await body(empty);
+        const { room, user } = access();
+        liveEdits.end(liveEdits.get(room.id, user.id, id));
+        return res.writeHead(204).end();
+      }
+      if (publish && method === "POST") {
+        const { text, clientId } = await body(livePublish, workBodyLimit);
+        const { room, user } = access();
+        requireWriter(room);
+        const draftFingerprint = tokenHash(JSON.stringify(["live", id, text]));
+        const duplicate = duplicateVersion(room, user, clientId, draftFingerprint);
+        if (duplicate) return json(res, 200, { id: duplicate });
+        const edit = liveEdits.get(room.id, user.id, id);
+        const result = publishVersion(room, user, {
+          clientId, text, baseId: edit.baseId, fallbackTitle: edit.title, draftFingerprint,
+        });
+        liveEdits.end(edit);
+        return json(res, 201, { id: result.id });
+      }
+    }
     if (action === "operations") {
       if (method === "GET") return json(res, 200, { operations: operations.all(roomId).map(item => ({
         ...item, status: item.status ?? "done",
-        kind: item.event === "work.adopted" ? "adopt" : item.event === "work.exported" ? "export" : item.baseId ? "revise" : "generate",
+        kind: item.event === "work.adopted" ? "adopt" : item.event === "work.exported" ? "export" :
+          item.submitted ? "submit" : item.baseId ? "revise" : "generate",
       })) });
       if (method === "POST") {
         const { sourceId, baseId, ...input } = await body(submit);
@@ -124,6 +270,19 @@ export function createRoomContent({ db, messages, events, ai }) {
         const result = ai.post(room, user, { ...input, text: "更新聊天笔记" }, { purpose: "notes" });
         return json(res, result.duplicate ? 200 : 202, {});
       }
+    }
+    if (action === "ai-proposals/approve" && method === "POST") {
+      const { messageId } = await body(confirm);
+      const { room, user } = access();
+      requireWriter(room);
+      const proposal = discussion(room.id, messageId);
+      const action = proposal.data?.proposal;
+      if (proposal.kind !== "ai" || proposal.status !== "done" || !action) fail("not_found", "没有找到这项操作建议");
+      if (action.baseId) work(room.id, action.baseId);
+      const result = ai.post(room, user, { clientId: `approve-${messageId}`, text: action.text }, {
+        purpose: action.kind === "notes" ? "notes" : "operation", sourceId: messageId, baseId: action.baseId, proposal,
+      });
+      return json(res, result.duplicate ? 200 : 202, { message: messages.get(room.id, messageId) });
     }
     if (action === "confirmations" && method === "POST") {
       const { messageId } = await body(confirm);
@@ -149,5 +308,6 @@ export function createRoomContent({ db, messages, events, ai }) {
     const item = /^(works|source)\/([^/]+)$/.exec(action ?? "");
     if (item && method === "GET") return json(res, 200, item[1] === "works" ? work(roomId, item[2]) : discussion(roomId, item[2]));
     fail("not_found");
-  };
+  }
+  return { serve, liveEdits };
 }

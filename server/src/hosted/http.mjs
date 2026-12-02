@@ -19,18 +19,21 @@ const errors = {
   invite_expired: [410, "邀请链接已过期"],
   invite_revoked: [410, "邀请链接已被撤销"],
   room_full: [409, "房间人数已满"],
-  ai_busy: [409, "AI 正在处理上一项请求，请稍后再试"],
-  ai_capacity: [503, "全站 AI 任务已满，请稍后再试"],
+  ai_busy: [409, "CoCraft AI 正在处理上一项请求，请稍后再试"],
+  ai_capacity: [503, "全站 CoCraft AI 任务已满，请稍后再试"],
   model_not_configured: [422, "请先填写个人网关地址和对话模型"],
   default_model_unavailable: [422, "管理员还没有配置默认模型"],
-  quota_exceeded: [429, "今天的默认模型额度已用完"],
-  quota_exceeded_global: [429, "今天全站的默认模型额度已用完"],
+  room_ai_unavailable: [422, "管理员尚未配置 CoCraft AI"],
+  quota_exceeded: [429, "今天的共享 AI 额度已用完"],
+  quota_exceeded_global: [429, "今天的全站共享 AI 额度已用完"],
   user_gateway_disabled: [403, "管理员关闭了自定义网关"],
   gateway_url_invalid: [400, "网关地址必须是 HTTPS 公网地址，且不能包含凭据、查询参数或片段"],
   gateway_key_required: [400, "网关地址已更换，请重新填写或显式清空密钥"],
   gateway_unreachable: [502, "无法读取模型列表，请检查网关地址、网络和密钥"],
   not_streaming: [409, "这条回复已经结束"],
   cannot_retry: [409, "这条回复不能重试"],
+  work_edit_busy: [409, "已经有人在编辑这份作品"],
+  work_edit_expired: [409, "实时编辑会话已结束"],
   owner_cannot_leave: [409, "房主不能离开房间"],
 };
 
@@ -90,10 +93,10 @@ export function requireJson(req) {
   if (type !== "application/json") fail("invalid_input", "请求需要 application/json");
 }
 
-export async function payload(req, schema) {
+export async function payload(req, schema, limit = 64 * 1024) {
   let body;
   try {
-    const bytes = await readBody(req, 64 * 1024, { destroyOnReturn: false });
+    const bytes = await readBody(req, limit, { destroyOnReturn: false });
     body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   } catch (error) {
     fail("invalid_input", error instanceof HttpError ? error.message : "JSON 格式无效");

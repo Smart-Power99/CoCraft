@@ -31,7 +31,7 @@ test("首次设置只创建一个管理员，持久化的是密码哈希和会�
   assert.deepEqual((await app.call("/api/me", "GET", undefined, created.cookie)).data, { me });
 
   app.withDatabase(db => {
-    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 2);
+    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 5);
     const user = db.prepare("SELECT nickname_key, password_hash FROM users").get();
     assert.equal(user.nickname_key, "team");
     assert.match(user.password_hash, /^scrypt\$32768\$8\$1\$[A-Za-z0-9_-]{22}\$[A-Za-z0-9_-]{43}$/);
@@ -73,7 +73,7 @@ test("登录、修改昵称和密码、退出与会话注销", { timeout: 12_000
 });
 
 test("认证限流分别统计代理客户端 IP 和规范化昵称", { timeout: 15_000 }, async t => {
-  const app = await hosted(t, { WE_FAMILY_TRUST_PROXY: "1" });
+  const app = await hosted(t, { COCRAFT_TRUST_PROXY: "1" });
   await app.start();
   const login = (nickname, ip) => app.call("/api/session", "POST", { nickname, password }, undefined,
     { "X-Forwarded-For": `${ip}, 192.0.2.1` });
@@ -99,7 +99,7 @@ test("API 写请求校验 Origin 和 JSON；代理只信任配置的公网 Host"
   expectError(await same.call("/api/setup", "POST"), 400, "invalid_input");
 
   const proxied = await hosted(t, {
-    WE_FAMILY_TRUST_PROXY: "1", WE_FAMILY_ORIGINS: "https://rooms.example.test",
+    COCRAFT_TRUST_PROXY: "1", COCRAFT_ORIGINS: "https://rooms.example.test",
   });
   await proxied.start();
   const headers = {
@@ -158,7 +158,7 @@ test("个人网关校验地址和换址密钥，数据库加密保存，响应�
   const result = await set(config);
   assert.equal(result.status, 200);
   assert.deepEqual(result.data.me.model.own, {
-    baseURL: "https://gateway.example.test/studio/v1", chatModel: "chat", hasApiKey: true,
+    baseURL: "https://gateway.example.test/studio/v1", chatModel: "chat", hasApiKey: true, models: ["chat"],
   });
   const stored = app.withDatabase(db => db.prepare("SELECT gateway_key_enc FROM users").get().gateway_key_enc);
   assert.match(stored, /^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
@@ -170,6 +170,43 @@ test("个人网关校验地址和换址密钥，数据库加密保存，响应�
   const unkeyed = await set({ ...changed, baseURL: "https://unkeyed.example.test" });
   assert.equal(unkeyed.status, 200);
   assert.equal((await set({ source: "default" })).data.me.model.own.baseURL, "https://unkeyed.example.test/v1");
+});
+
+test("旧账号的模型迁入列表，多个模型及默认选项保存后可跨重启切换来源", { timeout: 15_000 }, async t => {
+  const app = await hosted(t);
+  await app.start();
+  const { cookie } = await app.setup();
+  const own = { source: "own", baseURL: "https://gateway.example.test/v1" };
+  const set = input => app.call("/api/me/model", "PUT", input, cookie);
+  const get = () => app.call("/api/me", "GET", undefined, cookie);
+  assert.equal((await set({ ...own, chatModel: "old-model", apiKey: "original-key" })).status, 200);
+  await app.stop();
+  app.withDatabase(db => db.exec(`
+    ALTER TABLE users DROP COLUMN gateway_models;
+    ALTER TABLE users DROP COLUMN disabled_skills;
+    ALTER TABLE users DROP COLUMN default_skill;
+    DROP TABLE room_agent;
+    DROP TABLE room_workbenches;
+    PRAGMA user_version = 2;
+  `));
+  await app.start();
+  assert.deepEqual((await get()).data.me.model.own.models, ["old-model"]);
+  const modelList = ["old-model", "new-model"];
+  await set({ source: "default" });
+  const next = { ...own, models: modelList, chatModel: "new-model", activate: false };
+  const saved = await set(next);
+  assert.equal(saved.status, 200);
+  assert.equal(saved.data.me.model.source, "default");
+  assert.deepEqual(saved.data.me.model.own.models, modelList);
+  assert.equal(saved.data.me.model.own.hasApiKey, true);
+  expectError(await set({ ...next, chatModel: "unknown" }), 400, "invalid_input");
+  expectError(await set({ ...next, models: ["new-model", "new-model"] }), 400, "invalid_input");
+  await app.stop();
+  await app.start();
+  const active = await set({ source: "own" });
+  assert.equal(active.data.me.model.source, "own");
+  assert.equal(active.data.me.model.own.chatModel, "new-model");
+  assert.deepEqual(active.data.me.model.own.models, modelList);
 });
 
 test("网关 lookup 拒绝特殊用途地址并把通过检查的结果直接交给套接字", async () => {
@@ -189,6 +226,6 @@ test("网关 lookup 拒绝特殊用途地址并把通过检查的结果直接交
   assert.deepEqual(await checked(addresses, true), [addresses]);
   assert.deepEqual(await checked(addresses, false), ["8.8.8.8", 4]);
   await assert.rejects(checked([...addresses, { address: "127.0.0.1", family: 4 }], true), /公网地址/);
-  assert.throws(() => readConfig({ WE_FAMILY_SECRET: "short" }), /至少需要 32/);
-  assert.equal(readConfig({ WE_FAMILY_SECRET: testSecret }).port, 4318);
+  assert.throws(() => readConfig({ COCRAFT_SECRET: "short" }), /至少需要 32/);
+  assert.equal(readConfig({ COCRAFT_SECRET: testSecret }).port, 4318);
 });

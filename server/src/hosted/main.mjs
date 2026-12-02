@@ -27,17 +27,17 @@ export async function startHosted(config, log = console.log) {
   const db = openDatabase(config.dataDir);
   const shutdown = new AbortController();
   const pending = new Set();
-  let models, events, ai;
+  let models, events, ai, content;
   try {
     const auth = createAuth(db, config, log);
-    models = createModels(db, config);
+    models = createModels(db, config, skills);
     const messages = createMessages(db);
     const rooms = createRooms(db, messages);
     const invites = createInvites(db, config, auth, rooms);
     events = createEvents(messages, auth);
     ai = createAi({ db, config, rooms, messages, models, events, skills });
     ai.recover();
-    const content = createRoomContent({ db, messages, events, ai });
+    content = createRoomContent({ db, rooms, messages, events, ai });
     const route = createRoutes({ auth, models, skills, rooms, invites, messages, events, ai, content, config, signal: shutdown.signal });
     const server = createServer((req, res) => {
       const handling = route(req, res).catch(error => sendError(res, error));
@@ -55,6 +55,7 @@ export async function startHosted(config, log = console.log) {
       stop() {
         closing ??= (async () => {
           shutdown.abort();
+          content.liveEdits.close();
           events.close();
           const stopped = new Promise(resolve => server.close(resolve));
           server.closeAllConnections();
@@ -68,6 +69,7 @@ export async function startHosted(config, log = console.log) {
       },
     };
   } catch (error) {
+    content?.liveEdits.close();
     events?.close();
     await ai?.close();
     await models?.close();

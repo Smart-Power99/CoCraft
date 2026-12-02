@@ -42,7 +42,8 @@ export function createMessages(db) {
     WHERE room_id=? AND purpose=? AND kind='ai' AND (? IS NULL OR status=?)
     ORDER BY seq DESC LIMIT 1`);
   const finish = db.prepare(`UPDATE messages SET rev = ?, text = ?, status = ?, error_code = ?, error_message = ?,
-    stopped_by = ?, updated_at = ? WHERE id = ?`);
+    stopped_by = ?, updated_at = ?, data = COALESCE(?, data) WHERE id = ?`);
+  const updateData = db.prepare("UPDATE messages SET rev = ?, updated_at = ?, data = ? WHERE id = ?");
 
   function get(roomId, id) {
     const row = lookup.get(roomId, id);
@@ -74,10 +75,17 @@ export function createMessages(db) {
         skill, replyTo, status, event, data ? JSON.stringify(data) : null, time, time, purpose);
       return get(roomId, id);
     },
-    finish(roomId, id, { text, status, error = null, stoppedBy = null }) {
+    finish(roomId, id, { text, status, error = null, stoppedBy = null, data = null }) {
       const time = now();
       const { seq: rev } = advance.get(time, roomId);
-      finish.run(rev, text, status, error?.code ?? null, error?.message ?? null, stoppedBy, time, id);
+      finish.run(rev, text, status, error?.code ?? null, error?.message ?? null, stoppedBy, time,
+        data && JSON.stringify(data), id);
+      return get(roomId, id);
+    },
+    updateData(roomId, id, data) {
+      const time = now();
+      const { seq: rev } = advance.get(time, roomId);
+      updateData.run(rev, time, JSON.stringify(data), id);
       return get(roomId, id);
     },
     page(roomId, before = Number.MAX_SAFE_INTEGER, limit = 50) {

@@ -26,7 +26,15 @@ CoCraft 首版通过手机和桌面浏览器使用。打开链接即可加入，
 
 ## 开发进度
 
-线上 H5 支持开房和邀请。登录后也可以点「新对话」，沿用「设置」里的模型，回看当前账号的个人对话。房间默认打开「聊天」，可以问 AI 或查看笔记。在原消息上发起操作后，可以到「操作」查看进度、失败提示和作品版本。现阶段作品支持 Markdown 文稿，确认过的事项和采用的版本可导出为一份 Markdown 文件。 [H5 实施计划](docs/PLAN.md) · [部署说明](docs/DEPLOY.md)
+线上 H5 支持开房和邀请。房间以主题命名，作品区展示当前采用版和最新提案。聊天笔记和操作记录从作品区打开，确认过的事项和采用的版本可从操作记录导出。 [H5 实施计划](docs/PLAN.md) · [部署说明](docs/DEPLOY.md)
+
+CoCraft 内置群聊助手 CoCraft AI。管理员在「设置 → CoCraft AI」为所有房间选择模型、设置回复规则和启用技能。成员可以输入 `@CoCraft AI`，公开讨论里出现问题或征求意见时它也会适时参与。它可以建议整理笔记、生成草稿或修订作品，房主或编辑确认后才执行。 [CoCraft AI 配置](docs/DEPLOY.md#cocraft-ai-群聊助手)
+
+「我的工作区」可浮窗打开或全屏展开。全屏时可继续使用右侧悬浮的房间聊天。作品上的「私下修改」会把当前版本带入个人工作区，可手动修改或使用 Agent，再发布新版本。「直接编辑」会把编辑者、所在段落和附近内容实时同步给房间成员，更新后生成待采用版本。同一份作品同时由一位成员直接编辑。
+
+预览区支持 Markdown、HTTPS 图片和视频直链，以及 HTML 文档或 HTML 代码块。媒体链接在成员点击后加载。HTML 使用静态沙箱预览。
+
+「模型管理」可为个人对话和工作区切换平台模型与个人 LiteLLM 网关。个人网关支持保存多个对话模型、指定默认模型，以及读取网关列表后添加模型。「技能管理」可启用或停用服务端已安装的技能，并设置个人对话和工作区的默认技能。
 
 ## 早期桌面原型
 
@@ -34,7 +42,7 @@ CoCraft 首版通过手机和桌面浏览器使用。打开链接即可加入，
 
 打开「模型设置」，填入已有 **LiteLLM Proxy** 的地址和访问密钥，点击「读取模型列表」，选定网关中的对话与图片模型。可以使用已有团队网关，也可以按下文启动本机网关。「自动选择」技能模式需要支持工具调用的对话模型。「日常对话」及手选技能支持普通流式对话。图片编辑需要所选网关模型支持 `/v1/images/edits`。
 
-聊天、图片和模型设置保存在 `~/Library/Application Support/we-family/`。网关密钥只写入当前用户可访问的本地数据库，模型供应商密钥由 LiteLLM 管理。
+新安装的桌面聊天、图片和模型设置保存在 `~/Library/Application Support/cocraft/`。桌面升级后会继续读取已有的旧数据目录。网关密钥只写入当前用户可访问的本地数据库，模型供应商密钥由 LiteLLM 管理。
 
 ## 启动 LiteLLM Proxy
 
@@ -42,12 +50,12 @@ CoCraft 首版通过手机和桌面浏览器使用。打开链接即可加入，
 
 ```sh
 export LITELLM_MASTER_KEY="sk-$(openssl rand -hex 32)"
-# 按实际账号设置 WE_FAMILY_CHAT_MODEL、WE_FAMILY_CHAT_PROVIDER_KEY
-# 以及 WE_FAMILY_IMAGE_MODEL、WE_FAMILY_IMAGE_PROVIDER_KEY
+# 按实际账号设置 COCRAFT_CHAT_MODEL、COCRAFT_CHAT_PROVIDER_KEY
+# 以及 COCRAFT_IMAGE_MODEL、COCRAFT_IMAGE_PROVIDER_KEY
 docker run --rm -p 127.0.0.1:4000:4000 \
   --env LITELLM_MASTER_KEY \
-  --env WE_FAMILY_CHAT_MODEL --env WE_FAMILY_CHAT_PROVIDER_KEY \
-  --env WE_FAMILY_IMAGE_MODEL --env WE_FAMILY_IMAGE_PROVIDER_KEY \
+  --env COCRAFT_CHAT_MODEL --env COCRAFT_CHAT_PROVIDER_KEY \
+  --env COCRAFT_IMAGE_MODEL --env COCRAFT_IMAGE_PROVIDER_KEY \
   -v "$PWD/gateway/litellm.yaml:/app/config.yaml:ro" \
   ghcr.io/berriai/litellm:v1.108.20 --config /app/config.yaml --port 4000
 ```

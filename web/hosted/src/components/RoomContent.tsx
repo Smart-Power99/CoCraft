@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { createPortal } from "react-dom";
 import { api } from "../api/client";
 import type { RoomNotes, RoomOperation, RoomWork } from "../api/types";
 import { generateClientId } from "../lib/id";
 import { formatErrorMessage } from "../lib/validation";
+import { ResultText, WorkPreview } from "./WorkPreview";
 
 export type RoomSurface =
   | { view: "notes" }
@@ -12,13 +12,13 @@ export type RoomSurface =
   | { view: "start"; text: string; sourceId?: string; baseId?: string }
   | null;
 
-const operationLabels = { generate: "生成", revise: "改版", adopt: "采用", export: "导出" };
+const operationLabels = { generate: "生成", revise: "改版", submit: "提交", adopt: "采用", export: "导出" };
 const statusLabels = { streaming: "进行中", done: "已完成", stopped: "已停止", failed: "失败" };
 
 function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { ref.current?.showModal(); }, []);
-  return <dialog className="room-content-dialog" aria-label={title} ref={ref} onCancel={event => {
+  return createPortal(<dialog className="room-content-dialog" aria-label={title} ref={ref} onCancel={event => {
     event.preventDefault();
     onClose();
   }}>
@@ -27,24 +27,12 @@ function Dialog({ title, onClose, children }: { title: string; onClose: () => vo
       <button type="button" aria-label="关闭" className="icon-btn" onClick={onClose}>×</button>
     </header>
     {children}
-  </dialog>;
+  </dialog>, document.body);
 }
 
-function ResultText({ text, notes = false }: { text: string; notes?: boolean }) {
-  return <div className="md-body">
-    <Markdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={["img"]}
-      components={{
-        table: ({ children }) => <div className="md-table-wrap"><table>{children}</table></div>,
-        ...(notes ? { h2: ({ children }) => <h3>{children}</h3> } : {}),
-      }}>
-      {text}
-    </Markdown>
-  </div>;
-}
-
-export function RoomContent({ roomId, operationsOpen, surface, open, onOperations, onSource, canWrite, revision }:{
+export function RoomContent({ roomId, operationsOpen, surface, open, onOperationStarted, onSource, canWrite, revision }:{
   roomId: string; operationsOpen: boolean; surface: RoomSurface; open: (surface: RoomSurface) => void;
-  onOperations: () => void; onSource: (id: string) => void; canWrite: boolean; revision: number;
+  onOperationStarted: () => void; onSource: (id: string) => void; canWrite: boolean; revision: number;
 }) {
   const [operations, setOperations] = useState<RoomOperation[]>();
   const [notes, setNotes] = useState<RoomNotes>();
@@ -117,12 +105,15 @@ export function RoomContent({ roomId, operationsOpen, surface, open, onOperation
       {!surface && actionError}
       {!operations && !error && <p className="loading-line">读取操作…</p>}
       {operations?.length === 0 && <p className="empty-list-copy">还没有操作。</p>}
-      {operations && operations.length > 0 && <ol className="chat-operations__list">{operations.map(item => <li key={item.id}>
+      {operations && operations.length > 0 && <ol className="chat-operations__list">{operations.map(item => <li key={item.id}
+        data-kind={item.kind} data-status={item.status}>
         <div className="chat-operations__meta">
           <strong>{operationLabels[item.kind]}</strong><span>{item.author}</span>
           <span role="status" className={item.status === "failed" ? "room-create__err" : ""}>{statusLabels[item.status]}</span>
         </div>
-        <p>{item.text}</p>
+        {/* 生成、改版、提交是交给 AI 的活儿，办完了就用红铅笔划掉；采用和导出是记录，不划。 */}
+        {item.status === "done" && item.kind !== "adopt" && item.kind !== "export"
+          ? <p><span className="ll-strike">{item.text}</span></p> : <p>{item.text}</p>}
         {item.error && <p className="room-create__err">{item.error}</p>}
         <div className="chat-operations__links">
           {item.resultId && <button type="button" className="btn-link btn-link--compact"
@@ -134,7 +125,7 @@ export function RoomContent({ roomId, operationsOpen, surface, open, onOperation
 
     {surface?.view === "start" && <Dialog key="start" title="发起操作" onClose={close}>
       <OperationForm roomId={roomId} initial={surface} operations={operations ?? []} onStarted={() => {
-        setRefresh(value => value + 1);close();onOperations();
+        setRefresh(value => value + 1);close();onOperationStarted();
       }} />
       {error}
     </Dialog>}
@@ -171,7 +162,7 @@ export function RoomContent({ roomId, operationsOpen, surface, open, onOperation
       {!workNow && !error && <p className="loading-line">读取作品…</p>}
       {workNow && <>
         <h3>{workNow.title}</h3>
-        <ResultText text={workNow.text} />
+        <WorkPreview text={workNow.text} />
         <div className="room-content-dialog__actions">
           {workNow.baseId && <button type="button" className="btn btn--ghost btn--compact"
             onClick={() => switchSurface({ view: "work", id: workNow.baseId! })}>查看基于版本</button>}
@@ -197,7 +188,7 @@ function OperationForm({ roomId, initial, operations, onStarted }:{
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const requestId = useRef<string | undefined>(undefined);
-  const versions = [...new Map(operations.filter(item => item.resultId && (item.kind === "generate" || item.kind === "revise"))
+  const versions = [...new Map(operations.filter(item => item.resultId && ["generate", "revise", "submit"].includes(item.kind))
     .map(item => [item.resultId!, item.text])).entries()];
   if (initial.baseId && !versions.some(([id]) => id === initial.baseId)) versions.push([initial.baseId, "当前作品版本"]);
 

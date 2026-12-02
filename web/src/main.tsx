@@ -61,7 +61,7 @@ function App() {
   }
   const title = threads.find(item => item.id === active?.id)?.title || active?.title || "新对话";
   const navigation = <>
-    <div className="brand"><span className="brand-mark" aria-hidden="true">w</span>we-family</div>
+    <div className="brand"><span className="brand-mark" aria-hidden="true">C</span>CoCraft</div>
     <button className="new-thread" disabled={loading || running} onClick={() => void select()}><span aria-hidden="true">＋</span> 新对话</button>
     <h2 className="sidebar-heading">最近对话</h2>
     <nav aria-label="最近对话">{threads.map(item => <button key={item.id} className="history" aria-current={active?.id === item.id ? "page" : undefined}

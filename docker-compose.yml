@@ -8,8 +8,8 @@ services:
     environment:
       HOST: "0.0.0.0"
       PORT: "4318"
-      WE_FAMILY_MODE: hosted
-      WE_FAMILY_DATA_DIR: /data
+      COCRAFT_MODE: hosted
+      COCRAFT_DATA_DIR: /data
       TZ: Asia/Shanghai
     volumes:
       - ./data:/data
@@ -21,10 +21,10 @@ services:
     command: ["--config", "/app/config.yaml", "--host", "0.0.0.0", "--port", "4000"]
     environment:
       LITELLM_MASTER_KEY: "${LITELLM_MASTER_KEY:-}"
-      WE_FAMILY_CHAT_MODEL: "${WE_FAMILY_CHAT_MODEL:-}"
-      WE_FAMILY_CHAT_PROVIDER_KEY: "${WE_FAMILY_CHAT_PROVIDER_KEY:-}"
-      WE_FAMILY_IMAGE_MODEL: "${WE_FAMILY_IMAGE_MODEL:-}"
-      WE_FAMILY_IMAGE_PROVIDER_KEY: "${WE_FAMILY_IMAGE_PROVIDER_KEY:-}"
+      COCRAFT_CHAT_MODEL: "${COCRAFT_CHAT_MODEL-${WE_FAMILY_CHAT_MODEL:-}}"
+      COCRAFT_CHAT_PROVIDER_KEY: "${COCRAFT_CHAT_PROVIDER_KEY-${WE_FAMILY_CHAT_PROVIDER_KEY:-}}"
+      COCRAFT_IMAGE_MODEL: "${COCRAFT_IMAGE_MODEL-${WE_FAMILY_IMAGE_MODEL:-}}"
+      COCRAFT_IMAGE_PROVIDER_KEY: "${COCRAFT_IMAGE_PROVIDER_KEY-${WE_FAMILY_IMAGE_PROVIDER_KEY:-}}"
     volumes:
       - ./gateway/litellm.yaml:/app/config.yaml:ro
     restart: unless-stopped

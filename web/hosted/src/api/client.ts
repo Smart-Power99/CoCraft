@@ -7,13 +7,18 @@ import {
   type Member,
   type Message,
   type RoomDetail,
+  type RoomAgentConfig,
   type RoomSnapshotResponse,
   type RoomSummary,
   type RoomNotes,
   type RoomOperation,
   type RoomWork,
+  type LiveWorkSession,
+  type StageSnapshot,
   type Skill,
+  type SkillPreferences,
   type UpdateModelPayload,
+  type UpdateRoomAgent,
 } from "./types";
 
 type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -132,8 +137,20 @@ export const api = {
     return request("/api/me/model/check", { method: "POST", body: payload });
   },
 
+  getRoomAgent(signal: AbortSignal): Promise<RoomAgentConfig> {
+    return request("/api/admin/room-agent", { signal });
+  },
+
+  updateRoomAgent(payload: UpdateRoomAgent): Promise<RoomAgentConfig> {
+    return request("/api/admin/room-agent", { method: "PUT", body: payload });
+  },
+
   getSkills(): Promise<{ skills: Skill[] }> {
     return request("/api/skills");
+  },
+
+  updateSkillPreferences(payload: SkillPreferences): Promise<{ me: Me }> {
+    return request("/api/me/skills", { method: "PUT", body: payload });
   },
 
   getRooms(): Promise<{ rooms: RoomSummary[] }> {
@@ -160,8 +177,46 @@ export const api = {
     return request(`/api/rooms/${encodeURIComponent(id)}/operations`, { signal });
   },
 
+  getStage(id: string, signal: AbortSignal): Promise<StageSnapshot> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/stage`, { signal });
+  },
+
+  getWorkbench(id: string, signal: AbortSignal): Promise<{ chat: { id: string } | null }> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/workbench`, { signal });
+  },
+
+  openWorkbench(id: string): Promise<{ chat: { id: string } }> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/workbench`, { method: "POST" });
+  },
+
+  submitWorkbenchDraft(id: string, body: { clientId: string; draftId?: string; text?: string; baseId?: string }): Promise<{ id: string }> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/works`, { method: "POST", body });
+  },
+
+  startLiveEdit(id: string, body: { id: string; baseId: string }): Promise<LiveWorkSession> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/live-edits`, { method: "POST", body });
+  },
+
+  updateLiveEdit(id: string, editId: string, body: { text: string; cursor: number; revision: number }): Promise<void> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/live-edits/${encodeURIComponent(editId)}`, { method: "PATCH", body });
+  },
+
+  closeLiveEdit(id: string, editId: string): Promise<void> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/live-edits/${encodeURIComponent(editId)}`, { method: "DELETE" });
+  },
+
+  publishLiveEdit(id: string, editId: string, body: { text: string; clientId: string }): Promise<{ id: string }> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/live-edits/${encodeURIComponent(editId)}/publish`, { method: "POST", body });
+  },
+
   startOperation(id: string, body: { clientId: string; text: string; sourceId?: string; baseId?: string }) {
     return request(`/api/rooms/${encodeURIComponent(id)}/operations`, { method: "POST", body });
+  },
+
+  approveAiProposal(id: string, messageId: string): Promise<{ message: Message }> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/ai-proposals/approve`, {
+      method: "POST", body: { messageId },
+    });
   },
 
   getNotes(id: string, signal: AbortSignal): Promise<RoomNotes> {

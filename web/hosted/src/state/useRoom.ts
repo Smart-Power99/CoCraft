@@ -3,6 +3,7 @@ import { api } from "../api/client";
 import {
   isApiError,
   type ApiError,
+  type LiveWorkEdit,
   type Member,
   type Message,
   type PendingMessage,
@@ -80,6 +81,7 @@ export function useRoom(roomId: string) {
   const [members, setMembers] = useState<Member[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [contentRevision, setContentRevision] = useState(0);
+  const [liveEdits, setLiveEdits] = useState<LiveWorkEdit[]>([]);
   const [pendingMessages, setPendingMessages] = useState<PendingMessage[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -237,7 +239,7 @@ export function useRoom(roomId: string) {
     if (revokedRef.current || !mountedRef.current) return;
     closeStream();
 
-    const url = `/api/rooms/${encodeURIComponent(roomId)}/events?after=${lastRevRef.current}`;
+    const url = `/api/rooms/${encodeURIComponent(roomId)}/events?after=${lastRevRef.current}${roomRef.current?.privateChat ? "" : "&workEdits=1"}`;
     const es = new EventSource(url);
     esRef.current = es;
 
@@ -291,13 +293,16 @@ export function useRoom(roomId: string) {
       }
 
       if (msg.kind === "ai") {
-        if (msg.status === "streaming") {
-          announce("AI 开始回复");
+        const assistant = roomRef.current?.privateChat ? "AI" : "CoCraft AI";
+        if (msg.data?.approval) {
+          announce("已确认执行 CoCraft AI 的建议");
+        } else if (msg.status === "streaming") {
+          announce(`${assistant} 开始回复`);
         } else {
           setStoppingId((cur) => (cur === msg.id ? null : cur));
-          if (msg.status === "done") announce("AI 已完成回复");
-          else if (msg.status === "stopped") announce("AI 回复已停止");
-          else if (msg.status === "failed") announce("AI 回复失败");
+          if (msg.status === "done") announce(`${assistant} 已完成回复`);
+          else if (msg.status === "stopped") announce(`${assistant} 回复已停止`);
+          else if (msg.status === "failed") announce(`${assistant} 回复失败`);
           void refreshMe();
         }
       }
@@ -345,6 +350,22 @@ export function useRoom(roomId: string) {
       }
 
       scheduleRefreshRooms();
+    });
+
+    es.addEventListener("work-edits", (event) => {
+      if (esRef.current !== es || !mountedRef.current) return;
+      try {
+        const snapshot: LiveWorkEdit[] = JSON.parse(event.data);
+        if (Array.isArray(snapshot)) setLiveEdits(snapshot);
+      } catch { /* Ignore malformed event data. */ }
+    });
+
+    es.addEventListener("work-edit", (event) => {
+      if (esRef.current !== es || !mountedRef.current) return;
+      try {
+        const { rootId, edit }: { rootId: string; edit: LiveWorkEdit | null } = JSON.parse(event.data);
+        setLiveEdits(edits => [...edits.filter(item => item.rootId !== rootId), ...(edit ? [edit] : [])]);
+      } catch { /* Ignore malformed event data. */ }
     });
 
     es.addEventListener("delta", (event) => {
@@ -611,7 +632,7 @@ export function useRoom(roomId: string) {
           clientId,
           text,
           askAi: askAi || undefined,
-          skill: askAi ? (skill ?? "auto") : undefined,
+          skill: askAi ? (skill ?? undefined) : undefined,
         });
         if (!mountedRef.current) return { ok: true };
         setPendingMessages((prev) => prev.filter((p) => p.clientId !== clientId));
@@ -699,7 +720,7 @@ export function useRoom(roomId: string) {
         clientId,
         text,
         askAi,
-        skill: askAi ? (skill ?? "auto") : null,
+        skill: askAi ? skill : null,
         createdAt: new Date().toISOString(),
         state: "sending",
       };
@@ -765,6 +786,18 @@ export function useRoom(roomId: string) {
     [handleUnauthenticated, refreshMe, reportGlobalQuotaExhausted, roomId],
   );
 
+  const approveAiProposal = useCallback(async (messageId: string) => {
+    try {
+      const { message } = await api.approveAiProposal(roomId, messageId);
+      if (!mountedRef.current) return;
+      setMessages(prev => upsertMessage(prev, message));
+      void refreshMe();
+    } catch (error) {
+      if (isApiError(error) && error.status === 401) handleUnauthenticated(true);
+      throw error;
+    }
+  }, [handleUnauthenticated, refreshMe, roomId]);
+
   const renameRoom = useCallback(
     async (name: string) => {
       const res = await api.renameRoom(roomId, name);
@@ -820,6 +853,7 @@ export function useRoom(roomId: string) {
     members,
     messages,
     contentRevision,
+    liveEdits,
     pendingMessages,
     hasMore,
     loadingMore,
@@ -833,6 +867,7 @@ export function useRoom(roomId: string) {
     retryPendingMessage,
     stopAi,
     retryAi,
+    approveAiProposal,
     renameRoom,
     changeMemberRole,
     removeMember,

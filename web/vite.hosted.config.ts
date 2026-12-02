@@ -1,7 +1,8 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { coCraftEnv } from "../server/src/shared/env.mjs";
 
-const api = process.env.WE_FAMILY_API_URL || "http://127.0.0.1:4318";
+const api = coCraftEnv().COCRAFT_API_URL || "http://127.0.0.1:4318";
 
 export default defineConfig({
   root: "hosted",

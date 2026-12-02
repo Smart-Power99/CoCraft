@@ -27,13 +27,13 @@
 同一个 server 包，用环境变量切换两种模式：
 
 - **local**（默认）：现有的 Mac 和本机单人工作台。代码整体迁到 `server/src/local/`，行为、接口、环境变量都不变。
-- **hosted**：设置 `WE_FAMILY_MODE=hosted`，启动多人房间服务。
+- **hosted**：设置 `COCRAFT_MODE=hosted`，启动多人房间服务。
 
 `server/src/index.mjs` 只负责分派：
 
 ```js
 if (process.argv[2] === "admin") await import("./hosted/cli.mjs");
-else if (process.env.WE_FAMILY_MODE === "hosted") await import("./hosted/main.mjs");
+else if (process.env.COCRAFT_MODE === "hosted") await import("./hosted/main.mjs");
 else await import("./local/main.mjs");
 ```
 
@@ -82,7 +82,7 @@ web/vite.config.ts              本机构建，输出 web/dist（不改）
 web/vite.hosted.config.ts       root 为 hosted，输出 web/dist-hosted
 ```
 
-- 构建脚本：`build` 改为 `tsc --noEmit && vite build && vite build -c vite.hosted.config.ts`；新增 `dev:hosted`，即 `vite -c vite.hosted.config.ts`，把 `/api` 代理到 `WE_FAMILY_API_URL`（默认 `http://127.0.0.1:4318`）。
+- 构建脚本：`build` 改为 `tsc --noEmit && vite build && vite build -c vite.hosted.config.ts`；新增 `dev:hosted`，即 `vite -c vite.hosted.config.ts`，把 `/api` 代理到 `COCRAFT_API_URL`（默认 `http://127.0.0.1:4318`）。
 - 代理需要把 SSE 原样透传，不能缓冲。另外要像现有配置一样改写 Origin 头，否则服务端的来源校验会拒绝请求。
 - `tsconfig.json` 的 include 加上 `hosted/src`。`.gitignore` 加上 `dist-hosted/`。
 - 依赖只用 react、react-dom、react-markdown、remark-gfm（已经加好）。不引入路由库、状态管理库、UI 组件库或 CSS 框架，也不使用 assistant-ui 和 AI SDK，因为房间用的是自己的 SSE 协议。
@@ -93,7 +93,7 @@ web/vite.hosted.config.ts       root 为 hosted，输出 web/dist-hosted
 
 ## 4. 数据模型
 
-数据库是 SQLite，用 `node:sqlite`，文件为 `$WE_FAMILY_DATA_DIR/hosted.sqlite`。开启 WAL、`foreign_keys=ON`、`busy_timeout=5000`。用 `PRAGMA user_version` 做有序迁移，第一版即 version 1。
+数据库是 SQLite，用 `node:sqlite`，文件为 `$COCRAFT_DATA_DIR/hosted.sqlite`。开启 WAL、`foreign_keys=ON`、`busy_timeout=5000`。用 `PRAGMA user_version` 做有序迁移，第一版即 version 1。
 
 ```sql
 users(
@@ -182,11 +182,11 @@ ai_pending_usage(
 
 **会话**：token 为 32 字节随机数的 base64url 编码，写入 cookie `cocraft_session`。cookie 设置 `HttpOnly; SameSite=Lax; Path=/; Max-Age=30 天`；只有对外地址是 https 时才加 `Secure`。有效期 30 天，使用时每天最多续期一次。退出登录时删除会话；修改密码时删除该用户的其他所有会话。
 
-**首次设置**：启动时如果用户表为空，就使用 `WE_FAMILY_SETUP_CODE`；没有设置时，从无歧义字符集生成 8 位设置码，打印到标准输出（`首次设置码：ABCD-EFGH，打开 /setup 创建管理员`）。`POST /api/setup` 要求设置码正确，且只在用户表为空时有效（在事务里判断），并限流。完成后再调用返回 409。这样做是为了防止服务器暴露在公网上时，被别人抢先注册成管理员。
+**首次设置**：启动时如果用户表为空，就使用 `COCRAFT_SETUP_CODE`；没有设置时，从无歧义字符集生成 8 位设置码，打印到标准输出（`首次设置码：ABCD-EFGH，打开 /setup 创建管理员`）。`POST /api/setup` 要求设置码正确，且只在用户表为空时有效（在事务里判断），并限流。完成后再调用返回 409。这样做是为了防止服务器暴露在公网上时，被别人抢先注册成管理员。
 
-**来源校验（防 CSRF）**：所有非 GET/HEAD 的 `/api` 请求都必须带 `Origin` 头。配置了 `WE_FAMILY_ORIGINS` 时，Origin 必须与其中某一项完全相同；否则 Origin 的 host 必须等于请求的 Host（同源）。写请求一律要求 `Content-Type: application/json`。配置了 `WE_FAMILY_ORIGINS` 时，Host 也必须是其中某一项的 host。
+**来源校验（防 CSRF）**：所有非 GET/HEAD 的 `/api` 请求都必须带 `Origin` 头。配置了 `COCRAFT_ORIGINS` 时，Origin 必须与其中某一项完全相同；否则 Origin 的 host 必须等于请求的 Host（同源）。写请求一律要求 `Content-Type: application/json`。配置了 `COCRAFT_ORIGINS` 时，Host 也必须是其中某一项的 host。
 
-**反向代理**：设置 `WE_FAMILY_TRUST_PROXY=1` 后，客户端 IP 取 `X-Forwarded-For` 的第一跳，协议取 `X-Forwarded-Proto`，主机取 `X-Forwarded-Host`。
+**反向代理**：设置 `COCRAFT_TRUST_PROXY=1` 后，客户端 IP 取 `X-Forwarded-For` 的第一跳，协议取 `X-Forwarded-Proto`，主机取 `X-Forwarded-Host`。
 
 **权限**：所有房间接口都先查成员关系。房间不存在返回 404 `not_found`；房间存在但当前用户不是成员，返回 403 `not_member`。
 
@@ -207,7 +207,7 @@ ai_pending_usage(
 
 **邀请**：token 是 32 字节随机数，库里存 sha256（用于查找）和 AES-GCM 加密后的原文（方便邀请人再次复制）。加入时依次检查：没有被撤销、没有过期、房间人数小于 `ROOM_MAX_MEMBERS`。如果用户已经是成员，直接返回房间 ID，不报错。加入成功后 `uses + 1`。
 
-**加密**：使用 AES-256-GCM。密钥由 `WE_FAMILY_SECRET` 经 HKDF-SHA256 派生，网关密钥和邀请 token 用不同的 info 参数，分别是 `gateway-key-v1` 和 `invite-token-v1`。密文格式为 `v1.<iv>.<tag>.<ciphertext>`，各段都是 base64url。更换 SECRET 后，已保存的个人密钥无法解密，用户需要重新填写；部署文档要写明这一点。
+**加密**：使用 AES-256-GCM。密钥由 `COCRAFT_SECRET` 经 HKDF-SHA256 派生，网关密钥和邀请 token 用不同的 info 参数，分别是 `gateway-key-v1` 和 `invite-token-v1`。密文格式为 `v1.<iv>.<tag>.<ciphertext>`，各段都是 base64url。更换 SECRET 后，已保存的个人密钥无法解密，用户需要重新填写；部署文档要写明这一点。
 
 更换 SECRET 后，邀请列表略过不能解密的旧链接。已经分享的链接仍可通过哈希匹配，保留原有效期与撤销状态。
 
@@ -295,31 +295,31 @@ ai_pending_usage(
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `WE_FAMILY_MODE` | `local` | 设为 `hosted` 启用多人服务 |
+| `COCRAFT_MODE` | `local` | 设为 `hosted` 启用多人服务 |
 | `HOST` | `0.0.0.0` | hosted 模式的监听地址 |
 | `PORT` | `4318` | hosted 模式的端口（local 模式仍按原有逻辑处理） |
-| `WE_FAMILY_DATA_DIR` | `./data` | 数据目录，hosted 模式使用 `hosted.sqlite` |
-| `WE_FAMILY_WEB_DIR` | `web/dist-hosted` | 静态文件目录 |
-| `WE_FAMILY_SKILLS_DIR` | `skills` | 技能目录 |
-| `WE_FAMILY_SECRET` | **必填**，至少 32 个字符 | 用于派生加密密钥 |
-| `WE_FAMILY_ORIGINS` | 空 | 允许的来源，逗号分隔，例如 `http://1.2.3.4:4318`；留空时按同源校验 |
-| `WE_FAMILY_TRUST_PROXY` | `0` | 部署在反向代理之后时设为 `1` |
-| `WE_FAMILY_SETUP_CODE` | 随机生成 | 首次设置码 |
-| `WE_FAMILY_DEFAULT_GATEWAY_URL` | 空 | 管理员的默认 LiteLLM 地址，允许 http 和内网地址 |
-| `WE_FAMILY_DEFAULT_GATEWAY_KEY` | 空 | 默认网关的密钥 |
-| `WE_FAMILY_DEFAULT_CHAT_MODEL` | 空 | 默认对话模型的别名，例如 `studio-chat` |
-| `WE_FAMILY_DAILY_LIMIT` | `30` | 每人每天使用默认模型的次数 |
-| `WE_FAMILY_DAILY_TOTAL_LIMIT` | `0` | 全站每天使用默认模型的总次数，0 表示不限 |
-| `WE_FAMILY_ALLOW_USER_GATEWAY` | `1` | 是否允许用户填写自己的网关 |
-| `WE_FAMILY_ROOM_MAX_MEMBERS` | `10` | 每个房间的人数上限 |
-| `WE_FAMILY_AI_CONCURRENCY` | `4` | 全站同时进行的 AI 回复数 |
-| `WE_FAMILY_TIMEZONE` | `Asia/Shanghai` | 额度按这个时区的自然日重置 |
+| `COCRAFT_DATA_DIR` | `./data` | 数据目录，hosted 模式使用 `hosted.sqlite` |
+| `COCRAFT_WEB_DIR` | `web/dist-hosted` | 静态文件目录 |
+| `COCRAFT_SKILLS_DIR` | `skills` | 技能目录 |
+| `COCRAFT_SECRET` | **必填**，至少 32 个字符 | 用于派生加密密钥 |
+| `COCRAFT_ORIGINS` | 空 | 允许的来源，逗号分隔，例如 `http://1.2.3.4:4318`；留空时按同源校验 |
+| `COCRAFT_TRUST_PROXY` | `0` | 部署在反向代理之后时设为 `1` |
+| `COCRAFT_SETUP_CODE` | 随机生成 | 首次设置码 |
+| `COCRAFT_DEFAULT_GATEWAY_URL` | 空 | 管理员的默认 LiteLLM 地址，允许 http 和内网地址 |
+| `COCRAFT_DEFAULT_GATEWAY_KEY` | 空 | 默认网关的密钥 |
+| `COCRAFT_DEFAULT_CHAT_MODEL` | 空 | 默认对话模型的别名，例如 `studio-chat` |
+| `COCRAFT_DAILY_LIMIT` | `30` | 每人每天使用默认模型的次数 |
+| `COCRAFT_DAILY_TOTAL_LIMIT` | `0` | 全站每天使用默认模型的总次数，0 表示不限 |
+| `COCRAFT_ALLOW_USER_GATEWAY` | `1` | 是否允许用户填写自己的网关 |
+| `COCRAFT_ROOM_MAX_MEMBERS` | `10` | 每个房间的人数上限 |
+| `COCRAFT_AI_CONCURRENCY` | `4` | 全站同时进行的 AI 回复数 |
+| `COCRAFT_TIMEZONE` | `Asia/Shanghai` | 额度按这个时区的自然日重置 |
 
 只有默认模型的三项都配置了，才算"默认模型可用"。
 
 ## 9. 部署
 
-- **Dockerfile**（多阶段构建）：构建阶段使用 `node:24-bookworm-slim`，通过 corepack 安装 pnpm，执行 `pnpm install --frozen-lockfile && pnpm build`。运行阶段只复制 `server/dist/index.mjs`（打包文件已包含全部依赖）、`web/dist-hosted` 和 `skills`。以非 root 用户 `node` 运行，设置 `WE_FAMILY_MODE=hosted` 和 `WE_FAMILY_DATA_DIR=/data`，开放 4318 端口，`HEALTHCHECK` 访问 `/api/health`。
+- **Dockerfile**（多阶段构建）：构建阶段使用 `node:24-bookworm-slim`，通过 corepack 安装 pnpm，执行 `pnpm install --frozen-lockfile && pnpm build`。运行阶段只复制 `server/dist/index.mjs`（打包文件已包含全部依赖）、`web/dist-hosted` 和 `skills`。以非 root 用户 `node` 运行，设置 `COCRAFT_MODE=hosted` 和 `COCRAFT_DATA_DIR=/data`，开放 4318 端口，`HEALTHCHECK` 访问 `/api/health`。
 - **docker-compose.yml**：
   - `app` 服务：端口映射 `${PORT:-4318}:4318`，读取 `env_file: .env`，挂载 `./data:/data`，`restart: unless-stopped`，`TZ=Asia/Shanghai`。
   - `litellm` 服务：放在 profile `litellm` 下，镜像沿用 README 固定的 `ghcr.io/berriai/litellm:v1.108.20`，挂载 `gateway/litellm.yaml`，**不对外开放端口**，只在内部网络中访问。已有网关的管理员可以不启用这个 profile。
@@ -327,7 +327,7 @@ ai_pending_usage(
 - **`docs/DEPLOY.md`** 写清以下步骤：
   1. 安装 Docker。
   2. 复制 `.env`，用 `openssl rand -base64 48` 生成 SECRET。
-  3. 填写 `WE_FAMILY_ORIGINS=http://服务器IP:4318`。
+  3. 填写 `COCRAFT_ORIGINS=http://服务器IP:4318`。
   4. 运行 `docker compose --profile litellm up -d`。
   5. 用 `docker compose logs app` 查看设置码，打开 `/setup` 创建管理员。
   6. 在防火墙放行端口。

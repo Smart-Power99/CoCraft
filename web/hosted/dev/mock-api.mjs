@@ -104,6 +104,11 @@ const state = {
   invites: new Map(), // token -> invite
   sseClients: new Map(), // roomId -> Set<{ res, userId }>
   activeAi: new Map(), // roomId -> { messageId, timer, aborted }
+  roomAgent: {
+    source: "default", platformModel: "studio-chat", available: true, hasApiKey: false,
+    instructions: "", replyMode: "automatic", cooldownSeconds: 30,
+    temperature: null, maxOutputTokens: null, disabledSkills: [],
+  },
 };
 
 function createUser({ nickname, password, isAdmin = false, usedQuota = 0 }) {
@@ -116,6 +121,7 @@ function createUser({ nickname, password, isAdmin = false, usedQuota = 0 }) {
     isAdmin,
     modelSource: "default",
     own: null,
+    skillPreferences: { disabled: [], defaultSkill: null },
     usedQuota,
   };
   state.users.set(id, user);
@@ -127,6 +133,7 @@ function serializeMe(user) {
     id: user.id,
     name: user.nickname,
     isAdmin: user.isAdmin,
+    skillPreferences: user.skillPreferences,
     model: {
       source: user.modelSource,
       defaultAvailable: process.env.MOCK_DEFAULT_UNAVAILABLE !== "1",
@@ -135,6 +142,7 @@ function serializeMe(user) {
         ? {
             baseURL: user.own.baseURL,
             chatModel: user.own.chatModel,
+            models: user.own.models,
             hasApiKey: Boolean(user.own.apiKey),
           }
         : null,
@@ -749,6 +757,18 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 200, { me: serializeMe(user) });
   }
 
+  if (pathname === "/api/admin/room-agent" && (method === "GET" || method === "PUT")) {
+    if (!user.isAdmin) return sendError(res, 403, "forbidden", "需要管理员权限。");
+    if (method === "PUT") {
+      const { apiKey, ...settings } = body;
+      state.roomAgent = {
+        ...state.roomAgent, ...settings, available: true,
+        hasApiKey: apiKey === undefined ? state.roomAgent.hasApiKey : Boolean(apiKey),
+      };
+    }
+    return sendJson(res, 200, state.roomAgent);
+  }
+
   if (method === "PATCH" && pathname === "/api/me") {
     const nick = normalizeNick(body.nickname);
     const key = nickKey(nick);
@@ -790,6 +810,11 @@ const server = http.createServer(async (req, res) => {
       if (process.env.MOCK_DISABLE_USER_GATEWAY === "1") {
         return sendError(res, 403, "user_gateway_disabled", "管理员关闭了自定义网关。");
       }
+      if (Object.keys(body).length === 1) {
+        if (!user.own) return sendError(res, 422, "model_not_configured", "请先保存个人网关模型。");
+        user.modelSource = "own";
+        return sendJson(res, 200, { me: serializeMe(user) });
+      }
       const baseURL = String(body.baseURL ?? "").trim();
       const chatModel = String(body.chatModel ?? "").trim();
       if (!baseURL.startsWith("https://")) {
@@ -799,15 +824,20 @@ const server = http.createServer(async (req, res) => {
         return sendError(res, 400, "invalid_input", "请填写对话模型。");
       }
       const urlChanged = user.own && user.own.baseURL !== baseURL;
-      if (urlChanged && !body.apiKey) {
+      if (urlChanged && user.own?.apiKey && body.apiKey === undefined) {
         return sendError(res, 400, "gateway_key_required", "换了网关地址，需要重新填写密钥。");
       }
       let nextKey = user.own?.apiKey ?? "";
       if (body.apiKey === "") nextKey = "";
       else if (typeof body.apiKey === "string") nextKey = body.apiKey;
 
-      user.modelSource = "own";
-      user.own = { baseURL, chatModel, apiKey: nextKey };
+      const models = body.models ?? [...new Set([chatModel, ...(urlChanged ? [] : user.own?.models ?? [])])];
+      if (!Array.isArray(models) || !models.includes(chatModel) || models.length > 50 ||
+          new Set(models).size !== models.length) {
+        return sendError(res, 400, "invalid_input", "模型 ID 不能重复，默认模型须在已保存列表里。");
+      }
+      if (body.activate !== false) user.modelSource = "own";
+      user.own = { baseURL, chatModel, apiKey: nextKey, models };
       return sendJson(res, 200, { me: serializeMe(user) });
     }
     return sendError(res, 400, "invalid_input", "无效的模型来源。");
@@ -828,6 +858,17 @@ const server = http.createServer(async (req, res) => {
 
   if (method === "GET" && pathname === "/api/skills") {
     return sendJson(res, 200, { skills: SKILLS });
+  }
+  if (method === "PUT" && pathname === "/api/me/skills") {
+    const { disabled, defaultSkill } = body;
+    const known = slug => SKILLS.some(skill => skill.slug === slug);
+    if (!Array.isArray(disabled) || disabled.some(slug => !known(slug)) ||
+        (defaultSkill !== null && !["auto", "none"].includes(defaultSkill) &&
+          (!known(defaultSkill) || disabled.includes(defaultSkill)))) {
+      return sendError(res, 400, "invalid_input", "请选择可用的技能，默认技能需要启用。");
+    }
+    user.skillPreferences = { disabled: [...new Set(disabled)], defaultSkill };
+    return sendJson(res, 200, { me: serializeMe(user) });
   }
 
   // Accept invite (authenticated)
@@ -1015,7 +1056,7 @@ const server = http.createServer(async (req, res) => {
     const clientId = String(body.clientId ?? "");
     const text = String(body.text ?? "").trim();
     const askAi = Boolean(body.askAi);
-    const skill = askAi ? String(body.skill || "auto") : null;
+    const skill = askAi ? String(body.skill ?? user.skillPreferences.defaultSkill ?? "auto") : null;
 
     if (!/^[A-Za-z0-9_-]{8,64}$/.test(clientId)) {
       return sendError(res, 400, "invalid_input", "clientId 格式无效。");
@@ -1032,6 +1073,9 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (askAi) {
+      if (user.skillPreferences.disabled.includes(skill)) {
+        return sendError(res, 400, "invalid_input", "该技能已停用，请在设置中启用。");
+      }
       if (state.activeAi.has(room.id)) {
         return sendError(res, 409, "ai_busy", "AI 还在回复上一条，等它结束再问。");
       }

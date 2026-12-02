@@ -45,11 +45,11 @@ export async function hosted(t, extraEnv = {}, entry = sourceEntry) {
   await Promise.all([mkdir(webDir), mkdir(skillsDir)]);
   await writeFile(join(webDir, "index.html"), "<!doctype html><title>CoCraft hosted</title>");
   const env = {
-    ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(WE_FAMILY_|PORT$|HOST$)/.test(name))),
-    WE_FAMILY_MODE: "hosted",
+    ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(COCRAFT_|WE_FAMILY_|PORT$|HOST$)/.test(name))),
+    COCRAFT_MODE: "hosted",
     HOST: "127.0.0.1", PORT: "0",
-    WE_FAMILY_DATA_DIR: dataDir, WE_FAMILY_WEB_DIR: webDir, WE_FAMILY_SKILLS_DIR: skillsDir,
-    WE_FAMILY_SECRET: testSecret, WE_FAMILY_SETUP_CODE: setupCode, ...extraEnv,
+    COCRAFT_DATA_DIR: dataDir, COCRAFT_WEB_DIR: webDir, COCRAFT_SKILLS_DIR: skillsDir,
+    COCRAFT_SECRET: testSecret, COCRAFT_SETUP_CODE: setupCode, ...extraEnv,
   };
 
   async function start() {

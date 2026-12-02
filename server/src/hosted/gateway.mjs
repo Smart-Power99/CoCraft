@@ -58,8 +58,10 @@ function verifyURL(value) {
     || (isIP(hostname) && !isPublicAddress(hostname))) fail("gateway_url_invalid");
 }
 
-export function ownGatewayURL(value) {
+export function ownGatewayURL(value, { keepPath = false } = {}) {
   verifyURL(value);
+  const url = new URL(value);
+  if (keepPath && url.pathname !== "/") return url.href.replace(/\/+$/, "");
   return parseGatewayURL(value, { allowHTTP: () => false });
 }
 

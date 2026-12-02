@@ -19,6 +19,8 @@ async function fakeUpstream(t) {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString());
+    const system = body.messages.find(message => message.role === "system")?.content;
+    const input = system?.startsWith("你是 CoCraft AI。") ? JSON.parse(body.messages.at(-1).content) : null;
     const closed = once(res, "close");
     const begin = () => {
       if (!res.headersSent) res.writeHead(200, { "Content-Type": "text/event-stream" });
@@ -31,7 +33,7 @@ async function fakeUpstream(t) {
       }) + "\n\n");
     };
     const request = {
-      body, chunk, closed,
+      body, system, input, chunk, closed,
       write(text) { chunk({ role: "assistant", content: text }); },
       done(reason = "stop") {
         chunk({}, reason);
@@ -63,9 +65,9 @@ async function fakeUpstream(t) {
       return bounded(new Promise(resolve => { resolveNext = resolve; }), "等待上游 AI 请求超时");
     },
     env: {
-      WE_FAMILY_DEFAULT_GATEWAY_URL: `http://127.0.0.1:${server.address().port}`,
-      WE_FAMILY_DEFAULT_GATEWAY_KEY: upstreamKey,
-      WE_FAMILY_DEFAULT_CHAT_MODEL: "studio-chat",
+      COCRAFT_DEFAULT_GATEWAY_URL: `http://127.0.0.1:${server.address().port}`,
+      COCRAFT_DEFAULT_GATEWAY_KEY: upstreamKey,
+      COCRAFT_DEFAULT_CHAT_MODEL: "studio-chat",
     },
   };
 }
@@ -193,6 +195,121 @@ test("个人对话隔离，聊天笔记和作品操作复用身份、权限与�
   assert.equal((await get(chatPath)).data.messages.at(-1).text, "私下回复");
 });
 
+test("工作台隔离个人对话，提交后舞台保留采用版和更新提案", { timeout: 15_000 }, async t => {
+  const upstream = await fakeUpstream(t);
+  const app = await hosted(t, upstream.env);
+  await app.start();
+  const owner = await app.setup();
+  const room = await createRoom(app, owner);
+  const editor = await register(app, await createInvite(app, room, owner), "阿周");
+  const viewer = await register(app, await createInvite(app, room, owner, "viewer"), "小林");
+  const get = (path, user = owner) => app.call(path, "GET", undefined, user.cookie);
+  const post = (path, data, user = owner) => app.call(path, "POST", data, user.cookie);
+  assert.deepEqual((await get(room + "/stage", viewer)).data, { works: [], pending: [] });
+  assert.deepEqual((await get(room + "/workbench")).data, { chat: null });
+  const opens = await Promise.all([post(room + "/workbench", {}), post(room + "/workbench", {})]);
+  assert.equal(opens[0].status, 200);
+  assert.deepEqual(opens[0].data, opens[1].data);
+  const chatId = opens[0].data.chat.id;
+  const chat = "/api/rooms/" + chatId;
+  assert.notEqual((await post(room + "/workbench", {}, editor)).data.chat.id, chatId);
+  assert.deepEqual((await get("/api/me/chats")).data, { chats: [] });
+  expectError(await get(chat, editor), 404, "not_found");
+  const stream = await subscribe(app, chat, owner, 0);
+  async function writeDraft(clientId, text) {
+    const sent = await post(chat + "/messages", { clientId, text: "仅在个人工作台可见的要求" });
+    assert.equal(sent.status, 201);
+    const request = await upstream.next();
+    request.write(text);
+    request.done();
+    return (await finalOf(stream, sent.data.aiMessage.id)).data.id;
+  }
+  const draft = await writeDraft("private-origin", "# 野餐日程\n\n14:00 草坪集合");
+  const first = { draftId: draft, clientId: "publish-first" };
+  assert.deepEqual((await get(room + "/stage", viewer)).data.works, []);
+  expectError(await post(room + "/works", first, editor), 404, "not_found");
+  expectError(await post(room + "/works", first, viewer), 403, "forbidden");
+  const foreign = await createRoom(app, owner, "其他房间");
+  expectError(await post(foreign + "/works", first), 404, "not_found");
+  const published = await post(room + "/works", first);
+  assert.equal(published.status, 201);
+  const firstId = published.data.id;
+  const replay = await post(room + "/works", first);
+  assert.equal(replay.status, 200);
+  assert.equal(replay.data.id, firstId);
+  assert.equal((await post(room + "/confirmations", { messageId: firstId })).status, 204);
+  const second = await writeDraft("private-update", "# 野餐日程\n\n16:00 草坪集合");
+  const proposal = await post(room + "/works", { draftId: second, baseId: firstId, clientId: "publish-next" });
+  assert.equal(proposal.status, 201);
+  const snapshot = (await get(room + "/stage", viewer)).data;
+  assert.deepEqual(snapshot.works.map(({ id, title, preview, adopted }) => ({ id, title, preview, adopted })), [
+    { id: firstId, title: "野餐日程", preview: "14:00 草坪集合", adopted: true },
+    { id: proposal.data.id, title: "野餐日程", preview: "16:00 草坪集合", adopted: false },
+  ]);
+  const history = await get(room, viewer);
+  assert.doesNotMatch(JSON.stringify(history.data.messages), /仅在个人工作台/);
+  assert.equal(history.data.messages.filter(message => message.event === "work.submitted").length, 2);
+  assert.equal((await get(room + "/operations", viewer)).data.operations[0].kind, "submit");
+  await stream.close();
+  await app.stop();
+  await app.start();
+  assert.equal((await get(room + "/workbench")).data.chat.id, chatId);
+  assert.equal((await get(room + "/stage", viewer)).data.works.length, 2);
+});
+
+test("直接编辑同步段落和行号，私下编辑在发布前隔离，保存版本可安全重试", { timeout: 15_000 }, async t => {
+  const app = await hosted(t);
+  await app.start();
+  const owner = await app.setup("小林");
+  const room = await createRoom(app, owner);
+  const editor = await register(app, await createInvite(app, room, owner), "阿周");
+  const viewer = await register(app, await createInvite(app, room, owner, "viewer"), "阿峰");
+  const call = (suffix, method = "GET", body, user = owner) => app.call(room + suffix, method, body, user.cookie);
+  const original = "# 周末野餐\n\n## 日程\n14:00 集合\n\n## 分工\n阿周带野餐垫";
+  const text = original.replace("14:00", "16:00");
+  expectError(await call("/works", "POST", { clientId: "private-copy", text }), 404, "not_found");
+  assert.equal((await call("/workbench", "POST", {})).status, 200);
+  const created = await call("/works", "POST", { clientId: "private-copy", text: original });
+  assert.equal(created.status, 201);
+  const baseId = created.data.id;
+  const after = (await call("")).data.rev;
+  const stream = await app.events(room + `/events?after=${after}&workEdits=1`, viewer.cookie);
+  assert.deepEqual(await stream.next(), { retry: 3000 });
+  assert.deepEqual(await stream.next(), { event: "work-edits", data: [] });
+
+  const id = "editor-session";
+  const start = await call("/live-edits", "POST", { id, baseId });
+  assert.equal(start.status, 200);
+  assert.equal((await stream.next()).data.edit.author, "小林");
+  expectError(await call("/live-edits", "POST", { id: "editor-conflict", baseId }, editor), 409, "work_edit_busy");
+  expectError(await call("/live-edits", "POST", { id: "viewer-session", baseId }, viewer), 403, "forbidden");
+  const href = "/live-edits/" + id;
+  const patch = { text, cursor: text.indexOf("16:00"), revision: 2 };
+  expectError(await call(href, "PATCH", patch, editor), 409, "work_edit_expired");
+  assert.equal((await call(href, "PATCH", patch)).status, 204);
+  const changed = await stream.next();
+  assert.equal(changed.event, "work-edit");
+  assert.equal(changed.data.edit.section, "日程");
+  assert.equal(changed.data.edit.line, 4);
+  assert.match(changed.data.edit.preview, /16:00 集合/);
+  assert.equal((await call(href, "PATCH", { ...patch, text: original, revision: 1 })).status, 204);
+  const joinedLate = await app.events(room + `/events?after=${after}&workEdits=1`, editor.cookie);
+  await joinedLate.next();
+  assert.match((await joinedLate.next()).data[0].preview, /16:00 集合/);
+  assert.equal((await call("/works/" + baseId, "GET", undefined, viewer)).data.text, original);
+
+  const input = { text, clientId: "publish-live-edit" };
+  const published = await call(href + "/publish", "POST", input);
+  assert.equal(published.status, 201);
+  assert.deepEqual((await call(href + "/publish", "POST", input)).data, published.data);
+  const updated = (await call("/works/" + published.data.id, "GET", undefined, viewer)).data;
+  assert.equal(updated.text, text);
+  assert.equal(updated.baseId, baseId);
+  assert.equal((await waitFor(stream, frame => frame.event === "work-edit")).data.edit, null);
+  expectError(await call(href, "PATCH", patch), 409, "work_edit_expired");
+  await Promise.all([stream.close(), joinedLate.close()]);
+});
+
 test("AI 组装房间历史和指定技能，向所有成员合并推送文本，重连带快照", { timeout: 15_000 }, async t => {
   const up = await fakeUpstream(t);
   const app = await hosted(t, up.env);
@@ -204,21 +321,25 @@ test("AI 组装房间历史和指定技能，向所有成员合并推送文本�
   const room = await createRoom(app, owner, "讨论室");
   const editor = await register(app, await createInvite(app, room, owner), "阿周");
   const observer = await register(app, await createInvite(app, room, owner, "viewer"), "安安");
+  const agent = await app.call("/api/admin/room-agent", "PUT", {
+    source: "default", replyMode: "mention", cooldownSeconds: 30, disabledSkills: [],
+    instructions: "务必给出推荐理由。", temperature: 0.3, maxOutputTokens: 900,
+  }, owner.cookie);
+  assert.equal(agent.status, 200);
   const streams = await Promise.all([owner, editor, observer].map(person => subscribe(app, room, person, 3)));
-  const first = await app.call(room + "/messages", "POST", { clientId: "ordinary-1", text: "可以比较读书会和写作活动。" }, owner.cookie);
+  const first = await app.call(room + "/messages", "POST", { clientId: "ordinary-1", text: "可以比较读书会和写作活动吗？" }, owner.cookie);
   assert.equal(first.status, 201);
-  expectError(await ask(app, room, editor, "missing-skill", "未知技能", "not-here"), 400, "invalid_input");
-  const submitted = await ask(app, room, editor, "ask-ai-plan", "比较两个方案", "planning");
+  const submitted = await app.call(room + "/messages", "POST", { clientId: "ask-ai-plan", text: "@CoCraft AI 比较两个方案" }, editor.cookie);
   assert.equal(submitted.status, 201, JSON.stringify(submitted.data));
   const { message, aiMessage } = submitted.data;
   assert.equal(message.askAi, true);
-  assert.equal(message.skill, "planning");
+  assert.equal(message.skill, "auto");
   assert.equal(aiMessage.status, "streaming");
   assert.equal(aiMessage.seq, 6);
   assert.equal(aiMessage.replyTo, message.id);
   assert.equal(aiMessage.author.name, "阿周");
   expectError(await ask(app, room, owner, "ai-busy-test", "同时提问"), 409, "ai_busy");
-  assert.equal((await ask(app, room, editor, "ask-ai-plan", "重复请求", "planning")).status, 200);
+  assert.equal((await app.call(room + "/messages", "POST", { clientId: "ask-ai-plan", text: "@CoCraft AI 比较两个方案" }, editor.cookie)).status, 200);
   for (const stream of streams) {
     assert.equal((await stream.next()).data.id, first.data.message.id);
     assert.deepEqual(await stream.next(), { id: message.rev, event: "message", data: message });
@@ -226,11 +347,14 @@ test("AI 组装房间历史和指定技能，向所有成员合并推送文本�
   }
   const request = await up.next();
   assert.equal(request.body.model, "studio-chat");
-  assert.match(request.body.messages[0].content, /讨论室.*小林（房主）、阿周（编辑）、安安（只读）/);
-  assert.match(request.body.messages[0].content, /保留原话并列出分歧/);
-  assert.deepEqual(request.body.messages.slice(1).map(({ role, content }) => ({ role, content })), [
-    { role: "user", content: "小林：可以比较读书会和写作活动。" },
-    { role: "user", content: "阿周（点名问 AI）：比较两个方案" },
+  assert.match(request.system, /讨论室.*小林（房主）、阿周（编辑）、安安（只读）/);
+  assert.match(request.system, /保留原话并列出分歧/);
+  assert.match(request.system, /务必给出推荐理由/);
+  assert.equal(request.body.temperature, 0.3);
+  assert.equal(request.body.max_tokens ?? request.body.max_completion_tokens, 900);
+  assert.deepEqual(request.input.messages, [
+    { role: "user", content: "小林：可以比较读书会和写作活动吗？" },
+    { role: "user", content: "阿周（向 CoCraft AI 提问）：比较两个方案" },
   ]);
   assert.equal(request.body.tools, undefined);
   request.write("第一");
@@ -268,7 +392,64 @@ test("AI 组装房间历史和指定技能，向所有成员合并推送文本�
   await Promise.all([...all, replay].map(stream => stream.close()));
 });
 
-test("自动技能最多两步，第二步收到技能正文且关闭工具", { timeout: 12_000 }, async t => {
+test("群聊助手可主动回复，操作建议需编辑者确认，重复确认只执行一次", { timeout: 15_000 }, async t => {
+  const up = await fakeUpstream(t);
+  const app = await hosted(t, up.env);
+  await app.start();
+  const owner = await app.setup("小林");
+  const room = await createRoom(app, owner, "野餐");
+  const editor = await register(app, await createInvite(app, room, owner), "小周");
+  const viewer = await register(app, await createInvite(app, room, owner, "viewer"), "旁听");
+  const get = path => app.call(room + path, "GET", undefined, owner.cookie);
+  const post = (path, value, user = owner) => app.call(room + path, "POST", value, user.cookie);
+  const stream = await subscribe(app, room, viewer, (await get("")).data.rev);
+  const question = await post("/messages", { clientId: "open-question", text: "大家觉得怎么安排野餐？" });
+  assert.equal(question.data.aiMessage, null);
+
+  const upstream = await up.next();
+  assert.equal(upstream.body.model, "studio-chat");
+  assert.match(upstream.system, /主动参与/);
+  assert.deepEqual(upstream.input.messages.at(-1), { role: "user", content: "小林：大家觉得怎么安排野餐？" });
+  const automatic = (await waitFor(stream, frame => frame.event === "message" && frame.data.data?.automatic)).data;
+  upstream.write("建议先定一份流程表。\n@@CO");
+  assert.equal((await deltaOf(stream, automatic.id)).data.text, "建议先定一份流程表。");
+  upstream.write('CRAFT_ACTION {"kind":"generate","text":"写一份周末野餐流程表"}');
+  upstream.done();
+  const proposed = (await finalOf(stream, automatic.id)).data;
+  assert.equal(proposed.text, "建议先定一份流程表。");
+  assert.deepEqual(proposed.data.proposal, { kind: "generate", text: "写一份周末野餐流程表" });
+  assert.deepEqual((await get("/operations")).data.operations, []);
+  const approve = user => post("/ai-proposals/approve", { messageId: proposed.id }, user);
+  expectError(await approve(viewer), 403, "forbidden");
+  const both = await Promise.all([approve(owner), approve(editor)]);
+  assert.deepEqual(both.map(result => result.status).sort(), [200, 202]);
+  assert.deepEqual(both[0].data.message.data.approval, both[1].data.message.data.approval);
+  const approval = (await waitFor(stream, frame => frame.event === "message" && frame.data.data?.approval)).data;
+  assert.deepEqual(approval, both[0].data.message);
+  const operation = await up.next();
+  assert.equal(operation.body.model, "studio-chat");
+  assert.deepEqual(operation.input, { request: "写一份周末野餐流程表", source: proposed.text });
+  const { operations: [running] } = (await get("/operations")).data;
+  operation.write("# 野餐流程表\n\n- 14:00 集合");
+  operation.done();
+  await finalOf(stream, running.id);
+  assert.equal((await get("/operations")).data.operations.length, 1);
+  const { works } = (await get("/stage")).data;
+  assert.equal(works.length, 1);
+  assert.equal(works[0].adopted, false);
+
+  const explicit = await post("/messages", { clientId: "request-change", text: "小周说 @CoCraft AI，集合时间改成几点？" });
+  const revision = await up.next();
+  assert.deepEqual(revision.input.works, [{ id: works[0].id, title: "写一份周末野餐流程表" }]);
+  revision.write(`可以改到 15:00。\n@@COCRAFT_ACTION ${JSON.stringify({ kind: "revise", text: "改到 15:00", baseId: works[0].id })}`);
+  revision.done();
+  const update = (await finalOf(stream, explicit.data.aiMessage.id)).data;
+  assert.equal(update.data.proposal.baseId, works[0].id);
+  assert.equal((await get("/operations")).data.operations.length, 1);
+  await stream.close();
+});
+
+test("个人对话自动技能最多两步，第二步收到技能正文且关闭工具", { timeout: 12_000 }, async t => {
   const up = await fakeUpstream(t);
   const app = await hosted(t, up.env);
   await mkdir(join(app.skillsDir, "planning"));
@@ -276,9 +457,10 @@ test("自动技能最多两步，第二步收到技能正文且关闭工具", { 
     "---\nname: planning\ndescription: 制定计划\n---\n保留成员原话并列出分歧。\n");
   await app.start();
   const owner = await app.setup();
-  const room = await createRoom(app, owner);
+  const { data: { chat } } = await app.call("/api/me/chats", "POST", {}, owner.cookie);
+  const room = "/api/rooms/" + chat.id;
   const stream = await subscribe(app, room, owner, 1);
-  const { data } = await ask(app, room, owner, "auto-plan-test", "使用最合适的技能");
+  const { data } = await ask(app, room, owner, "auto-plan-test", "使用最合适的技能", "auto");
   const first = await up.next();
   assert.equal(first.body.tools[0].function.name, "load_skill");
   assert.match(first.body.messages[0].content, /planning — 制定计划/);
@@ -298,6 +480,47 @@ test("自动技能最多两步，第二步收到技能正文且关闭工具", { 
   await stream.close();
 });
 
+test("技能停用只作用于当前账号，自动选择排除停用项，默认技能参与实际回复", { timeout: 12_000 }, async t => {
+  const up = await fakeUpstream(t);
+  const app = await hosted(t, up.env);
+  await mkdir(join(app.skillsDir, "planning"));
+  await writeFile(join(app.skillsDir, "planning/SKILL.md"),
+    "---\nname: planning\ndescription: 制定计划\n---\n把目标写成步骤。\n");
+  await app.start();
+  const owner = await app.setup();
+  const publicRoom = await createRoom(app, owner);
+  const { data: { chat } } = await app.call("/api/me/chats", "POST", {}, owner.cookie);
+  const room = "/api/rooms/" + chat.id;
+  const editor = await register(app, await createInvite(app, publicRoom, owner), "阿周");
+  const stream = await subscribe(app, room, owner, 0);
+  const settings = (disabled, defaultSkill) => app.call("/api/me/skills", "PUT", { disabled, defaultSkill }, owner.cookie);
+  expectError(await settings(["planning"], "planning"), 400, "invalid_input");
+  assert.equal((await settings(["planning"], null)).status, 200);
+  const getPreferences = async user => (await app.call("/api/me", "GET", undefined, user.cookie)).data.me.skillPreferences;
+  assert.deepEqual(await getPreferences(owner), { disabled: ["planning"], defaultSkill: null });
+  assert.deepEqual(await getPreferences(editor), { disabled: [], defaultSkill: null });
+  expectError(await ask(app, room, owner, "disabled-skill-1", "手动使用停用技能", "planning"), 400, "invalid_input");
+
+  const automatic = await ask(app, room, owner, "disabled-skill-2", "自动选择", "auto");
+  assert.equal(automatic.status, 201);
+  const first = await up.next();
+  assert.equal(first.body.tools, undefined);
+  assert.doesNotMatch(first.system, /制定计划/);
+  first.write("普通回复");
+  first.done();
+  await finalOf(stream, automatic.data.aiMessage.id);
+
+  assert.equal((await settings([], "planning")).status, 200);
+  const explicitDefault = await ask(app, room, owner, "default-skill-1", "新任务");
+  assert.equal(explicitDefault.data.message.skill, "planning");
+  const second = await up.next();
+  assert.match(second.system, /把目标写成步骤/);
+  second.write("分步回复");
+  second.done();
+  await finalOf(stream, explicitDefault.data.aiMessage.id);
+  await stream.close();
+});
+
 test("自动技能下模型不调用工具时，第一步的文本照常流式推送", { timeout: 12_000 }, async t => {
   const up = await fakeUpstream(t);
   const app = await hosted(t, up.env);
@@ -306,9 +529,10 @@ test("自动技能下模型不调用工具时，第一步的文本照常流式�
     "---\nname: planning\ndescription: 制定计划\n---\n保留成员原话。\n");
   await app.start();
   const owner = await app.setup();
-  const room = await createRoom(app, owner);
+  const { data: { chat } } = await app.call("/api/me/chats", "POST", {}, owner.cookie);
+  const room = "/api/rooms/" + chat.id;
   const stream = await subscribe(app, room, owner, 1);
-  const { data } = await ask(app, room, owner, "auto-direct-1", "周六几点集合？");
+  const { data } = await ask(app, room, owner, "auto-direct-1", "周六几点集合？", "auto");
   const first = await up.next();
   first.write("周六下午两点在南门集合。\n");
   // 换行后应立即放行，不必等这一步结束
@@ -353,8 +577,8 @@ test("提问人和房主能停止回复，重试沿用原触发消息并扣操�
   assert.equal(newAi.replyTo, ai.replyTo);
   assert.equal(newAi.skill, ai.skill);
   const later = await up.next();
-  assert.doesNotMatch(JSON.stringify(later.body.messages), /重试上下文不能含这条/);
-  assert.match(later.body.messages.at(-1).content, /提问人（点名问 AI）：需要停止的回答/);
+  assert.doesNotMatch(JSON.stringify(later.input.messages), /重试上下文不能含这条/);
+  assert.match(later.input.messages.at(-1).content, /提问人（向 CoCraft AI 提问）：需要停止的回答/);
   assert.equal((await operate(app, room, owner, newAi, "stop")).status, 202);
   const second = (await finalOf(stream, newAi.id)).data;
   assert.equal(second.text, "");
@@ -404,7 +628,7 @@ test("网关 401、空回复和部分失败正确落库，只有无文本失败�
 test("每日个人与全站额度、全站生成容量均在保存前检查", { timeout: 15_000 }, async t => {
   const up = await fakeUpstream(t);
   const app = await hosted(t, {
-    ...up.env, WE_FAMILY_DAILY_LIMIT: "2", WE_FAMILY_DAILY_TOTAL_LIMIT: "2", WE_FAMILY_AI_CONCURRENCY: "1",
+    ...up.env, COCRAFT_DAILY_LIMIT: "2", COCRAFT_DAILY_TOTAL_LIMIT: "2", COCRAFT_AI_CONCURRENCY: "1",
   });
   await app.start();
   const owner = await app.setup();

@@ -1,5 +1,5 @@
 {
-  "name": "@we-family/web",
+  "name": "@cocraft/web",
   "private": true,
   "type": "module",
   "scripts": {

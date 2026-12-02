@@ -1,5 +1,5 @@
 {
-  "name": "@we-family/server",
+  "name": "@cocraft/server",
   "private": true,
   "type": "module",
   "scripts": {

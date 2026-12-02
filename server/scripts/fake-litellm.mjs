@@ -30,7 +30,9 @@ async function route(req, res) {
   if (req.method !== "POST" || req.url !== "/v1/chat/completions") {
     return json(res, 404, { error: { message: "开发网关没有这个入口" } });
   }
-  await readBody(req, 1024 * 1024, { destroyOnReturn: false });
+  const request = JSON.parse(await readBody(req, 1024 * 1024, { destroyOnReturn: false }));
+  const group = request.messages.some(message => message.role === "system" && message.content.includes("@@COCRAFT_ACTION"));
+  const text = group ? answer + '\n@@COCRAFT_ACTION {"kind":"generate","text":"生成一份布展计划草稿"}' : answer;
   const abort = new AbortController();
   res.once("close", () => abort.abort());
   const id = "chatcmpl-dev-" + randomUUID();
@@ -41,7 +43,7 @@ async function route(req, res) {
   }) + "\n\n");
   res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store" });
   write({ role: "assistant" });
-  for (const character of answer) {
+  for (const character of text) {
     await setTimeout(34, undefined, { signal: abort.signal });
     write({ content: character });
   }

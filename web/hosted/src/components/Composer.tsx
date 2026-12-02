@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import type { Me, Message, Role, Skill } from "../api/types";
 import { navigate } from "../lib/router";
 import { formatErrorMessage } from "../lib/validation";
@@ -10,6 +10,7 @@ type ComposerProps = {
   skills: Skill[];
   isDesktop: boolean;
   privateChat?: boolean;
+  placeholder?: string;
   streamingAiMessage: Message | null;
   stoppingId: string | null;
   onStopAi: (messageId: string) => Promise<void>;
@@ -17,298 +18,179 @@ type ComposerProps = {
   onFocusInput: () => void;
 };
 
-type PrecheckState = {
-  blocked: boolean;
-  message: string;
-  showSettings: boolean;
-} | null;
-
 const MAX_LENGTH = 4000;
 const COUNT_THRESHOLD = 3600;
+const mention = /(^|[\s\p{P}\p{Script=Han}])@CoCraft[ \t]+AI(?=[\s\p{P}\p{Script=Han}]|$)[ \t，,：:]*/iu;
+const partialMention = /(^|[\s\p{P}\p{Script=Han}])@([a-z]*[ \t]*[a-z]*)$/iu;
 
 export function Composer({
   me,
   role,
-  skills,
+  skills: catalog,
   isDesktop,
   privateChat = false,
+  placeholder,
   streamingAiMessage,
   stoppingId,
   onStopAi,
   onSend,
   onFocusInput,
 }: ComposerProps) {
+  const inputId = useId();
   const [text, setText] = useState("");
-  const [explicitAsk, setAskAi] = useState(false);
+  const [submitError, setSubmitError] = useState<{ text: string; settings: boolean }>();
+  const [dismissMention, setDismissMention] = useState(false);
   const [showSkills, setShowSkills] = useState(false);
-  const askAi = privateChat || explicitAsk;
-  const [skill, setSkill] = useState(privateChat ? "none" : "auto");
-  const [submitError, setSubmitError] = useState<{
-    message: string;
-    showSettings?: boolean;
-  } | null>(null);
+  const [selectedSkill, setSkill] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const trimmed = text.trim();
+  const length = Array.from(trimmed).length;
+  const mentioned = !privateChat && mention.test(trimmed);
+  const askAi = privateChat || mentioned;
+  const candidate = partialMention.exec(text)?.[2]?.toLowerCase().replace(/[ \t]+/g, " ");
+  const suggestMention = !privateChat && !mentioned && !dismissMention
+    && candidate !== undefined && "cocraft ai".startsWith(candidate);
+  const skills = catalog.filter(item => !me.skillPreferences.disabled.includes(item.slug));
+  const requestedSkill = selectedSkill ?? me.skillPreferences.defaultSkill;
+  const skill = requestedSkill === "auto" || requestedSkill === "none" || skills.some(item => item.slug === requestedSkill)
+    ? requestedSkill : "none";
+  const selectedDescription = skills.find(item => item.slug === skill)?.description;
+  const { source, own, defaultAvailable, userGatewayAllowed, quota } = me.model;
+  const privateModelError = source === "own"
+    ? !own?.baseURL || !own.chatModel ? "你的网关还没设置完整。" : ""
+    : !defaultAvailable ? "管理员还没有配置默认模型。" : "";
+  let precheck = "";
+  if (askAi) {
+    if (streamingAiMessage) precheck = `${privateChat ? "AI" : "CoCraft AI"} 正在回复上一条，请稍等。`;
+    else if (privateChat && privateModelError) precheck = privateModelError;
+    else if ((!privateChat || source === "default") && quota.used >= quota.limit) precheck = "今天的共享 AI 额度已用完。";
+  }
+  const canSend = length > 0 && length <= MAX_LENGTH && !precheck
+    && (!mentioned || Boolean(trimmed.replace(mention, "$1").trim()));
 
-  const adjustHeight = () => {
+  useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = "auto";
-    const nextHeight = Math.min(Math.max(el.scrollHeight, 44), 120);
-    el.style.height = `${nextHeight}px`;
-  };
-
-  useEffect(() => {
-    adjustHeight();
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, 44), 120)}px`;
   }, [text]);
-
-  const precheck: PrecheckState = useMemo(() => {
-    if (!askAi) return null;
-    if (streamingAiMessage) {
-      return {
-        blocked: true,
-        message: "AI 还在回复上一条，等它结束再问。",
-        showSettings: false,
-      };
-    }
-    const { model } = me;
-    if (model.source === "default") {
-      if (!model.defaultAvailable) {
-        return {
-          blocked: true,
-          message: "管理员还没有配置默认模型。",
-          showSettings: model.userGatewayAllowed,
-        };
-      }
-      if (model.quota.limit > 0 && model.quota.used >= model.quota.limit) {
-        const suffix = model.userGatewayAllowed
-          ? "可以改用自己的网关。"
-          : "明天 0 点恢复。";
-        return {
-          blocked: true,
-          message: `今天的默认额度用完了（${model.quota.used}/${model.quota.limit}）。${suffix}`,
-          showSettings: model.userGatewayAllowed,
-        };
-      }
-    } else {
-      if (!model.own?.baseURL || !model.own?.chatModel) {
-        return {
-          blocked: true,
-          message: "你的网关还没设置完整。",
-          showSettings: true,
-        };
-      }
-    }
-    return null;
-  }, [askAi, me, streamingAiMessage]);
-
-  const selectedSkillObj = useMemo(
-    () => (skill !== "auto" ? skills.find((s) => s.slug === skill) ?? null : null),
-    [skill, skills],
-  );
-
-  const trimmed = text.trim();
-  const isTooLong = trimmed.length > MAX_LENGTH;
-  const canSend = trimmed.length > 0 && !isTooLong && !(askAi && precheck?.blocked);
 
   async function triggerSend() {
     if (!canSend) return;
-    const sendingText = trimmed;
-    const sendingAskAi = askAi;
-    const sendingSkill = askAi ? skill : null;
-
-    setSubmitError(null);
+    setSubmitError(undefined);
     setText("");
-    setAskAi(false);
-
-    const res = await onSend(sendingText, sendingAskAi, sendingSkill);
-    if (!res.ok && !res.networkError) {
-      setText(res.restoreDraft.text);
-      setAskAi(res.restoreDraft.askAi);
-      if (res.restoreDraft.skill) {
-        setSkill(res.restoreDraft.skill);
-      }
-      const code = res.error.code;
-      const msg =
-        code === "ai_capacity"
-          ? "现在用 AI 的人太多，稍后再试。"
-          : formatErrorMessage(res.error);
-      const showSettings =
-        code === "model_not_configured" ||
-        code === "default_model_unavailable" ||
-        code === "quota_exceeded" ||
-        code === "quota_exceeded_global";
-      setSubmitError({ message: msg, showSettings: showSettings && me.model.userGatewayAllowed });
+    const result = await onSend(trimmed, askAi, privateChat ? skill : null);
+    if (!result.ok && !result.networkError) {
+      setText(draft => draft || result.restoreDraft.text);
+      setSubmitError({
+        text: formatErrorMessage(result.error),
+        settings: privateChat && userGatewayAllowed &&
+          ["model_not_configured", "default_model_unavailable", "quota_exceeded", "quota_exceeded_global"].includes(result.error.code),
+      });
     }
   }
 
-  function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (!isDesktop) return;
-    if (e.key === "Enter" && !e.shiftKey) {
-      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-      e.preventDefault();
-      void triggerSend();
-    }
+  function insertMention() {
+    setText(value => value.replace(partialMention, "$1@CoCraft AI "));
+    textareaRef.current?.focus();
   }
 
-  const canStopAi =
-    streamingAiMessage !== null &&
-    (role === "owner" || streamingAiMessage.author?.id === me.id);
+  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === "Escape" && suggestMention) {
+      event.stopPropagation();
+      setDismissMention(true);
+    }
+    if (event.key !== "Enter" || event.shiftKey || !isDesktop) return;
+    event.preventDefault();
+    if (suggestMention) insertMention();
+    else void triggerSend();
+  }
+
+  const canStopAi = streamingAiMessage && (role === "owner" || streamingAiMessage.author?.id === me.id);
   const isStopping = streamingAiMessage !== null && stoppingId === streamingAiMessage.id;
 
   return (
     <div className="composer-wrap">
-      {streamingAiMessage ? (
+      {streamingAiMessage && (
         <div className="ai-status-bar" role="status">
           <div className="ai-status-bar__inner">
             <div className="ai-status-bar__left">
               <span className="ai-status-dot" aria-hidden="true" />
-              <span className="ai-status-bar__text">
-                {privateChat ? "AI 正在回复" : `AI 正在回复 ${streamingAiMessage.author?.name ?? "成员"}`}
-              </span>
+              <span className="ai-status-bar__text">{privateChat ? "AI" : "CoCraft AI"} 正在回复</span>
             </div>
-            {canStopAi ? (
-              <button
-                type="button"
-                className="btn btn--danger-outline btn--compact ai-status-bar__stop"
-                disabled={isStopping}
-                onClick={() => void onStopAi(streamingAiMessage.id)}
-              >
+            {canStopAi && (
+              <button type="button" className="btn btn--danger-outline btn--compact ai-status-bar__stop"
+                disabled={isStopping} onClick={() => void onStopAi(streamingAiMessage.id)}>
                 {isStopping ? "正在停止…" : "停止"}
               </button>
-            ) : null}
+            )}
           </div>
         </div>
-      ) : null}
+      )}
 
       {role === "viewer" ? (
-        <div className="viewer-bar" role="note">
-          你是只读成员，可以查看讨论，不能发言。
-        </div>
+        <div className="viewer-bar" role="note">你是只读成员，可以查看讨论，不能发言。</div>
       ) : (
         <div className="composer">
           <div className="composer__inner">
-            <div className="composer__toolbar">
-              {privateChat ? <button type="button" className="ask-ai-toggle" aria-expanded={showSkills}
-                onClick={() => setShowSkills(open => !open)}>技能</button> : <button
-                type="button"
-                className={`ask-ai-toggle${askAi ? " is-on" : ""}`}
-                aria-pressed={askAi}
-                onClick={() => {
-                  setAskAi((prev) => !prev);
-                  setSubmitError(null);
-                }}
-              >
-                {askAi ? <span aria-hidden="true">✓ </span> : null}
-                问 AI
-              </button>}
-
-              {askAi && streamingAiMessage ? (
-                <span className="composer__toolbar-note">AI 还在回复上一条</span>
-              ) : null}
-            </div>
-
-            {(privateChat ? showSkills : askAi) ? (
-              <div className="skill-area">
-                <div className="skill-strip" role="group" aria-label="选择技能">
-                  {privateChat && <button type="button" className={`skill-chip${skill === "none" ? " is-active" : ""}`}
-                    aria-pressed={skill === "none"} onClick={() => setSkill("none")}>
-                    <span className="skill-chip__pill">不使用</span>
-                  </button>}
-                  <button
-                    type="button"
-                    className={`skill-chip${skill === "auto" ? " is-active" : ""}`}
-                    aria-pressed={skill === "auto"}
-                    onClick={() => setSkill("auto")}
-                  >
-                    <span className="skill-chip__pill">自动</span>
+            {privateChat && <div className="composer__toolbar">
+              <button type="button" className="ask-ai-toggle" aria-expanded={showSkills}
+                onClick={() => setShowSkills(value => !value)}>技能</button>
+            </div>}
+            {privateChat && showSkills && <div className="skill-area">
+              <div className="skill-strip" role="group" aria-label="选择技能">
+                {[{ slug: "none", name: "不使用" }, { slug: "auto", name: "自动" }, ...skills].map(item => (
+                  <button key={item.slug} type="button" className={`skill-chip${skill === item.slug ? " is-active" : ""}`}
+                    aria-pressed={skill === item.slug} onClick={() => setSkill(item.slug)}>
+                    <span className="skill-chip__pill">{item.name}</span>
                   </button>
-                  {skills.map((item) => (
-                    <button
-                      key={item.slug}
-                      type="button"
-                      className={`skill-chip${skill === item.slug ? " is-active" : ""}`}
-                      aria-pressed={skill === item.slug}
-                      onClick={() => setSkill(item.slug)}
-                    >
-                      <span className="skill-chip__pill">{item.name}</span>
-                    </button>
-                  ))}
-                </div>
-                {selectedSkillObj ? (
-                  <p className="skill-desc">{selectedSkillObj.description}</p>
-                ) : null}
+                ))}
               </div>
-            ) : null}
-
-            {precheck ? (
-              <div className="composer__notice composer__notice--warn" role="status">
-                <span>{precheck.message}</span>
-                {precheck.showSettings ? (
-                  <button
-                    type="button"
-                    className="btn-link btn-link--compact"
-                    onClick={() => navigate("/settings")}
-                  >
-                    去设置
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
-
-            {submitError ? (
-              <div className="composer__notice composer__notice--danger" role="alert">
-                <span>{submitError.message}</span>
-                {submitError.showSettings ? (
-                  <button
-                    type="button"
-                    className="btn-link btn-link--compact"
-                    onClick={() => navigate("/settings")}
-                  >
-                    去设置
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
+              {selectedDescription && <p className="skill-desc">{selectedDescription}</p>}
+            </div>}
+            {suggestMention && <div className="composer__mention">
+              <button type="button" className="btn btn--secondary btn--compact"
+                onMouseDown={event => event.preventDefault()} onClick={insertMention}>@CoCraft AI</button>
+            </div>}
+            {precheck && <div className="composer__notice composer__notice--warn" role="status">
+              <span>{precheck}</span>
+              {privateChat && userGatewayAllowed && !streamingAiMessage && (
+                <button type="button" className="btn-link btn-link--compact" onClick={() => navigate("/settings")}>去设置</button>
+              )}
+            </div>}
+            {submitError && <div className="composer__notice composer__notice--danger" role="alert">
+              <span>{submitError.text}</span>
+              {submitError.settings && (
+                <button type="button" className="btn-link btn-link--compact" onClick={() => navigate("/settings")}>去设置</button>
+              )}
+            </div>}
 
             <div className="composer__row">
-              <label className="sr-only" htmlFor="room-composer-input">
-                {askAi ? "向 AI 提问" : "输入消息"}
-              </label>
+              <label className="sr-only" htmlFor={inputId}>{privateChat ? "向 AI 提问" : "输入消息"}</label>
               <textarea
-                id="room-composer-input"
+                id={inputId}
                 ref={textareaRef}
                 className="composer__textarea"
                 rows={1}
                 value={text}
-                placeholder={
-                  privateChat ? "发消息" : askAi
-                    ? "要 AI 做什么？比如：把上面的讨论整理成分工表"
-                    : "发消息"
-                }
-                onChange={(e) => {
-                  setText(e.target.value);
-                  if (submitError) setSubmitError(null);
+                placeholder={placeholder ?? (privateChat ? "发消息" : isDesktop ? "发消息，或 @CoCraft AI…" : "发消息或 @ 点名")}
+                onChange={event => {
+                  setText(event.target.value);
+                  setDismissMention(false);
+                  if (submitError) setSubmitError(undefined);
                 }}
                 onFocus={onFocusInput}
                 onKeyDown={handleKeyDown}
               />
               <div className="composer__send-col">
-                {text.length > COUNT_THRESHOLD ? (
-                  <span
-                    className={`composer__counter${isTooLong ? " is-over" : ""}`}
-                    aria-live="polite"
-                  >
-                    {text.length} / {MAX_LENGTH}
+                {length > COUNT_THRESHOLD && (
+                  <span className={`composer__counter${length > MAX_LENGTH ? " is-over" : ""}`} aria-live="polite">
+                    {length} / {MAX_LENGTH}
                   </span>
-                ) : null}
-                <button
-                  type="button"
-                  className={`composer__send${askAi ? " is-ai" : ""}`}
-                  disabled={!canSend}
-                  onClick={() => void triggerSend()}
-                >
-                  {askAi && !privateChat ? "问 AI" : "发送"}
-                </button>
+                )}
+                <button type="button" className={`composer__send${askAi ? " is-ai" : ""}`}
+                  disabled={!canSend} onClick={() => void triggerSend()}>发送</button>
               </div>
             </div>
           </div>

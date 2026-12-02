@@ -2,7 +2,8 @@ import { z } from "zod";
 import { json } from "../shared/http.mjs";
 import { credentialsInput } from "./auth.mjs";
 import { fail, payload, requestNetwork, requireJson, securityHeaders } from "./http.mjs";
-import { checkModelInput, modelInput } from "./models.mjs";
+import { checkModelInput, modelInput, skillPreferenceInput } from "./models.mjs";
+import { roomAgentInput } from "./room-agent.mjs";
 import { createRoomRoutes } from "./room-routes.mjs";
 import { createStatic } from "./static.mjs";
 
@@ -30,7 +31,7 @@ export function createRoutes({ auth, models, skills, config, signal, rooms, invi
 
     const me = user => ({ me: models.me(user) });
     const authenticate = () => auth.require(req, res, network);
-    const body = schema => payload(req, schema);
+    const body = (schema, limit) => payload(req, schema, limit);
 
     if (path === "/api/health" && method === "GET") return json(res, 200, { ok: true });
     if (path === "/api/setup") {
@@ -78,9 +79,19 @@ export function createRoutes({ auth, models, skills, config, signal, rooms, invi
       const list = await models.check(authenticate().user, input, signal);
       return json(res, 200, { models: list });
     }
+    if (path === "/api/admin/room-agent" && (method === "GET" || method === "PUT")) {
+      const input = method === "PUT" ? await body(roomAgentInput, 64 * 1024) : null;
+      const { user } = authenticate();
+      if (!user.is_admin) fail("forbidden");
+      return json(res, 200, method === "PUT" ? models.roomAgent.save(input) : models.roomAgent.get());
+    }
     if (path === "/api/skills" && method === "GET") {
       authenticate();
       return json(res, 200, { skills: catalog });
+    }
+    if (path === "/api/me/skills" && method === "PUT") {
+      const input = await body(skillPreferenceInput);
+      return json(res, 200, { me: models.setSkillPreferences(authenticate().user, input, skills) });
     }
     if (path === "/api/me/chats") {
       if (method === "GET") return json(res, 200, { chats: rooms.chats(authenticate().user.id) });

@@ -81,6 +81,32 @@ const roomContentSchema = `
   );
 `;
 
+const preferencesSchema = `
+  ALTER TABLE users ADD COLUMN gateway_models TEXT NOT NULL DEFAULT '[]';
+  UPDATE users SET gateway_models = json_array(gateway_model) WHERE gateway_model IS NOT NULL;
+  ALTER TABLE users ADD COLUMN disabled_skills TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE users ADD COLUMN default_skill TEXT;
+`;
+
+const workbenchesSchema = `
+  CREATE TABLE room_workbenches (
+    room_id TEXT NOT NULL REFERENCES rooms(id),
+    user_id TEXT NOT NULL REFERENCES users(id),
+    chat_id TEXT NOT NULL UNIQUE REFERENCES rooms(id),
+    PRIMARY KEY (room_id, user_id)
+  );
+`;
+
+const roomAgentSchema = `
+  CREATE TABLE room_agent (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    settings TEXT NOT NULL,
+    key_enc TEXT
+  );
+  UPDATE messages SET data = json_set(json_remove(data, '$.partner'), '$.groupAi', json('true'))
+    WHERE json_extract(data, '$.partner') = 'lobehub';
+`;
+
 export function transaction(db, work) {
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -101,9 +127,12 @@ export function openDatabase(directory) {
     transaction(db, () => {
       const { user_version: version } = db.prepare("PRAGMA user_version").get();
       // The unique (room_id, rev) constraint supplies the replay index.
-      if (version > 2) throw new Error("数据库版本高于当前服务支持的版本");
+      if (version > 5) throw new Error("数据库版本高于当前服务支持的版本");
       if (version === 0) db.exec(schema);
-      if (version < 2) db.exec(roomContentSchema + "PRAGMA user_version = 2;");
+      if (version < 2) db.exec(roomContentSchema);
+      if (version < 3) db.exec(preferencesSchema);
+      if (version < 4) db.exec(workbenchesSchema);
+      if (version < 5) db.exec(roomAgentSchema + "PRAGMA user_version = 5;");
     });
     return db;
   } catch (error) {

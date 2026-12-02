@@ -12,11 +12,11 @@ const token = "isolated-desktop-test-credential";
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+c0xcAAAAASUVORK5CYII=", "base64");
 
 test("桌面服务接纳 HTTP 请求、按需加载技能、持久化回复与图像", {timeout:15_000}, async t => {
-  const dir = await mkdtemp(join(tmpdir(), "we-family-test-"));
+  const dir = await mkdtemp(join(tmpdir(), "cocraft-test-"));
   t.after(() => rm(dir,{recursive:true,force:true}));
   await mkdir(join(dir,"skills/compose"),{recursive:true});
   await writeFile(join(dir,"skills/compose/SKILL.md"), "---\nname: compose\ndescription: 制定计划\nmetadata:\n  display-name: 企划整理\n---\n保留成员的原话。\n");
-  await writeFile(join(dir,"index.html"),"<title>we-family</title>");
+  await writeFile(join(dir,"index.html"),"<title>cocraft</title>");
   const received=[];
   let upstreamDisconnected;
   const disconnected=new Promise(resolve=>{ upstreamDisconnected=resolve; });
@@ -88,8 +88,8 @@ test("桌面服务接纳 HTTP 请求、按需加载技能、持久化回复与�
   t.after(shutdown);
   async function start() {
     subprocess=spawn(process.execPath, [new URL("../src/index.mjs",import.meta.url).pathname], {
-      stdio:["pipe","pipe","pipe"], env:{...process.env,PORT:"0",WE_FAMILY_TOKEN:token,
-        WE_FAMILY_DESKTOP:"1",WE_FAMILY_SKILLS_DIR:join(dir,"skills"),WE_FAMILY_WEB_DIR:dir,WE_FAMILY_DATA_DIR:join(dir,"data")},
+      stdio:["pipe","pipe","pipe"], env:{...process.env,PORT:"0",COCRAFT_TOKEN:token,
+        COCRAFT_DESKTOP:"1",COCRAFT_SKILLS_DIR:join(dir,"skills"),COCRAFT_WEB_DIR:dir,COCRAFT_DATA_DIR:join(dir,"data")},
     });
     exit=once(subprocess,"exit");
     const lines=createInterface({input:subprocess.stdout});
@@ -108,7 +108,7 @@ test("桌面服务接纳 HTTP 请求、按需加载技能、持久化回复与�
   });
   assert.equal((await fetch(base+"/api/threads")).status,401);
   assert.equal((await call("/api/settings","PUT",{}, {origin:"http://untrusted.example"})).status,403);
-  assert.match(await (await fetch(base+"/")).text(),/we-family/);
+  assert.match(await (await fetch(base+"/")).text(),/cocraft/);
   const config={baseURL:`http://127.0.0.1:${upstream.address().port}/v1`,chatModel:"chat",imageModel:"studio-image",apiKey:"local-test-key"};
   const models=await call("/api/settings/models","POST",{...config,baseURL:config.baseURL.slice(0,-3)});
   assert.deepEqual(await models.json(),{models:["chat","studio-image"]});

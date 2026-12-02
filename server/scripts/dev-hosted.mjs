@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { readConfig } from "../src/hosted/config.mjs";
 import { startHosted } from "../src/hosted/main.mjs";
+import { coCraftEnv } from "../src/shared/env.mjs";
 import { projectRoot } from "../src/paths.mjs";
 import { fakeKey, fakeModel, startFakeLiteLLM } from "./fake-litellm.mjs";
 
@@ -14,19 +15,20 @@ async function devSecret(dataDir) {
   return readFile(file, "utf8");
 }
 
+const env = coCraftEnv();
 let gateway;
 try {
-  const dataDir = resolve(process.env.WE_FAMILY_DATA_DIR ?? join(projectRoot, "data-dev"));
+  const dataDir = resolve(env.COCRAFT_DATA_DIR ?? join(projectRoot, "data-dev"));
   gateway = await startFakeLiteLLM();
   const config = readConfig({
-    ...process.env, HOST: process.env.HOST ?? "127.0.0.1",
-    WE_FAMILY_DATA_DIR: dataDir,
-    WE_FAMILY_WEB_DIR: process.env.WE_FAMILY_WEB_DIR ?? join(projectRoot, "web/dist-hosted"),
-    WE_FAMILY_SKILLS_DIR: process.env.WE_FAMILY_SKILLS_DIR ?? join(projectRoot, "skills"),
-    WE_FAMILY_SECRET: process.env.WE_FAMILY_SECRET || await devSecret(dataDir),
-    WE_FAMILY_DEFAULT_GATEWAY_URL: gateway.baseURL,
-    WE_FAMILY_DEFAULT_GATEWAY_KEY: fakeKey,
-    WE_FAMILY_DEFAULT_CHAT_MODEL: fakeModel,
+    ...env, HOST: env.HOST ?? "127.0.0.1",
+    COCRAFT_DATA_DIR: dataDir,
+    COCRAFT_WEB_DIR: env.COCRAFT_WEB_DIR ?? join(projectRoot, "web/dist-hosted"),
+    COCRAFT_SKILLS_DIR: env.COCRAFT_SKILLS_DIR ?? join(projectRoot, "skills"),
+    COCRAFT_SECRET: env.COCRAFT_SECRET || await devSecret(dataDir),
+    COCRAFT_DEFAULT_GATEWAY_URL: gateway.baseURL,
+    COCRAFT_DEFAULT_GATEWAY_KEY: fakeKey,
+    COCRAFT_DEFAULT_CHAT_MODEL: fakeModel,
   });
   const app = await startHosted({ ...config, showConfiguredSetupCode: true });
   console.log(`开发 LiteLLM 假网关已启动 ${gateway.baseURL}`);

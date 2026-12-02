@@ -51,7 +51,7 @@ export async function runAdmin(args = process.argv.slice(3)) {
   } catch (error) {
     if (error instanceof HttpError) console.error(error.message);
     else if (error.code === "EEXIST") console.error("备份文件已存在，请选择新文件名");
-    else console.error("管理命令失败，请检查 WE_FAMILY_DATA_DIR、目标目录和文件权限");
+    else console.error("管理命令失败，请检查 COCRAFT_DATA_DIR、目标目录和文件权限");
     process.exitCode = 1;
   } finally {
     db?.close();

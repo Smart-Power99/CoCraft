@@ -27,10 +27,16 @@ type TimelineProps = {
   onLoadOlder: () => Promise<boolean>;
   onRetryPending: (clientId: string) => void;
   onRetryAi: (messageId: string) => Promise<void>;
-  onOpenInvites: () => void;
+  onApproveAi?: (messageId: string) => Promise<void>;
+  onOpenInvites?: () => void;
   privateChat?: boolean;
+  compactFeed?: boolean;
   confirmedMessageId?: string;
-  onAction?: (message: Message, action: "start" | "confirm") => void;
+  /** 房间里所有已被确认为结论的消息。 */
+  confirmedIds?: ReadonlySet<string>;
+  /** 其中刚落下章的那几条，用来播放盖章的动效。 */
+  freshConfirmed?: ReadonlySet<string>;
+  onAction?: (message: Message, action: "start" | "confirm" | "work") => void;
 };
 
 const FIVE_MINUTES = 5 * 60 * 1000;
@@ -70,9 +76,13 @@ export function Timeline({
   onLoadOlder,
   onRetryPending,
   onRetryAi,
+  onApproveAi,
   onOpenInvites,
   privateChat = false,
+  compactFeed = false,
   confirmedMessageId,
+  confirmedIds,
+  freshConfirmed,
   onAction,
 }: TimelineProps) {
   const [showNewPill, setShowNewPill] = useState(false);
@@ -192,6 +202,15 @@ export function Timeline({
             const prev = idx > 0 ? messages[idx - 1]! : null;
             const showDivider = shouldShowDivider(msg, prev);
             const grouped = shouldGroupWithPrev(msg, prev, showDivider);
+            // 已经确认过的消息，气泡上盖了「已确认」的章，这里就不再放「确认为结论」。
+            const confirmed = msg.kind === "user"
+              && (confirmedMessageId === msg.id || Boolean(confirmedIds?.has(msg.id)));
+            const stampFresh = Boolean(freshConfirmed?.has(msg.id));
+            const actions = onAction && myRole !== "viewer" && msg.kind === "user" ? <>
+              <button type="button" className="btn-link btn-link--compact" onClick={() => onAction(msg, "start")}>发起操作</button>
+              {confirmed ? null : <button type="button" className="btn-link btn-link--compact chat-message-confirm"
+                onClick={() => onAction(msg, "confirm")}>确认为结论</button>}
+            </> : null;
 
             return (
               <div key={msg.id} id={`message-${msg.id}`} tabIndex={-1}>
@@ -200,7 +219,11 @@ export function Timeline({
                 ) : null}
 
                 {msg.kind === "system" ? (
-                  <div className="system-event">{msg.text}</div>
+                  <div className="system-event">
+                    {msg.event === "work.submitted" && msg.replyTo && onAction ?
+                      <button type="button" className="btn-link btn-link--compact"
+                        onClick={() => onAction(msg, "work")}>{msg.text}</button> : msg.text}
+                  </div>
                 ) : msg.kind === "ai" ? (
                   <AiMessageBlock
                     message={msg}
@@ -208,22 +231,26 @@ export function Timeline({
                     canRetry={myRole === "owner" || msg.author?.id === myUserId}
                     hasStreamingAi={hasStreamingAi}
                     onRetry={onRetryAi}
+                    onApprove={myRole === "viewer" ? undefined : onApproveAi}
                     privateChat={privateChat}
                   />
                 ) : (
                   <UserMessageRow
                     message={privateChat ? { ...msg, askAi: false } : msg}
-                    isSelf={msg.author?.id === myUserId}
+                    isSelf={!compactFeed && msg.author?.id === myUserId}
                     isOwnerAuthor={!privateChat && msg.author?.id === ownerId}
                     grouped={grouped}
                     skills={skills}
+                    confirmed={confirmed}
+                    stampFresh={stampFresh}
                   />
                 )}
-                {onAction && myRole !== "viewer" && msg.kind === "user" && <div
+                {actions && <div
                   className={`chat-message-actions${msg.author?.id === myUserId ? " is-own-message" : ""}`}>
-                  <button type="button" className="btn-link btn-link--compact" onClick={() => onAction(msg, "start")}>发起操作</button>
-                  {confirmedMessageId === msg.id ? <span>已确认</span> : <button type="button" className="btn-link btn-link--compact"
-                    onClick={() => onAction(msg, "confirm")}>确认为结论</button>}
+                  {compactFeed ? <details className="studio-message-tools">
+                    <summary>操作</summary>
+                    <div>{actions}</div>
+                  </details> : actions}
                 </div>}
               </div>
             );

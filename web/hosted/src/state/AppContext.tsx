@@ -17,6 +17,8 @@ type AppContextValue = {
   needsSetup: boolean;
   me: Me | null;
   skills: Skill[];
+  skillsFailed: boolean;
+  loadSkills: () => Promise<void>;
   rooms: RoomSummary[];
   roomsLoading: boolean;
   roomsLoaded: boolean;
@@ -46,6 +48,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [needsSetup, setNeedsSetup] = useState(false);
   const [me, setMeState] = useState<Me | null>(null);
   const [skills, setSkills] = useState<Skill[]>([]);
+  const [skillsFailed, setSkillsFailed] = useState(false);
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [roomsLoading, setRoomsLoading] = useState(false);
   const [roomsLoaded, setRoomsLoaded] = useState(false);
@@ -61,9 +64,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const setMe = useCallback((nextMe: Me | null) => {
     meRef.current = nextMe;
     setMeState(nextMe);
-    if (nextMe?.model.source === "own") {
-      setGlobalQuotaExhausted(false);
-    }
   }, []);
 
   const announce = useCallback((text: string) => {
@@ -138,8 +138,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     try {
       const res = await api.getSkills();
       setSkills(res.skills);
+      setSkillsFailed(false);
     } catch {
-      // skills can degrade gracefully to "自动" only
+      setSkillsFailed(true);
     }
   }, []);
 
@@ -278,7 +279,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const globalQuotaBannerVisible =
-    globalQuotaExhausted && !globalQuotaDismissed && me?.model.source !== "own";
+    globalQuotaExhausted && !globalQuotaDismissed;
 
   const value = useMemo<AppContextValue>(
     () => ({
@@ -286,6 +287,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       needsSetup,
       me,
       skills,
+      skillsFailed,
+      loadSkills,
       rooms,
       roomsLoading,
       roomsLoaded,
@@ -312,6 +315,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       needsSetup,
       me,
       skills,
+      skillsFailed,
+      loadSkills,
       rooms,
       roomsLoading,
       roomsLoaded,

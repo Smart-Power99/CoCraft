@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { z } from "zod";
+import { coCraftEnv } from "../shared/env.mjs";
 import { parseGatewayURL } from "../shared/litellm.mjs";
 
 const integer = (fallback, min = 0, max = Number.MAX_SAFE_INTEGER) => z
@@ -8,39 +9,39 @@ const flag = fallback => z.enum(["0", "1"]).transform(value => value === "1").de
 const directory = fallback => z.string().trim().min(1).default(fallback);
 
 const common = z.object({
-  WE_FAMILY_DATA_DIR: directory("./data"),
+  COCRAFT_DATA_DIR: directory("./data"),
 });
 const environment = common.extend({
   HOST: z.string().trim().min(1).default("0.0.0.0"),
   PORT: integer(4318, 0, 65535),
-  WE_FAMILY_WEB_DIR: directory("web/dist-hosted"),
-  WE_FAMILY_SKILLS_DIR: directory("skills"),
-  WE_FAMILY_SECRET: z.string().refine(value => Array.from(value).length >= 32),
-  WE_FAMILY_ORIGINS: z.string().default(""),
-  WE_FAMILY_TRUST_PROXY: flag(false),
-  WE_FAMILY_SETUP_CODE: z.string().trim().default(""),
-  WE_FAMILY_DEFAULT_GATEWAY_URL: z.string().trim().default(""),
-  WE_FAMILY_DEFAULT_GATEWAY_KEY: z.string().trim().default(""),
-  WE_FAMILY_DEFAULT_CHAT_MODEL: z.string().trim().default(""),
-  WE_FAMILY_DAILY_LIMIT: integer(30),
-  WE_FAMILY_DAILY_TOTAL_LIMIT: integer(0),
-  WE_FAMILY_ALLOW_USER_GATEWAY: flag(true),
-  WE_FAMILY_ROOM_MAX_MEMBERS: integer(10, 1),
-  WE_FAMILY_AI_CONCURRENCY: integer(4, 1),
-  WE_FAMILY_TIMEZONE: z.string().trim().min(1).default("Asia/Shanghai"),
+  COCRAFT_WEB_DIR: directory("web/dist-hosted"),
+  COCRAFT_SKILLS_DIR: directory("skills"),
+  COCRAFT_SECRET: z.string().refine(value => Array.from(value).length >= 32),
+  COCRAFT_ORIGINS: z.string().default(""),
+  COCRAFT_TRUST_PROXY: flag(false),
+  COCRAFT_SETUP_CODE: z.string().trim().default(""),
+  COCRAFT_DEFAULT_GATEWAY_URL: z.string().trim().default(""),
+  COCRAFT_DEFAULT_GATEWAY_KEY: z.string().trim().default(""),
+  COCRAFT_DEFAULT_CHAT_MODEL: z.string().trim().default(""),
+  COCRAFT_DAILY_LIMIT: integer(30),
+  COCRAFT_DAILY_TOTAL_LIMIT: integer(0),
+  COCRAFT_ALLOW_USER_GATEWAY: flag(true),
+  COCRAFT_ROOM_MAX_MEMBERS: integer(10, 1),
+  COCRAFT_AI_CONCURRENCY: integer(4, 1),
+  COCRAFT_TIMEZONE: z.string().trim().min(1).default("Asia/Shanghai"),
 });
 
 function parseEnv(schema, env) {
   const result = schema.safeParse(env);
   if (result.success) return result.data;
   const fields = result.error.issues.map(issue => issue.path.join(".")).join("、");
-  const detail = result.error.issues.some(issue => issue.path[0] === "WE_FAMILY_SECRET")
-    ? "，WE_FAMILY_SECRET 至少需要 32 个字符" : "";
+  const detail = result.error.issues.some(issue => issue.path[0] === "COCRAFT_SECRET")
+    ? "，COCRAFT_SECRET 至少需要 32 个字符" : "";
   throw new Error(`环境变量无效或缺失：${fields}${detail}`);
 }
 
 export function readDataDir(env = process.env) {
-  return resolve(parseEnv(common, env).WE_FAMILY_DATA_DIR);
+  return resolve(parseEnv(common, coCraftEnv(env)).COCRAFT_DATA_DIR);
 }
 
 function parseOrigins(value) {
@@ -55,48 +56,48 @@ function parseOrigins(value) {
       origins.add(origin);
       hosts.add(url.host);
     } catch {
-      throw new Error("WE_FAMILY_ORIGINS 必须是用逗号分隔的 HTTP(S) 来源，不能包含路径");
+      throw new Error("COCRAFT_ORIGINS 必须是用逗号分隔的 HTTP(S) 来源，不能包含路径");
     }
   }
   return { origins, hosts };
 }
 
 function defaultGateway(env) {
-  let baseURL = env.WE_FAMILY_DEFAULT_GATEWAY_URL;
+  let baseURL = env.COCRAFT_DEFAULT_GATEWAY_URL;
   if (baseURL) {
     try {
       if (/[?#]/.test(baseURL)) throw new Error();
       baseURL = parseGatewayURL(baseURL, { allowHTTP: () => true });
     } catch {
-      throw new Error("WE_FAMILY_DEFAULT_GATEWAY_URL 必须是 HTTP(S) 地址，不能包含凭据、查询参数或片段");
+      throw new Error("COCRAFT_DEFAULT_GATEWAY_URL 必须是 HTTP(S) 地址，不能包含凭据、查询参数或片段");
     }
   }
-  const apiKey = env.WE_FAMILY_DEFAULT_GATEWAY_KEY;
-  const chatModel = env.WE_FAMILY_DEFAULT_CHAT_MODEL;
+  const apiKey = env.COCRAFT_DEFAULT_GATEWAY_KEY;
+  const chatModel = env.COCRAFT_DEFAULT_CHAT_MODEL;
   return baseURL && apiKey && chatModel ? { baseURL, apiKey, chatModel } : null;
 }
 
 export function readConfig(env = process.env) {
-  const vars = parseEnv(environment, env);
-  const timeZone = vars.WE_FAMILY_TIMEZONE;
+  const vars = parseEnv(environment, coCraftEnv(env));
+  const timeZone = vars.COCRAFT_TIMEZONE;
   try { new Intl.DateTimeFormat("en", { timeZone }); }
-  catch { throw new Error("WE_FAMILY_TIMEZONE 需要有效的时区，例如 Asia/Shanghai"); }
+  catch { throw new Error("COCRAFT_TIMEZONE 需要有效的时区，例如 Asia/Shanghai"); }
   return {
     host: vars.HOST,
     port: vars.PORT,
-    dataDir: resolve(vars.WE_FAMILY_DATA_DIR),
-    webDir: resolve(vars.WE_FAMILY_WEB_DIR),
-    skillsDir: resolve(vars.WE_FAMILY_SKILLS_DIR),
-    secret: vars.WE_FAMILY_SECRET,
-    ...parseOrigins(vars.WE_FAMILY_ORIGINS),
-    trustProxy: vars.WE_FAMILY_TRUST_PROXY,
-    setupCode: vars.WE_FAMILY_SETUP_CODE,
+    dataDir: resolve(vars.COCRAFT_DATA_DIR),
+    webDir: resolve(vars.COCRAFT_WEB_DIR),
+    skillsDir: resolve(vars.COCRAFT_SKILLS_DIR),
+    secret: vars.COCRAFT_SECRET,
+    ...parseOrigins(vars.COCRAFT_ORIGINS),
+    trustProxy: vars.COCRAFT_TRUST_PROXY,
+    setupCode: vars.COCRAFT_SETUP_CODE,
     defaultGateway: defaultGateway(vars),
-    dailyLimit: vars.WE_FAMILY_DAILY_LIMIT,
-    dailyTotalLimit: vars.WE_FAMILY_DAILY_TOTAL_LIMIT,
-    userGatewayAllowed: vars.WE_FAMILY_ALLOW_USER_GATEWAY,
-    roomMaxMembers: vars.WE_FAMILY_ROOM_MAX_MEMBERS,
-    aiConcurrency: vars.WE_FAMILY_AI_CONCURRENCY,
+    dailyLimit: vars.COCRAFT_DAILY_LIMIT,
+    dailyTotalLimit: vars.COCRAFT_DAILY_TOTAL_LIMIT,
+    userGatewayAllowed: vars.COCRAFT_ALLOW_USER_GATEWAY,
+    roomMaxMembers: vars.COCRAFT_ROOM_MAX_MEMBERS,
+    aiConcurrency: vars.COCRAFT_AI_CONCURRENCY,
     timeZone,
   };
 }

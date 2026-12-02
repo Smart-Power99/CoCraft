@@ -1,5 +1,6 @@
 import http from "node:http";
 import { randomUUID, timingSafeEqual } from "node:crypto";
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { detectMediaType } from "@ai-sdk/provider-utils";
@@ -7,13 +8,15 @@ import { generateImage, isStepCount, streamText, tool } from "ai";
 import { z } from "zod";
 import { createStore } from "./store.mjs";
 import { loadSkills } from "../shared/skills.mjs";
+import { coCraftEnv } from "../shared/env.mjs";
 import { connectLiteLLM, getLiteLLMModels, parseGatewayURL } from "../shared/litellm.mjs";
 import { HttpError, json, readBody, readStaticFile, staticTarget } from "../shared/http.mjs";
 import { projectRoot as root } from "../paths.mjs";
 
 process.umask(0o077);
-const webDir = resolve(process.env.WE_FAMILY_WEB_DIR ?? join(root,"web/dist"));
-const skills = await loadSkills(process.env.WE_FAMILY_SKILLS_DIR ?? join(root,"skills"));
+const env = coCraftEnv();
+const webDir = resolve(env.COCRAFT_WEB_DIR ?? join(root,"web/dist"));
+const skills = await loadSkills(env.COCRAFT_SKILLS_DIR ?? join(root,"skills"));
 const catalog = Array.from(skills.values(), ({slug, name, description}) => ({slug, name, description}));
 const skillPrompt = [
   "有符合本轮需求的技能时，先用 load_skill 读取对应的说明；普通闲聊直接回答。",
@@ -29,10 +32,13 @@ const skillTools = {
     },
   }),
 };
-const desktop = process.env.WE_FAMILY_DESKTOP === "1";
-const secret = process.env.WE_FAMILY_TOKEN;
+const desktop = env.COCRAFT_DESKTOP === "1";
+const secret = env.COCRAFT_TOKEN;
 if (desktop && (!secret || secret.length < 24)) throw Error("桌面启动凭据无效");
-const store = createStore(process.env.WE_FAMILY_DATA_DIR ?? join(homedir(),"Library","Application Support","we-family"));
+const support = join(homedir(), "Library", "Application Support");
+const currentData = join(support, "cocraft");
+const previousData = join(support, "we-family");
+const store = createStore(env.COCRAFT_DATA_DIR ?? (existsSync(currentData) || !existsSync(previousData) ? currentData : previousData));
 const busy = new Set();
 const imageTypes = new Set(["image/png","image/jpeg","image/webp"]);
 const imageLimit = 30 * 1024 * 1024;
@@ -107,7 +113,7 @@ async function chat(req,res,body) {
     }
     const result=streamText({
       model:provider.chat(settings.chatModel),
-      system:["你是 we-family 的创作助手，帮助用户交流、设计与完成作品。",
+      system:["你是 CoCraft 的创作助手，帮助用户交流、设计与完成作品。",
         autoSkill && skillPrompt,
         selected && `本轮选用技能「${selected.name}」。\n${selected.body}`].filter(Boolean).join("\n\n"),
       messages:history.map(m=>({role:m.role,content:textOf(m)})),

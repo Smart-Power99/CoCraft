@@ -1,10 +1,11 @@
 import type { Message, PendingMessage, Skill } from "../api/types";
+import { Stamp } from "../looseleaf/Stamp";
 import { Avatar } from "./Avatar";
 
 function getAskAiTag(skillSlug: string | null, skills: Skill[]): string {
-  if (!skillSlug || skillSlug === "auto") return "问 AI";
+  if (!skillSlug || skillSlug === "auto" || skillSlug === "none") return "问 CoCraft AI";
   const found = skills.find((s) => s.slug === skillSlug);
-  return found ? `问 AI · ${found.name}` : `问 AI · ${skillSlug}`;
+  return found ? `问 CoCraft AI · ${found.name}` : "问 CoCraft AI";
 }
 
 type UserMessageRowProps = {
@@ -13,6 +14,10 @@ type UserMessageRowProps = {
   isOwnerAuthor: boolean;
   grouped: boolean;
   skills: Skill[];
+  /** 这条消息已经被确认为结论：气泡右侧盖一枚「已确认」的章。 */
+  confirmed?: boolean;
+  /** 章是刚落下的，播放盖章的动效。 */
+  stampFresh?: boolean;
 };
 
 export function UserMessageRow({
@@ -21,15 +26,22 @@ export function UserMessageRow({
   isOwnerAuthor,
   grouped,
   skills,
+  confirmed = false,
+  stampFresh = false,
 }: UserMessageRowProps) {
-  const askTag = message.askAi ? getAskAiTag(message.skill, skills) : null;
+  const askTag = message.askAi && !message.data?.groupAi ? getAskAiTag(message.skill, skills) : null;
+  const stamp = confirmed
+    ? <Stamp tone="red" fresh={stampFresh} seed={message.id} className="bubble__stamp">已确认</Stamp>
+    : null;
+  const stampClasses = confirmed ? " is-confirmed" : "";
 
   if (isSelf) {
     return (
       <div className={`msg-row msg-row--self${grouped ? " is-grouped" : ""}`}>
-        <div className="bubble bubble--self">
+        <div className={`bubble bubble--self${stampClasses}${stampFresh ? " ll-stamp-recoil" : ""}`}>
           {askTag ? <span className="ask-tag">{askTag}</span> : null}
           <div className="bubble__text">{message.text}</div>
+          {stamp}
         </div>
       </div>
     );
@@ -52,9 +64,10 @@ export function UserMessageRow({
             {isOwnerAuthor ? <span className="badge badge--pine">房主</span> : null}
           </div>
         ) : null}
-        <div className="bubble bubble--other">
+        <div className={`bubble bubble--other${stampClasses}${stampFresh ? " ll-stamp-recoil" : ""}`}>
           {askTag ? <span className="ask-tag">{askTag}</span> : null}
           <div className="bubble__text">{message.text}</div>
+          {stamp}
         </div>
       </div>
     </div>

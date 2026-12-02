@@ -3,17 +3,33 @@ import { getLiteLLMModels } from "../shared/litellm.mjs";
 import { now } from "./db.mjs";
 import { createUserGateway, ownGatewayURL } from "./gateway.mjs";
 import { fail } from "./http.mjs";
+import { createRoomAgent } from "./room-agent.mjs";
 import { encryption } from "./secrets.mjs";
 
 const gatewayFields = {
   baseURL: z.string().trim().min(1).max(2048),
   apiKey: z.string().trim().max(4096).optional(),
 };
-export const modelInput = z.discriminatedUnion("source", [
+const modelId = z.string().trim().min(1).max(180);
+export const modelInput = z.union([
   z.object({ source: z.literal("default") }),
-  z.object({ source: z.literal("own"), ...gatewayFields, chatModel: z.string().trim().min(1).max(180) }),
+  z.object({
+    source: z.literal("own"), ...gatewayFields, chatModel: modelId,
+    models: z.array(modelId).min(1).max(50).optional(),
+    activate: z.boolean().default(true),
+  }),
+  z.strictObject({ source: z.literal("own") }),
 ]);
 export const checkModelInput = z.object(gatewayFields);
+const skillSlug = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(64);
+export const skillPreferenceInput = z.object({
+  disabled: z.array(skillSlug).max(256),
+  defaultSkill: skillSlug.nullable(),
+});
+
+export function readSkillPreferences(user) {
+  return { disabled: JSON.parse(user.disabled_skills), defaultSkill: user.default_skill };
+}
 
 export function quotaClock(timeZone) {
   const date = new Intl.DateTimeFormat("en-CA", {
@@ -40,8 +56,9 @@ export function quotaClock(timeZone) {
   };
 }
 
-export function createModels(db, config) {
+export function createModels(db, config, skills) {
   const userGateway = createUserGateway();
+  const roomAgent = createRoomAgent(db, config, userGateway, skills);
   const keys = encryption(config.secret, "gateway-key-v1");
   const clock = quotaClock(config.timeZone);
   const personUsage = db.prepare("SELECT count FROM usage_daily WHERE user_id = ? AND day = ?");
@@ -59,14 +76,24 @@ export function createModels(db, config) {
     if (!config.userGatewayAllowed) fail("user_gateway_disabled");
   }
 
+  function sharedUsage(user) {
+    const day = clock.dayAt(Date.now());
+    const count = used(user.id, day);
+    if (count >= config.dailyLimit) fail("quota_exceeded", `今天的共享 AI 额度已用完（${count}/${config.dailyLimit}）`);
+    if (config.dailyTotalLimit && totalUsage.get(day).total >= config.dailyTotalLimit) fail("quota_exceeded_global");
+    return { userId: user.id, day };
+  }
+
   function me(user) {
     const time = Date.now();
     const day = clock.dayAt(time);
     const own = user.gateway_url && user.gateway_model ? {
       baseURL: user.gateway_url, chatModel: user.gateway_model, hasApiKey: Boolean(user.gateway_key_enc),
+      models: JSON.parse(user.gateway_models),
     } : null;
     return {
       id: user.id, name: user.nickname, isAdmin: Boolean(user.is_admin),
+      skillPreferences: readSkillPreferences(user),
       model: {
         source: user.model_source, defaultAvailable: Boolean(config.defaultGateway),
         userGatewayAllowed: config.userGatewayAllowed, own,
@@ -77,10 +104,15 @@ export function createModels(db, config) {
 
   return {
     me,
+    roomAgent,
     close: userGateway.close,
     set(user, input) {
       if (input.source === "default") {
         db.prepare("UPDATE users SET model_source = 'default', updated_at = ? WHERE id = ?").run(now(), user.id);
+      } else if (!("baseURL" in input)) {
+        allowGateway();
+        if (!user.gateway_url || !user.gateway_model) fail("model_not_configured");
+        db.prepare("UPDATE users SET model_source = 'own', updated_at = ? WHERE id = ?").run(now(), user.id);
       } else {
         allowGateway();
         const baseURL = ownGatewayURL(input.baseURL);
@@ -89,10 +121,27 @@ export function createModels(db, config) {
         }
         const encrypted = input.apiKey === undefined ? user.gateway_key_enc
           : input.apiKey ? keys.encrypt(input.apiKey) : null;
-        db.prepare(`UPDATE users SET model_source = 'own', gateway_url = ?, gateway_model = ?,
-          gateway_key_enc = ?, updated_at = ? WHERE id = ?`)
-          .run(baseURL, input.chatModel, encrypted, now(), user.id);
+        const previous = baseURL === user.gateway_url ? JSON.parse(user.gateway_models) : [];
+        const models = input.models ?? [...new Set([input.chatModel, ...previous])].slice(0, 50);
+        if (!models.includes(input.chatModel) || new Set(models).size !== models.length) {
+          fail("invalid_input", "模型 ID 不能重复，默认模型须在已保存列表里");
+        }
+        db.prepare(`UPDATE users SET model_source = ?, gateway_url = ?, gateway_model = ?,
+          gateway_key_enc = ?, gateway_models = ?, updated_at = ? WHERE id = ?`)
+          .run(input.activate ? "own" : user.model_source, baseURL, input.chatModel,
+            encrypted, JSON.stringify(models), now(), user.id);
       }
+      return me(readUser.get(user.id));
+    },
+    setSkillPreferences(user, { disabled, defaultSkill }, skills) {
+      const unique = [...new Set(disabled)];
+      if (unique.some(slug => !skills.has(slug)) ||
+          (defaultSkill && !["auto", "none"].includes(defaultSkill) &&
+            (!skills.has(defaultSkill) || unique.includes(defaultSkill)))) {
+        fail("invalid_input", "请选择可用的技能，默认技能需要启用");
+      }
+      db.prepare("UPDATE users SET disabled_skills = ?, default_skill = ?, updated_at = ? WHERE id = ?")
+        .run(JSON.stringify(unique), defaultSkill, now(), user.id);
       return me(readUser.get(user.id));
     },
     async check(user, input, signal) {
@@ -120,12 +169,9 @@ export function createModels(db, config) {
         return { baseURL: user.gateway_url, apiKey, chatModel: user.gateway_model, fetch: userGateway.fetch };
       }
       if (!config.defaultGateway) fail("default_model_unavailable");
-      const day = clock.dayAt(Date.now());
-      const count = used(user.id, day);
-      if (count >= config.dailyLimit) fail("quota_exceeded", `今天的默认模型额度已用完（${count}/${config.dailyLimit}）`);
-      if (config.dailyTotalLimit && totalUsage.get(day).total >= config.dailyTotalLimit) fail("quota_exceeded_global");
-      return { ...config.defaultGateway, usage: { userId: user.id, day } };
+      return { ...config.defaultGateway, usage: sharedUsage(user) };
     },
+    sharedUsage,
     reserve(messageId, { usage }) {
       if (!usage) return;
       charge.run(usage.userId, usage.day);

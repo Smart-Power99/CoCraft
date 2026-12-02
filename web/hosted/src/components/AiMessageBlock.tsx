@@ -5,17 +5,12 @@ import type { Message, Skill } from "../api/types";
 import { copyToClipboard } from "../lib/clipboard";
 import { navigate } from "../lib/router";
 import { formatAiTime } from "../lib/time";
+import { formatErrorMessage } from "../lib/validation";
 import { CopyFallback } from "./CopyFallback";
 
-const MODEL_RELATED_ERROR_CODES = new Set([
-  "gateway_error",
-  "model_error",
-  "model_not_configured",
-  "default_model_unavailable",
-  "quota_exceeded",
-  "quota_exceeded_global",
-  "user_gateway_disabled",
-]);
+const actionLabels = { notes: "整理聊天笔记", generate: "生成作品草稿", revise: "生成更新版本" };
+const modelErrors = new Set(["gateway_error", "model_error", "model_not_configured", "default_model_unavailable",
+  "quota_exceeded", "quota_exceeded_global", "user_gateway_disabled"]);
 
 type AiMessageBlockProps = {
   message: Message;
@@ -24,6 +19,7 @@ type AiMessageBlockProps = {
   hasStreamingAi: boolean;
   privateChat?: boolean;
   onRetry: (messageId: string) => Promise<void>;
+  onApprove?: (messageId: string) => Promise<void>;
 };
 
 export function AiMessageBlock({
@@ -33,10 +29,13 @@ export function AiMessageBlock({
   hasStreamingAi,
   privateChat = false,
   onRetry,
+  onApprove,
 }: AiMessageBlockProps) {
   const [copied, setCopied] = useState(false);
   const [showCopyFallback, setShowCopyFallback] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  const [approving, setApproving] = useState(false);
+  const [approvalError, setApprovalError] = useState("");
   const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -52,14 +51,14 @@ export function AiMessageBlock({
     ? skills.find(item => item.slug === skill)?.name ?? skill : null;
 
   const askerName = message.author?.name ?? "成员";
+  const assistant = privateChat ? "AI" : "CoCraft AI";
+  const proposal = message.data?.proposal;
+  const approval = message.data?.approval;
   const status = message.status ?? "done";
   const isStreaming = status === "streaming";
   const isStopped = status === "stopped";
   const isFailed = status === "failed";
   const hasText = message.text.length > 0;
-
-  const showSettingsLink =
-    isFailed && canRetry && message.error !== null && MODEL_RELATED_ERROR_CODES.has(message.error.code);
 
   async function handleCopy() {
     const ok = await copyToClipboard(message.text);
@@ -84,17 +83,29 @@ export function AiMessageBlock({
     }
   }
 
+  async function approve() {
+    setApproving(true);
+    setApprovalError("");
+    try {
+      await onApprove?.(message.id);
+    } catch (error) {
+      setApprovalError(formatErrorMessage(error));
+    } finally {
+      setApproving(false);
+    }
+  }
+
   const stopperName = message.stoppedBy?.name ?? askerName;
 
   return (
     <article
       className={`ai-block${isFailed ? " ai-block--failed" : ""}`}
-      aria-label={isFailed ? "AI 回复失败" : "AI 回复"}
+      aria-label={isFailed ? `${assistant} 回复失败` : `${assistant} 回复`}
     >
       <header className="ai-block__head">
         {isFailed ? (
           <>
-            <span className="ai-block__title ai-block__title--danger">AI 回复失败</span>
+            <span className="ai-block__title ai-block__title--danger">{assistant} 回复失败</span>
             <span className="ai-block__meta">
               <span className="ai-block__time">{formatAiTime(message.createdAt)}</span>
             </span>
@@ -102,7 +113,7 @@ export function AiMessageBlock({
         ) : (
           <>
             <span className="ai-block__title">
-              <strong className="ai-block__label">AI</strong>
+              <strong className="ai-block__label">{assistant}</strong>
               {skillLabel ? <span className="ai-block__skill"> · {skillLabel}</span> : null}
             </span>
             <span className="ai-block__meta">
@@ -110,7 +121,7 @@ export function AiMessageBlock({
                 <span className="ai-block__streaming">正在回复…</span>
               ) : (
                 <>
-                  {!privateChat && <span className="ai-block__reply-to">回复 {askerName} · </span>}
+                  {!privateChat && !message.data?.automatic && <span className="ai-block__reply-to">回复 {askerName} · </span>}
                   <span className="ai-block__time">{formatAiTime(message.createdAt)}</span>
                 </>
               )}
@@ -162,6 +173,23 @@ export function AiMessageBlock({
           </p>
         ) : null}
 
+        {status === "done" && proposal && (
+          <section className="ai-proposal" aria-label="CoCraft AI 的操作建议">
+            <strong>{actionLabels[proposal.kind]}</strong>
+            {proposal.kind === "revise" && <p className="ai-proposal__detail">基于「{proposal.baseTitle}」</p>}
+            <p>{proposal.text}</p>
+            {approval ? (
+              <span className="ai-proposal__detail">已由 {approval.by.name} 确认执行</span>
+            ) : onApprove ? (
+              <button type="button" className="btn btn--secondary btn--compact"
+                disabled={approving || hasStreamingAi} onClick={() => void approve()}>
+                {approving ? "提交中…" : "确认执行"}
+              </button>
+            ) : <span className="ai-proposal__detail">待确认</span>}
+            {!approval && approvalError && <p className="ai-block__error" role="alert">{approvalError}</p>}
+          </section>
+        )}
+
         {(!isStreaming && hasText) || ((isStopped || isFailed) && canRetry) ? (
           <div className="ai-block__actions">
             <div className="ai-block__actions-left">
@@ -175,15 +203,9 @@ export function AiMessageBlock({
                   {retrying ? "重试中…" : "重试"}
                 </button>
               ) : null}
-              {showSettingsLink ? (
-                <button
-                  type="button"
-                  className="btn-link"
-                  onClick={() => navigate("/settings")}
-                >
-                  去设置
-                </button>
-              ) : null}
+              {privateChat && isFailed && canRetry && message.error && modelErrors.has(message.error.code) && (
+                <button type="button" className="btn-link" onClick={() => navigate("/settings")}>去设置</button>
+              )}
             </div>
             {!isStreaming && hasText ? (
               <button

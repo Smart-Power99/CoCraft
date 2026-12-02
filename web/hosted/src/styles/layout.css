@@ -1,45 +1,99 @@
-/* Desktop 3-column / Mobile 2-level shell */
+/*
+ * 布局与房间：外壳、房间列表、房间页、时间线。
+ * 结构沿用 v1（手机两级页面加底部抽屉，电脑三栏），这里只换材质：
+ * 桌面是灰绿桌垫；房间列表是夹着长尾夹的便笺簿；房间是一张贴着胶带的纸，对话都写在这张纸上。
+ */
+
+/* ================================================================== */
+/* 电脑端外壳                                                          */
+/* ================================================================== */
+
+/* 桌垫四周留边，纸不贴屏幕边。上方多留一截给长尾夹和胶带。 */
 .shell-desktop {
   display: flex;
   height: 100dvh;
   width: 100%;
   overflow: hidden;
-  background: var(--canvas);
+  padding: 48px 16px 16px;
+  gap: 16px;
+  background-color: var(--ll-desk);
+  background-image: var(--ll-desk-vignette), var(--ll-tex-linen);
+  background-size: 100% 100%, 160px 160px;
 }
 
+/* 左栏：一本便笺簿。 */
 .rail {
-  width: 280px;
-  flex-shrink: 0;
-  background: var(--rail);
-  border-right: 1px solid var(--line);
+  --ll-stock: var(--ll-pad);
+  --ll-sheet-shadow: var(--ll-shadow-pad);
+  --ll-tex-paper: var(--ll-tex-fibre), var(--ll-tex-slip), var(--ll-tex-cloud);
+  --ll-tex-paper-size: 240px 240px, 128px 128px, 720px 720px;
+  --ll-tilt: -0.25deg;
+
   display: flex;
   flex-direction: column;
+  width: 280px;
   height: 100%;
+  min-height: 0;
+  flex: none;
+}
+
+/* 长尾夹夹在便笺簿上沿正中。 */
+.rail::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -43px;
+  z-index: var(--ll-z-prop);
+  width: 62px;
+  height: 68px;
+  margin-left: -31px;
+  pointer-events: none;
+  background: url("../looseleaf/materials/prop/clip-binder.svg") center / contain no-repeat;
 }
 
 .rail__head {
-  height: 56px;
-  padding: 0 16px;
-  display: flex;
+  flex: none;
+  padding: 16px 16px 10px 20px;
+}
+
+.rail__brand-link {
+  display: inline-flex;
   align-items: center;
-  border-bottom: 1px solid var(--line);
-  flex-shrink: 0;
+  min-height: var(--ll-hit);
+  text-decoration: none;
 }
 
 .rail__body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 12px 12px 14px;
 }
 
+/* 底部是我和设置，上面压一条铅笔线。 */
 .rail__foot {
-  padding: 8px 12px;
-  border-top: 1px solid var(--line);
+  position: relative;
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  flex-shrink: 0;
+  padding: 10px 8px 12px 14px;
+}
+
+.rail__foot::before {
+  content: "";
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  top: -2.5px;
+  height: 5px;
+  pointer-events: none;
+  background-color: var(--ll-pencil);
+  opacity: 0.8;
+  -webkit-mask: url("../looseleaf/materials/edge/edge-h-2.svg") center / 96px 5px repeat-x;
+  mask: url("../looseleaf/materials/edge/edge-h-2.svg") center / 96px 5px repeat-x;
 }
 
 .rail__me {
@@ -51,9 +105,9 @@
 }
 
 .rail__me-name {
+  color: var(--ll-ink);
   font-size: 14px;
-  font-weight: 500;
-  color: var(--ink);
+  font-weight: 700;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -65,130 +119,185 @@
   display: flex;
   flex-direction: column;
   height: 100%;
-  background: var(--canvas);
   position: relative;
 }
 
+/* 没选房间时，桌面上只有一截铅笔和一句话。 */
 .shell-empty {
   flex: 1;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 18px;
   padding: 24px;
-  font-size: 14px;
-  color: var(--muted);
+  color: var(--ll-ink);
+  font-size: 16px;
+  font-weight: 700;
+  text-align: center;
 }
 
-/* Mobile rooms page */
+.shell-empty::before {
+  content: "";
+  width: 112px;
+  height: 112px;
+  background: url("../looseleaf/materials/mascot/peek-88.svg") center / contain no-repeat;
+  filter: var(--ll-drop-sticker);
+}
+
+/* ================================================================== */
+/* 手机端房间列表                                                      */
+/* ================================================================== */
+
 .mobile-rooms-page {
   min-height: 100dvh;
-  background: var(--canvas);
   display: flex;
   flex-direction: column;
 }
 
+/* 列表区是一张便笺簿纸，左右和下方露出桌垫。 */
+.mobile-rooms-page main {
+  --ll-stock: var(--ll-pad);
+  --ll-sheet-shadow: var(--ll-shadow-pad);
+  --ll-tex-paper: var(--ll-tex-fibre), var(--ll-tex-slip), var(--ll-tex-cloud);
+  --ll-tex-paper-size: 240px 240px, 128px 128px, 720px 720px;
+  --ll-tilt: -0.2deg;
+
+  position: relative;
+  isolation: isolate;
+  flex: 1;
+  margin: 6px 10px 0;
+  padding-bottom: 12px;
+  border-radius: 1px;
+}
+
+.mobile-rooms-page .room-create {
+  padding: 14px 10px 6px;
+}
+
+.room-list-block {
+  display: flex;
+  flex-direction: column;
+}
+
+/* 顶栏直接落在桌面上：字标、我的头像。 */
 .topbar {
-  height: 52px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--line);
-  padding: 0 8px 0 12px;
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  flex-shrink: 0;
+  height: 54px;
+  padding: 0 6px 0 16px;
 }
 
 .topbar--room {
-  padding: 0 6px;
+  height: 52px;
+  padding: 0 4px 0 2px;
 }
 
 .topbar__left {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
   flex: 1;
 }
 
 .topbar__title {
   margin: 0;
-  font-size: 18px;
-  line-height: 1.4;
-  font-weight: 600;
-  color: var(--ink);
+  min-width: 0;
   overflow: hidden;
+  color: var(--ll-ink);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.3;
   text-overflow: ellipsis;
   white-space: nowrap;
-  min-width: 0;
-}
-
-.topbar__members-btn {
-  flex-shrink: 0;
-  min-height: 44px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--ink-2);
-  font-size: 14px;
-  font-weight: 500;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.topbar__members-btn:hover {
-  background: var(--hover);
-}
-
-.topbar__members-btn[aria-expanded="true"] {
-  background: var(--pine-tint);
-  color: var(--pine);
 }
 
 .topbar__actions {
   display: flex;
   align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
+  gap: 2px;
+  flex: none;
 }
 
+/* 「邀请」：描边的小按钮，是把人拉进房间的唯一途径，所以一直露在外面。 */
 .topbar__invite-btn {
-  flex-shrink: 0;
-  min-height: 36px;
-  margin: 4px 0;
+  flex: none;
+  min-height: 40px;
+  margin: 2px 12px;
   padding: 0 12px;
-  border: 1px solid var(--pine-line);
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--pine);
+  border: 0;
+  background: none;
+  color: var(--ll-ink);
+  font-family: inherit;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 700;
+  line-height: 1.2;
+  position: relative;
+  isolation: isolate;
 }
 
-.topbar__invite-btn:hover {
-  background: var(--pine-tint);
+.topbar__invite-btn::before {
+  content: "";
+  position: absolute;
+  inset: -12px;
+  z-index: -1;
+  pointer-events: none;
+  border: 24px solid transparent;
+  border-image: url("../looseleaf/materials/frame/btn-outline-rest.svg") 24 fill / 24px stretch;
 }
 
-/* Room list */
-.room-list-block {
-  display: flex;
-  flex-direction: column;
+.topbar__members-btn {
+  flex: none;
+  min-height: var(--ll-hit);
+  padding: 0 10px;
+  border: 0;
+  background: none;
+  color: var(--ll-ink);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 3px 8px 4px 9px / 8px 3px 9px 4px;
+  transition: background-color var(--ll-dur-fade) var(--ll-ease-out);
 }
 
+.topbar__members-btn[aria-expanded="true"] {
+  background-color: var(--ll-hi-select);
+}
+
+@media (hover: hover) {
+  .topbar__members-btn:hover {
+    background-color: var(--ll-hi-select);
+  }
+}
+
+/* 新建房间：在便笺簿的第一行。 */
 .room-create {
   padding: 12px;
 }
 
+/* 展开后的输入表单是一张压在便笺簿上的小纸条。 */
 .room-create__form {
+  --ll-stock: var(--ll-slip);
+  --ll-sheet-shadow: var(--ll-shadow-slip);
+  --ll-tex-paper: var(--ll-tex-fibre), var(--ll-tex-slip), var(--ll-tex-cloud);
+  --ll-tex-paper-size: 240px 240px, 128px 128px, 720px 720px;
+  --ll-tilt: 0.4deg;
+
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  gap: 10px;
+  padding: 16px 14px 12px;
+  border-radius: 1px;
 }
 
 .room-create__actions {
@@ -199,54 +308,71 @@
 
 .room-create__err {
   margin: 0;
+  color: var(--ll-red);
   font-size: 13px;
-  color: var(--danger);
+  line-height: 1.5;
 }
 
 .empty-list-copy {
-  margin: 16px 16px 24px;
+  margin: 12px 16px 20px;
+  color: var(--ll-pencil-text);
   font-size: 14px;
   line-height: 1.6;
-  color: var(--muted);
   text-align: center;
 }
 
+/* 房间清单：一行一个房间，行与行之间是一条蓝色的手绘线。 */
 .room-list {
   list-style: none;
   margin: 0;
-  padding: 0 8px 16px;
+  padding: 0 2px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
 }
 
 .room-row {
+  position: relative;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 4px;
-  min-height: 68px;
-  padding: 10px 12px;
-  border-radius: 8px;
+  gap: 3px;
+  min-height: 64px;
+  padding: 10px 10px 12px;
+  border-radius: 6px;
   text-decoration: none;
-  color: inherit;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  transition: background-color 160ms ease, border-color 160ms ease;
+  color: var(--ll-ink);
+  transition: background-color var(--ll-dur-fade) var(--ll-ease-out);
 }
 
-.rail .room-row {
-  background: transparent;
-  border-color: transparent;
+.room-row::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: -1px;
+  height: 5px;
+  pointer-events: none;
+  background-color: var(--ll-rule-blue);
+  opacity: 0.85;
+  -webkit-mask: url("../looseleaf/materials/edge/edge-h-3.svg") center / 96px 5px repeat-x;
+  mask: url("../looseleaf/materials/edge/edge-h-3.svg") center / 96px 5px repeat-x;
 }
 
-.room-row:hover {
-  background: var(--hover);
+li:last-child > .room-row::after {
+  display: none;
 }
 
+@media (hover: hover) {
+  .room-row:hover {
+    background-color: var(--ll-hi-select);
+    border-radius: 3px 8px 4px 9px / 8px 3px 9px 4px;
+  }
+}
+
+/* 当前房间被荧光笔擦过。 */
 .room-row.is-active {
-  background: var(--pine-tint);
-  border-color: var(--pine-line);
+  background-color: var(--ll-hi-select);
+  border-radius: 3px 8px 4px 9px / 8px 3px 9px 4px;
 }
 
 .room-row__top,
@@ -266,48 +392,56 @@
 }
 
 .room-row__name {
+  color: var(--ll-ink);
   font-size: 15px;
+  font-weight: 700;
   line-height: 1.5;
-  font-weight: 600;
-  color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.room-row.is-active .room-row__name {
+  font-weight: 700;
 }
 
 .room-row__time {
+  flex: none;
+  color: var(--ll-pencil-text);
   font-size: 12px;
   line-height: 1.4;
-  color: var(--muted);
-  flex-shrink: 0;
+  font-variant-numeric: tabular-nums lining-nums;
 }
 
 .room-row__preview {
-  font-size: 14px;
-  line-height: 1.5;
-  color: var(--ink-2);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   min-width: 0;
   flex: 1;
+  overflow: hidden;
+  color: var(--ll-ink-soft);
+  font-size: 14px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
+/* 有没读的消息：一小点陶土色。 */
 .unread-dot {
+  flex: none;
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--pine);
-  flex-shrink: 0;
+  background-color: var(--ll-marker);
 }
 
-/* Room page container (Section 3.3) */
+/* ================================================================== */
+/* 房间页                                                              */
+/* ================================================================== */
+
 .room-page {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  background: var(--canvas);
   position: relative;
 }
 
@@ -317,6 +451,10 @@
   right: 0;
   top: var(--app-offset-top, 0px);
   height: var(--app-height, 100dvh);
+  padding: 0 8px;
+  background-color: var(--ll-desk);
+  background-image: var(--ll-desk-vignette), var(--ll-tex-linen);
+  background-size: 100% 100%, 160px 160px;
 }
 
 .room-desktop-split {
@@ -326,64 +464,123 @@
   width: 100%;
 }
 
+/*
+ * 中栏是一张卡片纸：顶栏、聊天、输入区都在这一张纸上。
+ * 手机上纸的左右各露 8px 桌垫，一直铺到屏幕底；电脑上顶边贴一条和纸胶带。
+ */
 .room-center {
+  --ll-stock: var(--ll-card);
+  --ll-sheet-shadow: var(--ll-shadow-card);
+  --ll-tex-paper: var(--ll-tex-fibre), var(--ll-tex-slip), var(--ll-tex-cloud);
+  --ll-tex-paper-size: 240px 240px, 128px 128px, 720px 720px;
+
+  position: relative;
+  isolation: isolate;
   flex: 1;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  position: relative;
+  border-radius: 1px;
 }
 
-/* Top banners (Section 4.7) */
+@media (min-width: 1024px) {
+  .room-page--mobile {
+    position: static;
+    height: auto;
+    padding: 0;
+    background: none;
+  }
+
+  .room-center::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: -10px;
+    z-index: var(--ll-z-prop);
+    width: 88px;
+    height: 20px;
+    margin-left: -44px;
+    pointer-events: none;
+    rotate: 1.2deg;
+    background: url("../looseleaf/materials/prop/tape-washi-dots.svg") center / contain no-repeat;
+  }
+
+  .topbar--room {
+    height: auto;
+    padding: 14px 14px 2px 18px;
+  }
+
+  .topbar__title {
+    font-size: 20px;
+  }
+}
+
+/* 顶栏在手机上落在桌面上，所以标题直接是桌上的墨字。 */
+.room-page--mobile > .topbar {
+  height: 52px;
+  margin-bottom: 4px;
+}
+
+/* ================================================================== */
+/* 横幅                                                                */
+/* ================================================================== */
+
+/* 断线、额度这类临时提示：贴在纸上的一张纸条，状态恢复后自己收起。 */
 .status-banner {
-  min-height: 36px;
-  padding: 6px 12px;
-  font-size: 14px;
-  line-height: 1.5;
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  border-bottom: 1px solid transparent;
-  flex-shrink: 0;
+  min-height: 40px;
+  margin: 6px 14px 0;
+  padding: 6px 12px;
+  border-radius: 3px 8px 4px 9px / 8px 3px 9px 4px;
+  color: var(--ll-ink);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.45;
 }
 
 .status-banner--warn {
-  background: var(--warn-bg);
-  color: var(--warn);
-  border-bottom-color: var(--warn-line);
+  background-color: var(--ll-hi-select);
 }
 
 .status-banner--ok {
-  background: var(--pine-tint);
-  color: var(--pine);
-  border-bottom-color: var(--pine-line);
+  background-color: color-mix(in srgb, var(--ll-green) 18%, transparent);
+  color: var(--ll-check-ink);
 }
 
 .status-banner--dismissible {
   justify-content: space-between;
-  padding-right: 4px;
+  padding-right: 2px;
 }
 
 .status-banner__close {
-  min-width: 44px;
-  min-height: 44px;
+  flex: none;
+  min-width: var(--ll-hit);
+  min-height: var(--ll-hit);
+  padding: 0;
   border: 0;
-  background: transparent;
+  background: none;
   color: inherit;
-  font-size: 18px;
+  font-size: 20px;
+  line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 8px;
-  flex-shrink: 0;
+  border-radius: 3px 8px 4px 9px / 8px 3px 9px 4px;
 }
 
 .status-banner__close:hover {
-  background: rgba(31, 37, 33, 0.06);
+  background-color: rgb(var(--ll-shade) / 0.08);
 }
 
-/* Timeline */
+/* ================================================================== */
+/* 时间线                                                              */
+/* ================================================================== */
+
 .timeline-shell {
   flex: 1;
   min-height: 0;
@@ -392,12 +589,15 @@
   flex-direction: column;
 }
 
+/* 左右各留 16px：气泡的墨线和尾巴会伸出自己的盒子，不能被滚动容器裁掉。 */
 .timeline {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior-y: contain;
-  padding: 12px 12px 20px;
+  padding: 6px 16px 18px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ll-pencil-mark) transparent;
 }
 
 .timeline__inner {
@@ -407,41 +607,91 @@
 }
 
 .timeline__older-status {
-  margin: 0 0 12px;
+  margin: 0 0 8px;
   text-align: center;
+  color: var(--ll-pencil-text);
   font-size: 12px;
-  color: var(--muted);
+  line-height: 1.4;
 }
 
 .timeline__older-wrap {
   display: flex;
   justify-content: center;
-  margin-bottom: 8px;
+  margin-bottom: 4px;
 }
 
-.time-divider,
-.system-event {
-  text-align: center;
-  font-size: 12px;
+/* 时间分隔：一行铅笔小字，两边各一条手绘铅笔线。 */
+.time-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 18px 0 4px;
+  color: var(--ll-pencil-text);
+  font-size: 13px;
   line-height: 1.4;
-  color: var(--muted);
-  margin: 14px 0;
-  padding: 0 8px;
+  font-variant-numeric: tabular-nums lining-nums;
 }
 
-.empty-room {
-  padding: 48px 16px;
+.time-divider::before,
+.time-divider::after {
+  content: "";
+  flex: 1;
+  height: 5px;
+  background-color: var(--ll-pencil);
+  opacity: 0.75;
+  -webkit-mask: url("../looseleaf/materials/edge/edge-h-1.svg") center / 96px 5px repeat-x;
+  mask: url("../looseleaf/materials/edge/edge-h-1.svg") center / 96px 5px repeat-x;
+}
+
+.timeline__inner > :first-child .time-divider {
+  margin-top: 8px;
+}
+
+/* 系统事件：「阿周 加入了房间」，页边的一行小注。 */
+.system-event {
+  margin: 10px 0;
+  padding: 0 8px;
   text-align: center;
+  color: var(--ll-pencil-text);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+/* 空房间：一截铅笔在打招呼，下面两句话。 */
+.empty-room {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 36px 16px 40px;
+  text-align: center;
+}
+
+.empty-room::before {
+  content: "";
+  width: 96px;
+  height: 96px;
+  margin-bottom: 10px;
+  background: url("../looseleaf/materials/mascot/wave-88.svg") center / contain no-repeat;
+  filter: var(--ll-drop-sticker);
 }
 
 .empty-room__line {
-  margin: 0 0 6px;
+  margin: 0;
+  color: var(--ll-pencil-text);
   font-size: 14px;
-  line-height: 1.6;
-  color: var(--muted);
+  line-height: 1.7;
 }
 
-/* Message bubbles (Sections 4.2, 4.3, 4.4) */
+/* ================================================================== */
+/* 对话                                                                */
+/* ================================================================== */
+
+/*
+ * 别人的话：黑墨水勾出的气泡，左下带一个小尾巴。
+ * 我的话：蓝墨水勾出的气泡，右下带尾巴，字也是蓝的。
+ * 每个气泡按它在时间线里的位置轮换四张图，免得所有气泡一个模子。
+ */
 .msg-row {
   display: flex;
   align-items: flex-start;
@@ -450,7 +700,7 @@
 }
 
 .msg-row.is-grouped {
-  margin-top: 4px;
+  margin-top: 7px;
 }
 
 .msg-row--self {
@@ -460,7 +710,7 @@
 
 .msg-avatar-spacer {
   width: 32px;
-  flex-shrink: 0;
+  flex: none;
 }
 
 .msg-other-col {
@@ -475,26 +725,30 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-bottom: 4px;
+  margin-bottom: 3px;
   max-width: 100%;
 }
 
 .msg-author__name {
+  color: var(--ll-ink-soft);
   font-size: 13px;
+  font-weight: 700;
   line-height: 1.45;
-  color: var(--ink-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .bubble {
-  padding: 9px 12px;
-  font-size: 16px;
-  line-height: 1.6;
-  color: var(--ink);
-  max-width: 78%;
+  --ll-frame-pad: 16px;
+  --ll-frame-slice: 36;
+
   min-width: 0;
+  max-width: 78%;
+  padding: 8px 12px 9px;
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1.6;
 }
 
 .msg-other-col .bubble {
@@ -502,19 +756,37 @@
 }
 
 .bubble--other {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 4px 12px 12px 12px;
+  --ll-frame: url("../looseleaf/materials/frame/bubble-other-1-rest.svg");
+  color: var(--ll-ink);
 }
 
 .bubble--self {
-  background: var(--self);
-  border: 1px solid var(--self-line);
-  border-radius: 12px 4px 12px 12px;
+  --ll-frame: url("../looseleaf/materials/frame/bubble-self-1-rest.svg");
+  color: var(--ll-ink-you);
 }
 
-.bubble--self.is-sending {
-  opacity: 0.6;
+.timeline__inner > :nth-child(4n + 2) .bubble--other {
+  --ll-frame: url("../looseleaf/materials/frame/bubble-other-2-rest.svg");
+}
+
+.timeline__inner > :nth-child(4n + 3) .bubble--other {
+  --ll-frame: url("../looseleaf/materials/frame/bubble-other-3-rest.svg");
+}
+
+.timeline__inner > :nth-child(4n) .bubble--other {
+  --ll-frame: url("../looseleaf/materials/frame/bubble-other-4-rest.svg");
+}
+
+.timeline__inner > :nth-child(4n + 2) .bubble--self {
+  --ll-frame: url("../looseleaf/materials/frame/bubble-self-2-rest.svg");
+}
+
+.timeline__inner > :nth-child(4n + 3) .bubble--self {
+  --ll-frame: url("../looseleaf/materials/frame/bubble-self-3-rest.svg");
+}
+
+.timeline__inner > :nth-child(4n) .bubble--self {
+  --ll-frame: url("../looseleaf/materials/frame/bubble-self-4-rest.svg");
 }
 
 .bubble__text {
@@ -523,100 +795,129 @@
   word-break: break-word;
 }
 
-.ask-tag {
-  display: inline-block;
-  margin-bottom: 6px;
-  padding: 2px 6px;
-  border-radius: 4px;
-  background: var(--pine-tint);
-  color: var(--pine);
-  font-size: 12px;
-  line-height: 1.4;
-  font-weight: 500;
+/*
+ * 已经确认为结论的消息：气泡右侧盖一枚「已确认」的章。
+ * 章骑在气泡的右边缘上，这一行给章让出位置，所以章不会压住被拍板的这句话。
+ */
+.msg-row:has(.bubble__stamp) {
+  padding-right: 92px;
 }
 
-.bubble--self .ask-tag {
-  background: var(--surface);
-  border: 1px solid var(--pine-line);
+/* 章压进气泡的那一小段落在加宽的右内边距里，不碰字。 */
+.bubble.is-confirmed {
+  padding-right: 24px;
+}
+
+.bubble__stamp {
+  --ll-stamp-scale: 0.7;
+
+  position: absolute;
+  right: -88px;
+  top: 50%;
+  translate: 0 -50%;
+}
+
+/* 还在路上：字先淡着。 */
+.bubble--self.is-sending {
+  opacity: 0.6;
 }
 
 .msg-pending-label {
+  flex: none;
+  margin-bottom: 6px;
+  color: var(--ll-pencil-text);
   font-size: 12px;
-  color: var(--muted);
-  margin-bottom: 4px;
-  flex-shrink: 0;
+  line-height: 1.4;
 }
 
 .msg-retry-btn {
-  min-height: 44px;
+  flex: none;
+  min-height: var(--ll-hit);
   padding: 0 8px;
   border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--danger);
-  font-size: 12px;
-  font-weight: 500;
-  flex-shrink: 0;
+  background: none;
+  color: var(--ll-red);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.3;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  border-radius: 3px 8px 4px 9px / 8px 3px 9px 4px;
 }
 
-.msg-retry-btn:hover {
-  background: var(--danger-bg);
-}
+/* ================================================================== */
+/* AI 的回复                                                           */
+/* ================================================================== */
 
-/* AI message block (Section 4.5) */
+/*
+ * AI 交出来的是一页通栏的纸条，压在这张纸上，略略歪一点。
+ * 抬头用铅笔小字写明是谁问的、几点；正文是墨字。
+ */
 .ai-block {
+  --ll-stock: var(--ll-slip);
+  --ll-sheet-shadow: var(--ll-shadow-slip);
+  --ll-tex-paper: var(--ll-tex-fibre), var(--ll-tex-slip), var(--ll-tex-cloud);
+  --ll-tex-paper-size: 240px 240px, 128px 128px, 720px 720px;
+  --ll-tilt: -0.25deg;
+
+  position: relative;
+  isolation: isolate;
   width: 100%;
-  margin: 16px 0;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-left: 3px solid var(--pine);
-  border-radius: 2px 8px 8px 2px;
-  overflow: hidden;
+  margin: 18px 0;
+  color: var(--ll-ink);
+  border-radius: 1px;
 }
 
+/* 回复失败：同一张纸条换成红笔框，左侧一道红。 */
 .ai-block--failed {
-  background: var(--danger-bg);
-  border-color: var(--danger-line);
-  border-left-color: var(--danger);
+  --ll-tilt: 0deg;
+}
+
+.ai-block--failed::before {
+  background: none;
+  box-shadow: none;
+  rotate: none;
+  border: 12px solid transparent;
+  border-image: url("../looseleaf/materials/frame/alert-destructive-rest.svg") 24 fill / 12px stretch;
 }
 
 .ai-block__head {
-  background: var(--ai-head);
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--line);
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  padding: 12px 14px 0;
+  color: var(--ll-pencil-text);
   font-size: 13px;
   line-height: 1.45;
-}
-
-.ai-block--failed .ai-block__head {
-  background: var(--danger-bg);
-  border-bottom-color: var(--danger-line);
 }
 
 .ai-block__title {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  flex-shrink: 0;
-  color: var(--ink-2);
-}
-
-.ai-block__title--danger {
-  color: var(--danger);
-  font-weight: 600;
+  flex: none;
+  min-width: 0;
 }
 
 .ai-block__label {
-  font-weight: 600;
-  color: var(--pine);
+  color: var(--ll-ink);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.ai-block__title--danger {
+  color: var(--ll-red);
+  font-weight: 700;
 }
 
 .ai-block__skill {
-  color: var(--ink-2);
+  color: var(--ll-ink-soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ai-block__meta {
@@ -625,7 +926,7 @@
   justify-content: flex-end;
   gap: 4px;
   min-width: 0;
-  color: var(--muted);
+  font-variant-numeric: tabular-nums lining-nums;
 }
 
 .ai-block__reply-to {
@@ -636,45 +937,82 @@
 }
 
 .ai-block__time {
-  flex-shrink: 0;
+  flex: none;
   white-space: nowrap;
 }
 
 .ai-block__streaming {
-  color: var(--pine);
-  font-weight: 500;
-  flex-shrink: 0;
+  flex: none;
+  color: var(--ll-ink);
+  font-weight: 700;
 }
 
 .ai-block__body {
-  padding: 12px;
+  position: relative;
+  padding: 6px 14px 13px;
   font-size: 16px;
   line-height: 1.7;
-  color: var(--ink);
 }
 
 .ai-block__waiting {
-  margin: 0;
+  margin: 4px 0;
+  color: var(--ll-pencil-text);
   font-size: 14px;
-  color: var(--muted);
+  line-height: 1.6;
 }
 
 .ai-block__footnote {
   margin: 10px 0 0;
+  color: var(--ll-pencil-text);
   font-size: 12px;
   line-height: 1.5;
-  color: var(--muted);
+}
+
+/* 回复失败时，抬头前面是一截不好意思的铅笔。 */
+.ai-block--failed .ai-block__head::before {
+  content: "";
+  flex: none;
+  width: 36px;
+  height: 36px;
+  margin: -6px 2px -8px -6px;
+  background: url("../looseleaf/materials/mascot/oops-40.svg") center / contain no-repeat;
+  filter: var(--ll-drop-sticker);
 }
 
 .ai-block__error {
   margin: 8px 0 0;
+  color: var(--ll-red);
   font-size: 14px;
   line-height: 1.55;
-  color: var(--danger);
+}
+
+.ai-proposal {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--pine-line);
+  border-radius: 6px;
+  background: var(--pine-tint);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.ai-proposal p {
+  min-width: 0;
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.ai-proposal__detail {
+  color: var(--ink-2);
 }
 
 .ai-block__actions {
-  margin-top: 8px;
+  position: relative;
+  margin-top: 4px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -688,7 +1026,10 @@
   gap: 8px;
 }
 
-/* Markdown typography inside AI block (Section 4.5) */
+/* ================================================================== */
+/* Markdown 正文                                                       */
+/* ================================================================== */
+
 .md-body > :first-child {
   margin-top: 0;
 }
@@ -704,65 +1045,114 @@
 
 .md-body h1,
 .md-body h2 {
+  margin: 16px 0 8px;
+  color: var(--ll-ink);
   font-size: 18px;
+  font-weight: 700;
   line-height: 1.4;
-  font-weight: 600;
-  margin: 14px 0 8px;
 }
 
 .md-body h3,
 .md-body h4,
 .md-body h5,
 .md-body h6 {
+  margin: 14px 0 6px;
+  color: var(--ll-ink);
   font-size: 16px;
+  font-weight: 700;
   line-height: 1.45;
-  font-weight: 600;
-  margin: 12px 0 6px;
 }
 
 .md-body ul,
 .md-body ol {
   margin: 0 0 10px;
-  padding-left: 22px;
+  padding-left: 1.5em;
 }
 
 .md-body li {
   margin-bottom: 4px;
 }
 
+.md-body li > p {
+  margin-bottom: 0;
+}
+
+/* 任务清单：勾选框是手绘的，勾掉的那一行被红铅笔划掉。 */
+.md-body li.task-list-item {
+  list-style: none;
+  margin-left: -1.5em;
+}
+
+.md-body li.task-list-item > input {
+  appearance: none;
+  display: inline-block;
+  width: 26px;
+  height: 26px;
+  margin: -4px 2px 0 -4px;
+  vertical-align: middle;
+  background: url("../looseleaf/materials/frame/check-rest.svg") center / contain no-repeat;
+}
+
+.md-body li.task-list-item > input:checked {
+  background-image: url("../looseleaf/materials/frame/check-checked.svg");
+}
+
+.md-body li.task-list-item:has(> input:checked) {
+  color: var(--ll-ink-muted);
+}
+
+/* 引用：左边一道陶土马克笔的竖条。 */
 .md-body blockquote {
+  position: relative;
   margin: 10px 0;
-  padding: 2px 0 2px 12px;
-  border-left: 2px solid var(--pine-line);
-  color: var(--ink-2);
+  padding: 2px 0 2px 18px;
+  color: var(--ll-ink-soft);
+}
+
+.md-body blockquote::before {
+  content: "";
+  position: absolute;
+  inset: 2px auto 2px 0;
+  width: 8px;
+  background-color: var(--ll-marker);
+  opacity: 0.8;
+  -webkit-mask: url("../looseleaf/materials/rule/quote-a.svg") center / 100% 100% no-repeat;
+  mask: url("../looseleaf/materials/rule/quote-a.svg") center / 100% 100% no-repeat;
+}
+
+/* 列表的圆点是陶土色的一小点。 */
+.md-body li::marker {
+  color: var(--ll-marker);
+  font-weight: 700;
 }
 
 .md-body code {
-  font-family: var(--mono);
+  padding: 1px 5px;
+  border-radius: 4px;
+  background-color: color-mix(in srgb, var(--ll-paper-shade) 75%, transparent);
+  color: var(--ll-ink);
+  font-family: var(--ll-font-mono);
   font-size: 14px;
   line-height: 1.5;
-  background: var(--rail);
-  padding: 1px 4px;
-  border-radius: 4px;
 }
 
 .md-body pre {
   margin: 10px 0;
   padding: 10px 12px;
-  background: var(--rail);
-  border: 1px solid var(--line);
-  border-radius: 6px;
   overflow-x: auto;
-  font-family: var(--mono);
+  border-radius: 3px;
+  background-color: color-mix(in srgb, var(--ll-paper-shade) 75%, transparent);
+  font-family: var(--ll-font-mono);
   font-size: 14px;
   line-height: 1.5;
 }
 
 .md-body pre code {
-  background: transparent;
   padding: 0;
+  background: none;
 }
 
+/* 表格：行与行之间是手绘线，没有竖线。 */
 .md-table-wrap {
   width: 100%;
   overflow-x: auto;
@@ -770,85 +1160,133 @@
 }
 
 .md-body table {
-  border-collapse: collapse;
   width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: 14px;
   line-height: 1.5;
 }
 
 .md-body th,
 .md-body td {
-  border: 1px solid var(--line);
-  padding: 6px 8px;
+  padding: 6px 8px 8px;
+  border: 0;
   text-align: left;
   vertical-align: top;
 }
 
-.md-body th {
-  background: var(--rail);
-  font-weight: 600;
+/* 表头和每一行下面各是一条手绘铅笔线（画在单元格自己的下边框上）。 */
+.md-body thead th {
+  font-weight: 700;
+  border-bottom: 7px solid transparent;
+  border-image: url("../looseleaf/materials/rule/table-head.svg") 0 400 12 400 / 0 0 7px / 0 stretch;
+}
+
+.md-body tbody td,
+.md-body tbody th {
+  border-bottom: 5px solid transparent;
+  border-image: url("../looseleaf/materials/rule/table.svg") 0 400 8 400 / 0 0 5px / 0 stretch;
+}
+
+.md-body tr:last-child > td,
+.md-body tr:last-child > th {
+  border-bottom-width: 0;
+  border-image: none;
+  padding-bottom: 6px;
 }
 
 .md-body hr {
+  height: 5px;
+  margin: 16px 0;
   border: 0;
-  border-top: 1px solid var(--line);
-  margin: 12px 0;
+  background-color: var(--ll-pencil);
+  opacity: 0.75;
+  -webkit-mask: url("../looseleaf/materials/edge/edge-h-2.svg") center / 96px 5px repeat-x;
+  mask: url("../looseleaf/materials/edge/edge-h-2.svg") center / 96px 5px repeat-x;
+}
+
+.md-body a {
+  color: var(--ll-link);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.md-body a:hover {
+  color: var(--ll-link-hover);
 }
 
 .md-img-alt {
-  color: var(--muted);
+  color: var(--ll-pencil-text);
   font-size: 14px;
 }
 
-/* Floating "new messages" button */
+/* ================================================================== */
+/* 浮层与小部件                                                        */
+/* ================================================================== */
+
+/* 「有新消息」：纸角上翻起的一张小纸条。 */
 .new-msg-pill {
   position: absolute;
-  right: 16px;
+  right: 18px;
   bottom: 12px;
-  min-height: 44px;
+  min-height: 40px;
+  margin: 2px 12px;
   padding: 0 14px;
-  border-radius: 8px;
-  border: 1px solid var(--pine-line);
-  background: var(--surface);
-  color: var(--pine);
+  border: 0;
+  border-radius: 3px 8px 4px 9px / 8px 3px 9px 4px;
+  background-color: var(--ll-slip);
+  box-shadow: var(--ll-shadow-lift);
+  color: var(--ll-ink);
+  font-family: inherit;
   font-size: 14px;
-  font-weight: 500;
-  box-shadow: 0 -6px 20px rgba(31, 37, 33, 0.1);
+  font-weight: 700;
+  line-height: 1.2;
+  animation: ll-pop var(--ll-dur-pop) var(--ll-ease-pop) both;
 }
 
-/* Interception overlay (Section 4.8) */
+/* 被移出房间、加载失败：一截铅笔摊手，下面一张纸条说明下一步。 */
 .interception {
   flex: 1;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 14px;
   padding: 24px 16px;
-  background: var(--canvas);
+}
+
+.interception::before {
+  content: "";
+  width: 96px;
+  height: 96px;
+  background: url("../looseleaf/materials/mascot/shrug-88.svg") center / contain no-repeat;
+  filter: var(--ll-drop-sticker);
 }
 
 .interception__card {
+  --ll-stock: var(--ll-slip);
+  --ll-sheet-shadow: var(--ll-shadow-slip);
+  --ll-tex-paper: var(--ll-tex-fibre), var(--ll-tex-slip), var(--ll-tex-cloud);
+  --ll-tex-paper-size: 240px 240px, 128px 128px, 720px 720px;
+  --ll-tilt: 0.3deg;
+
+  position: relative;
+  isolation: isolate;
   width: 100%;
   max-width: 360px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 12px;
   padding: 24px 20px;
-  text-align: center;
   display: flex;
   flex-direction: column;
   gap: 16px;
+  text-align: center;
+  border-radius: 1px;
 }
 
 .interception__title {
   margin: 0;
+  color: var(--ll-ink);
   font-size: 18px;
+  font-weight: 700;
   line-height: 1.4;
-  font-weight: 600;
-  color: var(--ink);
-}
-
-@media (min-width: 1024px) {
-  .timeline {
-    padding: 16px 24px 24px;
-  }
 }

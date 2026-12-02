@@ -1,21 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { Message } from "../api/types";
+import { BrandMark } from "../components/BrandMark";
 import { Composer } from "../components/Composer";
-import { RoomContent, type RoomSurface } from "../components/RoomContent";
+import type { RoomSurface } from "../components/RoomContent";
+import { RoomStudio } from "../components/RoomStudio";
 import { RoomPanel } from "../components/RoomPanel";
 import { Timeline } from "../components/Timeline";
 import { navigate } from "../lib/router";
 import { formatErrorMessage } from "../lib/validation";
+import { useConfirmations } from "../looseleaf/useConfirmations";
 import { useApp } from "../state/AppContext";
 import { useRoom } from "../state/useRoom";
 
 type RoomPageProps = {
   roomId: string;
   isDesktop: boolean;
+  studio?: boolean;
 };
 
-export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
+export function RoomPage({ roomId, isDesktop, studio = false }: RoomPageProps) {
   const {
     me,
     skills,
@@ -31,6 +35,7 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
     members,
     messages,
     contentRevision,
+    liveEdits,
     pendingMessages,
     hasMore,
     loadingMore,
@@ -44,6 +49,7 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
     retryPendingMessage,
     stopAi,
     retryAi,
+    approveAiProposal,
     renameRoom,
     changeMemberRole,
     removeMember,
@@ -53,10 +59,17 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelTab, setPanelTab] = useState<"members" | "invites">("members");
   const [retryNotice, setRetryNotice] = useState<string | null>(null);
-  const [pane, setPane] = useState<"chat" | "operations">("chat");
   const [surface, setSurface] = useState<RoomSurface>(null);
   const [confirmedMessage, setConfirmedMessage] = useState<string>();
   const [confirmationError, setConfirmationError] = useState("");
+
+  // 哪些消息已经被确认为结论：气泡上盖「已确认」的章。个人对话没有聊天笔记，不读。
+  const handleConfirmationsError = useCallback((error: unknown) => setRetryNotice(formatErrorMessage(error)), []);
+  const { confirmed: confirmedIds, fresh: freshConfirmed, markConfirmed } = useConfirmations(
+    room && !room.privateChat ? room.id : null,
+    contentRevision,
+    handleConfirmationsError,
+  );
 
   const timelineScrollRef = useRef<HTMLDivElement | null>(null);
   const isNearBottomRef = useRef(true);
@@ -91,7 +104,6 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
   }, []);
 
   function openSource(id: string) {
-    setPane("chat");
     const target = document.getElementById(`message-${id}`);
     if (!target) {
       setSurface({ view: "source", id });
@@ -104,19 +116,29 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
     });
   }
 
-  async function messageAction(message: Message, action: "start" | "confirm") {
+  async function messageAction(message: Message, action: "start" | "confirm" | "work") {
+    if (action === "work") {
+      if (message.replyTo) setSurface({ view: "work", id: message.replyTo });
+      return;
+    }
     if (action === "start") {
       setSurface({ view: "start", sourceId: message.id, text: message.text });
       return;
     }
     setConfirmationError("");
     setConfirmedMessage(undefined);
-    try { await api.confirm(roomId, message.id);setConfirmedMessage(message.id); }
+    try {
+      await api.confirm(roomId, message.id);
+      setConfirmedMessage(message.id);
+      // 章当场落下并播放动效，不等聊天笔记重读。
+      markConfirmed(message.id);
+    }
     catch (error) { setConfirmationError(formatErrorMessage(error)); }
   }
 
   if (!me) return null;
   const privateChat = Boolean(room?.privateChat);
+  const studioRoom = studio && !privateChat;
   const personalTitle = privateChat && room?.name === "新对话"
     ? messages.find(item => item.kind === "user")?.text.trim().slice(0, 32) : undefined;
 
@@ -132,11 +154,92 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
         : "你已不在这个房间，或房间不存在"
     : "";
 
+  const chat = room && role ? <div className="room-chat-layer">
+      {connectionStatus === "reconnecting" ? (
+        <div className="status-banner status-banner--warn" role="status">
+          连接断开了，正在重连…
+        </div>
+      ) : connectionStatus === "reconnected" ? (
+        <div className="status-banner status-banner--ok" role="status">
+          已重新连接
+        </div>
+      ) : null}
+
+      {globalQuotaBannerVisible && (!privateChat || me.model.source !== "own") ? (
+        <div className="status-banner status-banner--warn status-banner--dismissible" role="status">
+          <span>今天全站的共享 AI 额度用完了，明天恢复。</span>
+          <button
+            type="button"
+            className="status-banner__close"
+            aria-label="关闭全站额度提示"
+            onClick={dismissGlobalQuotaBanner}
+          >
+            ×
+          </button>
+        </div>
+      ) : null}
+
+      {retryNotice ? (
+        <div className="status-banner status-banner--warn status-banner--dismissible" role="alert">
+          <span>{retryNotice}</span>
+          <button
+            type="button"
+            className="status-banner__close"
+            aria-label="关闭提示"
+            onClick={() => setRetryNotice(null)}
+          >
+            ×
+          </button>
+        </div>
+      ) : null}
+
+      <span className="sr-only" role="status">{confirmedMessage ? "已加入聊天笔记的已确认事项。" : ""}</span>
+      {confirmationError && <p className="status-banner status-banner--warn" role="alert">{confirmationError}</p>}
+      <Timeline
+        roomId={room.id}
+        ownerId={room.ownerId}
+        myUserId={me.id}
+        myRole={role}
+        messages={messages}
+        pendingMessages={pendingMessages}
+        skills={skills}
+        hasMore={hasMore}
+        loadingMore={loadingMore}
+        hasStreamingAi={streamingAiMessage !== null}
+        scrollRef={timelineScrollRef}
+        isNearBottomRef={isNearBottomRef}
+        onLoadOlder={loadOlderMessages}
+        onRetryPending={(cid) => void retryPendingMessage(cid)}
+        onRetryAi={handleRetryAi}
+        onApproveAi={privateChat ? undefined : approveAiProposal}
+        onOpenInvites={openInvites}
+        privateChat={privateChat}
+        compactFeed={studioRoom}
+        confirmedMessageId={confirmedMessage}
+        confirmedIds={confirmedIds}
+        freshConfirmed={freshConfirmed}
+        onAction={privateChat ? undefined : (message, action) => void messageAction(message, action)}
+      />
+
+      <Composer
+        me={me}
+        role={role}
+        skills={skills}
+        isDesktop={isDesktop}
+        privateChat={privateChat}
+        streamingAiMessage={streamingAiMessage}
+        stoppingId={stoppingId}
+        onStopAi={stopAi}
+        onSend={sendMessage}
+        onFocusInput={handleFocusInput}
+      />
+  </div> : null;
+
   return (
-    <div className={`room-page${isDesktop ? "" : " room-page--mobile"}`}>
+    <div className={`room-page${isDesktop ? "" : " room-page--mobile"}${studioRoom ? " room-page--studio" : ""}`}>
       <header className="topbar topbar--room">
         <div className="topbar__left">
-          {!isDesktop ? (
+          {!isDesktop || studioRoom ? (
             <button
               type="button"
               className="icon-btn"
@@ -154,12 +257,15 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
               </svg>
             </button>
           ) : null}
-          <h1 className="topbar__title">{personalTitle || room?.name || "房间"}</h1>
+          {studioRoom && isDesktop && <div className="studio-brand"><BrandMark /></div>}
+          <h1 className={`topbar__title${studioRoom ? " studio-room-title" : ""}`}>{personalTitle || room?.name || "房间"}</h1>
         </div>
 
         {room && !revoked && privateChat && !isDesktop ? <button type="button" className="btn btn--ghost btn--compact"
           onClick={() => navigate("/settings")}>设置</button> : room && !revoked && !privateChat ? (
           <div className="topbar__actions">
+            {studioRoom && <button type="button" className="btn btn--ghost btn--compact"
+              onClick={() => navigate("/settings")}>设置</button>}
             {role && role !== "viewer" ? (
               // 邀请是把人拉进房间的唯一途径，必须在顶栏直接可见，不能藏在成员面板的标签里
               <button type="button" className="topbar__invite-btn" onClick={openInvites}>
@@ -215,100 +321,16 @@ export function RoomPage({ roomId, isDesktop }: RoomPageProps) {
       ) : (
         <div className="room-desktop-split">
           <div className="room-center">
-            {!privateChat && <nav className="room-content-nav" aria-label="房间内容">
-              <div>
-                <button type="button" className="btn btn--ghost btn--compact" aria-pressed={pane === "chat"}
-                  onClick={() => setPane("chat")}>聊天</button>
-                <button type="button" className="btn btn--ghost btn--compact" aria-pressed={pane === "operations"}
-                  onClick={() => setPane("operations")}>操作</button>
-              </div>
-              {pane === "chat" && <button type="button" className="btn-link" onClick={() => setSurface({ view: "notes" })}>聊天笔记</button>}
-            </nav>}
-            {connectionStatus === "reconnecting" ? (
-              <div className="status-banner status-banner--warn" role="status">
-                连接断开了，正在重连…
-              </div>
-            ) : connectionStatus === "reconnected" ? (
-              <div className="status-banner status-banner--ok" role="status">
-                已重新连接
-              </div>
-            ) : null}
-
-            {globalQuotaBannerVisible ? (
-              <div className="status-banner status-banner--warn status-banner--dismissible" role="status">
-                <span>今天全站的默认额度用完了，明天恢复。</span>
-                <button
-                  type="button"
-                  className="status-banner__close"
-                  aria-label="关闭全站额度提示"
-                  onClick={dismissGlobalQuotaBanner}
-                >
-                  ×
-                </button>
-              </div>
-            ) : null}
-
-            {retryNotice ? (
-              <div className="status-banner status-banner--warn status-banner--dismissible" role="alert">
-                <span>{retryNotice}</span>
-                <button
-                  type="button"
-                  className="status-banner__close"
-                  aria-label="关闭提示"
-                  onClick={() => setRetryNotice(null)}
-                >
-                  ×
-                </button>
-              </div>
-            ) : null}
-
-            <div className="room-chat-layer" hidden={pane === "operations"}>
-            <span className="sr-only" role="status">{confirmedMessage ? "已加入聊天笔记的已确认事项。" : ""}</span>
-            {confirmationError && <p className="status-banner status-banner--warn" role="alert">{confirmationError}</p>}
-            <Timeline
-              roomId={room.id}
-              ownerId={room.ownerId}
-              myUserId={me.id}
-              myRole={role}
-              messages={messages}
-              pendingMessages={pendingMessages}
-              skills={skills}
-              hasMore={hasMore}
-              loadingMore={loadingMore}
-              hasStreamingAi={streamingAiMessage !== null}
-              scrollRef={timelineScrollRef}
-              isNearBottomRef={isNearBottomRef}
-              onLoadOlder={loadOlderMessages}
-              onRetryPending={(cid) => void retryPendingMessage(cid)}
-              onRetryAi={handleRetryAi}
-              onOpenInvites={openInvites}
-              privateChat={privateChat}
-              confirmedMessageId={confirmedMessage}
-              onAction={privateChat ? undefined : (message, action) => void messageAction(message, action)}
-            />
-
-            <Composer
-              me={me}
-              role={role}
-              skills={skills}
-              isDesktop={isDesktop}
-              privateChat={privateChat}
-              streamingAiMessage={streamingAiMessage}
-              stoppingId={stoppingId}
-              onStopAi={stopAi}
-              onSend={sendMessage}
-              onFocusInput={handleFocusInput}
-            />
-            </div>
-            {!privateChat && <RoomContent roomId={roomId} operationsOpen={pane === "operations"} surface={surface}
-              open={setSurface} onOperations={() => setPane("operations")} onSource={openSource}
-              canWrite={role !== "viewer"} revision={contentRevision} />}
+            {studioRoom ? <RoomStudio roomId={room.id} roomName={room.name} liveEdits={liveEdits} me={me} skills={skills} isDesktop={isDesktop}
+              connected={connectionStatus !== "reconnecting"} canWrite={role !== "viewer"} revision={contentRevision}
+              surface={surface} open={setSurface} onSource={openSource} onChatVisible={handleFocusInput} chat={chat} />
+              : chat}
           </div>
 
           {!privateChat && <RoomPanel
             open={panelOpen}
             initialTab={panelTab}
-            isDesktop={isDesktop}
+            isDesktop={isDesktop && !studioRoom}
             room={room}
             myUserId={me.id}
             myRole={role}

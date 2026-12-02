@@ -1,21 +1,7 @@
-.room-content-nav {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 16px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--line);
-}
-.room-content-nav > div, .private-chat-nav { display: flex; gap: 4px; }
-.room-content-nav button { min-height: 44px; }
-.room-content-nav [aria-pressed="true"] { background: var(--rail); color: var(--pine); font-weight: 650; }
-.private-chat-nav { flex-direction: column; margin-top: 12px; }
+.private-chat-nav { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; }
 .private-chat-nav .room-row { min-height: 42px; }
 .private-chat-start { margin-top: 6px; }
 .room-chat-layer { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
-.room-chat-layer[hidden] { display: none; }
 .chat-message-actions { display: flex; flex-wrap: wrap; gap: 8px 12px; padding: 2px 0 0 42px; }
 .chat-message-actions.is-own-message { padding-inline-start: 0; justify-content: flex-end; }
 .chat-message-actions button, .chat-message-actions span { font-size: 12px; }

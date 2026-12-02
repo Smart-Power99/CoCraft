@@ -103,7 +103,17 @@ export function createRoomRoutes({ auth, rooms, invites, messages, events, model
     }
     if (action === "events" && method === "GET") {
       const after = queryInteger(req.headers["last-event-id"] || (url.searchParams.get("after") ?? "0"), "after");
-      return events.subscribe(roomId, initial, res, after, ai.snapshots(roomId));
+      const edits = !initial.room.private_chat && url.searchParams.get("workEdits") === "1"
+        ? content.liveEdits.list(roomId) : undefined;
+      return events.subscribe(roomId, initial, res, after, ai.snapshots(roomId), edits);
+    }
+    if (action === "workbench") {
+      if (method === "GET") return json(res, 200, { chat: rooms.getWorkbench(roomId, initial.user.id) });
+      if (method === "POST") {
+        await body(emptyInput);
+        const { user } = access();
+        return json(res, 200, { chat: rooms.openWorkbench(roomId, user) });
+      }
     }
     const reply = action?.match(/^ai\/([^/]+)\/(stop|retry)$/);
     if (reply && method === "POST") {
@@ -145,7 +155,7 @@ export function createRoomRoutes({ auth, rooms, invites, messages, events, model
       invites.revoke(room, user.id, inviteId);
       return res.writeHead(204).end();
     }
-    if (!initial.room.private_chat) return content(action, { req, res, body, access, initial });
+    if (!initial.room.private_chat) return content.serve(action, { req, res, body, access, initial });
     fail("not_found");
   };
 }

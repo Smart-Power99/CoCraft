@@ -59,7 +59,7 @@ test("只读成员可以查看和标记已读；写入受角色、字段限制�
   const viewer = await register(app, await createInvite(app, room, owner, "viewer"), "访客");
   const input = { clientId: "room-message-1", text: "示例" };
   expectError(await app.call(room + "/messages", "POST", input, viewer.cookie), 403, "forbidden");
-  expectError(await app.call(room + "/messages", "POST", { ...input, askAi: true }, owner.cookie), 422, "default_model_unavailable");
+  expectError(await app.call(room + "/messages", "POST", { ...input, askAi: true }, owner.cookie), 422, "room_ai_unavailable");
   expectError(await app.call(room + "/messages", "POST", { ...input, text: " " }, owner.cookie), 400, "invalid_input");
   expectError(await app.call(room + "/messages", "POST", { ...input, text: "🎉".repeat(4001) }, owner.cookie), 400, "invalid_input");
   assert.equal((await app.call(room, "GET", undefined, owner.cookie)).data.rev, 2);

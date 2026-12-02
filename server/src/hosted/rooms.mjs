@@ -50,7 +50,11 @@ export function createRooms(db, messages) {
   const membership = db.prepare(activeRoom);
   const oneSummary = db.prepare(summaryInfo + " AND r.id = ?");
   const allSummaries = db.prepare(summaryInfo + " AND r.private_chat = 0 ORDER BY r.updated_at DESC, r.rowid DESC");
-  const chats = db.prepare("SELECT id, name FROM rooms WHERE owner_id = ? AND private_chat = 1 ORDER BY updated_at DESC, rowid DESC");
+  const chats = db.prepare(`SELECT id, name FROM rooms WHERE owner_id = ? AND private_chat = 1
+    AND NOT EXISTS (SELECT 1 FROM room_workbenches WHERE chat_id = rooms.id) ORDER BY updated_at DESC, rowid DESC`);
+  const findWorkbench = db.prepare("SELECT chat_id AS id FROM room_workbenches WHERE room_id = ? AND user_id = ?");
+  const linkWorkbench = db.prepare("INSERT INTO room_workbenches VALUES (?, ?, ?)");
+  const insertChat = db.prepare("INSERT INTO rooms (id, name, owner_id, created_at, updated_at, private_chat) VALUES (?,?,?,?,?,1)");
   const getMember = db.prepare(memberInfo + " AND m.user_id = ?");
   const listMembers = db.prepare(memberInfo + " ORDER BY CASE m.role WHEN 'owner' THEN 0 ELSE 1 END, m.joined_at, m.user_id");
   const insertMember = db.prepare("INSERT INTO members (room_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)");
@@ -72,19 +76,28 @@ export function createRooms(db, messages) {
     return { ...row };
   }
 
+  function createChat(user) {
+    const id = randomUUID();
+    const time = now();
+    const name = "新对话";
+    insertChat.run(id, name, user.id, time, time);
+    insertMember.run(id, user.id, "owner", time);
+    return { id, name };
+  }
+
   return {
     requireMember,
     list: userId => allSummaries.all(userId).map(toSummary),
     chats: userId => chats.all(userId),
-    createChat(user) {
+    createChat: user => transaction(db, () => createChat(user)),
+    getWorkbench: (roomId, userId) => findWorkbench.get(roomId, userId) ?? null,
+    openWorkbench(roomId, user) {
       return transaction(db, () => {
-        const id = randomUUID();
-        const time = now();
-        const name = "新对话";
-        db.prepare("INSERT INTO rooms (id, name, owner_id, created_at, updated_at, private_chat) VALUES (?,?,?,?,?,1)")
-          .run(id, name, user.id, time, time);
-        insertMember.run(id, user.id, "owner", time);
-        return { id, name };
+        const existing = findWorkbench.get(roomId, user.id);
+        if (existing) return existing;
+        const { id } = createChat(user);
+        linkWorkbench.run(roomId, user.id, id);
+        return { id };
       });
     },
     members: roomId => listMembers.all(roomId).map(row => ({ ...row })),
