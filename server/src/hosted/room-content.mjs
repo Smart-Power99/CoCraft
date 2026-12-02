@@ -49,6 +49,8 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
     LEFT JOIN messages trigger ON trigger.id=m.reply_to AND c.work_root IS NOT NULL
     WHERE c.room_id=? ORDER BY c.created_at DESC, c.rowid DESC`);
   const hasConfirmation = db.prepare("SELECT 1 FROM room_confirmations WHERE room_id=? AND message_id=?");
+  const deleteConfirmation = db.prepare(`DELETE FROM room_confirmations
+    WHERE room_id=? AND message_id=? RETURNING work_root AS workRoot`);
   const sourceByNumber = db.prepare(`SELECT id FROM messages WHERE room_id=? AND seq=?
     AND purpose IS NULL AND kind IN ('user','ai')`);
   const workRoot = db.prepare(`WITH RECURSIVE chain(id, parent) AS (
@@ -79,8 +81,9 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
       fail("not_found", "没有找到这个作品版本");
     }
     const trigger = messages.get(roomId, result.replyTo);
+    if (!trigger) fail("not_found", "没有找到这个作品版本");
     const baseId = trigger.data?.baseId ?? null;
-    return { id, title: trigger.text, text: result.text, baseId,
+    return { id, title: workTitle(result.text, trigger.text), text: result.text, baseId,
       adopted: Boolean(hasConfirmation.get(roomId, id)) };
   }
 
@@ -177,19 +180,32 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
 
   function record(room, user, id) {
     const item = messages.get(room.id, id);
-    const isWork = item?.purpose === "operation";
-    if (isWork) work(room.id, id);
-    else if (discussion(room.id, id).kind !== "user") fail("invalid_input", "请选择成员发出的消息");
-    const root = isWork ? workRoot.get(room.id, id).id : null;
+    const version = item?.purpose === "operation" ? work(room.id, id) : null;
+    if (!version && discussion(room.id, id).kind !== "user") fail("invalid_input", "请选择成员发出的消息");
+    const root = version ? workRoot.get(room.id, id).id : null;
     const event = transaction(db, () => {
       if (hasConfirmation.get(room.id, id)) return null;
       if (root) db.prepare("DELETE FROM room_confirmations WHERE room_id=? AND work_root=?").run(room.id, root);
       db.prepare("INSERT INTO room_confirmations (room_id,message_id,confirmed_by,work_root,created_at) VALUES (?,?,?,?,?)")
         .run(room.id, id, user.id, root, now());
       return messages.add(room.id, {
-        kind: "system", authorId: user.id, purpose: isWork ? "operation" : "notes",
-        event: isWork ? "work.adopted" : "notes.confirmed", replyTo: id,
-        text: isWork ? messages.get(room.id, item.replyTo).text : "",
+        kind: "system", authorId: user.id, purpose: version ? "operation" : "notes",
+        event: version ? "work.adopted" : "notes.confirmed", replyTo: id,
+        text: version ? `${user.nickname} 采用了「${version.title}」` : "",
+      });
+    });
+    if (event) events.message(event);
+  }
+
+  function removeConfirmation(room, user, id) {
+    const event = transaction(db, () => {
+      const removed = deleteConfirmation.get(room.id, id);
+      if (!removed) return null;
+      const version = removed.workRoot ? work(room.id, id) : null;
+      return messages.add(room.id, {
+        kind: "system", authorId: user.id, purpose: version ? "operation" : "notes",
+        event: version ? "work.unadopted" : "notes.unconfirmed", replyTo: id,
+        text: version ? `${user.nickname} 取消采用「${version.title}」` : `${user.nickname} 取消了一条结论`,
       });
     });
     if (event) events.message(event);
@@ -289,6 +305,13 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
       const { room, user } = access();
       requireWriter(room);
       record(room, user, messageId);
+      return res.writeHead(204).end();
+    }
+    const confirmationId = /^confirmations\/([^/]+)$/.exec(action ?? "")?.[1];
+    if (confirmationId && method === "DELETE") {
+      const { room, user } = access();
+      requireWriter(room);
+      removeConfirmation(room, user, confirmationId);
       return res.writeHead(204).end();
     }
     if (action === "export" && method === "POST") {

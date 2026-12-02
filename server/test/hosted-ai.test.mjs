@@ -301,7 +301,7 @@ test("个人对话隔离，聊天笔记和作品操作复用身份、权限与�
   assert.deepEqual(revision.input, { request: source.text, source: source.text, version: "# 原稿" });
   const workPath = room + "/works/" + revision.operation.resultId;
   assert.deepEqual((await get(workPath, viewer)).data, {
-    id: revision.operation.resultId, title: source.text, text: "# 蓝色封面", baseId: first.resultId, adopted: false,
+    id: revision.operation.resultId, title: "蓝色封面", text: "# 蓝色封面", baseId: first.resultId, adopted: false,
   });
   assert.equal((await get(room + "/source/" + source.id, viewer)).data.id, source.id);
   const failed = (await finishOperation({ clientId: "failure-mode", text: "上游失败" }, null)).operation;
