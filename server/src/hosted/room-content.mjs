@@ -22,6 +22,14 @@ const liveStart = z.object({ id: clientId, baseId: z.uuid() });
 const liveUpdate = z.object({ text: z.string().max(30_000), cursor: z.int().min(0).max(30_000), revision: z.int().min(1) });
 const livePublish = z.object({ clientId, text: workText });
 const firstHeading = /^#{1,3}[ \t]+([^\r\n]+)(?:\r?\n|$)/;
+const autoAuthor = "CoCraft AI";
+const operationKinds = new Map([
+  ["work.adopted", "adopt"],
+  ["work.unadopted", "unadopt"],
+  ["work.auto", "auto"],
+  ["work.auto.undone", "undo"],
+  ["work.exported", "export"],
+]);
 
 function workTitle(markdown, fallback) {
   return Array.from(markdown.match(firstHeading)?.[1]?.trim() || fallback).slice(0, 80).join("");
@@ -33,20 +41,27 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
   const liveEdits = createLiveEdits(db, events);
   const operations = db.prepare(`
     SELECT m.id, m.kind, m.status, m.error_message AS error, m.event, m.created_at AS createdAt,
-      COALESCE(t.text,m.text) AS text, t.reply_to AS sourceId,
+      CASE WHEN m.kind='ai' THEN COALESCE(t.text,m.text) ELSE m.text END AS text,
+      t.reply_to AS sourceId,
       json_extract(t.data, '$.baseId') AS baseId, json_extract(t.data, '$.draftFingerprint') IS NOT NULL AS submitted,
       u.nickname AS author,
-      CASE WHEN m.kind='ai' AND m.status='done' THEN m.id
-        WHEN m.event='work.adopted' THEN m.reply_to END AS resultId
-    FROM messages m JOIN users u ON u.id=m.author_id
-    LEFT JOIN messages t ON t.id=CASE WHEN m.kind='ai' THEN m.reply_to
-      WHEN m.event='work.adopted' THEN (SELECT reply_to FROM messages WHERE id=m.reply_to) END
-    WHERE m.room_id=? AND m.purpose='operation' AND m.kind IN ('ai','system')
+      CASE WHEN m.kind='ai' AND m.status='done' THEN m.id ELSE version.id END AS resultId
+    FROM messages m LEFT JOIN users u ON u.id=m.author_id
+    LEFT JOIN messages version ON version.room_id=m.room_id AND version.id=m.reply_to
+      AND m.event IN ('work.adopted','work.unadopted','work.auto','work.auto.undone')
+    LEFT JOIN messages t ON t.room_id=m.room_id
+      AND t.id=CASE WHEN m.kind='ai' THEN m.reply_to ELSE version.reply_to END
+    WHERE m.room_id=? AND (
+      (m.kind='ai' AND m.purpose='operation' AND json_extract(t.data, '$.origin') IS NOT 'auto')
+      OR (m.kind='system' AND (m.purpose='operation' OR m.event IN ('work.auto','work.auto.undone')))
+    )
     ORDER BY m.seq DESC LIMIT 100`);
   const confirmed = db.prepare(`
-    SELECT m.id, m.text, c.work_root AS workRoot, trigger.text AS title
-    FROM room_confirmations c JOIN messages m ON m.id=c.message_id
-    LEFT JOIN messages trigger ON trigger.id=m.reply_to AND c.work_root IS NOT NULL
+    SELECT m.id, m.text, c.work_root AS workRoot, trigger.text AS title,
+      u.nickname AS confirmedBy, c.created_at AS confirmedAt
+    FROM room_confirmations c JOIN messages m ON m.room_id=c.room_id AND m.id=c.message_id
+    JOIN users u ON u.id=c.confirmed_by
+    LEFT JOIN messages trigger ON trigger.room_id=m.room_id AND trigger.id=m.reply_to AND c.work_root IS NOT NULL
     WHERE c.room_id=? ORDER BY c.created_at DESC, c.rowid DESC`);
   const hasConfirmation = db.prepare("SELECT 1 FROM room_confirmations WHERE room_id=? AND message_id=?");
   const deleteConfirmation = db.prepare(`DELETE FROM room_confirmations
@@ -172,8 +187,8 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
         const { author, text, kind } = discussion(roomId, id);
         return { id, author: kind === "ai" ? "AI" : author?.name, text: text.slice(0, 400) };
       }) } : null,
-      confirmed: confirmed.all(roomId).map(({ id, text, title, workRoot }) => ({
-        id, text: title ?? text, work: Boolean(workRoot),
+      confirmed: confirmed.all(roomId).map(({ id, text, title, workRoot, confirmedBy, confirmedAt }) => ({
+        id, text: workRoot ? workTitle(text, title ?? text) : text, work: Boolean(workRoot), confirmedBy, confirmedAt,
       })),
     };
   }
@@ -265,8 +280,8 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
     if (action === "operations") {
       if (method === "GET") return json(res, 200, { operations: operations.all(roomId).map(item => ({
         ...item, status: item.status ?? "done",
-        kind: item.event === "work.adopted" ? "adopt" : item.event === "work.exported" ? "export" :
-          item.submitted ? "submit" : item.baseId ? "revise" : "generate",
+        author: item.event === "work.auto" ? autoAuthor : item.author,
+        kind: operationKinds.get(item.event) ?? (item.submitted ? "submit" : item.baseId ? "revise" : "generate"),
       })) });
       if (method === "POST") {
         const { sourceId, baseId, ...input } = await body(submit);

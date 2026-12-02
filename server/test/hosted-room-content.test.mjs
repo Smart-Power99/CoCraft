@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { transaction } from "../src/hosted/db.mjs";
+import { createMessages } from "../src/hosted/messages.mjs";
 import { createInvite, createRoom, expectError, hosted, register } from "./hosted-helpers.mjs";
 
 async function contentRoom(t) {
@@ -86,6 +88,10 @@ test("取消采用只移除当前采用版，旧采用版不恢复且导出只�
   assert.equal(event.replyTo, nextId);
   assert.equal(event.text, "房主 取消采用「冬游计划」");
   assert.equal((await call()).data.rev, eventRev);
+  const { operations: [unadopt] } = (await call("/operations")).data;
+  assert.equal(unadopt.kind, "unadopt");
+  assert.equal(unadopt.resultId, nextId);
+  assert.equal(unadopt.text, event.text);
   assert.equal((await call(`/works/${firstId}`)).data.adopted, false);
   assert.equal((await call(`/works/${nextId}`)).data.adopted, false);
   assert.deepEqual((await call("/notes")).data.confirmed.map(item => item.id), [noteId]);
@@ -93,4 +99,37 @@ test("取消采用只移除当前采用版，旧采用版不恢复且导出只�
   assert.equal(exported.status, 200);
   assert.equal(exported.data.content, "# 测试房间\n\n---\n\n九点集合");
   await stream.close();
+});
+
+test("操作记录展示 AI 总结与撤回，并合并同一次总结的版本和事件", { timeout: 15_000 }, async t => {
+  const { app, owner, room, call } = await contentRoom(t);
+  const roomId = room.split("/").at(-1);
+  const authorId = owner.data.me.id;
+  const { version, auto, undo } = app.withDatabase(db => {
+    const messages = createMessages(db);
+    return transaction(db, () => {
+      const trigger = messages.add(roomId, {
+        kind: "user", authorId, purpose: "operation", text: "野餐", data: { origin: "auto" },
+      });
+      const version = messages.add(roomId, {
+        kind: "ai", authorId, purpose: "operation", text: "## 野餐\n\n九点集合", status: "done", replyTo: trigger.id,
+      });
+      const auto = messages.add(roomId, {
+        kind: "system", authorId: null, event: "work.auto", replyTo: version.id,
+        text: "CoCraft AI 把 1 条聊天总结进「野餐」：记录集合时间",
+      });
+      const undo = messages.add(roomId, {
+        kind: "system", authorId, purpose: "operation", event: "work.auto.undone", replyTo: version.id,
+        text: "房主 撤回了 AI 总结的「野餐」",
+      });
+      return { version, auto, undo };
+    });
+  });
+  const result = await call("/operations");
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.data.operations.map(({ id, kind, status, author, text, resultId }) =>
+    ({ id, kind, status, author, text, resultId })), [
+    { id: undo.id, kind: "undo", status: "done", author: "房主", text: undo.text, resultId: version.id },
+    { id: auto.id, kind: "auto", status: "done", author: "CoCraft AI", text: auto.text, resultId: version.id },
+  ]);
 });

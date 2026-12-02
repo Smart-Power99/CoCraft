@@ -272,7 +272,9 @@ test("个人对话隔离，聊天笔记和作品操作复用身份、权限与�
   notesRequest.done();
   await waitFor(stream, frame => frame.event === "message" && frame.data.purpose === "notes" && frame.data.status === "done");
   const notes = (await get(room + "/notes", viewer)).data;
-  assert.deepEqual(notes.confirmed, [{ id: decision.id, text: "沿用原尺寸", work: false }]);
+  const { confirmedAt } = notes.confirmed[0];
+  assert.equal(confirmedAt, new Date(confirmedAt).toISOString());
+  assert.deepEqual(notes.confirmed, [{ id: decision.id, text: "沿用原尺寸", work: false, confirmedBy: "小林", confirmedAt }]);
   assert.deepEqual(notes.note.sources, [{ id: source.id, author: "小林", text: source.text }]);
   assert.match(notes.note.text, /待办[\s\S]*封面改成蓝色/);
   assert.deepEqual((await get(room + "/operations")).data.operations, []);
@@ -310,6 +312,16 @@ test("个人对话隔离，聊天笔记和作品操作复用身份、权限与�
   expectError(await post(room + "/confirmations", { messageId: revision.operation.resultId }, viewer), 403, "forbidden");
   assert.equal((await post(room + "/confirmations", { messageId: first.resultId })).status, 204);
   assert.equal((await post(room + "/confirmations", { messageId: revision.operation.resultId })).status, 204);
+  const adoption = await waitFor(stream, frame => frame.event === "message"
+    && frame.data.event === "work.adopted" && frame.data.replyTo === revision.operation.resultId);
+  assert.equal(adoption.data.text, "小林 采用了「蓝色封面」");
+  const { operations: [adopt] } = (await get(room + "/operations")).data;
+  assert.equal(adopt.kind, "adopt");
+  assert.equal(adopt.text, adoption.data.text);
+  assert.equal(adopt.resultId, revision.operation.resultId);
+  const { confirmed: [confirmedWork] } = (await get(room + "/notes")).data;
+  assert.equal(confirmedWork.work, true);
+  assert.equal(confirmedWork.text, "蓝色封面");
   assert.equal((await get(room + "/works/" + first.resultId)).data.adopted, false);
   assert.equal((await get(workPath)).data.adopted, true);
   const exported = await post(room + "/export", {}, viewer);
