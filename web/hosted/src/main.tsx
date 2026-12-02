@@ -7,6 +7,7 @@ import "./styles/panel.css";
 import "./styles/room-content.css";
 import "./styles/room-studio.css";
 import "./styles/paper.css";
+import "./styles/auto-summary.css";
 import "./styles/model-dialogue.css";
 import { App } from "./App";
 
