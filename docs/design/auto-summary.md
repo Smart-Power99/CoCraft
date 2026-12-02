@@ -164,3 +164,24 @@ type StageSnapshot = { works: StageWork[]; pending: { id: string; title: string;
 - 颜色、字体、纸张沿用 main 的 Looseleaf 令牌（`--ll-*`）。h5 分支的视觉（便签、幽灵纸、骨架、红墨水改动标记）按 main 的令牌重做，不引入 h5 的 `ink/` 换肤。
 - 动效都要尊重 `prefers-reduced-motion`。
 - 不在界面上出现"提交/分支/合并/commit"等 git 词。
+
+---
+
+## 5. 房间 AI 并发（后端：Sol B　前端：Neon B）
+
+现状：`ai.mjs` 的 `active` 以房间 id 为键，房间里有一条 AI 回复在生成时，别人再问 AI 直接 `409 ai_busy`；
+前端 `useRoom` 也只有一个 `streamingAiMessage`。改为：
+
+- rooms 新增 `ai_concurrency`（整数，默认 **3**），房主在房间设置里改，范围 `1 … COCRAFT_ROOM_AI_CONCURRENCY_MAX`（默认 8）。
+  个人对话房间固定 1（分支树一次只长一枝）。迁移放在 v10（v9 留给 AI 总结），两个迁移都要幂等，合并时按版本顺序执行。
+- 服务端按**回复消息**跟踪任务（`active` 改为 messageId → job，另有 roomId → Set）。同房间进行中的数量达到上限 → `409 ai_busy`，
+  文案「房间里已有 N 个 AI 回答在进行，请稍后再试」；全站上限 `COCRAFT_AI_CONCURRENCY` 仍然生效（`503 ai_capacity`），默认值提高到 16。
+- 停止、重试、重新生成、切换分支等按消息 id 定位任务，不再"停掉房间里那一个"。重试/重新生成只要求**这条**回复不在生成中。
+- 每个回复的上下文照旧截到它自己的触发消息为止；同时进行的另一条回复还没写完，不进上下文。
+- AI 总结（第 1 节）**不占**聊天回复的名额，也不被它们阻塞：每个房间单独一条串行通道，同一时间最多一轮总结。
+  操作（生成/改版）和聊天笔记仍占聊天名额。
+- 接口：`GET /api/rooms/:id` 返回 `aiConcurrency: number`、`aiConcurrencyMax: number`；`PATCH /api/rooms/:id` 接受 `{ aiConcurrency }`（仅房主，越界 400）；
+  变更后广播房间更新（沿用改名时的事件/修订号机制）。
+- 前端：`streamingAiMessage` 改为列表；时间线里可以同时有多条 AI 回复在流式输出；输入框只在**本房间进行中的数量达到上限**时
+  才禁止 @AI（并提示「AI 正在回答 3/3，稍等一下」），重试/切换分支按钮只看那条消息自己的状态；房主在房间设置里用步进器设置「AI 同时回答数」，
+  旁边说明「数字越大越费额度」。
