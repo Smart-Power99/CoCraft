@@ -140,33 +140,41 @@ flowchart TD
 
 > 目标：在不改变现有产品行为的情况下建立可测试的 Harness 地基。依赖：无。
 
+2026-12-02最终状态：M0-01～31及G0按本阶段原文验收完成，见[最终验收](docs/validation/m0-final-gate.md)。下方保留各批次历史结果；此前额外附加到M0-07/26的真实新旧Runtime比较，按原清单归M1-15/G1-4，仍未实施。HARNESS_ENABLED=1继续明确拒绝，M0完成不表示Runtime已启用；本轮未进入M1。
+
 ### M0.1 仓库审计与回归基线
 
-- [ ] M0-01 [P0] 记录当前 Git commit、工作分支、Node 版本、锁文件、实际 AI SDK / assistant-ui / Zod 版本及现有测试命令。
-- [ ] M0-02 [P0] 梳理 Hosted、Local 两种启动模式，画出个人聊天、房间 AI 回复、工作区生成、生图的真实调用链。
-- [ ] M0-03 [P0] 检查 `server/src/hosted/ai.mjs`、`events.mjs`、`db.mjs`、`models.mjs`、`main.mjs` 及 `shared/litellm.mjs`、`shared/skills.mjs`、`local/main.mjs` 是否存在及职责；如路径变化记录真实路径。
-- [ ] M0-04 [P0] 列出 `ai.mjs` 内现有模型调用、上下文组装、技能加载、并发控制、取消、消息写入、事件通知和恢复函数，形成「原函数 → 新模块 → 兼容策略」迁移表。
-- [ ] M0-05 [P0] 审计现有消息结构、分支字段、作品版本、权限、额度、附件存储、SSE 回放机制；标记可复用能力和缺口。
-- [ ] M0-06 [P0] 为普通聊天、群聊触发、Skill 调用、停止生成、图片生成、作品版本修改建立基线回归测试或可重复的手工验收脚本。
-- [ ] M0-07 [P0] 建立独立开发分支与数据库备份流程；新增可控功能开关（如 `HARNESS_ENABLED`），支持旧链路回退。
+- [x] M0-01 [P0] 记录当前 Git commit、工作分支、Node 版本、锁文件、实际 AI SDK / assistant-ui / Zod 版本及现有测试命令。
+- [x] M0-02 [P0] 梳理 Hosted、Local 两种启动模式，画出个人聊天、房间 AI 回复、工作区生成、生图的真实调用链。
+- [x] M0-03 [P0] 检查 `server/src/hosted/ai.mjs`、`events.mjs`、`db.mjs`、`models.mjs`、`main.mjs` 及 `shared/litellm.mjs`、`shared/skills.mjs`、`local/main.mjs` 是否存在及职责；如路径变化记录真实路径。
+- [x] M0-04 [P0] 列出 `ai.mjs` 内现有模型调用、上下文组装、技能加载、并发控制、取消、消息写入、事件通知和恢复函数，形成「原函数 → 新模块 → 兼容策略」迁移表。
+- [x] M0-05 [P0] 审计现有消息结构、分支字段、作品版本、权限、额度、附件存储、SSE 回放机制；标记可复用能力和缺口。
+- [x] M0-06 [P0] 为普通聊天、群聊触发、Skill 调用、停止生成、图片生成、作品版本修改建立基线回归测试或可重复的手工验收脚本。
+- [x] M0-07 [P0] 建立独立开发分支与数据库备份流程；新增可控功能开关（如 `HARNESS_ENABLED`），支持旧链路回退。
+
+2026-12-02 本批验收见 [M0 审计与回归基线](docs/validation/m0-baseline.md)。M0-07 已完成独立分支、只读备份与恢复演练、`HARNESS_ENABLED=0` 原链路及 `1` 显式拒绝保护；真实 Harness 尚未实现，新旧链路完整切换未验收，保持未勾选。未勾选任何 M0 Gate，也未推进 M1。
 
 ### M0.2 模块边界与契约
 
-- [ ] M0-08 [P0] 创建 `server/src/harness/`，先实现 `core/`、`schemas/`、`models/`、`events/`、`persistence/`；不创建大量空壳模块。
-- [ ] M0-09 [P0] 通过 Zod + JSDoc 定义 `AgentDefinition`、`RunInput`、`Run`、`Step`、`ToolCall`、`MessagePart`、`Checkpoint`、`HarnessEvent`、`Usage`。
-- [ ] M0-10 [P0] 定义 `AgentRuntime.submit/getRun/cancel/resume/subscribe` 接口，明确哪些方法是命令、哪些是查询。
-- [ ] M0-11 [P0] 定义 `RunRepository`、`EventStore`、`ModelExecutor`、`CheckpointStore` 接口；通过依赖注入隔离数据库和模型供应商。
-- [ ] M0-12 [P0] 建立 Agent 定义与 Run 的关联规则；Run 记录配置版本、触发来源、主体身份、会话归属、根任务及父任务 ID，不在快照中存储明文密钥。
-- [ ] M0-13 [P0] 明确 `MessagePart` 支持文本、允许公开的推理摘要、工具调用引用、文件/图片、引用、审批及结构化数据；保留原消息文本字段兼容旧客户端。
-- [ ] M0-14 [P0] 建立错误模型（`code`、`retryable`、`userMessage`、内部 traceId），对用户隐藏堆栈和敏感参数。
+- [x] M0-08 [P0] 创建 `server/src/harness/`，先实现 `core/`、`schemas/`、`models/`、`events/`、`persistence/`；不创建大量空壳模块。
+- [x] M0-09 [P0] 通过 Zod + JSDoc 定义 `AgentDefinition`、`RunInput`、`Run`、`Step`、`ToolCall`、`MessagePart`、`Checkpoint`、`HarnessEvent`、`Usage`。
+- [x] M0-10 [P0] 定义 `AgentRuntime.submit/getRun/cancel/resume/subscribe` 接口，明确哪些方法是命令、哪些是查询。
+- [x] M0-11 [P0] 定义 `RunRepository`、`EventStore`、`ModelExecutor`、`CheckpointStore` 接口；通过依赖注入隔离数据库和模型供应商。
+- [x] M0-12 [P0] 建立 Agent 定义与 Run 的关联规则；Run 记录配置版本、触发来源、主体身份、会话归属、根任务及父任务 ID，不在快照中存储明文密钥。
+- [x] M0-13 [P0] 明确 `MessagePart` 支持文本、允许公开的推理摘要、工具调用引用、文件/图片、引用、审批及结构化数据；保留原消息文本字段兼容旧客户端。
+- [x] M0-14 [P0] 建立错误模型（`code`、`retryable`、`userMessage`、内部 traceId），对用户隐藏堆栈和敏感参数。
+
+2026-12-02续批见 [M0契约验收](docs/validation/m0-contracts.md)：12项新契约测试、JSDoc接口类型检查、完整98项回归及构建通过。此处完成的是数据/端口契约，未实现状态机、实际Repository或Runtime；M0-07与G0继续未勾选，未进入M1。
 
 ### M0.3 Run 状态机
 
-- [ ] M0-15 [P0] 实现 `CREATED / QUEUED / RUNNING / SUSPENDED / CANCELLING / COMPLETED / FAILED / CANCELLED` 状态机。
-- [ ] M0-16 [P0] 实现挂起原因：审批、补充信息、外部任务、重试等待、预算限制；预算挂起只有授权增加预算后才允许恢复，否则明确终止。
-- [ ] M0-17 [P0] 实现状态转换校验、版本号/CAS 防止并发更新冲突、终态不可重复写入及取消优先规则。
-- [ ] M0-18 [P0] 定义 Step 和 ToolCall 的独立状态；区分待执行、执行中、成功、失败、拒绝、取消和结果未知。
-- [ ] M0-19 [P0] 单元测试合法与非法转换、重复完成、取消与完成竞态、挂起和恢复、过期审批等边界。
+- [x] M0-15 [P0] 实现 `CREATED / QUEUED / RUNNING / SUSPENDED / CANCELLING / COMPLETED / FAILED / CANCELLED` 状态机。
+- [x] M0-16 [P0] 实现挂起原因：审批、补充信息、外部任务、重试等待、预算限制；预算挂起只有授权增加预算后才允许恢复，否则明确终止。
+- [x] M0-17 [P0] 实现状态转换校验、版本号/CAS 防止并发更新冲突、终态不可重复写入及取消优先规则。
+- [x] M0-18 [P0] 定义 Step 和 ToolCall 的独立状态；区分待执行、执行中、成功、失败、拒绝、取消和结果未知。
+- [x] M0-19 [P0] 单元测试合法与非法转换、重复完成、取消与完成竞态、挂起和恢复、过期审批等边界。
+
+2026-12-02状态机批次见 [验收](docs/validation/m0-state-machine.md)：191项新测试，完整289项回归、契约类型检查和构建通过。当时M0-17仅有状态/版本守卫，原子CAS未验收；后续M0-20～23持久化批次已闭合并勾选，结果见下一节。未启用Harness、未通过G0、未进入M1。
 
 状态转换最低要求：
 
@@ -183,30 +191,36 @@ flowchart TD
 
 ### M0.4 数据库与事件基础
 
-- [ ] M0-20 [P0] 设计增量 migration，复用现有表字段，至少建立 `agent_runs`、`agent_steps`、`agent_tool_calls`、`agent_events`、`agent_checkpoints` 的等价持久化结构。
-- [ ] M0-21 [P0] 为 Run 与事件提供唯一约束、外键策略、时间戳、索引、schemaVersion；为客户端请求建立按主体与会话隔离的幂等键。
-- [ ] M0-22 [P0] 实现事务化 `appendEvent + updateRun`，按 Run 分配递增 `seq`；避免出现已发布但未提交的事件。
-- [ ] M0-23 [P0] 实现 `RunRepository` 与 `EventStore`，支持按 `runId + afterSeq` 查询和排序。
-- [ ] M0-24 [P0] 实现基础 EventReducer，并用确定性事件序列测试重复、缺口、乱序和回放。
-- [ ] M0-25 [P0] 加入 traceId、parentRunId、usage 等观测字段；禁止持久化 API Key 和未经授权的隐私内容。
-- [ ] M0-26 [P0] 验证新数据库、旧数据库升级、备份恢复及功能开关回退；SQLite 迁移必须在副本上先执行。
+- [x] M0-20 [P0] 设计增量 migration，复用现有表字段，至少建立 `agent_runs`、`agent_steps`、`agent_tool_calls`、`agent_events`、`agent_checkpoints` 的等价持久化结构。
+- [x] M0-21 [P0] 为 Run 与事件提供唯一约束、外键策略、时间戳、索引、schemaVersion；为客户端请求建立按主体与会话隔离的幂等键。
+- [x] M0-22 [P0] 实现事务化 `appendEvent + updateRun`，按 Run 分配递增 `seq`；避免出现已发布但未提交的事件。
+- [x] M0-23 [P0] 实现 `RunRepository` 与 `EventStore`，支持按 `runId + afterSeq` 查询和排序。
+- [x] M0-24 [P0] 实现基础 EventReducer，并用确定性事件序列测试重复、缺口、乱序和回放。
+- [x] M0-25 [P0] 加入 traceId、parentRunId、usage 等观测字段；禁止持久化 API Key 和未经授权的隐私内容。
+- [x] M0-26 [P0] 验证新数据库、旧数据库升级、备份恢复及功能开关回退；SQLite 迁移必须在副本上先执行。
+
+2026-12-02持久化续批见 [验收](docs/validation/m0-persistence.md)：14项新测试，完整303/303回归、类型检查和构建通过。非空Hosted v10备份副本迁移、Run/事件/检查点故障回滚、双进程同旧快照CAS与重复创建已验证，M0-17闭合。当前启动未接入Harness迁移或执行器，M0-07与G0继续未勾选，下一批M0-24～26。
+
+2026-12-02回放续批见 [验收](docs/validation/m0-replay-recovery.md)：新增32项，完整335/335、类型和构建通过，M0-24/25与G0-2已勾选。24组真实SQLite序列验证顺序/重复/逆序批次一致；强制同步授权、实际成员撤权及仅元数据观测，结构化凭据和注册密钥阻断。未知自由文本密钥不能通用识别，适配器仍需核实输入来源并注册实际凭据。M0-26的副本升级、业务/图片/Harness恢复、事务强杀回滚和禁用态回退通过；无真实新Runtime，完整切换仍未验收，M0-07/26保持未勾选，G0整体未通过。下一批M0-27～31，未进入M1。
 
 ### M0.5 共创领域基线（不提前重写产品）
 
-- [ ] M0-27 [P0] 审计现有 Room、成员、作品、候选/采用版本的真实关系和权限；明确公共时间线与个人对话边界，绘制双人共创调用链。
-- [ ] M0-28 [P0] 定义共享建造的业务契约：roomId、taskId（可选）、artifactId/baseVersionId（可选）、actorId、visibility、roomContextRevision。Run 通过引用绑定业务，不直接拥有作品采用权。
-- [ ] M0-29 [P0] 明确共享目标、任务、贡献和采用版本的事实源；优先复用现有表及字段，只为缺失语义增量扩展。
-- [ ] M0-30 [P0] 为两个成员分别生成候选、采用冲突、私人草稿隔离、成员离开及断线加入建立基线；记录既有功能是否真实可用，不假定当前实现完整。
-- [ ] M0-31 [P0] 定义共创 MVP 的核心不变量：公共历史不被个人改写、候选不可静默覆盖、授权采用、贡献可追溯、房间和私人上下文隔离。
+- [x] M0-27 [P0] 审计现有 Room、成员、作品、候选/采用版本的真实关系和权限；明确公共时间线与个人对话边界，绘制双人共创调用链。
+- [x] M0-28 [P0] 定义共享建造的业务契约：roomId、taskId（可选）、artifactId/baseVersionId（可选）、actorId、visibility、roomContextRevision。Run 通过引用绑定业务，不直接拥有作品采用权。
+- [x] M0-29 [P0] 明确共享目标、任务、贡献和采用版本的事实源；优先复用现有表及字段，只为缺失语义增量扩展。
+- [x] M0-30 [P0] 为两个成员分别生成候选、采用冲突、私人草稿隔离、成员离开及断线加入建立基线；记录既有功能是否真实可用，不假定当前实现完整。
+- [x] M0-31 [P0] 定义共创 MVP 的核心不变量：公共历史不被个人改写、候选不可静默覆盖、授权采用、贡献可追溯、房间和私人上下文隔离。
+
+最终领域契约见[事实源、权限矩阵、双人链路与不变量](docs/architecture/co-creation-domain.md)。新增5项回归，完整340/340、类型检查、构建通过；采用无CAS、自动总结自动采用和旧在途撤权列为真实缺口，未改产品行为。M0-07/26的开发保护与副本迁移/恢复/禁用回退通过；真实新旧执行比较明确仍在M1-15/G1-4待做，不能把1拒绝启动描述为新Runtime可用。
 
 ### M0 Gate
 
-- [ ] G0-1 不调用真实模型即可通过模拟执行测试，状态转换有确定结果。
-- [ ] G0-2 至少 20 组事件回放样例终态一致；重复事件不产生重复消息。
-- [ ] G0-3 旧版聊天、房间、作品和生图基线无回归。
-- [ ] G0-4 提交 `docs/architecture/harness-adr.md`、`docs/architecture/current-flow.md` 及真实函数迁移表。
+- [x] G0-1 不调用真实模型即可通过模拟执行测试，状态转换有确定结果。
+- [x] G0-2 至少 20 组事件回放样例终态一致；重复事件不产生重复消息。
+- [x] G0-3 旧版聊天、房间、作品和生图基线无回归。
+- [x] G0-4 提交 `docs/architecture/harness-adr.md`、`docs/architecture/current-flow.md` 及真实函数迁移表。
 
-- [ ] G0-5 双人共创领域关系与权限矩阵有明确记录，共享/私人边界已落实到 Run 契约和回归基线。
+- [x] G0-5 双人共创领域关系与权限矩阵有明确记录，共享/私人边界已落实到 Run 契约和回归基线。
 
 交付物：核心 schemas、状态机、数据迁移、Repository、EventStore、测试和 ADR。此阶段不开发新聊天页面。
 

@@ -1,6 +1,7 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { loadSkills } from "../shared/skills.mjs";
+import { assertLegacyExecution } from "../shared/env.mjs";
 import { createAi } from "./ai.mjs";
 import { createAuth } from "./auth.mjs";
 import { createAutoSummary } from "./auto-summary.mjs";
@@ -24,6 +25,7 @@ function displayAddress(host, port) {
 }
 
 export async function startHosted(config, log = console.log) {
+  assertLegacyExecution();
   process.umask(0o077);
   globalThis.AI_SDK_LOG_WARNINGS = false;
   const storage = await createStorage(config);
@@ -93,7 +95,7 @@ export async function startHosted(config, log = console.log) {
 
 export async function runHosted() {
   let config;
-  try { config = readConfig(); }
+  try { assertLegacyExecution(); config = readConfig(); }
   catch (error) {
     console.error(error.message);
     process.exitCode = 1;

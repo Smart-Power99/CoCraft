@@ -8,11 +8,12 @@ import { generateImage, isStepCount, streamText, tool } from "ai";
 import { z } from "zod";
 import { createStore } from "./store.mjs";
 import { loadSkills } from "../shared/skills.mjs";
-import { coCraftEnv } from "../shared/env.mjs";
+import { assertLegacyExecution, coCraftEnv } from "../shared/env.mjs";
 import { connectLiteLLM, getLiteLLMModels, parseGatewayURL } from "../shared/litellm.mjs";
 import { HttpError, json, readBody, readStaticFile, staticTarget } from "../shared/http.mjs";
 import { projectRoot as root } from "../paths.mjs";
 
+assertLegacyExecution();
 process.umask(0o077);
 const env = coCraftEnv();
 const webDir = resolve(env.COCRAFT_WEB_DIR ?? join(root,"web/dist"));
