@@ -14,12 +14,20 @@ const quantities = /[0-9]|[一二三四五六七八九十两半][点号日月天
 const timeWords = /今天|明天|后天|今晚|明早|(?:周|星期)[一二三四五六日天]|下周|这周|月底|上午|下午|晚上|中午/u;
 const planWords = /去|到|集合|见面|出发|回来|住|订|买|带|负责|分工|预算|费用|AA|改成|换成|改到|推迟|提前|取消|定了|确定/u;
 const compactText = text => text.replace(/\s/g, "");
-const short = text => Array.from(compactText(text)).length < minimumLength;
 
 export function likelyRelevant(text) {
   const compact = compactText(text);
   return Array.from(compact).length >= minimumLength
     && (quantities.test(compact) || timeWords.test(compact) || planWords.test(compact));
+}
+
+function tooShort(batch) {
+  let length = 0;
+  for (const { text } of batch) {
+    length += Array.from(compactText(text)).length;
+    if (length >= minimumLength) return false;
+  }
+  return true;
 }
 
 function snapshotOf(work, previousBlocks) {
@@ -163,6 +171,7 @@ export function createAutoSummary({ db, config, messages, models, events }) {
     return { settings, batch, day, state: {
       ...idle, status: "pending", phase: "waiting", messageIds: batch.map(row => row.id),
       likely: batch.some(row => likelyRelevant(row.text)),
+      workId: adopted.get(room.id, null, null)?.id ?? null,
     } };
   }
 
@@ -192,7 +201,7 @@ export function createAutoSummary({ db, config, messages, models, events }) {
       const current = readRoom.get(room.id);
       if (!current.auto_enabled || current.auto_seq !== room.auto_seq || limited(room.id, day)) return null;
       const endSeq = batch.at(-1).seq;
-      if (short(batch.map(({ text }) => text).join(""))) {
+      if (tooShort(batch)) {
         advance.run(endSeq, room.id);
         return null;
       }
