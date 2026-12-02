@@ -1,5 +1,6 @@
 import type { Message, PendingMessage, Skill } from "../api/types";
 import { Stamp } from "../looseleaf/Stamp";
+import { MessageAutoMarkBadge, type MessageAutoMark } from "./AutoChatWidgets";
 import { Avatar } from "./Avatar";
 import { MessageAttachments, type AttachmentLike } from "./MessageAttachments";
 
@@ -25,6 +26,9 @@ type UserMessageRowProps = {
   confirmed?: boolean;
   /** 章是刚落下的，播放盖章的动效。 */
   stampFresh?: boolean;
+  /** AI 总结状态标记（总结中 / 已记入方案 / 失败）。 */
+  autoMark?: MessageAutoMark;
+  onOpenWork?: (workId: string) => void;
   onOpenImage?: OpenImageHandler;
 };
 
@@ -36,6 +40,8 @@ export function UserMessageRow({
   skills,
   confirmed = false,
   stampFresh = false,
+  autoMark,
+  onOpenWork,
   onOpenImage,
 }: UserMessageRowProps) {
   const askTag = message.askAi && !message.data?.groupAi ? getAskAiTag(message.skill, skills) : null;
@@ -64,6 +70,7 @@ export function UserMessageRow({
           {attachmentStrip}
           {askTag && !textBubble ? <span className="ask-tag">{askTag}</span> : null}
           {textBubble}
+          {autoMark ? <MessageAutoMarkBadge mark={autoMark} onOpenWork={onOpenWork} /> : null}
         </div>
       </div>
     );
@@ -90,6 +97,7 @@ export function UserMessageRow({
           {attachmentStrip}
           {textBubble}
           {askTag && !textBubble ? <span className="ask-tag">{askTag}</span> : null}
+          {autoMark ? <MessageAutoMarkBadge mark={autoMark} onOpenWork={onOpenWork} /> : null}
         </div>
       </div>
     </div>

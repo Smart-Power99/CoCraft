@@ -241,6 +241,10 @@ export function RoomPage({ roomId, isDesktop, studio = false, modelDialogue = fa
         confirmedMessageId={confirmedMessage}
         confirmedIds={confirmedIds}
         freshConfirmed={freshConfirmed}
+        auto={privateChat ? undefined : auto}
+        failedAutoMessageIds={privateChat ? undefined : failedAutoMessageIds}
+        onOpenWork={privateChat ? undefined : (workId) => setSurface({ view: "work", id: workId })}
+        onUndoAuto={privateChat ? undefined : undoAutoVersion}
         onAction={privateChat ? undefined : (message, action) => void messageAction(message, action)}
       />
 
