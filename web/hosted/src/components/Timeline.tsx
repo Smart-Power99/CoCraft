@@ -8,8 +8,10 @@ import {
 } from "react";
 import type { Message, PendingMessage, Role, Skill } from "../api/types";
 import { formatDividerTime, isSameDay } from "../lib/time";
+import type { ConfirmationMeta } from "../looseleaf/useConfirmations";
 import { AiMessageBlock } from "./AiMessageBlock";
 import { ImageLightbox } from "./ImageLightbox";
+import type { MessageActionKind } from "./MessageActionBubble";
 import type { AttachmentLike } from "./MessageAttachments";
 import { PendingMessageRow, UserMessageRow, type OpenImageHandler } from "./MessageBubble";
 import type { ModelReplyAction } from "./ModelReplyControls";
@@ -37,12 +39,15 @@ type TimelineProps = {
   modelDialogue?: boolean;
   branchRevision?: number;
   onReplyAction?: (message: Message, action: ModelReplyAction) => Promise<void>;
-  confirmedMessageId?: string;
-  /** 房间里所有已被确认为结论的消息。 */
+  /** 房间里所有已被确认为结论的消息及其确认元数据。 */
+  confirmations?: ReadonlyMap<string, ConfirmationMeta>;
+  /** 房间里所有已被确认为结论的消息（兼容旧入参）。 */
   confirmedIds?: ReadonlySet<string>;
   /** 其中刚落下章的那几条，用来播放盖章的动效。 */
   freshConfirmed?: ReadonlySet<string>;
-  onAction?: (message: Message, action: "start" | "confirm" | "work") => void;
+  /** 正在揭下章的消息，用来播放揭章动效。 */
+  peelingConfirmed?: ReadonlyMap<string, ConfirmationMeta>;
+  onAction?: (message: Message, action: MessageActionKind) => void;
 };
 
 const FIVE_MINUTES = 5 * 60 * 1000;
@@ -89,12 +94,14 @@ export function Timeline({
   modelDialogue = false,
   branchRevision,
   onReplyAction,
-  confirmedMessageId,
+  confirmations,
   confirmedIds,
   freshConfirmed,
+  peelingConfirmed,
   onAction,
 }: TimelineProps) {
   const [showNewPill, setShowNewPill] = useState(false);
+  const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<{ images: AttachmentLike[]; index: number } | null>(null);
   const lightboxTriggerRef = useRef<HTMLButtonElement | null>(null);
 
@@ -182,6 +189,7 @@ export function Timeline({
     if (prevRoomIdRef.current !== roomId) {
       prevRoomIdRef.current = roomId;
       prevLastKeyRef.current = lastKey;
+      setActiveMenuId(null);
       scrollToBottom("auto");
       return;
     }
@@ -255,15 +263,12 @@ export function Timeline({
             const prev = idx > 0 ? messages[idx - 1]! : null;
             const showDivider = shouldShowDivider(msg, prev);
             const grouped = shouldGroupWithPrev(msg, prev, showDivider);
-            // 已经确认过的消息，气泡上盖了「已确认」的章，这里就不再放「确认为结论」。
+            const confirmMeta = msg.kind === "user" ? confirmations?.get(msg.id) : undefined;
             const confirmed = msg.kind === "user"
-              && (confirmedMessageId === msg.id || Boolean(confirmedIds?.has(msg.id)));
+              && (Boolean(confirmMeta) || Boolean(confirmedIds?.has(msg.id)));
             const stampFresh = Boolean(freshConfirmed?.has(msg.id));
-            const actions = onAction && myRole !== "viewer" && msg.kind === "user" ? <>
-              <button type="button" className="btn-link btn-link--compact" onClick={() => onAction(msg, "start")}>发起操作</button>
-              {confirmed ? null : <button type="button" className="btn-link btn-link--compact chat-message-confirm"
-                onClick={() => onAction(msg, "confirm")}>确认为结论</button>}
-            </> : null;
+            const peeling = msg.kind === "user" && Boolean(peelingConfirmed?.has(msg.id));
+            const canAct = Boolean(onAction && myRole !== "viewer" && msg.kind === "user");
 
             return (
               <div key={msg.id} id={`message-${msg.id}`} tabIndex={-1}>
@@ -308,17 +313,16 @@ export function Timeline({
                     grouped={grouped}
                     skills={skills}
                     confirmed={confirmed}
+                    confirmMeta={confirmMeta ?? peelingConfirmed?.get(msg.id)}
                     stampFresh={stampFresh}
+                    peeling={peeling}
+                    canAct={canAct}
+                    menuOpen={activeMenuId === msg.id}
+                    onMenuOpenChange={(next) => setActiveMenuId((cur) => (next ? msg.id : cur === msg.id ? null : cur))}
+                    onAction={onAction}
                     onOpenImage={handleOpenImage}
                   />
                 )}
-                {actions && <div
-                  className={`chat-message-actions${msg.author?.id === myUserId ? " is-own-message" : ""}`}>
-                  {compactFeed ? <details className="studio-message-tools">
-                    <summary>操作</summary>
-                    <div>{actions}</div>
-                  </details> : actions}
-                </div>}
               </div>
             );
           })}

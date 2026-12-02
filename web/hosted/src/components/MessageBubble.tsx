@@ -1,6 +1,7 @@
 import type { Message, PendingMessage, Skill } from "../api/types";
-import { Stamp } from "../looseleaf/Stamp";
+import type { ConfirmationMeta } from "../looseleaf/useConfirmations";
 import { Avatar } from "./Avatar";
+import { MessageActionBubble, type MessageActionKind } from "./MessageActionBubble";
 import { MessageAttachments, type AttachmentLike } from "./MessageAttachments";
 
 export type OpenImageHandler = (
@@ -21,10 +22,17 @@ type UserMessageRowProps = {
   isOwnerAuthor: boolean;
   grouped: boolean;
   skills: Skill[];
-  /** 这条消息已经被确认为结论：气泡右侧盖一枚「已确认」的章。 */
+  /** 这条消息已经被确认为结论：气泡下方盖一枚「已确认」的小印戳。 */
   confirmed?: boolean;
+  confirmMeta?: ConfirmationMeta;
   /** 章是刚落下的，播放盖章的动效。 */
   stampFresh?: boolean;
+  /** 正在揭下印章，播放揭章动效。 */
+  peeling?: boolean;
+  canAct?: boolean;
+  menuOpen?: boolean;
+  onMenuOpenChange?: (open: boolean) => void;
+  onAction?: (message: Message, action: MessageActionKind) => void;
   onOpenImage?: OpenImageHandler;
 };
 
@@ -35,13 +43,16 @@ export function UserMessageRow({
   grouped,
   skills,
   confirmed = false,
+  confirmMeta,
   stampFresh = false,
+  peeling = false,
+  canAct = false,
+  menuOpen = false,
+  onMenuOpenChange,
+  onAction,
   onOpenImage,
 }: UserMessageRowProps) {
   const askTag = message.askAi && !message.data?.groupAi ? getAskAiTag(message.skill, skills) : null;
-  const stamp = confirmed
-    ? <Stamp tone="red" fresh={stampFresh} seed={message.id} className="bubble__stamp">已确认</Stamp>
-    : null;
   const stampClasses = confirmed ? " is-confirmed" : "";
   const attachments = message.attachments ?? [];
   const hasAttachments = attachments.length > 0;
@@ -53,17 +64,34 @@ export function UserMessageRow({
     <div className={`bubble ${isSelf ? "bubble--self" : "bubble--other"}${stampClasses}${stampFresh ? " ll-stamp-recoil" : ""}`}>
       {askTag ? <span className="ask-tag">{askTag}</span> : null}
       <div className="bubble__text">{message.text}</div>
-      {stamp}
     </div>
   ) : null;
+
+  const bubbleContent = (
+    <MessageActionBubble
+      message={message}
+      isSelf={isSelf}
+      canAct={canAct}
+      confirmed={confirmed}
+      confirmMeta={confirmMeta}
+      stampFresh={stampFresh}
+      peeling={peeling}
+      open={menuOpen}
+      onOpenChange={(next) => onMenuOpenChange?.(next)}
+      onAction={onAction}
+    >
+      {attachmentStrip}
+      {isSelf && askTag && !textBubble ? <span className="ask-tag">{askTag}</span> : null}
+      {textBubble}
+      {!isSelf && askTag && !textBubble ? <span className="ask-tag">{askTag}</span> : null}
+    </MessageActionBubble>
+  );
 
   if (isSelf) {
     return (
       <div className={`msg-row msg-row--self${grouped ? " is-grouped" : ""}`}>
         <div className="msg-content-stack msg-content-stack--self">
-          {attachmentStrip}
-          {askTag && !textBubble ? <span className="ask-tag">{askTag}</span> : null}
-          {textBubble}
+          {bubbleContent}
         </div>
       </div>
     );
@@ -87,9 +115,7 @@ export function UserMessageRow({
           </div>
         ) : null}
         <div className="msg-content-stack msg-content-stack--other">
-          {attachmentStrip}
-          {textBubble}
-          {askTag && !textBubble ? <span className="ask-tag">{askTag}</span> : null}
+          {bubbleContent}
         </div>
       </div>
     </div>
