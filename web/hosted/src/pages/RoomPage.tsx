@@ -412,6 +412,7 @@ export function RoomPage({ roomId, isDesktop, studio = false, modelDialogue = fa
             members={members}
             onClose={() => setPanelOpen(false)}
             onRenameRoom={renameRoom}
+            onUpdateConcurrency={updateRoomConcurrency}
             onChangeMemberRole={changeMemberRole}
             onRemoveMember={removeMember}
             onLeaveRoom={leaveRoom}
