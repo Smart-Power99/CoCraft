@@ -56,3 +56,13 @@ test("人工版本中的原样块可重用 id，改动过或重复的块保留�
   ] }, { rebase: true });
   assert.equal(result.markdown, "# 人的方案\n\n新增正文\n\n同一段\n\n改去苏州\n\n阿周负责订高铁票\n\n虹桥站集合");
 });
+
+test("文首新小节保留作品标题，Setext 标题与原始空白可原样拼回", () => {
+  const text = "已有正文。\n\n成员分工\n---------\n\n阿周订票";
+  const snapshot = { title: "周末出行", ...splitMarkdown(text) };
+  assert.deepEqual(snapshot.blocks.map(({ type }) => type), ["paragraph", "heading", "paragraph"]);
+  assert.equal(joinMarkdown(snapshot), text);
+  const result = applyPatch(snapshot, { ops: [{ op: "insert", after: "root", text: "## 时间\n明天" }] });
+  assert.equal(result.title, "周末出行");
+  assert.equal(result.markdown, "# 周末出行\n\n## 时间\n\n明天\n\n" + text);
+});

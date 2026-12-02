@@ -1,4 +1,5 @@
 const heading = /^ {0,3}#{1,6}(?:[ \t]+|$)/;
+const setextUnderline = /^ {0,3}(?:=+|-+)[ \t]*$/;
 const listItem = /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]/;
 const listContinuation = /^(?: {2}|\t).*\S/;
 const quote = /^ {0,3}>/;
@@ -28,6 +29,7 @@ function blockType(lines, index) {
   if (alignment && alignment.length === cells.length && alignment.every(cell => /^:?-+:?$/.test(cell.trim()))) {
     return "table";
   }
+  if (setextUnderline.test(lines[index + 1] ?? "")) return "heading";
   return "paragraph";
 }
 
@@ -46,6 +48,8 @@ function groupEnd(lines, end, contains) {
 function blockEnd(lines, start, type) {
   let end = start + 1;
   switch (type) {
+    case "heading":
+      return heading.test(lines[start]) ? end : end + 1;
     case "code": {
       const opening = lines[start].match(fence);
       if (!opening) return groupEnd(lines, end, line => indentedCode.test(line));

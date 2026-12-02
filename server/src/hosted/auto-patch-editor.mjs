@@ -52,8 +52,12 @@ function splitHeading(type, text, eol) {
   if (type !== "heading") return { text, body: "" };
   const [first, ...rest] = text.split(eol);
   const heading = first.trim();
+  const atx = /^#{1,6}[ \t]/.test(heading);
+  if (!atx && /^(?:=+|-+)$/.test(rest[0]?.trim() ?? "")) {
+    return { text: first + eol + rest[0], body: rest.slice(1).join(eol) };
+  }
   return {
-    text: /^#{1,6}[ \t]/.test(heading) ? heading : `## ${heading.replace(/^#+\s*/, "")}`,
+    text: atx ? heading : `## ${heading.replace(/^#+\s*/, "")}`,
     body: rest.join(eol).trim() ? rest.join(eol) : "",
   };
 }
@@ -152,10 +156,10 @@ export function applyPatch(snapshot, patch, { idPrefix = "N", rebase = false } =
   }
 
   if (!snapshot && !blocks.length) return unchanged;
-  const firstTitle = line(workHeading(blocks[0]), 80);
-  const title = requestedTitle || (rebase ? before.title : firstTitle) || before.title || "方案";
+  const firstTitle = Array.from(workHeading(blocks[0]) ?? "").slice(0, 80).join("");
+  const title = requestedTitle || before.title || firstTitle || "方案";
   let markdown = joinMarkdown({ ...before, blocks });
-  if ((!snapshot || requestedTitle || titleBlock || (rebase && firstTitle)) && title !== firstTitle) {
+  if ((!snapshot || requestedTitle || titleBlock || firstTitle) && title !== firstTitle) {
     if (blocks[0]?.id === titleBlock) {
       const prefix = blocks[0].text.match(/^#{1,3}[ \t]+/)?.[0] ?? "# ";
       blocks[0] = { ...blocks[0], text: prefix + title };
@@ -194,17 +198,20 @@ export async function runPatchEditor({ settings, snapshot, system, messages, sig
   let submitId, patch, phase;
   let input = "", text = "", failed = false;
   function advance(next) {
-    if (phase !== next && phase !== "writing") onPhase(phase = next);
+    if (phase === next || phase === "writing") return;
+    phase = next;
+    onPhase?.(phase);
   }
   async function preview(raw) {
     if (raw.length > maxArguments) throw new Error("AI 总结的改动参数过长");
+    if (!onPartial) return;
     const start = raw.indexOf("{");
     if (start < 0) return;
     const { value } = await parsePartialJson(raw.slice(start));
-    if (!signal.aborted && isPatch(value)) onPartial(value);
+    if (!signal?.aborted && isPatch(value)) onPartial(value);
   }
   for await (const part of result.fullStream) {
-    if (signal.aborted) continue;
+    if (signal?.aborted) continue;
     if (part.type === "error" || part.type === "abort" || part.finishReason === "error") failed = true;
     if (part.type === "reasoning-delta" && part.text) advance("thinking");
     if (part.type === "text-delta" && part.text) {
@@ -221,10 +228,10 @@ export async function runPatchEditor({ settings, snapshot, system, messages, sig
     if (part.type === "tool-call" && part.toolName === "submit" && patch === undefined) {
       advance("writing");
       patch = typeof part.input === "string" ? parseText(part.input) : part.input;
-      if (isPatch(patch)) onPartial(patch);
+      if (isPatch(patch)) onPartial?.(patch);
     }
   }
-  signal.throwIfAborted();
+  signal?.throwIfAborted();
   if (failed) throw new Error("模型未能完成 AI 总结");
   patch ??= parseText(text);
   if (!isPatch(patch)) throw new Error("模型没有交回改动");
