@@ -32,6 +32,11 @@ const environment = common.extend({
   COCRAFT_ROOM_MAX_MEMBERS: integer(10, 1),
   COCRAFT_AI_CONCURRENCY: integer(4, 1),
   COCRAFT_TIMEZONE: z.string().trim().min(1).default("Asia/Shanghai"),
+  COCRAFT_AUTO_IDLE_MS: integer(1500, 0, 2_147_483_647),
+  COCRAFT_AUTO_MAX_WAIT_MS: integer(10_000, 0, 2_147_483_647),
+  COCRAFT_AUTO_BATCH_SIZE: integer(6, 1),
+  COCRAFT_AUTO_DAILY_LIMIT: integer(150),
+  COCRAFT_AUTO_REASONING_EFFORT: z.string().trim().pipe(z.enum(["", "low", "medium", "high"])).default(""),
   COCRAFT_STORAGE: z.enum(["local", "s3"]).default("local"),
   COCRAFT_UPLOAD_MAX_BYTES: integer(10 * 1024 * 1024, 1),
 });
@@ -130,6 +135,11 @@ export function readConfig(env = process.env) {
     roomMaxMembers: vars.COCRAFT_ROOM_MAX_MEMBERS,
     aiConcurrency: vars.COCRAFT_AI_CONCURRENCY,
     timeZone,
+    autoIdleMs: vars.COCRAFT_AUTO_IDLE_MS,
+    autoMaxWaitMs: vars.COCRAFT_AUTO_MAX_WAIT_MS,
+    autoBatchSize: vars.COCRAFT_AUTO_BATCH_SIZE,
+    autoDailyLimit: vars.COCRAFT_AUTO_DAILY_LIMIT,
+    autoReasoningEffort: vars.COCRAFT_AUTO_REASONING_EFFORT || undefined,
     storage: storageConfig(vars.COCRAFT_STORAGE, env),
     uploadMaxBytes: vars.COCRAFT_UPLOAD_MAX_BYTES,
   };

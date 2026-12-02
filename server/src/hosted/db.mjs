@@ -156,6 +156,26 @@ const reasoningAndImagesSchema = `
   );
 `;
 
+function migrateAutoSummary(db) {
+  const columns = new Set(db.prepare("SELECT name FROM pragma_table_info('rooms')").all().map(row => row.name));
+  if (!columns.has("auto_enabled")) {
+    db.exec("ALTER TABLE rooms ADD COLUMN auto_enabled INTEGER NOT NULL DEFAULT 1 CHECK (auto_enabled IN (0,1));");
+  }
+  if (!columns.has("auto_seq")) {
+    db.exec(`
+      ALTER TABLE rooms ADD COLUMN auto_seq INTEGER NOT NULL DEFAULT 0;
+      UPDATE rooms SET auto_seq = coalesce((SELECT max(seq) FROM messages WHERE room_id = rooms.id), 0);
+    `);
+  }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS auto_usage (
+      room_id TEXT NOT NULL REFERENCES rooms(id), day TEXT NOT NULL, count INTEGER NOT NULL,
+      PRIMARY KEY (room_id, day)
+    );
+    PRAGMA user_version = 9;
+  `);
+}
+
 export function transaction(db, work) {
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -176,7 +196,7 @@ export function openDatabase(directory) {
     transaction(db, () => {
       const { user_version: version } = db.prepare("PRAGMA user_version").get();
       // The unique (room_id, rev) constraint supplies the replay index.
-      if (version > 8) throw new Error("数据库版本高于当前服务支持的版本");
+      if (version > 9) throw new Error("数据库版本高于当前服务支持的版本");
       if (version === 0) db.exec(schema);
       if (version < 2) db.exec(roomContentSchema);
       if (version < 3) db.exec(preferencesSchema);
@@ -189,6 +209,7 @@ export function openDatabase(directory) {
         const hasReasoning = db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'reasoning'").get();
         db.exec((hasReasoning ? "" : reasoningAndImagesSchema) + "PRAGMA user_version = 8;");
       }
+      if (version < 9) migrateAutoSummary(db);
     });
     return db;
   } catch (error) {
