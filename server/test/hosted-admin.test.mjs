@@ -16,6 +16,7 @@ test("管理命令在线备份 SQLite、拒绝覆盖旧备份，并重置密码�
   const room = await createRoom(app, owner, "备份中的房间");
   const live = await app.events(room + "/events?after=1", owner.cookie);
   assert.deepEqual(await live.next(), { retry: 3000 });
+  assert.equal((await live.next()).event, "auto");
   const admin = (...args) => execute(process.execPath, [sourceEntry, "admin", ...args], { env: app.env, timeout: 5000 });
   const target = join(dirname(app.database), "backup.sqlite");
   assert.match((await admin("backup", target)).stdout, /已备份到/);

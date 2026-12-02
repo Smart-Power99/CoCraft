@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { loadSkills } from "../shared/skills.mjs";
 import { createAi } from "./ai.mjs";
 import { createAuth } from "./auth.mjs";
+import { createAutoSummary } from "./auto-summary.mjs";
 import { readConfig } from "./config.mjs";
 import { openDatabase } from "./db.mjs";
 import { createEvents } from "./events.mjs";
@@ -31,7 +32,7 @@ export async function startHosted(config, log = console.log) {
   const shutdown = new AbortController();
   const signal = shutdown.signal;
   const pending = new Set();
-  let models, events, ai, content, files;
+  let models, events, ai, content, files, autoSummary;
   try {
     const auth = createAuth(db, config, log);
     models = createModels(db, config, skills);
@@ -40,10 +41,11 @@ export async function startHosted(config, log = console.log) {
     files = createFileRoutes({ db, config, storage, rooms, signal });
     const invites = createInvites(db, config, auth, rooms);
     events = createEvents(messages, auth);
-    ai = createAi({ db, config, rooms, messages, models, events, skills, storage });
+    autoSummary = createAutoSummary({ db, config, messages, models, events });
+    ai = createAi({ db, config, rooms, messages, models, events, skills, storage, notifyAuto: autoSummary.notify });
     ai.recover();
     content = createRoomContent({ db, rooms, messages, events, ai });
-    const route = createRoutes({ auth, models, skills, rooms, invites, messages, events, ai, content, files, config, signal });
+    const route = createRoutes({ auth, models, skills, rooms, invites, messages, events, ai, content, files, config, signal, autoSummary });
     const server = createServer((req, res) => {
       const handling = route(req, res).catch(error => sendError(res, error));
       pending.add(handling);
@@ -61,11 +63,13 @@ export async function startHosted(config, log = console.log) {
         closing ??= (async () => {
           shutdown.abort();
           content.liveEdits.close();
+          const autoStopped = autoSummary.close();
           events.close();
           const stopped = new Promise(resolve => server.close(resolve));
           server.closeAllConnections();
           await stopped;
           await Promise.allSettled(pending);
+          await autoStopped;
           await ai.close();
           await files.close();
           await models.close();
@@ -77,6 +81,7 @@ export async function startHosted(config, log = console.log) {
   } catch (error) {
     shutdown.abort();
     content?.liveEdits.close();
+    await autoSummary?.close();
     events?.close();
     await ai?.close();
     await files?.close();

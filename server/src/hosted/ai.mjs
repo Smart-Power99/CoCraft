@@ -197,7 +197,7 @@ export const postInput = z.object({
   parentId: z.uuid().nullable().optional(),
 });
 
-export function createAi({ db, config, rooms, messages, models, events, skills, storage }) {
+export function createAi({ db, config, rooms, messages, models, events, skills, storage, notifyAuto }) {
   const active = new Map();
   const activeByRoom = new Map();
   const localSkillOptions = skillInstructions(skills);
@@ -654,7 +654,10 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
       if (!message) return { duplicate: true, aiMessage: null };
       events.message(message);
       if (aiMessage) start(room, message, aiMessage, settings);
-      else if (!purpose && !room.private_chat) queueAutomatic(room, message);
+      else if (!purpose && !room.private_chat) {
+        notifyAuto(room, message);
+        queueAutomatic(room, message);
+      }
       if (approved) events.message(approved);
       return { duplicate: false, message, aiMessage };
     },

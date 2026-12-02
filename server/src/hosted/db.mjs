@@ -156,6 +156,26 @@ const reasoningAndImagesSchema = `
   );
 `;
 
+function migrateAutoSummary(db) {
+  const columns = new Set(db.prepare("SELECT name FROM pragma_table_info('rooms')").all().map(row => row.name));
+  if (!columns.has("auto_enabled")) {
+    db.exec("ALTER TABLE rooms ADD COLUMN auto_enabled INTEGER NOT NULL DEFAULT 1 CHECK (auto_enabled IN (0,1));");
+  }
+  if (!columns.has("auto_seq")) {
+    db.exec(`
+      ALTER TABLE rooms ADD COLUMN auto_seq INTEGER NOT NULL DEFAULT 0;
+      UPDATE rooms SET auto_seq = coalesce((SELECT max(seq) FROM messages WHERE room_id = rooms.id), 0);
+    `);
+  }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS auto_usage (
+      room_id TEXT NOT NULL REFERENCES rooms(id), day TEXT NOT NULL, count INTEGER NOT NULL,
+      PRIMARY KEY (room_id, day)
+    );
+    PRAGMA user_version = 9;
+  `);
+}
+
 export function transaction(db, work) {
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -189,6 +209,7 @@ export function openDatabase(directory) {
         const hasReasoning = db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'reasoning'").get();
         db.exec((hasReasoning ? "" : reasoningAndImagesSchema) + "PRAGMA user_version = 8;");
       }
+      if (version < 9) migrateAutoSummary(db);
       if (version < 10) {
         const hasConcurrency = db.prepare("SELECT 1 FROM pragma_table_info('rooms') WHERE name = 'ai_concurrency'").get();
         if (!hasConcurrency) db.exec(`ALTER TABLE rooms ADD COLUMN ai_concurrency INTEGER NOT NULL DEFAULT 3

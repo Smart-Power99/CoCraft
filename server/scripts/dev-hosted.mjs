@@ -19,23 +19,25 @@ const env = coCraftEnv();
 let gateway;
 try {
   const dataDir = resolve(env.COCRAFT_DATA_DIR ?? join(projectRoot, "data-dev"));
-  gateway = await startFakeLiteLLM();
+  if (!env.COCRAFT_DEFAULT_GATEWAY_URL?.trim()) gateway = await startFakeLiteLLM();
   const config = readConfig({
     ...env, HOST: env.HOST ?? "127.0.0.1",
     COCRAFT_DATA_DIR: dataDir,
     COCRAFT_WEB_DIR: env.COCRAFT_WEB_DIR ?? join(projectRoot, "web/dist-hosted"),
     COCRAFT_SKILLS_DIR: env.COCRAFT_SKILLS_DIR ?? join(projectRoot, "skills"),
     COCRAFT_SECRET: env.COCRAFT_SECRET || await devSecret(dataDir),
-    COCRAFT_DEFAULT_GATEWAY_URL: gateway.baseURL,
-    COCRAFT_DEFAULT_GATEWAY_KEY: fakeKey,
-    COCRAFT_DEFAULT_CHAT_MODEL: fakeModel,
+    ...(gateway && {
+      COCRAFT_DEFAULT_GATEWAY_URL: gateway.baseURL,
+      COCRAFT_DEFAULT_GATEWAY_KEY: fakeKey,
+      COCRAFT_DEFAULT_CHAT_MODEL: fakeModel,
+    }),
   });
   const app = await startHosted({ ...config, showConfiguredSetupCode: true });
-  console.log(`开发 LiteLLM 假网关已启动 ${gateway.baseURL}`);
+  if (gateway) console.log(`开发 LiteLLM 假网关已启动 ${gateway.baseURL}`);
   console.log(`Hosted 开发数据目录 ${dataDir}`);
   let stopping;
   const stop = () => {
-    stopping ??= app.stop().finally(() => gateway.stop()).catch(() => {
+    stopping ??= app.stop().finally(() => gateway?.stop()).catch(() => {
       console.error("无法正常关闭 Hosted 开发服务");
       process.exitCode = 1;
     });

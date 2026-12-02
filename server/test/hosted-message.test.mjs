@@ -93,7 +93,12 @@ test("三人并发发送 60 条消息，seq 连续，三条 SSE 顺序相同且�
   }
   const readAll = async stream => {
     const frames = [];
-    for (let index = 0; index < 60; index++) frames.push(await stream.next());
+    while (frames.length < 60) {
+      const frame = await stream.next();
+      assert.ok(frame);
+      if (frame.event === "message") frames.push(frame);
+      else assert.equal(frame.event, "auto");
+    }
     return frames;
   };
   const [timeline, second, third] = await Promise.all(streams.map(readAll));

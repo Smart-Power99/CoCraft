@@ -92,7 +92,10 @@ test("角色、房名和离开写入时间线，移除及时撤销事件流及�
   const ownerEvents = await app.events(room + "/events?after=5", owner.cookie);
   const editorEvents = await app.events(room + "/events?after=5", editor.cookie);
   const viewerEvents = await app.events(room + "/events?after=5", viewer.cookie);
-  for (const stream of [ownerEvents, editorEvents, viewerEvents]) assert.deepEqual(await stream.next(), { retry: 3000 });
+  for (const stream of [ownerEvents, editorEvents, viewerEvents]) {
+    assert.deepEqual(await stream.next(), { retry: 3000 });
+    assert.equal((await stream.next()).event, "auto");
+  }
   assert.equal((await app.call(`${room}/invites/${invite.id}`, "DELETE", {}, owner.cookie)).status, 204);
   assert.equal((await app.call(editMember, "DELETE", {}, owner.cookie)).status, 204);
   assert.deepEqual(await editorEvents.next(), { event: "revoked", data: { reason: "removed" } });
