@@ -1,7 +1,8 @@
-import { useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Avatar } from "./components/Avatar";
 import { BrandMark } from "./components/BrandMark";
 import { DesktopRail } from "./components/DesktopRail";
+import { MobileRoomDrawer } from "./components/MobileRoomDrawer";
 import { RoomList } from "./components/RoomList";
 import { useRailCollapsed } from "./lib/railState";
 import { navigate, useRoute } from "./lib/router";
@@ -17,6 +18,8 @@ function AppShell() {
   const route = useRoute();
   const isDesktop = useIsDesktop();
   const { booting, needsSetup, me, liveAnnouncement } = useApp();
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const mobileDrawerTriggerRef = useRef<HTMLButtonElement | null>(null);
   const inDesktopShell = Boolean(
     !booting &&
       me &&
@@ -26,6 +29,13 @@ function AppShell() {
       route.name !== "invite",
   );
   const rail = useRailCollapsed(inDesktopShell);
+
+  useEffect(() => {
+    setMobileDrawerOpen(false);
+  }, [isDesktop, route]);
+
+  const openMobileDrawer = useCallback(() => setMobileDrawerOpen(true), []);
+  const closeMobileDrawer = useCallback(() => setMobileDrawerOpen(false), []);
 
   useEffect(() => {
     if (booting) return;
@@ -107,9 +117,49 @@ function AppShell() {
   } else {
     // Mobile / tablet (< 1024px)
     if (route.name === "room") {
-      content = <RoomPage key={route.roomId} roomId={route.roomId} isDesktop={false} studio />;
+      content = (
+        <>
+          <RoomPage
+            key={route.roomId}
+            roomId={route.roomId}
+            isDesktop={false}
+            studio
+            onOpenRoomDrawer={openMobileDrawer}
+            roomDrawerOpen={mobileDrawerOpen}
+            roomDrawerTriggerRef={mobileDrawerTriggerRef}
+          />
+          <MobileRoomDrawer
+            open={mobileDrawerOpen}
+            onClose={closeMobileDrawer}
+            returnFocusRef={mobileDrawerTriggerRef}
+            activeRoomId={route.roomId}
+            activeChatId={null}
+            me={me}
+          />
+        </>
+      );
     } else if (route.name === "chat") {
-      content = <RoomPage key={route.roomId} roomId={route.roomId} isDesktop={false} modelDialogue />;
+      content = (
+        <>
+          <RoomPage
+            key={route.roomId}
+            roomId={route.roomId}
+            isDesktop={false}
+            modelDialogue
+            onOpenRoomDrawer={openMobileDrawer}
+            roomDrawerOpen={mobileDrawerOpen}
+            roomDrawerTriggerRef={mobileDrawerTriggerRef}
+          />
+          <MobileRoomDrawer
+            open={mobileDrawerOpen}
+            onClose={closeMobileDrawer}
+            returnFocusRef={mobileDrawerTriggerRef}
+            activeRoomId={null}
+            activeChatId={route.roomId}
+            me={me}
+          />
+        </>
+      );
     } else if (route.name === "settings") {
       content = <SettingsPage isDesktop={false} />;
     } else {

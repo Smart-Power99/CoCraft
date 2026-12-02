@@ -403,6 +403,85 @@
   .rail::after {
     transition: none;
   }
+
+  .room-drawer {
+    animation: none;
+  }
+}
+
+/* ================================================================== */
+/* 手机/平板端左侧房间抽屉                                              */
+/* ================================================================== */
+
+@keyframes room-drawer-slide-in {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+.room-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: stretch;
+  justify-content: flex-start;
+  background: rgb(var(--ll-shade) / 0.4);
+}
+
+.room-drawer {
+  --ll-stock: var(--ll-pad);
+  --ll-sheet-shadow: var(--ll-shadow-paper);
+  --ll-tex-paper: var(--ll-tex-fibre), var(--ll-tex-slip), var(--ll-tex-cloud);
+  --ll-tex-paper-size: 240px 240px, 128px 128px, 720px 720px;
+  --ll-tilt: 0deg;
+
+  width: min(300px, 84vw);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  animation: room-drawer-slide-in 220ms var(--ll-ease-settle);
+}
+
+.room-drawer__head {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 8px 10px 16px;
+}
+
+.room-drawer__head::after {
+  content: "";
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: -2.5px;
+  height: 5px;
+  pointer-events: none;
+  background-color: var(--ll-pencil);
+  opacity: 0.75;
+  -webkit-mask: url("../looseleaf/materials/edge/edge-h-2.svg") center / 96px 5px repeat-x;
+  mask: url("../looseleaf/materials/edge/edge-h-2.svg") center / 96px 5px repeat-x;
+}
+
+.room-drawer__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 10px 12px;
+}
+
+.topbar__drawer-btn {
+  border-radius: 3px 8px 4px 9px / 8px 3px 9px 4px;
 }
 
 .rail__me {

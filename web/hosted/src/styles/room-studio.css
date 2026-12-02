@@ -937,7 +937,20 @@ textarea.studio-work-editor {
     padding-inline: 6px;
   }
 
+  .room-page--studio .topbar {
+    padding-inline: 2px;
+  }
+
   .room-page--studio .topbar__actions {
     gap: 2px;
+  }
+
+  .room-page--studio .topbar__invite-btn {
+    margin: 2px 6px;
+    padding: 0 8px;
+  }
+
+  .room-page--studio .topbar__members-btn {
+    padding: 0 6px;
   }
 }

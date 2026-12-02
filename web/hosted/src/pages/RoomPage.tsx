@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { api } from "../api/client";
 import type { Message } from "../api/types";
 import { Composer } from "../components/Composer";
@@ -19,9 +19,20 @@ type RoomPageProps = {
   isDesktop: boolean;
   studio?: boolean;
   modelDialogue?: boolean;
+  onOpenRoomDrawer?: () => void;
+  roomDrawerOpen?: boolean;
+  roomDrawerTriggerRef?: RefObject<HTMLButtonElement | null>;
 };
 
-export function RoomPage({ roomId, isDesktop, studio = false, modelDialogue = false }: RoomPageProps) {
+export function RoomPage({
+  roomId,
+  isDesktop,
+  studio = false,
+  modelDialogue = false,
+  onOpenRoomDrawer,
+  roomDrawerOpen = false,
+  roomDrawerTriggerRef,
+}: RoomPageProps) {
   const {
     me,
     skills,
@@ -326,22 +337,44 @@ export function RoomPage({ roomId, isDesktop, studio = false, modelDialogue = fa
       <header className="topbar topbar--room">
         <div className="topbar__left">
           {!isDesktop ? (
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="返回房间列表"
-              onClick={() => navigate("/")}
-            >
-              <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                <path
-                  d="M12.5 4.5L7 10l5.5 5.5"
-                  stroke="currentColor"
-                  strokeWidth="1.75"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </button>
+            <>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="返回房间列表"
+                onClick={() => navigate("/")}
+              >
+                <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <path
+                    d="M12.5 4.5L7 10l5.5 5.5"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </button>
+              {onOpenRoomDrawer ? (
+                <button
+                  ref={roomDrawerTriggerRef}
+                  type="button"
+                  className="icon-btn topbar__drawer-btn"
+                  aria-label="打开房间列表"
+                  aria-expanded={roomDrawerOpen}
+                  aria-controls="mobile-room-drawer"
+                  onClick={onOpenRoomDrawer}
+                >
+                  <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                    <path
+                      d="M3.5 5.5h13M3.5 10h13M3.5 14.5h9.5"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                </button>
+              ) : null}
+            </>
           ) : null}
           <h1 className={`topbar__title${studioRoom ? " studio-room-title" : ""}`}>{personalTitle || room?.name || "房间"}</h1>
         </div>
