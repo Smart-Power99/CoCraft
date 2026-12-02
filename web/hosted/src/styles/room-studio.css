@@ -509,6 +509,11 @@
   padding: 8px 10px;
 }
 
+.studio-chat .composer__textarea::placeholder {
+  font-size: 14px;
+  line-height: 1.7;
+}
+
 .studio-chat :is(.composer__toolbar, .ask-ai-toggle) {
   min-height: 36px;
   height: 36px;
