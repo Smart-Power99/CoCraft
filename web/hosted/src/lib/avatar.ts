@@ -14,6 +14,18 @@ export function getAvatarLabel(name: string): string {
 }
 
 /**
+ * Room initial for collapsed rail avatars:
+ * - First character of room name (uppercased if Latin)
+ */
+export function getRoomInitial(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return "房";
+  const first = Array.from(trimmed)[0];
+  if (!first) return "房";
+  return /^[a-z]$/.test(first) ? first.toUpperCase() : first;
+}
+
+/**
  * Deterministic 1..5 color bucket hashed from user id (or fallback string).
  */
 export function getAvatarBucket(key: string): 1 | 2 | 3 | 4 | 5 {
