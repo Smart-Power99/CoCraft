@@ -9,6 +9,7 @@ import {
   type Member,
   type Message,
   type ReasoningEffort,  type RoomDetail,
+  type RoomAuto,
   type RoomAgentConfig,
   type RoomSnapshotResponse,
   type RoomSummary,
@@ -273,6 +274,20 @@ export const api = {
 
   getStage(id: string, signal: AbortSignal): Promise<StageSnapshot> {
     return request(`/api/rooms/${encodeURIComponent(id)}/stage`, { signal });
+  },
+
+  setAuto(id: string, enabled: boolean): Promise<RoomAuto> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/auto`, {
+      method: "PUT",
+      body: { enabled },
+    });
+  },
+
+  undoAuto(id: string, versionId: string): Promise<void> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/auto/undo`, {
+      method: "POST",
+      body: { versionId },
+    });
   },
 
   getWorkbench(id: string, signal: AbortSignal): Promise<{ chat: { id: string } | null }> {

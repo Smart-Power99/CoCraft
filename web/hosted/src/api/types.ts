@@ -115,7 +115,7 @@ export type RoomDetail = {
 export type ChatSummary = { id: string; name: string };
 export type RoomOperation = {
   id: string;
-  kind: "generate" | "revise" | "submit" | "adopt" | "export";
+  kind: "generate" | "revise" | "submit" | "adopt" | "unadopt" | "export" | "auto" | "undo";
   status: AiStatus;
   text: string;
   author: string;
@@ -124,8 +124,91 @@ export type RoomOperation = {
   baseId: string | null;
   resultId: string | null;
 };
-export type RoomWork = { id: string; title: string; text: string; baseId: string | null; adopted: boolean };
-export type StageWork = Pick<RoomWork, "id" | "title" | "adopted"> & { rootId: string; author: string; preview: string };
+
+export type AutoPhase = "waiting" | "reading" | "thinking" | "writing";
+export type RoomAutoStatus = "idle" | "pending" | "working" | "limit" | "unavailable";
+
+export type RoomAuto = {
+  enabled: boolean;
+  status: RoomAutoStatus;
+  phase: AutoPhase | null;
+  messageIds: string[];
+  likely: boolean;
+  startedAt: string | null;
+  workId: string | null;
+};
+
+export const DEFAULT_ROOM_AUTO: RoomAuto = {
+  enabled: true,
+  status: "idle",
+  phase: null,
+  messageIds: [],
+  likely: false,
+  startedAt: null,
+  workId: null,
+};
+
+export type AutoPreviewBlockState = "same" | "new" | "changed" | "removed";
+
+export type AutoPreviewBlock = {
+  id: string;
+  text: string;
+  state: AutoPreviewBlockState;
+};
+
+export type AutoPreview = {
+  workId: string | null;
+  title: string;
+  blocks: AutoPreviewBlock[];
+  typingId: string | null;
+};
+
+export type AutoDoneOutcome = "changed" | "no_change" | "failed" | "cancelled";
+
+export type AutoDoneEvent = {
+  messageIds: string[];
+  outcome: AutoDoneOutcome;
+  versionId: string | null;
+  title: string | null;
+  summary: string | null;
+};
+
+export type RoomWorkVersion = {
+  id: string;
+  createdAt: string;
+  author: string;
+  origin: "auto" | "manual";
+  adopted: boolean;
+};
+
+export type RoomWork = {
+  id: string;
+  title: string;
+  text: string;
+  baseId: string | null;
+  adopted: boolean;
+  origin?: "auto" | "manual";
+  author?: string;
+  createdAt?: string;
+  versions?: RoomWorkVersion[];
+  autoUndo?: boolean;
+};
+
+export type StageWork = {
+  id: string;
+  rootId: string;
+  title: string;
+  author: string;
+  origin?: "auto" | "manual";
+  adopted: boolean;
+  preview: string;
+  text?: string;
+  createdAt?: string;
+  adoptedAt?: string | null;
+  adoptedBy?: string | null;
+  versionCount?: number;
+};
+
 export type StageSnapshot = {
   works: StageWork[];
   pending: { id: string; title: string; author: string }[];
@@ -160,9 +243,13 @@ export type SystemEvent =
   | "member.removed"
   | "member.role_changed"
   | "work.adopted"
+  | "work.unadopted"
   | "work.submitted"
   | "work.exported"
-  | "notes.confirmed";
+  | "work.auto"
+  | "work.auto.undone"
+  | "notes.confirmed"
+  | "notes.unconfirmed";
 export type AiStatus = "streaming" | "done" | "stopped" | "failed";
 export type FeedbackVote = "up" | "down";
 
@@ -171,6 +258,13 @@ export type ReplyBranches = { index: number; count: number; previousId: string |
 export type AiProposal =
   | { kind: "notes" | "generate"; text: string }
   | { kind: "revise"; text: string; baseId: string; baseTitle: string };
+
+export type MessageAutoMeta = {
+  sourceMessages: string[];
+  previousAdoptedId: string | null;
+  workId: string;
+  undone?: boolean;
+};
 
 export type Message = {
   id: string;
@@ -194,6 +288,7 @@ export type Message = {
   stoppedBy: UserRef | null;
   event: SystemEvent | null;
   branches?: ReplyBranches;
+  auto?: MessageAutoMeta;
   data: (Record<string, unknown> & {
     reasoningStarted?: boolean;
     reasoningEffort?: ReasoningEffort;
@@ -203,6 +298,10 @@ export type Message = {
     automatic?: boolean;
     proposal?: AiProposal;
     approval?: { by: UserRef; triggerId: string };
+    sourceMessages?: string[];
+    previousAdoptedId?: string | null;
+    title?: string;
+    summary?: string;
   }) | null;
   purpose?: "operation" | "notes";
 };
@@ -238,6 +337,7 @@ export type RoomSnapshotResponse = {
   hasMore: boolean;
   rev: number;
   branchRevision?: number;
+  auto?: RoomAuto;
 };
 
 export type ChatBranch = Pick<RoomSnapshotResponse, "messages" | "hasMore" | "rev"> & {
@@ -284,4 +384,77 @@ export class ApiError extends Error {
 
 export function isApiError(error: unknown): error is ApiError {
   return error instanceof ApiError;
+}
+
+const VALID_AUTO_STATUSES = new Set<RoomAutoStatus>(["idle", "pending", "working", "limit", "unavailable"]);
+const VALID_AUTO_PHASES = new Set<AutoPhase>(["waiting", "reading", "thinking", "writing"]);
+const VALID_PREVIEW_STATES = new Set<AutoPreviewBlockState>(["same", "new", "changed", "removed"]);
+const VALID_AUTO_OUTCOMES = new Set<AutoDoneOutcome>(["changed", "no_change", "failed", "cancelled"]);
+
+function stringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === "string" && item.length > 0);
+}
+
+export function normalizeRoomAuto(raw: unknown, fallback: RoomAuto = DEFAULT_ROOM_AUTO): RoomAuto {
+  if (!raw || typeof raw !== "object") return fallback;
+  const obj = raw as Record<string, unknown>;
+  const source = obj.auto && typeof obj.auto === "object" ? (obj.auto as Record<string, unknown>) : obj;
+  const enabled = typeof source.enabled === "boolean" ? source.enabled : fallback.enabled;
+  const status: RoomAutoStatus =
+    typeof source.status === "string" && VALID_AUTO_STATUSES.has(source.status as RoomAutoStatus)
+      ? (source.status as RoomAutoStatus)
+      : fallback.status;
+  const active = status === "pending" || status === "working";
+  const phase: AutoPhase | null =
+    active && typeof source.phase === "string" && VALID_AUTO_PHASES.has(source.phase as AutoPhase)
+      ? (source.phase as AutoPhase)
+      : active
+        ? status === "pending"
+          ? "waiting"
+          : "reading"
+        : null;
+  const messageIds = active ? stringArray(source.messageIds) : [];
+  const likely = active && typeof source.likely === "boolean" ? source.likely : false;
+  const startedAt = active && typeof source.startedAt === "string" && source.startedAt ? source.startedAt : null;
+  const workId = typeof source.workId === "string" && source.workId ? source.workId : null;
+  return { enabled, status, phase, messageIds, likely, startedAt, workId };
+}
+
+export function normalizeAutoPreview(raw: unknown): AutoPreview | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  const rawBlocks = Array.isArray(obj.blocks) ? obj.blocks : [];
+  const blocks: AutoPreviewBlock[] = [];
+  for (let i = 0; i < rawBlocks.length; i++) {
+    const item = rawBlocks[i];
+    if (!item || typeof item !== "object") continue;
+    const b = item as Record<string, unknown>;
+    const id = typeof b.id === "string" && b.id ? b.id : `P${String(i + 1).padStart(7, "0")}`;
+    const text = typeof b.text === "string" ? b.text : "";
+    const state: AutoPreviewBlockState =
+      typeof b.state === "string" && VALID_PREVIEW_STATES.has(b.state as AutoPreviewBlockState)
+        ? (b.state as AutoPreviewBlockState)
+        : "same";
+    blocks.push({ id, text, state });
+  }
+  const workId = typeof obj.workId === "string" && obj.workId ? obj.workId : null;
+  const title = typeof obj.title === "string" ? obj.title : "";
+  const typingId = typeof obj.typingId === "string" && obj.typingId ? obj.typingId : null;
+  return { workId, title, blocks, typingId };
+}
+
+export function normalizeAutoDone(raw: unknown): AutoDoneEvent | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.outcome !== "string" || !VALID_AUTO_OUTCOMES.has(obj.outcome as AutoDoneOutcome)) {
+    return null;
+  }
+  return {
+    messageIds: stringArray(obj.messageIds),
+    outcome: obj.outcome as AutoDoneOutcome,
+    versionId: typeof obj.versionId === "string" && obj.versionId ? obj.versionId : null,
+    title: typeof obj.title === "string" && obj.title ? obj.title : null,
+    summary: typeof obj.summary === "string" && obj.summary ? obj.summary : null,
+  };
 }

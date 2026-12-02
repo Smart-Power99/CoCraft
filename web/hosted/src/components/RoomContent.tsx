@@ -12,7 +12,16 @@ export type RoomSurface =
   | { view: "start"; text: string; sourceId?: string; baseId?: string }
   | null;
 
-const operationLabels = { generate: "生成", revise: "改版", submit: "提交", adopt: "采用", export: "导出" };
+const operationLabels: Record<RoomOperation["kind"], string> = {
+  generate: "生成",
+  revise: "改版",
+  submit: "提交",
+  adopt: "采用",
+  unadopt: "取消采用",
+  export: "导出",
+  auto: "AI 总结",
+  undo: "撤回总结",
+};
 const statusLabels = { streaming: "进行中", done: "已完成", stopped: "已停止", failed: "失败" };
 
 function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
