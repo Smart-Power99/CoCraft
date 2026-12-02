@@ -39,7 +39,7 @@
 | `invite_expired` ★ | 410 | 邀请链接已过期 |
 | `invite_revoked` ★ | 410 | 邀请链接已被撤销 |
 | `room_full` ★ | 409 | 房间人数已满 |
-| `ai_busy` ★ | 409 | 房间里 AI 正在回复上一条 |
+| `ai_busy` ★ | 409 | 房间进行中的 AI 回复达到上限，错误信息含当前数量 |
 | `ai_capacity` | 503 | 全站 AI 任务已满，稍后再试 |
 | `model_not_configured` ★ | 422 | 选了自己的网关，但地址或模型没有填完整 |
 | `default_model_unavailable` ★ | 422 | 管理员还没有配置默认模型 |
@@ -107,8 +107,10 @@ type RoomSummary = {
 type Member = { id: string; name: string; role: Role; joinedAt: string };
 
 type SystemEvent =
-  | "room.created" | "room.renamed"
-  | "member.joined" | "member.left" | "member.removed" | "member.role_changed";
+  | "room.created" | "room.renamed" | "room.ai_concurrency_changed"
+  | "member.joined" | "member.left" | "member.removed" | "member.role_changed"
+  | "notes.confirmed" | "notes.unconfirmed"
+  | "work.submitted" | "work.adopted" | "work.unadopted" | "work.exported" | "work.auto" | "work.auto.undone";
 
 type Message = {
   id: string; roomId: string;
@@ -124,12 +126,48 @@ type Message = {
   clientId: string | null;              // 仅 user 消息
   askAi: boolean;                       // 仅 user 消息：是否点名 AI
   skill: string | null;                 // "auto" | 技能 slug | null
-  replyTo: string | null;               // 仅 ai 消息：触发它的 user 消息 id
+  replyTo: string | null;               // 触发消息或系统事件关联的消息 id
   status: "streaming" | "done" | "stopped" | "failed" | null;   // 仅 ai 消息
   error: { code: string; message: string } | null;            // 仅失败的 ai 消息
   stoppedBy: UserRef | null;            // 仅被停止的 ai 消息
   event: SystemEvent | null;            // 仅 system 消息
-  data: Record<string, unknown> | null; // 仅 system 消息，见下表
+  data: Record<string, unknown> | null;
+  purpose?: "notes" | "operation";      // 房间笔记和作品相关消息
+};
+
+type WorkVersion = {
+  id: string; createdAt: string; author: string; origin: "manual" | "auto"; adopted: boolean;
+};
+
+type StageWork = WorkVersion & {
+  rootId: string; title: string;
+  preview: string;                       // 去掉首个标题后的摘要，最多 2400 个字符
+  text?: string;                         // 已采用时提供完整 Markdown
+  adoptedAt: string | null; adoptedBy: string | null;
+  versionCount: number;                  // 同根已完成版本总数
+};
+
+type StageSnapshot = { works: StageWork[]; pending: { id: string; title: string; author: string }[] };
+
+type RoomWork = WorkVersion & {
+  title: string; text: string; baseId: string | null;
+  versions: WorkVersion[];               // 同根最新 50 版，按创建顺序从新到旧排列
+  autoUndo: boolean;                     // 当前采用的版本由 AI 总结生成时为 true
+};
+
+type AiStatus = "streaming" | "done" | "stopped" | "failed";
+
+type RoomNotes = {
+  latest: { status: AiStatus; error: string | null } | null;
+  note: { text: string; sources: { id: string; author: string; text: string }[] } | null;
+  confirmed: { id: string; text: string; work: boolean; confirmedBy: string; confirmedAt: string }[];
+};
+
+type RoomOperation = {
+  id: string; createdAt: string;
+  kind: "generate" | "revise" | "submit" | "adopt" | "unadopt" | "auto" | "undo" | "export";
+  status: AiStatus; text: string; author: string; error: string | null;
+  sourceId: string | null; baseId: string | null; resultId: string | null;
 };
 
 type Invite = {
@@ -155,6 +193,7 @@ system 消息的 `data` 字段：
 | --- | --- |
 | `room.created` | `{ by }` |
 | `room.renamed` | `{ by, name }` |
+| `room.ai_concurrency_changed` | `{ by, aiConcurrency }` |
 | `member.joined` | `{ user, invitedBy, role }` |
 | `member.left` | `{ user }` |
 | `member.removed` | `{ user, by }` |
@@ -195,8 +234,8 @@ system 消息的 `data` 字段：
 | --- | --- | --- |
 | `GET /api/rooms` | — | `{ rooms: RoomSummary[] }`，按 updatedAt 从新到旧排列 |
 | `POST /api/rooms` | `{ name }` | 201 `{ room: RoomSummary }`；创建者成为房主，并写入一条 `room.created` 消息 |
-| `GET /api/rooms/:id` | — | `{ room: { id, name, ownerId, createdAt }, role, members: Member[], messages: Message[], hasMore, rev }`。messages 是最近 50 条，按 seq 从旧到新排列。正在生成的 AI 消息带有内存中的正文、思考和已确定的 `reasoningMs`。`rev` 是房间当前的计数器 |
-| `PATCH /api/rooms/:id` | `{ name }` | `{ room: { id, name, ownerId, createdAt } }`，只有房主可以操作 |
+| `GET /api/rooms/:id` | — | `{ room: { id, name, ownerId, createdAt }, role, members: Member[], messages: Message[], hasMore, rev, aiConcurrency, aiConcurrencyMax }`。messages 是最近 50 条，按 seq 从旧到新排列。正在生成的 AI 消息带有内存中的正文、思考和已确定的 `reasoningMs`。`rev` 是房间当前的计数器 |
+| `PATCH /api/rooms/:id` | `{ name?, aiConcurrency? }`，至少提供一项 | `{ room: { id, name, ownerId, createdAt } }`。设置 `aiConcurrency` 时，响应也包含 `aiConcurrency` 和 `aiConcurrencyMax`。只有房主可以操作 |
 | `GET /api/rooms/:id/messages?before=<seq>&limit=<1..100>` | — | `{ messages: Message[], hasMore }`，按 seq 从旧到新排列。limit 默认 50。正在生成的消息与房间详情一样返回当前内容 |
 | `POST /api/rooms/:id/messages` | `{ clientId, text?: string, attachments?: string[], askAi?: boolean, skill?: string }` | 201 `{ message, aiMessage: Message \| null }`。skill 只在 askAi 为 true 时有效，默认是 `"auto"`。**同一用户在同一房间重复提交相同的 clientId 时**，返回 200 和已有的那条消息，`aiMessage` 为 null |
 | `POST /api/rooms/:id/read` | `{ seq }` | 204，把已读位置推进到 seq |
@@ -208,6 +247,29 @@ system 消息的 `data` 字段：
 主动停止计入默认模型额度。失败（包括服务重启中断）时，思考和文本片段都未收到才退还原扣费日期的额度。重试使用操作者的模型设置和额度，新消息沿用原提问人、`replyTo` 和技能。
 
 `skill: "auto"` 时，技能正文总长不超过 6,000 个字符会将所有技能的名称、说明和正文放入同一次模型请求。总长超过上限时，模型可先调用 `load_skill` 读取选中的技能，再生成回复。
+
+群聊房间默认允许 3 条 AI 回复同时进行，部署上限 `COCRAFT_ROOM_AI_CONCURRENCY_MAX` 默认是 8。`aiConcurrency` 返回当前生效的并发数，个人对话的并发数和上限均为 1。房主可在群聊房间设置 1 到部署上限之间的整数，越界返回 400 `invalid_input`。设置发生变化时，服务端发送带修订号的 `room.ai_concurrency_changed` 系统消息。
+
+群聊回复、作品生成和改版、聊天笔记共享房间与全站回复名额。全站上限 `COCRAFT_AI_CONCURRENCY` 默认是 16。房间或全站满额时，新任务分别返回 409 `ai_busy` 或 503 `ai_capacity`。下调房间并发数时，进行中的任务继续运行。每条回复按自己的消息 ID 推送增量、快照和结束状态，停止操作也使用该 ID。个人对话可以在生成期间切换到已完成的回复分支。
+
+### 房间笔记与作品
+
+| 方法和路径 | 请求 | 响应 |
+| --- | --- | --- |
+| `GET /api/rooms/:id/notes` | — | `RoomNotes`。已确认记录的 `confirmedBy` 为操作者昵称，`confirmedAt` 为 ISO 时间。已采用作品以标题列出 |
+| `POST /api/rooms/:id/notes` | `{ clientId }` | 202 `{}`，更新聊天笔记。重复提交返回 200 |
+| `POST /api/rooms/:id/confirmations` | `{ messageId }` | 204。确认成员消息或采用已完成的作品版本，仅房主和编辑可操作 |
+| `DELETE /api/rooms/:id/confirmations/:messageId` | `{}` | 204。取消确认或采用，仅房主和编辑可操作。记录已不存在时也返回 204 |
+| `GET /api/rooms/:id/operations` | — | `{ operations: RoomOperation[] }`，最近 100 条，按创建顺序从新到旧排列 |
+| `GET /api/rooms/:id/stage` | — | `StageSnapshot`。采用版提供完整 `text`、采用人昵称和采用时间，作品卡片最多 12 张 |
+| `GET /api/rooms/:id/works/:versionId` | — | `RoomWork`，包含全文、版本历史和当前版本的撤回状态 |
+| `POST /api/rooms/:id/export` | `{}` | `{ content: string }`，导出当前有效的确认事项和采用版 Markdown。房间成员均可导出，确认列表为空时返回 400 `invalid_input` |
+
+取消确认会广播 `notes.unconfirmed`，其 `purpose` 为 `notes`。取消采用会广播 `work.unadopted`，其 `purpose` 为 `operation`。两个事件均沿用 SSE 的 `message` 帧，`replyTo` 指向被取消确认或采用的消息。取消采用后，作品的所有历史版本保留，作品进入待采用状态。
+
+操作记录中，`work.unadopted`、`work.auto`、`work.auto.undone` 分别对应 `unadopt`、`auto`、`undo`，`resultId` 指向相关版本。AI 总结在操作记录中以 `work.auto` 事件呈现。
+
+舞台先展示采用版，再展示待采用版，两组均按版本创建顺序从新到旧排列。每个作品根展示当前采用版。最新完成版晚于采用版时也展示它，尚未采用的作品展示最新完成版。舞台和作品详情优先使用正文首个一级至三级标题，缺省时用触发消息文字。AI 总结版本的 `origin` 为 `auto`，`author` 为 `CoCraft AI`。
 
 ### 图片
 
