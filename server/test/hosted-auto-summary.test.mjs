@@ -118,7 +118,7 @@ test("v9 迁移跳过旧聊天，重复迁移保留游标、开关和次数", { 
   assert.equal(roomRow(app, room).auto_seq, fresh.message.seq);
   assert.equal(roomRow(app, room).auto_enabled, 0);
   assert.equal(usage(app, room)[0].count, 1);
-  assert.equal(app.withDatabase(db => db.prepare("PRAGMA user_version").get().user_version), 9);
+  assert.equal(app.withDatabase(db => db.prepare("PRAGMA user_version").get().user_version), 10);
 });
 
 test("AI 总结满足空闲时间、最长等待或批量阈值后启动", { timeout: 12_000 }, async t => {
