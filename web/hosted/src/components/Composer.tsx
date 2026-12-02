@@ -105,10 +105,9 @@ export function Composer({
   const controllersRef = useRef<Map<string, AbortController>>(new Map());
   const roomIdRef = useRef(roomId);
   const roleRef = useRef(role);
-  const dragDepthRef = useRef(0);
   const [draftAttachments, setDraftAttachments] = useState<ComposerAttachment[]>([]);
   const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null);
-  const [isDragging, setIsDragging] = useState(false);
+  const [dragState, setDragState] = useState<"idle" | "valid" | "invalid">("idle");
   const { handleUnauthenticated } = useApp();
 
   roomIdRef.current = roomId;
@@ -272,34 +271,68 @@ export function Composer({
     enqueueFiles(files, rejectedCount);
   };
 
-  const hasDraggedFiles = (e: DragEvent<HTMLDivElement>) =>
-    Array.from(e.dataTransfer.types).includes("Files");
+  const hasDraggedFiles = (data: DataTransfer | null) =>
+    Boolean(data && Array.from(data.types).includes("Files"));
+
+  const classifyDraggedFiles = (data: DataTransfer | null): "valid" | "invalid" => {
+    if (!data?.items || data.items.length === 0) return "valid";
+    const fileItems = Array.from(data.items).filter(item => item.kind === "file");
+    if (fileItems.length === 0) return "valid";
+    const hasKnownType = fileItems.some(item => item.type.length > 0);
+    if (!hasKnownType) return "valid";
+    const hasSupportedImage = fileItems.some(item => {
+      const mime = item.type.toLowerCase();
+      return mime === "" || (mime.startsWith("image/") && mime !== "image/svg+xml");
+    });
+    return hasSupportedImage ? "valid" : "invalid";
+  };
+
+  useEffect(() => {
+    if (dragState === "idle") return;
+    const resetDrag = () => setDragState("idle");
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") resetDrag();
+    };
+    window.addEventListener("dragend", resetDrag);
+    window.addEventListener("drop", resetDrag);
+    window.addEventListener("blur", resetDrag);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("dragend", resetDrag);
+      window.removeEventListener("drop", resetDrag);
+      window.removeEventListener("blur", resetDrag);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [dragState]);
 
   const handleDragEnter = (e: DragEvent<HTMLDivElement>) => {
-    if (role === "viewer" || !hasDraggedFiles(e)) return;
+    if (role === "viewer" || !hasDraggedFiles(e.dataTransfer)) return;
     e.preventDefault();
-    dragDepthRef.current += 1;
-    setIsDragging(true);
+    e.stopPropagation();
+    setDragState(classifyDraggedFiles(e.dataTransfer));
   };
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
-    if (role === "viewer" || !hasDraggedFiles(e)) return;
+    if (role === "viewer" || !hasDraggedFiles(e.dataTransfer)) return;
     e.preventDefault();
-    e.dataTransfer.dropEffect = "copy";
+    e.stopPropagation();
+    const nextState = classifyDraggedFiles(e.dataTransfer);
+    e.dataTransfer.dropEffect = nextState === "invalid" ? "none" : "copy";
+    if (dragState !== nextState) setDragState(nextState);
   };
 
   const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
-    if (role === "viewer" || !hasDraggedFiles(e)) return;
-    e.preventDefault();
-    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-    if (dragDepthRef.current === 0) setIsDragging(false);
+    if (role === "viewer" || !hasDraggedFiles(e.dataTransfer)) return;
+    const related = e.relatedTarget as Node | null;
+    if (related && e.currentTarget.contains(related)) return;
+    setDragState("idle");
   };
 
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
-    if (role === "viewer" || !hasDraggedFiles(e)) return;
+    if (role === "viewer" || !hasDraggedFiles(e.dataTransfer)) return;
     e.preventDefault();
-    dragDepthRef.current = 0;
-    setIsDragging(false);
+    e.stopPropagation();
+    setDragState("idle");
     const { files, rejectedCount } = extractDropImages(e.dataTransfer);
     if (files.length > 0 || rejectedCount > 0) enqueueFiles(files, rejectedCount);
   };
@@ -555,14 +588,16 @@ export function Composer({
       {role === "viewer" ? (
         <div className="viewer-bar" role="note">你是只读成员，可以查看讨论，不能发言。</div>
       ) : (
-        <div className={`composer${isDragging ? " is-dragging" : ""}`}
+        <div className={`composer${dragState !== "idle" ? " is-dragging" : ""}${dragState === "invalid" ? " is-dragging-invalid" : ""}`}
           onDragEnter={canAttach ? handleDragEnter : undefined}
           onDragOver={canAttach ? handleDragOver : undefined}
           onDragLeave={canAttach ? handleDragLeave : undefined}
           onDrop={canAttach ? handleDrop : undefined}>
           <div className="composer__inner">
-            {isDragging ? (
-              <div className="composer-drop-hint" aria-hidden="true"><span>松开即可添加图片</span></div>
+            {dragState !== "idle" ? (
+              <div className={`composer-drop-hint${dragState === "invalid" ? " is-invalid" : ""}`} aria-hidden="true">
+                <span>{dragState === "invalid" ? "仅支持拖入 JPEG、PNG、WebP、GIF 图片" : "松开即可添加图片"}</span>
+              </div>
             ) : null}
             {!modelDialogue && <>{tools}{skillPicker}</>}
             {attachmentStrip}

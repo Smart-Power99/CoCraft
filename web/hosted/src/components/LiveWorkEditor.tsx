@@ -97,7 +97,22 @@ export function LiveWorkEditor({ roomId, session, canWrite, onEnd, onPublished }
     }
   }
 
-  return <div className="studio-live-editor">
+  return <div
+    className="studio-live-editor"
+    onDragOver={event => {
+      if (Array.from(event.dataTransfer.types).includes("Files")) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.dataTransfer.dropEffect = "none";
+      }
+    }}
+    onDrop={event => {
+      if (Array.from(event.dataTransfer.types).includes("Files")) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }}
+  >
     <div className="studio-draft__head">
       <h3>{session.title}</h3>
       <div className="studio-draft-actions">

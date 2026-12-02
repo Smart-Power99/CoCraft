@@ -93,6 +93,24 @@ export function RoomPage({ roomId, isDesktop, studio = false, modelDialogue = fa
     setRetryNotice(null);
   }, [roomId]);
 
+  // 拖文件到页面非输入区松手时，阻止浏览器打开文件离开房间，也不误触发上传。
+  useEffect(() => {
+    const preventFileNav = (event: DragEvent) => {
+      if (event.defaultPrevented) return;
+      if (!event.dataTransfer || !Array.from(event.dataTransfer.types).includes("Files")) return;
+      event.preventDefault();
+      if (event.type === "dragover") {
+        event.dataTransfer.dropEffect = "none";
+      }
+    };
+    window.addEventListener("dragover", preventFileNav);
+    window.addEventListener("drop", preventFileNav);
+    return () => {
+      window.removeEventListener("dragover", preventFileNav);
+      window.removeEventListener("drop", preventFileNav);
+    };
+  }, []);
+
   const handleFocusInput = useCallback(() => {
     if (!isNearBottomRef.current) return;
     window.setTimeout(() => {

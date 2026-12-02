@@ -162,7 +162,23 @@ function WorkbenchThread({ chatId, roomId, me, skills, isDesktop, canWrite, work
           if (nearBottom.current) scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
         }} />
     </div>
-    <section className="studio-draft" aria-label="个人草稿">
+    <section
+      className="studio-draft"
+      aria-label="个人草稿"
+      onDragOver={event => {
+        if (Array.from(event.dataTransfer.types).includes("Files")) {
+          event.preventDefault();
+          event.stopPropagation();
+          event.dataTransfer.dropEffect = "none";
+        }
+      }}
+      onDrop={event => {
+        if (Array.from(event.dataTransfer.types).includes("Files")) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
+    >
       <div className="studio-draft__head">
         <h3>我的草稿</h3>
         <div className="studio-draft-actions">

@@ -208,6 +208,24 @@ export function Timeline({
     }
   }, [isNearBottomRef, lastKey, roomId, scrollRef, scrollToBottom]);
 
+  // 软键盘弹出或窗口缩窄导致消息视口高度变化时，若原本在底部附近则保持贴底。
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let lastHeight = el.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const nextHeight = el.clientHeight;
+      if (nextHeight !== lastHeight) {
+        lastHeight = nextHeight;
+        if (isNearBottomRef.current) {
+          el.scrollTop = el.scrollHeight;
+        }
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isNearBottomRef, scrollRef]);
+
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
