@@ -54,7 +54,7 @@ export function createEvents(messages, auth) {
   heartbeat.unref();
 
   return {
-    subscribe(roomId, { user, idHash }, res, after, snapshots = [], edits, branch) {
+    subscribe(roomId, { user, idHash }, res, after, snapshots = [], edits, branch, auto) {
       if ((byUser.get(user.id)?.size ?? 0) >= connectionLimit) fail("rate_limited", "实时连接已达上限");
       const replay = branch ? [] : messages.replay(roomId, after);
       res.writeHead(200, {
@@ -79,6 +79,7 @@ export function createEvents(messages, auth) {
         send(connection, frame("snapshot", { id, text, reasoning }));
       }
       if (edits) send(connection, frame("work-edits", edits));
+      if (auto) send(connection, frame("auto", auto));
     },
     message(message, eventName = "message") {
       if (!message) return;
@@ -106,6 +107,12 @@ export function createEvents(messages, auth) {
     workEdit(roomId, rootId, edit) {
       const event = frame("work-edit", { rootId, edit });
       for (const connection of byRoom.get(roomId) ?? []) send(connection, event);
+    },
+    broadcast(roomId, name, data) {
+      const group = byRoom.get(roomId);
+      if (!group) return;
+      const event = frame(name, data);
+      for (const connection of group) send(connection, event);
     },
     kick(roomId, userId, reason) {
       for (const connection of byUser.get(userId) ?? []) {

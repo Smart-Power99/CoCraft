@@ -12,6 +12,8 @@ const inviteInput = roleInput.extend({ expiresIn: z.enum(["1d", "7d", "30d"]) })
 const readInput = z.object({ seq: z.int().min(0) });
 const emptyInput = z.object({});
 const feedbackInput = z.object({ vote: z.enum(["up", "down"]).nullable() });
+const autoInput = z.object({ enabled: z.boolean() });
+const undoAutoInput = z.object({ versionId: z.uuid() });
 
 function queryInteger(value, field, min = 0, max = Number.MAX_SAFE_INTEGER) {
   const number = Number(value);
@@ -21,7 +23,7 @@ function queryInteger(value, field, min = 0, max = Number.MAX_SAFE_INTEGER) {
   return number;
 }
 
-export function createRoomRoutes({ auth, rooms, invites, messages, events, models, ai, content, files }) {
+export function createRoomRoutes({ auth, rooms, invites, messages, events, models, ai, content, files, autoSummary }) {
   return async function route({ path, url, req, res, body, authenticate, network }) {
     const { method } = req;
     if (path === "/api/rooms") {
@@ -84,6 +86,7 @@ export function createRoomRoutes({ auth, rooms, invites, messages, events, model
         const { id, role, seq: rev } = initial.room;
         return json(res, 200, {
           room: roomDetail(initial.room), role, members: rooms.members(id), ...ai.page(initial.room), rev,
+          ...(!initial.room.private_chat && { auto: autoSummary.status(initial.room) }),
         });
       }
       if (method === "PATCH") {
@@ -93,6 +96,17 @@ export function createRoomRoutes({ auth, rooms, invites, messages, events, model
         events.message(renamed.message);
         return json(res, 200, { room: renamed.room });
       }
+    }
+    if (action === "auto" && method === "PUT") {
+      const { enabled } = await body(autoInput);
+      const { room } = access();
+      return json(res, 200, autoSummary.setEnabled(room, enabled));
+    }
+    if (action === "auto/undo" && method === "POST") {
+      const { versionId } = await body(undoAutoInput);
+      const { room, user } = access();
+      autoSummary.undo(room, user, versionId);
+      return res.writeHead(204).end();
     }
     if (action === "messages") {
       if (method === "GET") {
@@ -117,7 +131,8 @@ export function createRoomRoutes({ auth, rooms, invites, messages, events, model
       const after = queryInteger(req.headers["last-event-id"] || (url.searchParams.get("after") ?? "0"), "after");
       const edits = !initial.room.private_chat && url.searchParams.get("workEdits") === "1"
         ? content.liveEdits.list(roomId) : undefined;
-      return events.subscribe(roomId, initial, res, after, ai.snapshots(roomId), edits, ai.branchAfter(initial.room, after));
+      const auto = initial.room.private_chat ? undefined : autoSummary.status(initial.room);
+      return events.subscribe(roomId, initial, res, after, ai.snapshots(roomId), edits, ai.branchAfter(initial.room, after), auto);
     }
     if (action === "workbench") {
       if (method === "GET") return json(res, 200, { chat: rooms.getWorkbench(roomId, initial.user.id) });

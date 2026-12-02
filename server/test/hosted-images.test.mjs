@@ -128,6 +128,7 @@ test("附件按发送顺序绑定，消息历史和 SSE 返回相同的 FileRef�
   expectError(await app.call(files[0].url, "GET", undefined, editor.cookie), 403, "forbidden");
   const stream = await app.events(room + "/events?after=" + before, editor.cookie);
   assert.deepEqual(await stream.next(), { retry: 3000 });
+  assert.equal((await stream.next()).event, "auto");
   const ordered = [files[2], files[0], files[1]];
   const attachments = ordered.map(file => file.id);
   const sent = await post("first-image-message", attachments);

@@ -12,9 +12,9 @@ const nicknameInput = z.object({ nickname: z.string() });
 const passwordInput = z.object({ currentPassword: z.string(), newPassword: z.string() });
 const emptyInput = z.object({});
 
-export function createRoutes({ auth, models, skills, config, signal, rooms, invites, messages, events, ai, content, files }) {
+export function createRoutes({ auth, models, skills, config, signal, rooms, invites, messages, events, ai, content, files, autoSummary }) {
   const serveStatic = createStatic(config.webDir);
-  const routeRooms = createRoomRoutes({ auth, rooms, invites, messages, events, models, ai, content, files });
+  const routeRooms = createRoomRoutes({ auth, rooms, invites, messages, events, models, ai, content, files, autoSummary });
   const catalog = Array.from(skills.values(), ({ slug, name, description }) => ({ slug, name, description }));
 
   return async function route(req, res) {

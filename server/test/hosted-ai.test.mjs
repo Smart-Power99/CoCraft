@@ -407,6 +407,7 @@ test("直接编辑同步段落和行号，私下编辑在发布前隔离，保�
   const stream = await app.events(room + `/events?after=${after}&workEdits=1`, viewer.cookie);
   assert.deepEqual(await stream.next(), { retry: 3000 });
   assert.deepEqual(await stream.next(), { event: "work-edits", data: [] });
+  assert.equal((await stream.next()).event, "auto");
 
   const id = "editor-session";
   const start = await call("/live-edits", "POST", { id, baseId });
@@ -443,7 +444,7 @@ test("直接编辑同步段落和行号，私下编辑在发布前隔离，保�
 
 test("AI 组装房间历史和指定技能，向所有成员合并推送文本，重连带快照", { timeout: 15_000 }, async t => {
   const up = await fakeUpstream(t);
-  const app = await hosted(t, up.env);
+  const app = await hosted(t, { ...up.env, COCRAFT_AUTO_DAILY_LIMIT: "0" });
   await mkdir(join(app.skillsDir, "planning"));
   await writeFile(join(app.skillsDir, "planning/SKILL.md"),
     "---\nname: planning\ndescription: 制定计划\n---\n保留原话并列出分歧。\n");
@@ -472,7 +473,9 @@ test("AI 组装房间历史和指定技能，向所有成员合并推送文本�
   expectError(await ask(app, room, owner, "ai-busy-test", "同时提问"), 409, "ai_busy");
   assert.equal((await app.call(room + "/messages", "POST", { clientId: "ask-ai-plan", text: "@CoCraft AI 比较两个方案" }, editor.cookie)).status, 200);
   for (const stream of streams) {
+    assert.equal((await stream.next()).event, "auto");
     assert.equal((await stream.next()).data.id, first.data.message.id);
+    assert.equal((await stream.next()).event, "auto");
     assert.deepEqual(await stream.next(), { id: message.rev, event: "message", data: message });
     assert.deepEqual(await stream.next(), { id: aiMessage.rev, event: "message", data: aiMessage });
   }
@@ -525,7 +528,7 @@ test("AI 组装房间历史和指定技能，向所有成员合并推送文本�
 
 test("群聊助手可主动回复，操作建议需编辑者确认，重复确认只执行一次", { timeout: 15_000 }, async t => {
   const up = await fakeUpstream(t);
-  const app = await hosted(t, up.env);
+  const app = await hosted(t, { ...up.env, COCRAFT_AUTO_DAILY_LIMIT: "0" });
   await app.start();
   const owner = await app.setup("小林");
   const room = await createRoom(app, owner, "野餐");
@@ -836,6 +839,7 @@ test("公开回复流式推送思考与正文，重连恢复思考，后续上�
   assert.equal(aiMessage.reasoning, "");
   assert.equal(aiMessage.reasoningMs, null);
   for (const stream of streams) {
+    assert.equal((await stream.next()).event, "auto");
     assert.deepEqual(await stream.next(), { id: message.rev, event: "message", data: message });
     assert.deepEqual(await stream.next(), { id: aiMessage.rev, event: "message", data: aiMessage });
   }
