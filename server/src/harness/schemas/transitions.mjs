@@ -17,7 +17,7 @@ const evidence = z.strictObject({ runId: Id, suspensionId: Id });
 export const ResumeEvidence = z.discriminatedUnion("reason", [
   evidence.extend({ reason: z.literal("approval"), approvalId: Id, decision: z.enum(["approved", "denied"]), authorizedBy: Id }),
   evidence.extend({ reason: z.literal("input"), requestId: Id }),
-  evidence.extend({ reason: z.literal("external"), jobId: z.string().min(1).max(180), outcome: z.enum(["completed", "failed"]) }),
+  evidence.extend({ reason: z.literal("external"), jobId: z.string().min(1).max(180), toolCallId: Id.optional(), outcome: z.enum(["completed", "failed"]) }),
   evidence.extend({ reason: z.literal("budget"), budgetId: Id, budgetRevision: Counter, availableUnits: z.number().nonnegative(), authorizedBy: Id }),
 ]);
 

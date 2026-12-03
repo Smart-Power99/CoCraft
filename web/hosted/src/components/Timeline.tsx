@@ -9,7 +9,9 @@ import {
   Suspense,
   type RefObject,
 } from "react";
-import type { Message, PendingMessage, Role, RoomAuto, Skill } from "../api/types";
+import { isApiError, type Message, type PendingMessage, type Role, type RoomAuto, type Skill } from "../api/types";
+import { generateClientId } from "../lib/id";
+import { formatErrorMessage } from "../lib/validation";
 import { formatDividerTime, isSameDay } from "../lib/time";
 import type { UndoAutoResult } from "../state/useRoom";
 import type { ConfirmationMeta } from "../looseleaf/useConfirmations";
@@ -19,7 +21,7 @@ import { ImageLightbox } from "./ImageLightbox";
 import type { MessageActionKind } from "./MessageActionBubble";
 import type { AttachmentLike } from "./MessageAttachments";
 import { PendingMessageRow, UserMessageRow, type OpenImageHandler } from "./MessageBubble";
-import type { ModelReplyAction } from "./ModelReplyControls";
+import { ReplyBranchPicker, type ModelReplyAction } from "./ModelReplyControls";
 
 const HostedThreadProjection = lazy(() => import("./HostedThreadProjection").then(module => ({ default: module.HostedThreadProjection })));
 
@@ -48,6 +50,8 @@ type TimelineProps = {
   compactFeed?: boolean;
   modelDialogue?: boolean;
   branchRevision?: number;
+  onEditQuestion?: (message: Message, text: string, clientId: string, parentId: string | null) => Promise<void>;
+  onSelectQuestion?: (id: string) => Promise<void>;
   onReplyAction?: (message: Message, action: ModelReplyAction) => Promise<void>;
   /** 房间里所有已被确认为结论的消息及其确认元数据。 */
   confirmations?: ReadonlyMap<string, ConfirmationMeta>;
@@ -85,6 +89,57 @@ function shouldGroupWithPrev(curr: Message, prev: Message | null, hasDivider: bo
   return diff >= 0 && diff < THREE_MINUTES;
 }
 
+function QuestionActions({ message, head, edit, select }: {
+  message: Message;
+  head: string | null;
+  edit?: TimelineProps["onEditQuestion"];
+  select: NonNullable<TimelineProps["onSelectQuestion"]>;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const request = useRef<{ text: string; clientId: string; parentId: string | null } | undefined>(undefined);
+  const text = draft?.trim() ?? "";
+  async function run(action: () => Promise<void>) {
+    setPending(true);
+    setError("");
+    try {
+      await action();
+      setDraft(null);
+      request.current = undefined;
+    } catch (error) {
+      if (isApiError(error) && error.code === "branch_changed") request.current = undefined;
+      setError(formatErrorMessage(error));
+    } finally {
+      setPending(false);
+    }
+  }
+  return <div className="question-actions">
+    {draft !== null ? <form onSubmit={event => {
+      event.preventDefault();
+      if (!edit || pending || !text || text === message.text) return;
+      const attempt = request.current?.text === text ? request.current : { text, clientId: generateClientId(), parentId: head };
+      request.current = attempt;
+      void run(() => edit(message, text, attempt.clientId, attempt.parentId));
+    }}>
+      <textarea autoFocus aria-label="修改问题" className="input" rows={3} maxLength={4000} disabled={pending} value={draft}
+        onChange={event => setDraft(event.target.value)} />
+      <div>
+        <button type="submit" className="btn btn--primary btn--compact"
+          disabled={pending || !text || text === message.text}>保存并重新生成</button>
+        <button type="button" className="btn-link btn-link--compact" disabled={pending}
+          onClick={() => { setDraft(null); setError(""); request.current = undefined; }}>取消</button>
+      </div>
+    </form> : <>
+      {edit && message.attachments.length === 0 && <button type="button" className="btn-link btn-link--compact"
+        disabled={pending} onClick={() => setDraft(message.text)}>修改问题</button>}
+      {message.branches && <ReplyBranchPicker name="问题" branches={message.branches} disabled={pending}
+        select={id => void run(() => select(id))} />}
+    </>}
+    {error && <span className="room-create__err" role="alert">{error}</span>}
+  </div>;
+}
+
 export function Timeline({
   roomId,
   ownerId,
@@ -111,6 +166,8 @@ export function Timeline({
   modelDialogue = false,
   branchRevision,
   onReplyAction,
+  onEditQuestion,
+  onSelectQuestion,
   confirmations,
   confirmedIds,
   freshConfirmed,
@@ -341,7 +398,7 @@ export function Timeline({
               }
             })}
           />
-        ) : (
+        ) : (<>
           <UserMessageRow
             message={privateChat ? { ...msg, askAi: false } : msg}
             isSelf={!compactFeed && msg.author?.id === myUserId}
@@ -360,7 +417,20 @@ export function Timeline({
             onAction={onAction}
             onOpenImage={handleOpenImage}
           />
-        )}
+          {modelDialogue && msg.author?.id === myUserId && onSelectQuestion && (onEditQuestion || msg.branches) && (
+            <QuestionActions message={msg} head={messages.at(-1)?.id ?? null}
+              edit={onEditQuestion && (async (...args) => {
+                holdBranchPosition(msg);
+                try { await onEditQuestion(...args); }
+                catch (error) { branchAnchor.current = null; throw error; }
+              })}
+              select={async id => {
+                holdBranchPosition(msg);
+                try { await onSelectQuestion(id); }
+                catch (error) { branchAnchor.current = null; throw error; }
+              }} />
+          )}
+        </>)}
       </div>
     );
   };

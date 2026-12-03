@@ -5,13 +5,13 @@ import { test } from "node:test";
 import { createRunExecution } from "../src/harness/core/run-execution.mjs";
 import { createRunManager } from "../src/harness/core/run-manager.mjs";
 import { executeSkillLoop, executeStep } from "../src/harness/models/ai-sdk-adapter.mjs";
-import { publicError } from "../src/harness/core/errors.mjs";
+import { HarnessError, publicError } from "../src/harness/core/errors.mjs";
 import { createSQLiteRepositories } from "../src/harness/persistence/sqlite.mjs";
 import { connect, newRun } from "./harness-storage-fixtures.mjs";
 import { fakeUpstream } from "./hosted-upstream.mjs";
 import { bounded } from "./hosted-helpers.mjs";
 
-async function fixture(t, limits = {}, grant = { modelCalls: 2, outputTokens: 8192 }) {
+async function fixture(t, limits = {}, grant = { modelCalls: 2, outputTokens: 8192 }, authorize = async () => {}) {
   const upstream = await fakeUpstream(t);
   const db = connect(); t.after(() => db.close());
   const source = newRun(); const principal = { actorId: source.actorId };
@@ -30,7 +30,7 @@ async function fixture(t, limits = {}, grant = { modelCalls: 2, outputTokens: 81
         messages: [{ role: "user", parts: [{ type: "text", text: value.input.message.text }] }] };
       for await (const chunk of executeSkillLoop(request, { connection, signal: controls.signal, beforeModel: controls.beforeModel,
         timeoutMs: controls.limits.runTimeoutMs, modelTimeoutMs: controls.limits.modelTimeoutMs,
-        maxSteps: controls.limits.maxSteps, maxOutputChars: controls.limits.maxOutputChars }, { skills, authorize: async () => {} })) {
+        maxSteps: controls.limits.maxSteps, maxOutputChars: controls.limits.maxOutputChars }, { skills, authorize })) {
         yield chunk;
         if (chunk.type === "text-delta") outputReady();
       }
@@ -40,6 +40,44 @@ async function fixture(t, limits = {}, grant = { modelCalls: 2, outputTokens: 81
     start: () => { const task = service.executeRun({ runId: run.id }, principal); void task.catch(() => {}); return task; },
   };
 }
+
+test("M2-06 CoCraft等待模型完成后逐个授权执行工具，再开启唯一后续模型调用", { timeout: 15_000 }, async t => {
+  const observed = [];
+  const firstTool = Promise.withResolvers();
+  const allowTool = Promise.withResolvers();
+  const f = await fixture(t, {}, undefined, async action => {
+    observed.push(action);
+    if (action === "skill" && observed.length === 2) {
+      firstTool.resolve();
+      await allowTool.promise;
+    }
+  });
+  const task = f.start();
+  const first = await f.upstream.next();
+  first.tools(["load_skill", { slug: "planning" }], ["load_skill", { slug: "planning" }]);
+  await bounded(firstTool.promise, "首个工具没有进入CoCraft授权边界");
+  assert.deepEqual(observed, ["model", "skill"]);
+  assert.equal(f.upstream.requestCount, 1);
+  allowTool.resolve();
+  const next = await f.upstream.next();
+  assert.deepEqual(observed, ["model", "skill", "skill", "model"]);
+  assert.equal(next.body.messages.filter(m => m.role === "tool").length, 2);
+  assert.ok(!next.body.tools?.length);
+  next.write("经两项工具结果生成"); next.done();
+  assert.equal((await task).status, "COMPLETED");
+  assert.equal(f.upstream.requestCount, 2);
+  assert.doesNotMatch(JSON.stringify(f.db.prepare("SELECT data FROM agent_events").all()), /遵守共创要求|planning|load_skill/);
+});
+
+test("M2-06 读技能撤权后中止模型循环并持久失败", { timeout: 15_000 }, async t => {
+  const f = await fixture(t, {}, undefined, async action => {
+    if (action === "skill") throw new HarnessError("forbidden");
+  });
+  const task = f.start();
+  (await f.upstream.next()).tools(["load_skill", { slug: "planning" }]);
+  assert.equal((await task).error.code, "forbidden");
+  assert.equal(f.upstream.requestCount, 1);
+});
 
 test("M1-07 真实SDK单步超时关闭HTTP，区别于Run总截止且不返回成功", async t => {
   // Leave room for connection setup under the parallel full suite; short deterministic

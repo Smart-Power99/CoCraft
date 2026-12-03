@@ -20,12 +20,16 @@ import {
   type Role,
   type RoomAuto,
   type RoomDetail,
+  type RoomSnapshotResponse,
+  type RunSnapshot,
+  type RunTask,
 } from "../api/types";
 import { generateClientId } from "../lib/id";
 import { navigate } from "../lib/router";
-import { formatErrorMessage } from "../lib/validation";
+import { aiMention, formatErrorMessage } from "../lib/validation";
 import { useApp } from "./AppContext";
 import { upsertMessage, mergeOlderMessages } from "./message-projection";
+import { runIsTerminal, watchRun } from "./run-stream";
 
 /** 房间并发设置在接口响应的顶层，合进房间详情里一起保存。 */
 function withAiSettings(
@@ -116,8 +120,15 @@ export function useRoom(roomId: string) {
   const [stopError, setStopError] = useState<string | null>(null);
   const [branchRevision, setBranchRevision] = useState<number>();
 
+  const [runApi, setRunApi] = useState(false);
+  const [activeRuns, setActiveRuns] = useState<RunTask[]>([]);
+  const runApiRef = useRef(false);
+  const runSeeds = useRef(new Map<string, RunSnapshot>());
+  const taskRevisions = useRef(new Map<string, number>());
+  const runSnapshotRevision = useRef(0);
   const esRef = useRef<EventSource | null>(null);
   const lastRevRef = useRef(0);
+  const roomEventSeq = useRef<number | undefined>(undefined);
   const modelBranchRef = useRef<number | undefined>(undefined);
   const roomIdRef = useRef(roomId);
   const pendingAttachmentsRef = useRef<Map<string, PendingAttachment[]>>(new Map());
@@ -357,12 +368,43 @@ export function useRoom(roomId: string) {
       clearTimers();
       setRevoked({ reason, roomName: roomName ?? roomRef.current?.name });
       setMessages([]);
+      setActiveRuns([]);
+      runSeeds.current.clear();
       setPendingMessages([]);
       setConnStatus("connected");
       void refreshRooms();
     },
     [clearTimers, closeStream, refreshRooms, setConnStatus],
   );
+
+  const syncRunTasks = useCallback((snapshot: RoomSnapshotResponse) => {
+    if (snapshot.rev < lastRevRef.current) return;
+    runApiRef.current = snapshot.runApi === true;
+    setRunApi(runApiRef.current);
+    const runs = snapshot.activeRuns ?? [];
+    runSeeds.current = new Map(runs.map(run => [run.runId, run]));
+    taskRevisions.current.clear();
+    runSnapshotRevision.current = snapshot.rev;
+    setActiveRuns(runs);
+  }, []);
+
+  const trackRunTask = useCallback((message: Message) => {
+    const runId = message.data?.runId;
+    const messageId = message.replyTo;
+    const status = message.data?.runStatus;
+    if (!runId || !messageId || !status || !runApiRef.current) return;
+    if (message.rev <= (taskRevisions.current.get(runId) ?? runSnapshotRevision.current)) return;
+    if (message.status !== "streaming") runSeeds.current.delete(runId);
+    taskRevisions.current.set(runId, message.rev);
+    const task = { runId, messageId, aiMessageId: message.id, status };
+    setActiveRuns(previous => {
+      if (message.status !== "streaming") return previous.filter(run => run.runId !== runId);
+      // Terminal Run status can arrive before the business reply is projected.
+      const existing = previous.find(run => run.runId === runId);
+      const next = runIsTerminal(status) && existing ? existing : task;
+      return existing ? previous.map(run => run.runId === runId ? next : run) : [...previous, next];
+    });
+  }, []);
 
   const applyBranch = useCallback((branch: ChatBranch) => {
     if (modelBranchRef.current === undefined || branch.branchRevision <= modelBranchRef.current) return;
@@ -381,6 +423,7 @@ export function useRoom(roomId: string) {
     try {
       const snap = await api.getRoom(roomId);
       if (!mountedRef.current || revokedRef.current) return;
+      syncRunTasks(snap);
       setRoom(withAiSettings(snap.room, snap));
       setRole(snap.role);
       setMembers(snap.members);
@@ -415,7 +458,7 @@ export function useRoom(roomId: string) {
         }
       }
     }
-  }, [applyAutoState, enterRevoked, handleUnauthenticated, roomId]);
+  }, [applyAutoState, enterRevoked, handleUnauthenticated, roomId, syncRunTasks]);
 
   const connectStreamRef = useRef<() => void>(() => {});
   const loadRoomRef = useRef<() => Promise<void>>(async () => {});
@@ -436,6 +479,10 @@ export function useRoom(roomId: string) {
     try {
       const snap = await api.getRoom(roomId);
       if (!mountedRef.current || revokedRef.current) return;
+      if ((roomEventSeq.current === undefined) !== (snap.roomEventSeq === undefined)) {
+        roomEventSeq.current = snap.roomEventSeq;
+      }
+      syncRunTasks(snap);
       setRoom(withAiSettings(snap.room, snap));
       setRole(snap.role);
       setMembers(snap.members);
@@ -468,13 +515,15 @@ export function useRoom(roomId: string) {
       }
       scheduleReconnect();
     }
-  }, [applyAutoState, applyBranch, enterRevoked, handleUnauthenticated, roomId, scheduleReconnect]);
+  }, [applyAutoState, applyBranch, enterRevoked, handleUnauthenticated, roomId, scheduleReconnect, syncRunTasks]);
 
   const connectStream = useCallback(() => {
     if (revokedRef.current || !mountedRef.current) return;
     closeStream();
 
-    const url = `/api/rooms/${encodeURIComponent(roomId)}/events?after=${lastRevRef.current}${roomRef.current?.privateChat ? "" : "&workEdits=1"}`;
+    const journal = roomEventSeq.current !== undefined;
+    const after = roomEventSeq.current ?? lastRevRef.current;
+    const url = `/api/rooms/${encodeURIComponent(roomId)}/events?after=${after}${journal ? "&cursor=room" : ""}${roomRef.current?.privateChat ? "" : "&workEdits=1"}`;
     const es = new EventSource(url);
     esRef.current = es;
 
@@ -500,17 +549,7 @@ export function useRoom(roomId: string) {
       }
     };
 
-    es.addEventListener("message", (event) => {
-      if (esRef.current !== es || !mountedRef.current) return;
-      const msgEvent = event as MessageEvent<string>;
-      let msg: Message;
-      try {
-        msg = JSON.parse(msgEvent.data) as Message;
-      } catch {
-        return;
-      }
-
-      const eventRev = Number(msgEvent.lastEventId);
+    function applyMessage(msg: Message, eventRev = msg.rev) {
       if (Number.isFinite(eventRev) && eventRev > lastRevRef.current) {
         lastRevRef.current = eventRev;
       } else if (msg.rev > lastRevRef.current) {
@@ -522,6 +561,7 @@ export function useRoom(roomId: string) {
         if (msg.kind === "ai" && msg.status !== "streaming") void refreshMe();
         return;
       }
+      trackRunTask(msg);
       setMessages((prev) => upsertMessage(prev, msg, modelBranchRef.current !== undefined));
       if (msg.clientId) {
         setPendingMessages((prev) => prev.filter((p) => p.clientId !== msg.clientId));
@@ -613,6 +653,50 @@ export function useRoom(roomId: string) {
       }
 
       scheduleRefreshRooms();
+    }
+
+    function resetRoom() {
+      if (esRef.current !== es || !mountedRef.current) return;
+      closeStream();
+      void loadRoomRef.current();
+    }
+
+    if (journal) es.addEventListener("room-event", event => {
+      if (esRef.current !== es || !mountedRef.current) return;
+      const last = roomEventSeq.current;
+      const id = Number(event.lastEventId);
+      try {
+        const frame: {
+          roomId: string;
+          seq: number;
+          message?: Message;
+          output?: { id: string; text: string };
+          contentRev?: number;
+          auto?: unknown;
+        } = JSON.parse(event.data);
+        if (last === undefined || !Number.isSafeInteger(id) || id !== frame.seq || frame.roomId !== roomId
+          || (frame.message && frame.message.roomId !== roomId)) return resetRoom();
+        if (id <= last) return;
+        if (id !== last + 1) return resetRoom();
+        roomEventSeq.current = id;
+        if (frame.message) applyMessage(frame.message);
+        const { contentRev } = frame;
+        if (contentRev !== undefined) {
+          setContentRevision(revision => Math.max(revision + 1, contentRev));
+          void refreshMe();
+        }
+        if (frame.auto !== undefined) applyAutoState(normalizeRoomAuto(frame.auto, autoRef.current));
+        if (frame.output) {
+          const { id, text } = frame.output;
+          setMessages(previous => previous.map(message => message.id === id && message.status === "streaming"
+            && text.length >= message.text.length ? { ...message, text } : message));
+        }
+      } catch { resetRoom(); }
+    });
+    else es.addEventListener("message", event => {
+      if (esRef.current !== es || !mountedRef.current) return;
+      try { applyMessage(JSON.parse(event.data), Number(event.lastEventId)); }
+      catch { /* Ignore malformed legacy data. */ }
     });
 
     es.addEventListener("chat-branch", (event) => {
@@ -706,9 +790,9 @@ export function useRoom(roomId: string) {
     es.addEventListener("delta", (event) => {
       if (esRef.current !== es || !mountedRef.current) return;
       const msgEvent = event as MessageEvent<string>;
-      let payload: { id: string; text: string };
+      let payload: { id: string; text: string; offset?: number };
       try {
-        payload = JSON.parse(msgEvent.data) as { id: string; text: string };
+        payload = JSON.parse(msgEvent.data) as { id: string; text: string; offset?: number };
       } catch {
         return;
       }
@@ -716,7 +800,9 @@ export function useRoom(roomId: string) {
       setMessages((prev) =>
         prev.map((m) =>
           m.id === payload.id && m.status === "streaming"
-            ? { ...m, text: m.text + payload.text }
+            && !(runApiRef.current && roomRef.current?.privateChat && m.data?.runId)
+            && (payload.offset === undefined || m.text.length >= payload.offset)
+            ? { ...m, text: m.text + payload.text.slice(payload.offset === undefined ? 0 : m.text.length - payload.offset) }
             : m,
         ),
       );
@@ -779,11 +865,7 @@ export function useRoom(roomId: string) {
       enterRevoked(reason);
     });
 
-    es.addEventListener("reset", () => {
-      if (esRef.current !== es || !mountedRef.current) return;
-      closeStream();
-      void loadRoomRef.current();
-    });
+    es.addEventListener("reset", resetRoom);
 
     es.onerror = () => {
       if (esRef.current !== es || !mountedRef.current || revokedRef.current) return;
@@ -823,6 +905,7 @@ export function useRoom(roomId: string) {
     showFailedNotice,
     showNoChangeNotice,
     syncRoomMeta,
+    trackRunTask,
   ]);
 
   connectStreamRef.current = connectStream;
@@ -840,6 +923,14 @@ export function useRoom(roomId: string) {
     lastReportedReadSeqRef.current = 0;
     backoffIndexRef.current = 0;
 
+    runApiRef.current = false;
+    setRunApi(false);
+    setActiveRuns([]);
+    runSeeds.current.clear();
+    taskRevisions.current.clear();
+    runSnapshotRevision.current = 0;
+    lastRevRef.current = 0;
+    roomEventSeq.current = undefined;
     setLoading(true);
     setLoadError(null);
     setRevoked(null);
@@ -854,6 +945,7 @@ export function useRoom(roomId: string) {
     try {
       const snap = await api.getRoom(roomId);
       if (!mountedRef.current || loadGenRef.current !== gen) return;
+      syncRunTasks(snap);
       setRoom(withAiSettings(snap.room, snap));
       setRole(snap.role);
       setMembers(snap.members);
@@ -867,6 +959,7 @@ export function useRoom(roomId: string) {
       modelBranchRef.current = snap.branchRevision;
       setBranchRevision(snap.branchRevision);
       lastRevRef.current = snap.rev;
+      roomEventSeq.current = snap.roomEventSeq;
       setContentRevision(snap.rev);
       setLoading(false);
       connectStream();
@@ -901,6 +994,7 @@ export function useRoom(roomId: string) {
     refreshRooms,
     roomId,
     setConnStatus,
+    syncRunTasks,
   ]);
 
   loadRoomRef.current = loadRoom;
@@ -974,6 +1068,58 @@ export function useRoom(roomId: string) {
     setConnStatus,
   ]);
 
+  const watchedRunId = (activeRuns.find(run => run.status === "RUNNING" || run.status === "CANCELLING")
+    ?? activeRuns.find(run => run.status !== "SUSPENDED"))?.runId;
+  useEffect(() => {
+    if (!runApi || !room?.privateChat || !watchedRunId || loading || revoked) return;
+    const seed = runSeeds.current.get(watchedRunId);
+    runSeeds.current.delete(watchedRunId);
+    let terminalTimer: number | undefined;
+    let lastRunText: string | undefined;
+    function unauthorized(status: number) {
+      if (status === 401) handleUnauthenticated(true);
+      else void probeAfterClosed();
+    }
+    async function settle(run: RunSnapshot, signal: AbortSignal) {
+      try {
+        const { message } = await api.getRoomMessage(roomId, run.aiMessageId, signal);
+        if (signal.aborted) return;
+        if (message.status !== "streaming") {
+          setMessages(previous => previous.some(item => item.id === message.id)
+            ? upsertMessage(previous, message, modelBranchRef.current !== undefined) : previous);
+          trackRunTask(message);
+          setStoppingIds(previous => new Set([...previous].filter(id => id !== message.id)));
+          return;
+        }
+      } catch (error) {
+        if (signal.aborted) return;
+        if (isApiError(error) && [401, 403, 404].includes(error.status)) {
+          unauthorized(error.status);
+          return;
+        }
+      }
+      terminalTimer = window.setTimeout(() => void settle(run, signal), 800);
+    }
+    const stop = watchRun(watchedRunId, seed, {
+      update(run) {
+        if (run.text === lastRunText) return;
+        const recovering = lastRunText === undefined;
+        lastRunText = run.text;
+        setMessages(previous => previous.map(message =>
+          message.id === run.aiMessageId && message.status === "streaming"
+            && (!recovering || run.text.length >= message.text.length)
+            ? { ...message, text: run.text } : message,
+        ));
+      },
+      terminal: (run, signal) => void settle(run, signal),
+      unauthorized,
+    });
+    return () => {
+      stop();
+      window.clearTimeout(terminalTimer);
+    };
+  }, [handleUnauthenticated, loading, probeAfterClosed, revoked, room?.privateChat, roomId, runApi, trackRunTask, watchedRunId]);
+
   // Report read position debounced 1s whenever visible and latest seq advances
   const latestSeq = messages.length > 0 ? messages[messages.length - 1]!.seq : 0;
 
@@ -1032,7 +1178,7 @@ export function useRoom(roomId: string) {
       const targetRoomId = roomId;
       const attachmentIds = attachments.map((item) => item.id);
       try {
-        const res = await api.postRoomMessage(targetRoomId, {
+        const input = {
           clientId,
           text,
           attachments: attachmentIds.length > 0 ? attachmentIds : undefined,
@@ -1040,11 +1186,15 @@ export function useRoom(roomId: string) {
           skill: askAi ? (skill ?? undefined) : undefined,
           reasoningEffort,
           parentId,
-        });
+        };
+        const res = runApiRef.current && (roomRef.current?.privateChat ||
+          aiMention.test(text))
+          ? await api.submitRun(targetRoomId, input) : await api.postRoomMessage(targetRoomId, input);
         releasePendingPreviews(clientId, true);
         if (!mountedRef.current || roomIdRef.current !== targetRoomId) {
           return { ok: true };
         }
+        if (res.aiMessage) trackRunTask(res.aiMessage);
         setPendingMessages((prev) => prev.filter((p) => p.clientId !== clientId));
         setMessages((prev) => {
           let next = upsertMessage(prev, res.message, modelBranchRef.current !== undefined);
@@ -1132,6 +1282,7 @@ export function useRoom(roomId: string) {
       reportGlobalQuotaExhausted,
       roomId,
       scheduleRefreshRooms,
+      trackRunTask,
     ],
   );
 
@@ -1190,7 +1341,15 @@ export function useRoom(roomId: string) {
       setStopError(null);
       setStoppingIds((cur) => new Set([...cur, messageId]));
       try {
-        await api.stopAi(roomId, messageId);
+        const task = activeRuns.find(run => run.aiMessageId === messageId);
+        if (task && ["CREATED", "QUEUED", "SUSPENDED"].includes(task.status)) await api.cancelRun(task.runId);
+        else {
+          try { await api.stopAi(roomId, messageId); }
+          catch (error) {
+            if (!task || !isApiError(error) || error.code !== "not_streaming") throw error;
+            await api.cancelRun(task.runId);
+          }
+        }
       } catch (err) {
         setStopError(formatErrorMessage(err, "停止请求未确认，请重试停止。"));
         setStoppingIds((cur) => {
@@ -1204,7 +1363,7 @@ export function useRoom(roomId: string) {
         }
       }
     },
-    [handleUnauthenticated, roomId],
+    [activeRuns, handleUnauthenticated, roomId],
   );
 
   const retryAi = useCallback(
@@ -1212,6 +1371,7 @@ export function useRoom(roomId: string) {
       try {
         const res = await api.retryAi(roomId, messageId, operation);
         if (!mountedRef.current) return null;
+        trackRunTask(res.aiMessage);
         if (res.branch) applyBranch(res.branch);
         else setMessages((prev) => upsertMessage(prev, res.aiMessage));
         void refreshMe();
@@ -1234,11 +1394,11 @@ export function useRoom(roomId: string) {
         return new ApiError(0, "network_error", "重试请求未确认，请检查连接后再试。");
       }
     },
-    [applyBranch, handleUnauthenticated, refreshMe, reportGlobalQuotaExhausted, roomId],
+    [applyBranch, handleUnauthenticated, refreshMe, reportGlobalQuotaExhausted, roomId, trackRunTask],
   );
 
-  const selectReply = useCallback(async (messageId: string) => {
-    const branch = await api.selectReply(roomId, messageId);
+  const selectReply = useCallback(async (messageId: string, kind: "reply" | "question" = "reply") => {
+    const branch = kind === "question" ? await api.selectQuestion(roomId, messageId) : await api.selectReply(roomId, messageId);
     if (!mountedRef.current) return;
     applyBranch(branch);
     const { anchorId, branchRevision: revision } = branch;
@@ -1261,6 +1421,21 @@ export function useRoom(roomId: string) {
       if (mountedRef.current) setLoadingMore(false);
     }
   }, [applyBranch, roomId]);
+
+  const editQuestion = useCallback(async (message: Message, text: string, clientId: string, parentId: string | null) => {
+    try {
+      const result = await api.submitRun(roomId, {
+        clientId, text, parentId, editMessageId: message.id, skill: message.skill ?? undefined,
+        reasoningEffort: message.data?.reasoningEffort,
+      });
+      if (!mountedRef.current || roomIdRef.current !== roomId) return;
+      trackRunTask(result.aiMessage);
+      if (result.branch) applyBranch(result.branch);
+    } catch (error) {
+      if (isApiError(error) && error.status === 401) handleUnauthenticated(true);
+      throw error;
+    }
+  }, [applyBranch, handleUnauthenticated, roomId, trackRunTask]);
 
   const rateReply = useCallback(async (messageId: string, vote: FeedbackVote | null) => {
     const { message } = await api.rateReply(roomId, messageId, vote);
@@ -1396,6 +1571,12 @@ export function useRoom(roomId: string) {
     [messages],
   );
 
+  const runTasks = useMemo(() => {
+    if (!activeRuns.length) return [];
+    const questions = new Map(messages.filter(message => message.kind === "user").map(message => [message.id, message.text]));
+    return activeRuns.map(run => ({ ...run, question: questions.get(run.messageId) }));
+  }, [activeRuns, messages]);
+
   return {
     loading,
     loadError,
@@ -1419,6 +1600,9 @@ export function useRoom(roomId: string) {
     stoppingIds,
     stopError,
     streamingAiMessages,
+    activeRuns: runTasks,
+    runApi,
+    editQuestion,
     reload: loadRoom,
     loadOlderMessages,
     sendMessage,

@@ -26,6 +26,18 @@ CoCraft 首版通过手机和桌面浏览器使用。打开链接即可加入，
 
 ## 开发进度
 
+2026-12-03 完成 M2-23～26，G2 六项通过。公开 Room 快照与独立游标支持断线补读，两位成员恢复一致的 Run、贡献与采用版。484/484 回归通过。 [最终验收](docs/validation/m2-final-gate.md) · [房间接续契约](docs/architecture/shared-room-recovery.md)
+
+2026-12-03 完成 M2-15～22。Hosted 私人对话和工作区支持刷新接续、排队取消与活动任务列表，个人问题和回复可以切换历史分支。479/479 回归通过。公共 Room 快照和双客户端接续留在 M2-23～26。[验收](docs/validation/m2-stream-history.md) · [流与历史契约](docs/architecture/run-stream-and-history.md)
+
+2026-12-03 完成 M2-10～14。验证失约 Worker 无法提交迟到结果，模型中断保留正文，未知外部结果挂起，用户重试保留原 Run 链接。475/475 回归通过。G2 待订阅、历史和 Room 恢复批次。[验收](docs/validation/m2-interruption-retries.md) · [中断与重试契约](docs/architecture/run-interruption-and-retries.md)
+
+2026-12-03 完成 M2-07～09。Hosted 已从安全 Checkpoint 恢复同一 Run，实测首个模型结果、部分工具和 Step 完成后强杀重启。470/470 回归通过。[验收](docs/validation/m2-checkpoint-recovery.md) · [恢复契约](docs/architecture/run-checkpoint-recovery.md)
+
+2026-12-03 M2续批完成 M2-04～06。Hosted Worker 负责并发、按用户调度及持久取消，CoCraft 接管单步模型和工具循环。462/462 回归通过，下一批处理可恢复 Checkpoint 和分派。[验收](docs/validation/m2-worker-loop.md) · [执行契约](docs/architecture/run-worker-and-loop.md)
+
+2026-12-03 M2首批：M2-01～03已实现独立Run提交/快照/取消/列表/订阅与SQLite持久队列、原子领取及租约续约；456/456回归通过。[验收与后续依赖](docs/validation/m2-run-api-queue.md) · [接口契约](docs/architecture/durable-run-api.md)。本地分支feat/m2-durable-runs，未提交/推送/部署；Worker调度及崩溃续跑、Room刷新恢复与G2尚未验收。以下按历史批次阅读。
+
 2026-12-03发布前集成：M1开发提交 `032db31` 已接上主干 `7548e1a` 的作品版本对比/收藏与Room规划，447/447回归、类型/构建、新旧Chrome16/14项通过。[集成验证](docs/validation/m1-integration-validation.md)。下方“未提交/推送/暂不合入”为各批验收时点，实际发布状态以GitHub PR记录为准。
 
 最新：M1-01～24及G1-1～5已完成，447/447回归、类型/构建通过；新旧Chrome分别16/14项检查，14次可控请求建立延迟/用量基线；真实模型已通过3次Qwen联调。[最终验收与保留风险](docs/validation/m1-final-gate.md) · [真实模型结果](docs/validation/m1-real-model.md)。默认开关仍0，M2未开始，未提交/推送/部署。以下保留各批历史记录。

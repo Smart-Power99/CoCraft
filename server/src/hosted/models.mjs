@@ -176,7 +176,7 @@ export function createModels(db, config, skills) {
         fail("gateway_unreachable");
       }
     },
-    selectForReply(user) {
+    selectForReply(user, reservation) {
       if (user.model_source === "own") {
         allowGateway();
         if (!user.gateway_url || !user.gateway_model) fail("model_not_configured");
@@ -189,7 +189,7 @@ export function createModels(db, config, skills) {
           reasoningEfforts: effortsFor(readReasoning(user), user.gateway_model), vision: Boolean(user.gateway_vision) };
       }
       if (!config.defaultGateway) fail("default_model_unavailable");
-      return { ...config.defaultGateway, usage: sharedUsage(user) };
+      return { ...config.defaultGateway, usage: reservation ?? sharedUsage(user) };
     },
     sharedUsage,
     reserve(messageId, { usage }) {

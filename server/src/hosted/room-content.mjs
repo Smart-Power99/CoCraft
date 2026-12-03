@@ -4,6 +4,7 @@ import { now, transaction } from "./db.mjs";
 import { fail } from "./http.mjs";
 import { createLiveEdits } from "./live-edits.mjs";
 import { rateLimit } from "./limits.mjs";
+import { publicRoomMessage } from "./room-view.mjs";
 import { requireWriter } from "./rooms.mjs";
 import { tokenHash } from "./secrets.mjs";
 
@@ -85,6 +86,8 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
     JOIN users u ON u.id=c.confirmed_by
     LEFT JOIN messages trigger ON trigger.room_id=m.room_id AND trigger.id=m.reply_to AND c.work_root IS NOT NULL
     WHERE c.room_id=? ORDER BY c.created_at DESC, c.rowid DESC`);
+  const adopted = db.prepare(`SELECT work_root AS rootId, message_id AS versionId FROM room_confirmations
+    WHERE room_id=? AND work_root IS NOT NULL ORDER BY work_root`);
   const hasConfirmation = db.prepare("SELECT 1 FROM room_confirmations WHERE room_id=? AND message_id=?");
   const deleteConfirmation = db.prepare(`DELETE FROM room_confirmations
     WHERE room_id=? AND message_id=? RETURNING work_root AS workRoot`);
@@ -289,7 +292,7 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
     if (event) events.message(event);
   }
 
-  async function serve(action, { req, res, body, access, initial }) {
+  async function serve(action, { req, res, body, access, initial, publicView }) {
     const { method } = req;
     const roomId = initial.room.id;
     if (action === "stage" && method === "GET") return json(res, 200, stage(roomId));
@@ -376,7 +379,8 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
       const result = ai.post(room, user, { clientId: `approve-${messageId}`, text: action.text }, {
         purpose: action.kind === "notes" ? "notes" : "operation", sourceId: messageId, baseId: action.baseId, proposal,
       });
-      return json(res, result.duplicate ? 200 : 202, { message: messages.get(room.id, messageId) });
+      const message = messages.get(room.id, messageId);
+      return json(res, result.duplicate ? 200 : 202, { message: publicView ? publicRoomMessage(message) : message });
     }
     if (action === "confirmations" && method === "POST") {
       const { messageId } = await body(confirm);
@@ -407,8 +411,12 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
       return json(res, 200, { content });
     }
     const item = /^(works|source)\/([^/]+)$/.exec(action ?? "");
-    if (item && method === "GET") return json(res, 200, item[1] === "works" ? workDetails(roomId, item[2]) : discussion(roomId, item[2]));
+    if (item && method === "GET") {
+      if (item[1] === "works") return json(res, 200, workDetails(roomId, item[2]));
+      const message = discussion(roomId, item[2]);
+      return json(res, 200, publicView ? publicRoomMessage(message) : message);
+    }
     fail("not_found");
   }
-  return { serve, liveEdits };
+  return { serve, liveEdits, adoptedVersions: roomId => adopted.all(roomId) };
 }

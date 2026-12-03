@@ -4,8 +4,11 @@ import { readFile, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { createRoom, expectError, hosted, password, sourceEntry } from "./hosted-helpers.mjs";
+import { bounded, createRoom, expectError, hosted, password, sourceEntry } from "./hosted-helpers.mjs";
+
+import { fakeUpstream } from "./hosted-upstream.mjs";
 
 const execute = promisify(execFile);
 
@@ -39,4 +42,45 @@ test("管理命令在线备份 SQLite、拒绝覆盖旧备份，并重置密码�
   assert.equal(relogin.status, 200);
   assert.equal((await app.call(room, "PATCH", { name: "重置密码后的房间" }, relogin.cookie)).status, 200);
   assert.equal(await live.next(), null);
+});
+
+test("M2-22 管理命令先完成可读取的保护性备份，再压缩旧 Run", { timeout: 15_000 }, async t => {
+  const upstream = await fakeUpstream(t);
+  const app = await hosted(t, { ...upstream.env, HARNESS_ENABLED: "1" });
+  await app.start();
+  const owner = await app.setup();
+  const sessionId = (await app.call("/api/me/chats", "POST", {}, owner.cookie)).data.chat.id;
+  const result = await app.call("/api/agent/runs", "POST", { sessionId, clientId: "admin-retention", text: "保留正文" }, owner.cookie);
+  assert.equal(result.status, 202, JSON.stringify(result.data));
+  const model = await upstream.next();
+  model.write("完整答复"); model.done();
+  const { runId, aiMessageId } = result.data;
+  const messagePath = "/api/rooms/" + sessionId + "/messages/" + aiMessageId;
+  await bounded((async () => {
+    while ((await app.call(messagePath, "GET", undefined, owner.cookie)).data.message?.status !== "done") await delay(20);
+  })(), "未投影终态");
+  const countEvents = db => db.prepare("SELECT count(*) AS n FROM agent_events WHERE run_id=?").get(runId).n;
+  const count = app.withDatabase(db => {
+    db.prepare("UPDATE agent_runs SET updated_at='2000-01-01T00:00:00.000Z' WHERE id=?").run(runId);
+    return countEvents(db);
+  });
+  assert.ok(count > 1);
+  const admin = (action, target) => execute(process.execPath, [sourceEntry, "admin", action, target], { env: app.env, timeout: 5000 });
+  const existing = join(dirname(app.database), "backed-up.sqlite");
+  await admin("backup", existing);
+  await assert.rejects(admin("compact-run-events", existing), /备份文件已存在/);
+  assert.equal(app.withDatabase(countEvents), count);
+  const target = join(dirname(app.database), "before-compaction.sqlite");
+  const { stdout } = await admin("compact-run-events", target);
+  assert.match(stdout, /已备份到.*before-compaction.sqlite\n\{"runs":1,/);
+  assert.equal(app.withDatabase(countEvents), 1);
+  const backup = new DatabaseSync(target, { readOnly: true });
+  try {
+    assert.equal(backup.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
+    assert.equal(countEvents(backup), count);
+    assert.equal(backup.prepare("SELECT text FROM messages WHERE id=?").get(aiMessageId).text, "完整答复");
+  } finally {
+    backup.close();
+  }
+  assert.equal((await app.call(messagePath, "GET", undefined, owner.cookie)).data.message.text, "完整答复");
 });

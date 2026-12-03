@@ -19,6 +19,7 @@ const deltaInterval = 80;
 const replyTimeout = 180_000;
 const autoDelay = 2500;
 const reasoningLimit = 32_000;
+const revoked = { code: "forbidden", message: "发起人已失去房间写入权限" };
 const interrupted = { code: "interrupted", message: "服务重启，回复中断" };
 const emptyReply = { code: "empty_reply", message: "CoCraft AI 没有返回文字，请重试" };
 const timedOut = { code: "timeout", message: "模型回复超时，请稍后重试" };
@@ -77,6 +78,12 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
     ORDER BY work.seq DESC LIMIT 12`);
   const readUser = db.prepare("SELECT * FROM users WHERE id=?");
   const harnessReply = db.prepare("SELECT 1 FROM messages WHERE reply_to=? AND kind='ai' AND json_extract(data,'$.execution')='harness' LIMIT 1");
+  const legacyCount = roomId => {
+    let count = 0;
+    for (const job of active.values()) if (!job.harness && (!roomId || job.roomId === roomId)) count++;
+    return count;
+  };
+  let dispatchOrder = 0;
   const roomReplyCount = roomId => activeByRoom.get(roomId)?.size ?? 0;
 
   function preferredSkill(user, fallback = "auto") {
@@ -85,10 +92,11 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
       (skills.has(defaultSkill) && !disabled.includes(defaultSkill))) ? defaultSkill : fallback;
   }
 
-  function verifyReply(room, user, skill, groupAi, effort) {
+  function verifyReply(room, user, skill, groupAi, effort, queue = false, recovery) {
+    if (!recovery && queue && active.size >= config.aiConcurrency * 5) fail("ai_capacity", "等待执行的 AI 任务已满，请稍后再试");
     const count = roomReplyCount(room.id);
-    if (count >= roomAiSettings(room, config.roomAiConcurrencyMax).aiConcurrency) failRoomBusy(count);
-    if (active.size >= config.aiConcurrency) fail("ai_capacity");
+    if (!recovery && !queue && count >= roomAiSettings(room, config.roomAiConcurrencyMax).aiConcurrency) failRoomBusy(count);
+    if (!recovery && !queue && active.size >= config.aiConcurrency) fail("ai_capacity");
     if (groupAi) {
       const { instructions, disabledSkills, ...serverModel } = models.roomAgent.select();
       const enabled = [...skills.values()].filter(item => !disabledSkills.includes(item.slug));
@@ -97,11 +105,11 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
         ...enabled.map(({ name, description, body }) => `「${name}」${description}\n${body}`),
       ].join("\n\n") : "";
       return {
-        ...serverModel, groupAi: true, usage: models.sharedUsage(user), skill: "auto",
+        ...serverModel, groupAi: true, usage: recovery?.reservation ?? models.sharedUsage(user), skill: "auto",
         instructions: [instructions, skillGuidance].filter(Boolean).join("\n\n"),
       };
     }
-    const local = models.selectForReply(user);
+    const local = models.selectForReply(user, recovery?.reservation);
     if (effort && !local.reasoningEfforts?.includes(effort)) {
       fail("invalid_input", "当前模型不支持这档思考强度，请重新选择后发送。");
     }
@@ -128,10 +136,22 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
     return assistant;
   }
 
+  function canWrite(job) {
+    if (!job.checkRoomWriter) return true;
+    try { requireWriter(rooms.requireMember(job.roomId, job.actorId)); return !job.revoked; }
+    catch (error) { if ([403, 404].includes(error.status)) return false; throw error; }
+  }
+
+  function revokeLegacyJob(job) {
+    job.revoked = true;
+    job.controller.abort(new HarnessError("forbidden"));
+  }
+
   function flush(job) {
     clearTimeout(job.timer);
     job.timer = null;
     if (job.purpose) return;
+    if (!canWrite(job)) { revokeLegacyJob(job); return; }
     for (const field of ["reasoning", "text"]) {
       const sent = job.sent[field];
       if (sent === job[field].length) continue;
@@ -141,10 +161,13 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
   }
 
   function finish(job, result) {
-    result.data = { ...result.data, executionMetrics: job.metrics.finish(result.status === "done") };
     const final = transaction(db, () => {
-      const message = messages.finish(job.roomId, job.id, { ...result, ...outputOf(job) });
-      models.settle(job.id, result.status === "failed");
+      const allowed = canWrite(job);
+      const state = allowed ? result : { status: "failed", error: revoked };
+      const output = allowed ? outputOf(job) : { text: "" };
+      const data = { ...state.data, executionMetrics: job.metrics.finish(state.status === "done") };
+      const message = messages.finish(job.roomId, job.id, { ...state, ...output, data });
+      models.settle(job.id, state.status === "failed");
       return message;
     });
     flush(job);
@@ -157,7 +180,7 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
     readRecentWorks: roomId => recentWorks.all(roomId),
   });
   const runtime = config.harnessEnabled
-    ? createHostedRuntime({ db, config, rooms, messages, models, events, skills, storage, prompt }) : null;
+    ? createHostedRuntime({ db, config, rooms, messages, models, events, skills, storage, prompt, legacyCount }) : null;
   const useRuntime = (room, trigger) => Boolean(runtime && !trigger.purpose
     && (room.private_chat || mention.test(trigger.text)));
 
@@ -350,6 +373,7 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
       const roomJobs = activeByRoom.get(job.roomId);
       roomJobs.delete(job.id);
       if (!roomJobs.size) activeByRoom.delete(job.roomId);
+      runtime?.wake();
     }
   }
 
@@ -358,16 +382,20 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
     automatic.delete(roomId);
   }
 
-  function start(room, trigger, assistant, settings, isAutomatic = false) {
+  function start(room, trigger, assistant, settings, isAutomatic = false, restore, retryOfRunId) {
     cancelAutomatic(room.id);
     events.message(assistant);
     const job = {
-      id: assistant.id, roomId: room.id, text: "", reasoning: "", reasoningMs: null,
+      id: assistant.id, roomId: room.id, order: ++dispatchOrder, harness: assistant.data?.execution === "harness", text: "", reasoning: "", reasoningMs: null,
       sent: { text: 0, reasoning: 0 }, timer: null,
-      purpose: assistant.purpose,
+      purpose: assistant.purpose, actorId: assistant.author.id,
+      checkRoomWriter: config.harnessEnabled && !room.private_chat && assistant.data?.execution !== "harness",
       controller: new AbortController(), stoppedBy: null, interrupted: false,
       metrics: executionMetrics(assistant.data?.execution === "harness" ? "harness" : "legacy"),
     };
+    job.admission = Promise.withResolvers();
+    // Existing clients do not await admission; the independent Run API does.
+    void job.admission.promise.catch(() => {});
     active.set(job.id, job);
     let roomJobs = activeByRoom.get(room.id);
     if (!roomJobs) {
@@ -376,7 +404,7 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
     }
     roomJobs.add(job.id);
     if (assistant.data?.execution === "harness") {
-      job.done = runtime.run(job, room, trigger, assistant, settings).finally(() => {
+      job.done = runtime.run(job, room, trigger, assistant, settings, restore, retryOfRunId).finally(() => {
         active.delete(job.id);
         roomJobs.delete(job.id);
         if (!roomJobs.size) activeByRoom.delete(job.roomId);
@@ -432,7 +460,7 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
           const { text, reasoning, reasoningMs } = persistedOutput(db, message);
           return { ...message, text, reasoning, reasoningMs };
         }
-        return job && !job.purpose ? { ...message, ...outputOf(job) } : message;
+        return job && !job.purpose && canWrite(job) ? { ...message, ...outputOf(job) } : message;
       }),
     };
   }
@@ -442,8 +470,113 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
       branchRevision: state.revision, rev: state.rev, anchorId });
   }
 
+  let recoveryTimer, recovering;
+  const stranded = new Map();
+  function resumeRecord(record, restore) {
+    const user = readUser.get(restore.run.actorId);
+    if (!user) fail("forbidden");
+    const room = rooms.requireMember(record.roomId, user.id);
+    requireWriter(room);
+    const trigger = messages.get(room.id, record.replyTo);
+    if (trigger?.kind !== "user") fail("not_found");
+    const groupAi = !room.private_chat;
+    const reservation = db.prepare("SELECT user_id AS userId, day FROM ai_pending_usage WHERE message_id=? AND user_id=?").get(record.id, user.id);
+    const settings = restore.action === "finalize" ? { groupAi, skill: record.skill }
+      : verifyReply(room, user, record.skill, groupAi, trigger.data?.reasoningEffort, true, { reservation });
+    start(room, trigger, record, settings, false, restore);
+  }
+
+  function projectStored(record, saved) {
+    const status = saved?.run?.status;
+    const final = transaction(db, () => {
+      const current = messages.get(record.roomId, record.id);
+      if (current?.status !== "streaming") return null;
+      if (runtime && saved?.run && persistedOutput(db, current)?.run?.version !== saved.run.version) return null;
+      if (status === "SUSPENDED") {
+        return current.data?.runStatus === status ? null : messages.updateData(record.roomId, record.id, { ...current.data, runStatus: status });
+      }
+      const cancelledBy = status === "CANCELLED" && db.prepare(`SELECT json_extract(data,'$.payload.cancelledBy') AS actor
+        FROM agent_events WHERE run_id=? AND type IN ('run.cancelling','run.cancelled')
+        AND json_extract(data,'$.payload.cancelledBy') IS NOT NULL ORDER BY seq DESC LIMIT 1`).get(saved.run.id)?.actor;
+      const completion = saved?.checkpoint?.execution?.completion;
+      const projected = messages.finish(record.roomId, record.id, {
+        status: status === "COMPLETED" ? "done" : status === "CANCELLED" ? "stopped" : "failed",
+        error: ["COMPLETED", "CANCELLED"].includes(status) ? null : saved?.run?.error
+          ? { code: saved.run.error.code, message: saved.run.error.userMessage } : interrupted,
+        stoppedBy: cancelledBy || null, text: saved?.text ?? current.text, reasoning: saved?.reasoning ?? current.reasoning,
+        reasoningMs: current.reasoningMs,
+        ...(status && { data: { ...current.data, runStatus: status,
+          ...(status === "COMPLETED" && completion?.proposal && { proposal: completion.proposal }),
+          ...(status === "COMPLETED" && completion?.refused && { guardrail: "refused" }),
+        } }),
+      });
+      if (saved?.text || saved?.reasoning) models.markOutput(record.id);
+      models.settle(record.id, !["COMPLETED", "CANCELLED"].includes(status));
+      return projected;
+    });
+    if (final) events.message(final);
+  }
+
+  async function recoverMessages(startup = false) {
+    for (const message of messages.streaming()) {
+      if (active.has(message.id)) continue;
+      const record = messages.get(message.room_id, message.id);
+      if (!record) continue;
+      let saved = persistedOutput(db, record);
+      if (runtime && saved?.run && !["COMPLETED", "FAILED", "CANCELLED", "SUSPENDED"].includes(saved.run.status)) {
+        let failure = "interrupted";
+        const restore = runtime.findRecovery(record);
+        if (restore) {
+          try { resumeRecord(record, restore); continue; }
+          catch (error) {
+            if (!error.status || error.status >= 500) throw error;
+            failure = [401, 403, 404].includes(error.status) ? "forbidden" : "resume_not_ready";
+          }
+        }
+        if (saved.run.status === "QUEUED" && startup) await runtime.failUnclaimed(saved.run, failure);
+        await runtime.settleBoundRun(record, saved.run.id, failure);
+        saved = persistedOutput(db, record);
+        if (!["COMPLETED", "FAILED", "CANCELLED", "SUSPENDED"].includes(saved?.run?.status)) continue;
+      }
+      if (startup || saved?.run) projectStored(record, saved);
+    }
+    if (startup && runtime) {
+      for (const item of runtime.orphanCandidates()) {
+        const record = messages.get(item.session_id, item.client_request_id);
+        if (record && record.status !== "streaming") stranded.set(item.id, item);
+      }
+    }
+    for (const [id, item] of stranded) {
+      const record = messages.get(item.session_id, item.client_request_id);
+      const saved = record && persistedOutput(db, record);
+      if (!saved?.run || ["COMPLETED", "FAILED", "CANCELLED", "SUSPENDED"].includes(saved.run.status)) stranded.delete(id);
+      else if (await runtime.settleBoundRun(record, id, "interrupted")) stranded.delete(id);
+    }
+  }
+
   return {
-    post(room, user, input, { purpose, sourceId, baseId, proposal } = {}) {
+    async submitRun(room, user, input) {
+      if (!runtime) fail("not_found");
+      if (!useRuntime(room, { text: input.text })) fail("invalid_input", "公共 Run 需要明确 @CoCraft AI");
+      const { editMessageId, ...messageInput } = input;
+      const result = this.post(room, user, messageInput, { queue: true, editMessageId });
+      const assistant = result.aiMessage ?? db.prepare(`SELECT id FROM messages
+        WHERE room_id=? AND reply_to=? AND kind='ai' AND json_extract(data,'$.execution')='harness'
+        ORDER BY seq LIMIT 1`).get(room.id, result.message?.id);
+      if (!assistant) fail("conflict");
+      let runId = db.prepare("SELECT id FROM agent_runs WHERE session_id=? AND client_request_id=? AND status!='CREATED'").get(room.id, assistant.id)?.id;
+      if (!runId) {
+        const job = active.get(assistant.id);
+        if (!job) fail("conflict");
+        runId = await job.admission.promise;
+      }
+      // Body/context assembly may await I/O: check current access before returning IDs.
+      rooms.requireMember(room.id, user.id);
+      const branch = result.branch ?? (editMessageId && modelSnapshot(room.id, messages.modelState(room.id)));
+      return { runId, messageId: result.message.id, aiMessageId: assistant.id, duplicate: result.duplicate,
+        message: result.message, aiMessage: messages.get(room.id, assistant.id), ...(branch && { branch }) };
+    },
+    post(room, user, input, { purpose, sourceId, baseId, proposal, queue = false, editMessageId } = {}) {
       requireWriter(room);
       const existing = messages.existing(room.id, user.id, input.clientId);
       const text = input.text.trim();
@@ -451,14 +584,18 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
       const effort = input.reasoningEffort;
       if (input.parentId !== undefined && !room.model_chat) fail("invalid_input");
       if (effort && (!room.private_chat || purpose)) fail("invalid_input", "思考强度只用于模型对话。");
+      const edit = editMessageId && messages.get(room.id, editMessageId);
+      if (editMessageId && (!room.model_chat || edit?.kind !== "user" || edit.author?.id !== user.id)) fail("not_found");
+      if (edit && (edit.attachments.length || attachments.length || !text || input.parentId === undefined)) fail("invalid_input");
       const mentioned = !purpose && !room.private_chat && mention.test(text);
       if (existing) {
         if (harnessReply.get(existing.id) && (text !== existing.text
           || (room.private_chat && input.skill !== undefined && input.skill !== existing.skill))) {
           fail("invalid_input", "这次提交编号已被使用");
         }
-        if (purpose !== existing.purpose || effort !== existing.data?.reasoningEffort ||
-          (input.parentId !== undefined && (input.parentId !== existing.replyTo || text !== existing.text)) ||
+        const requestParent = edit ? existing.data?.editHead : existing.replyTo;
+        if (purpose !== existing.purpose || effort !== existing.data?.reasoningEffort || editMessageId !== existing.data?.editedMessageId ||
+          (input.parentId !== undefined && (input.parentId !== requestParent || text !== existing.text)) ||
           (mentioned && text !== existing.text) ||
           (existing.attachments.length !== attachments.length
             || existing.attachments.some((file, i) => file.id !== attachments[i])) ||
@@ -479,7 +616,7 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
         if (proposal && messages.get(room.id, proposal.id).data.approval) return {};
         const head = room.model_chat ? messages.modelState(room.id).head : null;
         if (input.parentId !== undefined && input.parentId !== head) fail("branch_changed");
-        const settings = askAi ? verifyReply(room, user, skill, groupAi, effort) : null;
+        const settings = askAi ? verifyReply(room, user, skill, groupAi, effort, queue) : null;
         if (settings && useRuntime(room, { text, purpose })) {
           try { runtime.validateInput(text, settings); }
           catch (error) {
@@ -495,11 +632,16 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
         const message = messages.add(room.id, {
           kind: "user", authorId: user.id, clientId: input.clientId, text, askAi, skill, purpose,
           attachmentIds: attachments,
-          replyTo: room.model_chat ? head : sourceId, data: effort ? { reasoningEffort: effort } : baseId || (askAi && groupAi)
+          replyTo: room.model_chat ? (edit ? edit.replyTo : head) : sourceId,
+          data: edit ? { editedMessageId: edit.id, editedFrom: edit.data?.editedFrom ?? edit.id, editHead: head,
+            ...(effort && { reasoningEffort: effort }) } : effort ? { reasoningEffort: effort } : baseId || (askAi && groupAi)
             ? { ...(baseId && { baseId }), ...(askAi && groupAi && { groupAi: true }) } : null,
         });
         const aiMessage = settings ? reserveReply(message, settings, false, useRuntime(room, message)) : null;
-        if (room.model_chat && aiMessage) messages.extendModel(room.id, aiMessage.id);
+        if (room.model_chat && aiMessage) {
+          if (edit) messages.selectModel(room.id, aiMessage.id);
+          else messages.extendModel(room.id, aiMessage.id);
+        }
         const approved = proposal && messages.updateData(room.id, proposal.id, {
           ...proposal.data, approval: { by: message.author, triggerId: message.id },
         });
@@ -513,7 +655,20 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
         queueAutomatic(room, message);
       }
       if (approved) events.message(approved);
-      return { duplicate: false, message, aiMessage };
+      const branch = edit ? modelSnapshot(room.id, messages.modelState(room.id), edit.id) : null;
+      if (branch) events.branch(room.id, branch);
+      return { duplicate: false, message, aiMessage, ...(branch && { branch }) };
+    },
+    revokeWriter(roomId, actorId) {
+      for (const id of activeByRoom.get(roomId) ?? []) {
+        const job = active.get(id);
+        if (job?.checkRoomWriter && job.actorId === actorId) revokeLegacyJob(job);
+      }
+      runtime?.wake();
+    },
+    wakeRun(messageId) {
+      active.get(messageId)?.wake?.();
+      runtime?.wake();
     },
     async stop(room, user, id) {
       const message = reply(room, id);
@@ -522,14 +677,17 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
       const job = active.get(id);
       if (!job || job.stoppedBy) fail("not_streaming");
       job.stoppedBy = user.id;
-      job.controller.abort();
-      if (job.cancel) {
-        try { await job.cancel(); }
+      if (job.harness) {
+        try {
+          await job.admission.promise;
+          await job.cancel();
+        }
         catch (error) {
+          job.stoppedBy = null;
           if (error instanceof HarnessError && ["forbidden", "conflict"].includes(error.code)) fail(error.code);
           throw error;
         }
-      }
+      } else job.controller.abort();
     },
     retry(room, user, id, regenerate = false) {
       const message = reply(room, id);
@@ -539,6 +697,8 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
       const trigger = messages.get(room.id, message.replyTo);
       if (trigger?.kind !== "user") fail("cannot_retry");
       const isAutomatic = message.data?.automatic === true;
+      const retryOf = runtime && message.data?.execution === "harness" ? persistedOutput(db, message)?.run : null;
+      if (retryOf && !["COMPLETED", "FAILED", "CANCELLED"].includes(retryOf.status)) fail("cannot_retry");
       const { assistant, settings } = transaction(db, () => {
         const settings = verifyReply(room, user, message.skill ?? "auto",
           (!room.private_chat && !trigger.purpose) || trigger.data?.groupAi === true, trigger.data?.reasoningEffort);
@@ -549,8 +709,22 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
       });
       const branch = room.model_chat ? modelSnapshot(room.id, messages.modelState(room.id), trigger.id) : null;
       if (branch) events.branch(room.id, branch);
-      start(room, trigger, assistant, settings, isAutomatic);
+      start(room, trigger, assistant, settings, isAutomatic, undefined, retryOf?.id);
       return { aiMessage: assistant, ...(branch && { branch }) };
+    },
+    messageView(room, id) {
+      const record = messages.get(room.id, id);
+      if (!record || record.purpose) fail("not_found");
+      return withLiveText({ messages: [record] }).messages[0];
+    },
+    selectQuestionBranch(room, user, id) {
+      const message = messages.get(room.id, id);
+      if (!room.model_chat || message?.kind !== "user" || message.author?.id !== user.id) fail("not_found");
+      requireWriter(room);
+      const changed = transaction(db, () => messages.selectModel(room.id, messages.modelTip(room.id, id)));
+      const branch = modelSnapshot(room.id, messages.modelState(room.id), id);
+      if (changed) events.branch(room.id, branch);
+      return branch;
     },
     selectBranch(room, user, id) {
       if (!room.model_chat) fail("not_found");
@@ -588,11 +762,11 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
       }
       return null;
     },
-    snapshots(roomId) {
+    snapshots(roomId, { legacyOnly = false } = {}) {
       const snapshots = [];
       for (const id of activeByRoom.get(roomId) ?? []) {
         const job = active.get(id);
-        if (!job.purpose) {
+        if (!job.purpose && (!legacyOnly || !job.harness) && canWrite(job)) {
           const record = messages.get(roomId, id);
           const saved = persistedOutput(db, record);
           snapshots.push({ id, ...(saved ? { text: saved.text, reasoning: saved.reasoning, reasoningMs: saved.reasoningMs } : outputOf(job)) });
@@ -600,28 +774,21 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
       }
       return snapshots;
     },
-    recover() {
-      transaction(db, () => {
-        for (const message of messages.streaming()) {
-          const record = messages.get(message.room_id, message.id);
-          const saved = persistedOutput(db, record);
-          const status = saved?.run?.status;
-          const cancelledBy = status === "CANCELLED" && db.prepare(`SELECT json_extract(data,'$.payload.cancelledBy') AS actor
-            FROM agent_events WHERE run_id=? AND type IN ('run.cancelling','run.cancelled')
-              AND json_extract(data,'$.payload.cancelledBy') IS NOT NULL ORDER BY seq DESC LIMIT 1`).get(saved.run.id)?.actor;
-          messages.finish(message.room_id, message.id, {
-            status: status === "COMPLETED" ? "done" : status === "CANCELLED" ? "stopped" : "failed",
-            error: ["COMPLETED", "CANCELLED"].includes(status) ? null : status === "FAILED"
-              ? { code: saved.run.error.code, message: saved.run.error.userMessage } : interrupted,
-            stoppedBy: cancelledBy || null,
-            text: saved?.text ?? message.text, reasoning: saved?.reasoning ?? message.reasoning, reasoningMs: message.reasoning_ms,
-          });
-          if (saved?.text || saved?.reasoning) models.markOutput(message.id);
-          models.settle(message.id, !["COMPLETED", "CANCELLED"].includes(status));
-        }
-      });
+    async recover() {
+      await recoverMessages(true);
+      if (runtime) {
+        recoveryTimer = setInterval(() => {
+          if (recovering) return;
+          recovering = recoverMessages().catch(() => console.error("Hosted 无法结算遗留的 Run"))
+            .finally(() => { recovering = undefined; });
+        }, 250);
+        recoveryTimer.unref();
+      }
     },
     async close() {
+      clearInterval(recoveryTimer);
+      await recovering;
+      runtime?.close();
       for (const roomId of automatic.keys()) cancelAutomatic(roomId);
       const jobs = [...active.values()];
       for (const job of jobs) {

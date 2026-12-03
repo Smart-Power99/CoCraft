@@ -57,3 +57,5 @@ export function formatErrorMessage(error: unknown, fallback = "操作失败，�
       return fallback;
   }
 }
+
+export const aiMention = /(^|[\s\p{P}\p{Script=Han}])@CoCraft[ \t]+AI(?=[\s\p{P}\p{Script=Han}]|$)[ \t，,：:]*/iu;

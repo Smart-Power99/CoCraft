@@ -18,7 +18,7 @@ export const CommitEntities = z.strictObject({
  * @property {(query: z.infer<typeof RunQuery>) => Promise<import('../schemas/contracts.mjs').RunValue | null>} get
  * @property {(run: import('../schemas/contracts.mjs').RunValue) => Promise<{run: import('../schemas/contracts.mjs').RunValue, duplicate: boolean}>} create
  * commit also accepts the atomic [message.completed, run.completed] pair; one CAS version, two event seqs.
- * @property {(run: import('../schemas/contracts.mjs').RunValue, expectedVersion: number, event: import('../events/contracts.mjs').HarnessEventValue | [import('../events/contracts.mjs').HarnessEventValue, import('../events/contracts.mjs').HarnessEventValue], checkpoint?: import('../schemas/contracts.mjs').CheckpointValue, entities?: z.infer<typeof CommitEntities>) => Promise<import('../schemas/contracts.mjs').RunValue>} commit
+ * @property {(run: import('../schemas/contracts.mjs').RunValue, expectedVersion: number, event: import('../events/contracts.mjs').HarnessEventValue | import('../events/contracts.mjs').HarnessEventValue[], checkpoint?: import('../schemas/contracts.mjs').CheckpointValue, entities?: z.infer<typeof CommitEntities>) => Promise<import('../schemas/contracts.mjs').RunValue>} commit
  */
 
 /**

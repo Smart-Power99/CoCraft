@@ -82,11 +82,24 @@ export function migrateHarness(db) {
   return transaction(db, () => {
     db.exec("CREATE TABLE IF NOT EXISTS harness_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL) STRICT;");
     const version = db.prepare("SELECT coalesce(max(version),0) AS version FROM harness_migrations").get().version;
-    if (version > 1) throw new Error("Harness 数据版本高于当前支持版本");
+    if (version > 2) throw new Error("Harness 数据版本高于当前支持版本");
     if (version === 0) {
       db.exec(schema);
       db.prepare("INSERT INTO harness_migrations VALUES (1,?)").run(new Date().toISOString());
     }
-    return 1;
+    if (version < 2) {
+      db.exec(`CREATE TABLE agent_run_queue (
+        run_id TEXT PRIMARY KEY REFERENCES agent_runs(id) ON DELETE RESTRICT,
+        queued_at TEXT NOT NULL, priority INTEGER NOT NULL DEFAULT 0,
+        attempt INTEGER NOT NULL DEFAULT 0 CHECK(attempt >= 0),
+        lease_owner TEXT, lease_until INTEGER,
+        fencing_token INTEGER NOT NULL DEFAULT 0 CHECK(fencing_token >= 0),
+        CHECK ((lease_owner IS NULL) = (lease_until IS NULL))
+      ) STRICT;
+      CREATE INDEX agent_run_queue_order ON agent_run_queue(priority DESC, queued_at, run_id);`);
+      // Deliberately do not enqueue M1's unfinished runs: their execution outcome is unknown.
+      db.prepare("INSERT INTO harness_migrations VALUES (2,?)").run(new Date().toISOString());
+    }
+    return 2;
   });
 }

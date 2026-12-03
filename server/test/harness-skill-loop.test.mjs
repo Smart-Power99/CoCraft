@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { executeSkillLoop } from "../src/harness/models/ai-sdk-adapter.mjs";
+import { recoveryAction } from "../src/harness/core/recovery.mjs";
 import { HarnessError } from "../src/harness/core/errors.mjs";
 import { fakeUpstream } from "./hosted-upstream.mjs";
 import { bounded } from "./hosted-helpers.mjs";
@@ -64,6 +65,27 @@ test("M1-05 SDK唯一LoopOwner：长技能两步、第二步关闭工具、私�
   assert.equal(f.upstream.requestCount, 2);
   assert.equal(protocol.filter(message => message.role === "assistant").length, 2);
   assert.doesNotMatch(JSON.stringify(chunks), /私有技能正文|private-thought|private-signature|先读取技能/);
+});
+
+test("M2-09 供应商私有签名保持在线续步，检查点只记不可跨进程续步的标记", async t => {
+  const f = await fixture(t);
+  let result;
+  const run = f.start({}, { boundary: async (phase, loop) => {
+    if (phase === "after-model") result = { phase, execution: { loop } };
+  } });
+  const first = await f.upstream.next();
+  first.chunk({ reasoning_content: "private M2 reasoning" });
+  first.chunk({ tool_calls: [{ index: 0, id: "call-private", type: "function",
+    function: { name: "load_skill", arguments: '{"slug":"planning"}' },
+    extra_content: { google: { thought_signature: "private M2 supplier signature" } } }] });
+  first.done("tool_calls");
+  const next = await f.upstream.next();
+  assert.equal(result.execution.loop.requiresLiveProtocol, true);
+  assert.equal(recoveryAction(result), null);
+  assert.doesNotMatch(JSON.stringify(result), /private M2/);
+  assert.equal(next.body.messages.find(message => message.tool_calls).tool_calls[0].extra_content.google.thought_signature, "private M2 supplier signature");
+  next.write("正常续步"); next.done();
+  assert.equal((await run.task).at(-1).reason, "stop");
 });
 
 test("M1-05 技能正文正好6000个Unicode字符内联，一步完成且不执行技能工具", async t => {

@@ -1,5 +1,9 @@
 # M0 现状调用链与数据边界
 
+M2 最终（2026-12-03）：公开 Room 快照增加公开活动 Run、采用版本与独立游标；通过持久索引接续公开消息和输出，成员撤权后结束订阅。G2 六项通过。 [房间接续](shared-room-recovery.md) · [验收](../validation/m2-final-gate.md)
+
+M2 当前（2026-12-03）：个人对话和私人工作区先读持久消息及 Run 快照，再从各 Run 的序号恢复正文。普通个人对话可从旧问题另建分支，公开房间沿现有业务时间线。房间级恢复继续由 M2-23～26 验收。[Run 流与历史契约](run-stream-and-history.md)
+
 M1最终（2026-12-03）：M1-01～24与G1全部通过，[最终证据](../validation/m1-final-gate.md)。Hosted个人/工作区与明确@AI使用同一真实Runtime组合；公共回复始终显示发起者，新旧执行保存最小观测元数据，前端滚动/输入与双会话通过验证。默认0及旧路径边界不变，M2未开始。以下补充为历史时点。
 
 最新补充：M1-16～18已把Hosted个人/工作区的旧HTTP/SSE接入assistant-ui外部状态投影，服务端仍拥有消息、分支和Run写入；状态元数据使用业务rev，不混用Run seq。[前端接入](chat-projection.md)。用户授权的真实qwen3.7-plus三次调用覆盖完成/停止/公共@AI，[M1-20结果](../validation/m1-real-model.md)；G1未验收。
@@ -12,7 +16,7 @@ M0收尾状态见[最终验收](../validation/m0-final-gate.md)：后续批次�
 
 ## 环境与真实目录
 
-- 隔离副本：`worktrees/cocraft-m0`。原 `repos/we-family` 和 `worktrees/cocraft-main` 均有用户未提交修改，未同步或编辑它们。
+- 隔离副本：`worktrees/cocraft-m0`。原 `repos/CoCraft` 和 `worktrees/cocraft-main` 均有用户未提交修改，未同步或编辑它们。（2026-12-03 注：repos/CoCraft 时名 repos/we-family，其未提交 rooms 改动当日已按用户指示丢弃，main=8b3c52a。）
 - 本轮 Node `v26.0.0`，pnpm `11.25.0`；项目声明 Node `>=24.11.0`、`.nvmrc=24`、Docker `node:24-bookworm-slim`。Node 24 的执行验证尚未做。
 - `pnpm-lock.yaml` 格式 `9.0`，`pnpm-workspace.yaml` 只有 `server`、`web`，依赖未升级。锁文件安装已通过。
 

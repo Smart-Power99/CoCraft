@@ -255,7 +255,7 @@ export type SystemEvent =
   | "notes.confirmed"
   | "notes.unconfirmed";
 export type AiStatus = "streaming" | "done" | "stopped" | "failed";
-export type RunStatus = "CREATED" | "QUEUED" | "RUNNING" | "CANCELLING" | "COMPLETED" | "FAILED" | "CANCELLED";
+export type RunStatus = "CREATED" | "QUEUED" | "RUNNING" | "CANCELLING" | "SUSPENDED" | "COMPLETED" | "FAILED" | "CANCELLED";
 export type FeedbackVote = "up" | "down";
 
 export type ReplyBranches = { index: number; count: number; previousId: string | null; nextId: string | null };
@@ -297,6 +297,7 @@ export type Message = {
   data: (Record<string, unknown> & {
     execution?: "harness";
     runStatus?: RunStatus;
+    runId?: string;
     executionMetrics?: { path: "harness" | "legacy"; durationMs: number; firstTokenMs?: number; firstTextMs?: number; outputTokens?: number };
     reasoningStarted?: boolean;
     reasoningEffort?: ReasoningEffort;
@@ -337,6 +338,18 @@ export type InvitePreview = {
   roomId: string | null;
 };
 
+export type RunSnapshot = {
+  runId: string;
+  aiMessageId: string;
+  messageId: string;
+  sessionId: string;
+  status: RunStatus;
+  lastEventSeq: number;
+  text: string;
+};
+
+export type RunTask = Pick<RunSnapshot, "runId" | "aiMessageId" | "messageId" | "status">;
+
 export type RoomSnapshotResponse = {
   room: RoomDetail;
   role: Role;
@@ -345,6 +358,10 @@ export type RoomSnapshotResponse = {
   hasMore: boolean;
   rev: number;
   branchRevision?: number;
+  runApi?: true;
+  activeRuns?: RunSnapshot[];
+  roomEventSeq?: number;
+  adoptedVersions?: { rootId: string; versionId: string }[];
   auto?: RoomAuto;
   aiConcurrency?: number;
   aiConcurrencyMax?: number;

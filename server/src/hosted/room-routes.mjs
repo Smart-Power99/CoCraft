@@ -1,8 +1,10 @@
+import { activeRunViews, readSnapshot } from "./run-views.mjs";
 import { z } from "zod";
 import { json } from "../shared/http.mjs";
 import { postInput } from "./ai.mjs";
 import { credentialsInput } from "./auth.mjs";
 import { fail } from "./http.mjs";
+import { publicRoomMessage } from "./room-view.mjs";
 import { roomAiSettings, roomDetail } from "./rooms.mjs";
 
 const roomInput = z.object({ name: z.string() });
@@ -23,7 +25,7 @@ function queryInteger(value, field, min = 0, max = Number.MAX_SAFE_INTEGER) {
   return number;
 }
 
-export function createRoomRoutes({ auth, rooms, invites, messages, events, models, ai, content, files, config, autoSummary }) {
+export function createRoomRoutes({ db, auth, rooms, invites, messages, events, models, ai, content, files, config, autoSummary, roomJournal }) {
   const roomPatchInput = z.object({
     name: z.string().optional(),
     aiConcurrency: z.int().min(1).max(config.roomAiConcurrencyMax).optional(),
@@ -76,7 +78,10 @@ export function createRoomRoutes({ auth, rooms, invites, messages, events, model
       return { ...identity, room: rooms.requireMember(roomId, identity.user.id) };
     };
     const initial = access();
-    if (initial.room.private_chat && action !== undefined &&
+    const sharedJournal = roomJournal && !initial.room.private_chat ? roomJournal : null;
+    const projectPage = page => sharedJournal ? { ...page, messages: page.messages.map(publicRoomMessage) } : page;
+    const messageRoute = action?.match(/^messages\/([0-9a-f-]+)(?:\/(select))?$/i);
+    if (initial.room.private_chat && action !== undefined && !messageRoute &&
       !["messages", "events", "read"].includes(action) &&
       !/^ai\/[^/]+\/(stop|retry|regenerate|select|feedback)$/.test(action)) fail("not_found");
     if (initial.room.private_chat && action === undefined && method !== "GET") fail("not_found");
@@ -88,12 +93,17 @@ export function createRoomRoutes({ auth, rooms, invites, messages, events, model
     }
     if (action === undefined) {
       if (method === "GET") {
-        const { id, role, seq: rev } = initial.room;
-        return json(res, 200, {
-          room: roomDetail(initial.room), role, members: rooms.members(id), ...ai.page(initial.room), rev,
-          ...roomAiSettings(initial.room, config.roomAiConcurrencyMax),
-          ...(!initial.room.private_chat && { auto: autoSummary.status(initial.room) }),
+        const snapshot = readSnapshot(db, () => {
+          const room = rooms.requireMember(roomId, initial.user.id);
+          const { id, role, seq: rev } = room;
+          return { room: roomDetail(room), role, members: rooms.members(id), ...projectPage(ai.page(room)), rev,
+            ...roomAiSettings(room, config.roomAiConcurrencyMax),
+            ...(config.harnessEnabled && { runApi: true, activeRuns: activeRunViews(db, messages, room) }),
+            ...(sharedJournal && { roomEventSeq: sharedJournal.watermark(id), adoptedVersions: content.adoptedVersions(id) }),
+            ...(!room.private_chat && { auto: autoSummary.status(room) }),
+          };
         });
+        return json(res, 200, snapshot);
       }
       if (method === "PATCH") {
         const input = await body(roomPatchInput);
@@ -121,13 +131,28 @@ export function createRoomRoutes({ auth, rooms, invites, messages, events, model
       if (method === "GET") {
         const before = queryInteger(url.searchParams.get("before") ?? Number.MAX_SAFE_INTEGER, "before", 1);
         const limit = queryInteger(url.searchParams.get("limit") ?? "50", "limit", 1, 100);
-        return json(res, 200, ai.page(initial.room, before, limit));
+        return json(res, 200, projectPage(ai.page(initial.room, before, limit)));
       }
       if (method === "POST") {
         const input = await body(postInput);
         const { room, user } = access();
         const { duplicate, message, aiMessage } = ai.post(room, user, input);
-        return json(res, duplicate ? 200 : 201, { message, aiMessage });
+        return json(res, duplicate ? 200 : 201, {
+          message: sharedJournal ? publicRoomMessage(message) : message,
+          aiMessage: sharedJournal && aiMessage ? publicRoomMessage(aiMessage) : aiMessage,
+        });
+      }
+    }
+    if (messageRoute) {
+      const [, id, operation] = messageRoute;
+      if (!operation && method === "GET") {
+        const message = ai.messageView(initial.room, id);
+        return json(res, 200, { message: sharedJournal ? publicRoomMessage(message) : message });
+      }
+      if (operation === "select" && method === "POST") {
+        await body(emptyInput);
+        const { room, user } = access();
+        return json(res, 200, ai.selectQuestionBranch(room, user, id));
       }
     }
     if (action === "read" && method === "POST") {
@@ -141,7 +166,43 @@ export function createRoomRoutes({ auth, rooms, invites, messages, events, model
       const edits = !initial.room.private_chat && url.searchParams.get("workEdits") === "1"
         ? content.liveEdits.list(roomId) : undefined;
       const auto = initial.room.private_chat ? undefined : autoSummary.status(initial.room);
-      return events.subscribe(roomId, initial, res, after, ai.snapshots(roomId), edits, ai.branchAfter(initial.room, after), auto);
+      const authorize = () => {
+        try { rooms.requireMember(roomId, initial.user.id); return true; }
+        catch (error) { if ([403, 404].includes(error.status)) return false; throw error; }
+      };
+      if (url.searchParams.get("cursor") === "room") {
+        if (!sharedJournal) fail("not_found");
+        const read = cursor => readSnapshot(db, () => {
+          const room = rooms.requireMember(roomId, initial.user.id);
+          const rows = sharedJournal.read(roomId, cursor);
+          if (!rows) return null;
+          const newest = new Map();
+          const touched = new Set();
+          for (const row of rows) {
+            newest.set(row.messageId, row.seq);
+            if (row.kind === "message") touched.add(row.messageId);
+          }
+          return rows.map(row => {
+            const entry = { roomId, seq: row.seq, kind: row.kind, ...(row.messageId && { messageId: row.messageId }) };
+            if (newest.get(row.messageId) !== row.seq) return entry;
+            if (row.kind === "auto") return { ...entry, auto: autoSummary.status(room) };
+            const record = messages.get(roomId, row.messageId);
+            if (!record) throw new Error("Room event references an unavailable message");
+            const adoption = ["work.adopted", "work.unadopted", "work.auto", "work.auto.undone"].includes(record.event)
+              ? { adoptedVersions: content.adoptedVersions(roomId) } : {};
+            if (record.purpose) return { ...entry, contentRev: record.rev, ...adoption };
+            const msg = publicRoomMessage(ai.messageView(room, record.id));
+            if (row.kind === "output" && !touched.has(row.messageId)) {
+              return { ...entry, output: { id: msg.id, text: msg.text } };
+            }
+            return { ...entry, message: msg, ...adoption };
+          });
+        });
+        return events.subscribeJournal(roomId, initial, res, after, read,
+          ai.snapshots(roomId, { legacyOnly: true }), edits, auto, authorize);
+      }
+      return events.subscribe(roomId, initial, res, after, ai.snapshots(roomId), edits, ai.branchAfter(initial.room, after), auto,
+        sharedJournal ? { publicView: true, authorize } : {});
     }
     if (action === "workbench") {
       if (method === "GET") return json(res, 200, { chat: rooms.getWorkbench(roomId, initial.user.id) });
@@ -157,7 +218,8 @@ export function createRoomRoutes({ auth, rooms, invites, messages, events, model
       const { room, user } = access();
       const [, id, operation] = reply;
       if (operation === "retry" || operation === "regenerate") {
-        return json(res, 201, ai.retry(room, user, id, operation === "regenerate"));
+        const result = ai.retry(room, user, id, operation === "regenerate");
+        return json(res, 201, sharedJournal ? { ...result, aiMessage: publicRoomMessage(result.aiMessage) } : result);
       }
       if (operation === "select") return json(res, 200, ai.selectBranch(room, user, id));
       await ai.stop(room, user, id);
@@ -182,6 +244,10 @@ export function createRoomRoutes({ auth, rooms, invites, messages, events, model
       const input = await body(roleInput);
       const { room, user } = access();
       const changed = rooms.changeRole(room, user, memberId, input.role);
+      if (sharedJournal && role === "viewer" && changed.message) {
+        ai.revokeWriter(roomId, memberId);
+        content.liveEdits.revokeWriter(roomId, memberId);
+      }
       events.message(changed.message);
       return json(res, 200, { member: changed.member });
     }
@@ -190,6 +256,10 @@ export function createRoomRoutes({ auth, rooms, invites, messages, events, model
       const { room, user } = access();
       const removed = rooms.remove(room, user, memberId);
       events.kick(roomId, memberId, removed.reason);
+      if (sharedJournal) {
+        ai.revokeWriter(roomId, memberId);
+        content.liveEdits.revokeWriter(roomId, memberId);
+      }
       events.message(removed.message);
       return res.writeHead(204).end();
     }
@@ -200,7 +270,7 @@ export function createRoomRoutes({ auth, rooms, invites, messages, events, model
       invites.revoke(room, user.id, inviteId);
       return res.writeHead(204).end();
     }
-    if (!initial.room.private_chat) return content.serve(action, { req, res, body, access, initial });
+    if (!initial.room.private_chat) return content.serve(action, { req, res, body, access, initial, publicView: Boolean(sharedJournal) });
     fail("not_found");
   };
 }

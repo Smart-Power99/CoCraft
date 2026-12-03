@@ -2,10 +2,12 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual as equal } from "node:util";
 import { transaction } from "../../shared/sqlite-transaction.mjs";
 import { HarnessError } from "../core/errors.mjs";
+import { recoveryAction } from "../core/recovery.mjs";
 import { authorizeRun, persistenceGuard } from "../core/persistence-policy.mjs";
 import { assertEntityStatusTransition, assertRunStatusTransition } from "../core/state-machine.mjs";
 import { HarnessEvent } from "../events/contracts.mjs";
 import { Checkpoint, Counter, Run, Step, ToolCall } from "../schemas/contracts.mjs";
+import { ownsLease } from "./queue.mjs";
 import { CheckpointQuery, CommitEntities, EventQuery, RunQuery } from "./contracts.mjs";
 
 const final = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
@@ -32,7 +34,7 @@ function identity(run) {
   const { status, suspension, error, usage, version, lastEventSeq, updatedAt, ...immutable } = run;
   return immutable;
 }
-function request(run) { return { input: run.input, definition: run.definition, trigger: run.trigger, parentRunId: run.parentRunId }; }
+function request(run) { return { input: run.input, definition: run.definition, trigger: run.trigger, parentRunId: run.parentRunId, retryOfRunId: run.retryOfRunId }; }
 function requireEqual(a, b) { if (!equal(a, b)) throw new HarnessError("invalid_input"); }
 
 /**
@@ -40,11 +42,11 @@ function requireEqual(a, b) { if (!equal(a, b)) throw new HarnessError("invalid_
  * Does not open files, migrate, choose a principal, or publish.
  * All transaction bodies are synchronous. Only committed values leave these async methods.
  */
-export function createSQLiteRepositories(db, { authorize, secrets = [] } = {}) {
+export function createSQLiteRepositories(db, { authorize, secrets = [], lease } = {}) {
   if (typeof authorize !== "function") throw new Error("Harness 存储需要显式同步授权策略");
   const inspect = persistenceGuard(secrets);
   if (!db.prepare("PRAGMA foreign_keys").get().foreign_keys || db.isTransaction
-    || db.prepare("SELECT max(version) AS version FROM harness_migrations").get().version !== 1) {
+    || db.prepare("SELECT max(version) AS version FROM harness_migrations").get().version !== 2) {
     throw new Error("Harness 存储需要已迁移、启用外键且不在事务内的连接");
   }
   const findRun = db.prepare("SELECT data FROM agent_runs WHERE id=?");
@@ -94,11 +96,18 @@ export function createSQLiteRepositories(db, { authorize, secrets = [] } = {}) {
       if (record.version !== expectedVersion + 1 || Date.parse(record.updatedAt) < Date.parse(previous.updatedAt)) throw new HarnessError("invalid_input");
       const immutable = value => {
         const { status, version, updatedAt, ...fields } = value;
-        if (kind === "toolCall") delete fields.resultRef;
+        if (kind === "toolCall") { delete fields.resultRef; delete fields.externalJobId; }
         return fields;
       };
       requireEqual(immutable(record), immutable(previous));
-      assertEntityStatusTransition(previous, record);
+      if (kind === "toolCall" && ((previous.externalJobId && record.externalJobId !== previous.externalJobId)
+        || (!previous.externalJobId && record.externalJobId && previous.status !== "RUNNING" && previous.status !== "UNKNOWN"))) {
+        throw new HarnessError("invalid_input");
+      }
+      if (event.type === "tool.receipt") {
+        if (record.status !== "RUNNING" || previous.status !== "RUNNING" || !record.idempotencyKey
+          || previous.externalJobId || !record.externalJobId || record.resultRef !== previous.resultRef) throw new HarnessError("invalid_input");
+      } else assertEntityStatusTransition(previous, record);
       if (statements.update.run(record.status, record.version, record.updatedAt, JSON.stringify(record), record.runId, record.id, expectedVersion).changes !== 1) {
         throw new HarnessError("conflict");
       }
@@ -132,6 +141,15 @@ export function createSQLiteRepositories(db, { authorize, secrets = [] } = {}) {
                 || parent.input.scope.sessionId !== input.input.scope.sessionId || parent.input.scope.roomId !== input.input.scope.roomId
                 || (parent.input.scope.visibility === "private" && input.input.scope.visibility === "room")) throw new HarnessError("invalid_input");
             }
+            if (input.retryOfRunId) {
+              const source = decode(Run, findRun.get(input.retryOfRunId));
+              if (!source) throw new HarnessError("not_found");
+              const a = input.input.scope, b = source.input.scope;
+              if (!final.has(source.status) || a.sessionId !== b.sessionId || a.visibility !== b.visibility || a.roomId !== b.roomId
+                || !input.trigger.messageId || input.trigger.messageId !== source.trigger.messageId
+                || (a.visibility === "private" && input.actorId !== source.actorId)) throw new HarnessError("forbidden");
+              authorizeRun(authorize, "retry-source", source);
+            }
             const run = { ...input, lastEventSeq: 1 };
             insertRun.run(run.id, run.actorId, run.input.scope.sessionId, run.input.clientRequestId, run.input.scope.roomId ?? null,
               run.input.scope.visibility, run.rootRunId, run.parentRunId, run.status, run.version, run.lastEventSeq,
@@ -150,14 +168,41 @@ export function createSQLiteRepositories(db, { authorize, secrets = [] } = {}) {
           const event = batch.at(-1);
           const checkpoint = rawCheckpoint === undefined ? null : parse(Checkpoint, rawCheckpoint);
           const entities = parse(CommitEntities, rawEntities);
-          if (!event || (Array.isArray(rawEvent) && (batch.length !== 2 || batch[0].type !== "message.completed"
-            || event.type !== "run.completed" || !checkpoint || entities.step || entities.toolCall))) throw new HarnessError("invalid_input");
-          if (batch.length === 2) requireEqual(checkpoint.messages, [batch[0].payload.message]);
+          const ending = batch.length === 2 && batch[0].type === "message.completed" && event?.type === "run.completed"
+            && checkpoint && !entities.step && !entities.toolCall;
+          const abandonment = [2, 3].includes(batch.length) && batch[0].type === "attempt.interrupted"
+            && ((event?.type === "run.failed" && batch[0].payload.disposition === "fail")
+              || (event?.type === "run.suspended" && batch[0].payload.disposition === "verify-effect"
+                && event.payload.suspension.reason === "external" && event.payload.suspension.toolCallId));
+          const entityEvent = abandonment ? (batch.length === 3 ? batch[1] : null) : event;
+          if (!event || (Array.isArray(rawEvent) && !ending && !abandonment)) throw new HarnessError("invalid_input");
+          if (ending) requireEqual(checkpoint.messages, [batch[0].payload.message]);
+          if (abandonment && (batch.length === 3
+            ? event.type === "run.failed" ? !["step.unknown", "step.cancelled"].includes(entityEvent.type) || !entities.step || entities.toolCall
+              : entityEvent.type !== "tool.unknown" || !entities.toolCall || entities.step
+            : entities.step || entities.toolCall)) throw new HarnessError("invalid_input");
           inspect([proposed, batch, checkpoint, entities]);
           return transaction(db, () => {
             const previous = decode(Run, findRun.get(proposed.id));
             if (!previous) throw new HarnessError("not_found");
             authorizeRun(authorize, "commit", previous);
+            const claimed = db.prepare("SELECT attempt FROM agent_run_queue WHERE run_id=?").get(previous.id);
+            const held = lease?.();
+            // The control plane can request cancellation. An expired worker cannot acknowledge it.
+            const cancelIntent = event.type === "run.cancelling" || (event.type === "run.cancelled"
+              && ["CREATED", "QUEUED", "SUSPENDED"].includes(previous.status));
+            if (claimed?.attempt > 0 && !cancelIntent && !ownsLease(db, previous.id, held)) throw new HarnessError("conflict");
+            if (held?.settlement && !abandonment) throw new HarnessError("invalid_transition");
+            if (batch[0].type === "attempt.interrupted") {
+              const resumed = !abandonment && batch.length === 1 && checkpoint && batch[0].payload.disposition === "resume";
+              if ((!abandonment && !resumed) || (resumed && previous.status !== "RUNNING")
+                || batch[0].payload.attempt !== (claimed?.attempt ?? 0) - (resumed ? 1 : 0)) throw new HarnessError("invalid_input");
+              if (resumed) {
+                const prior = checkpointAt(previous.id);
+                if (!recoveryAction(prior) || prior.lastEventSeq !== previous.lastEventSeq) throw new HarnessError("resume_not_ready");
+                requireEqual(checkpoint, { ...prior, version: prior.version + 1, createdAt: checkpoint.createdAt });
+              }
+            }
             if (previous.version !== expectedVersion) throw new HarnessError("conflict");
             if (final.has(previous.status)) {
               const kind = entities.step ? "step" : "toolCall";
@@ -202,19 +247,51 @@ export function createSQLiteRepositories(db, { authorize, secrets = [] } = {}) {
             const run = { ...proposed, lastEventSeq: previous.lastEventSeq + batch.length };
             const updated = updateRun.get(run.status, run.version, batch.length, run.updatedAt, JSON.stringify(run), run.id, expectedVersion);
             if (!updated) throw new HarnessError("conflict");
-            if (entities.step) writeEntity("step", entities.step, event);
-            if (entities.toolCall) writeEntity("toolCall", entities.toolCall, event);
-            if ((event.type.startsWith("step.") && !entities.step) || (event.type.startsWith("tool.") && !entities.toolCall)) throw new HarnessError("invalid_input");
+            if (entities.step) writeEntity("step", entities.step, entityEvent);
+            if (entities.toolCall) writeEntity("toolCall", entities.toolCall, entityEvent);
+            if ((entityEvent?.type.startsWith("step.") && !entities.step) || (entityEvent?.type.startsWith("tool.") && !entities.toolCall)) throw new HarnessError("invalid_input");
             for (const item of batch) {
               if (item.stepId && !entityStatements.step.get.get(run.id, item.stepId)) throw new HarnessError("invalid_input");
               if ("toolCallId" in item.payload && !entityStatements.toolCall.get.get(run.id, item.payload.toolCallId)) throw new HarnessError("invalid_input");
             }
+            if (event.type === "run.suspended" && proposed.suspension.toolCallId) {
+              const wait = proposed.suspension;
+              const effect = decode(ToolCall, entityStatements.toolCall.get.get(run.id, wait.toolCallId));
+              if (wait.reason !== "external" || effect?.status !== "UNKNOWN"
+                || (effect.externalJobId ?? effect.idempotencyKey) !== wait.jobId
+                || !checkpoint.pendingToolCallIds.includes(wait.toolCallId)) throw new HarnessError("resume_not_ready");
+            }
+            if (previous.status === "SUSPENDED" && previous.suspension.reason === "external" && previous.suspension.toolCallId
+              && proposed.status === "QUEUED") {
+              const effect = decode(ToolCall, entityStatements.toolCall.get.get(run.id, previous.suspension.toolCallId));
+              if (effect?.status !== "COMPLETED") throw new HarnessError("resume_not_ready");
+            }
             for (const item of batch) append(item);
+            if (event.type === "run.queued") {
+              db.prepare("INSERT INTO agent_run_queue(run_id,queued_at) VALUES (?,?)").run(run.id, run.updatedAt);
+            }
             if (checkpoint) {
               const latest = checkpointAt(run.id);
               if (checkpoint.runId !== run.id || checkpoint.lastEventSeq !== previous.lastEventSeq
                 || Date.parse(checkpoint.createdAt) > Date.parse(run.updatedAt)) throw new HarnessError("invalid_input");
               if (latest && checkpoint.version <= latest.version) throw new HarnessError("conflict");
+              if (checkpoint.execution) {
+                const progress = checkpoint.execution;
+                const step = entityStatements.step.get.get(run.id, progress.stepId);
+                const start = db.prepare(`SELECT 1 FROM agent_events WHERE run_id=? AND type='message.started'
+                  AND json_extract(data,'$.payload.messageId')=?`).get(run.id, progress.messageId);
+                if (!step || !start) throw new HarnessError("invalid_input");
+                if (latest?.execution) {
+                  const previousProgress = latest.execution;
+                  requireEqual([progress.messageId, progress.stepId, progress.contextVersion],
+                    [previousProgress.messageId, previousProgress.stepId, previousProgress.contextVersion]);
+                  if (progress.calls < previousProgress.calls || progress.reservedTokens < previousProgress.reservedTokens
+                    || progress.loop.modelIndex < previousProgress.loop.modelIndex) throw new HarnessError("invalid_input");
+                  for (const tool of previousProgress.loop.tools.filter(tool => tool.status === "completed")) {
+                    requireEqual(progress.loop.tools.find(item => item.id === tool.id), tool);
+                  }
+                }
+              }
               for (const id of checkpoint.pendingToolCallIds) {
                 if (!entityStatements.toolCall.get.get(run.id, id)) throw new HarnessError("invalid_input");
               }

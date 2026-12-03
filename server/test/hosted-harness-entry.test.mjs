@@ -160,7 +160,10 @@ test("M1-15 开关切回0不重执行已提交新Run，强杀后历史/SSE保留
   assert.equal((await finalOf(reconnect, old.data.aiMessage.id)).data.text, "旧路径可用");
   assert.equal(runs(app).length, 1); assert.equal(upstream.requestCount, 2);
   await reconnect.close();
-  await app.stop(); app.env.HARNESS_ENABLED = "1"; await app.start();
+  await app.stop();
+  app.withDatabase(db => db.prepare("UPDATE agent_run_queue SET lease_until=?").run(Date.now() - 1));
+  app.env.HARNESS_ENABLED = "1"; await app.start();
+  assert.equal(runs(app)[0].status, "FAILED");
   assert.equal((await post(app, path, owner, "flag-replay-001")).status, 200);
   expectError(await post(app, path, owner, "flag-replay-001", "同号不同输入"), 400, "invalid_input");
   assert.equal((await post(app, path, owner, "flag-legacy-new", "旧路径的新请求")).status, 200);
@@ -349,7 +352,12 @@ test("M1-14 房主停止他人Run与主动重试分别保留真实停止者/执�
   const second = await upstream.next(); second.write("房主发起的重试"); second.done();
   const final = (await finalOf(stream, retry.data.aiMessage.id)).data;
   assert.equal(final.author.id, owner.data.me.id);
-  assert.deepEqual(runs(app).map(r => r.actorId), [editor.data.me.id, owner.data.me.id]);
+  const [original, retried] = runs(app);
+  assert.deepEqual([original.actorId, retried.actorId], [editor.data.me.id, owner.data.me.id]);
+  assert.notEqual(original.id, retried.id);
+  assert.equal(retried.retryOfRunId, original.id);
+  assert.equal(retried.parentRunId, null);
+  assert.equal((await app.call(`/api/agent/runs/${retried.id}`, "GET", undefined, owner.cookie)).data.run.retryOfRunId, original.id);
   assert.equal(await used(app, editor), 1); assert.equal(await used(app, owner), 1);
   await stream.close();
 });

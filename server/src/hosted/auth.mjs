@@ -163,7 +163,7 @@ export function createAuth(db, config, log) {
       });
     },
     require(req, res, network) {
-      const identity = optional(req, res, network);
+      const identity = optional(req, res, network, { renew: !res.headersSent });
       if (!identity) fail("unauthenticated");
       return identity;
     },

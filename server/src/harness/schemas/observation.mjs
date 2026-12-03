@@ -2,7 +2,7 @@ import { z } from "zod";
 import { Counter, Id, RunStatus, Scope, Timestamp, Usage } from "./contracts.mjs";
 
 export const StorageAccess = z.strictObject({
-  action: z.enum(["create", "read", "commit", "events", "checkpoint", "observe"]),
+  action: z.enum(["create", "read", "commit", "events", "checkpoint", "observe", "retry-source"]),
   runId: Id, actorId: Id, scope: Scope,
 });
 export const RunObservation = z.strictObject({

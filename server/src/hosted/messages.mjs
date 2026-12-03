@@ -74,6 +74,8 @@ export function createMessages(db) {
     SELECT m.id, m.seq FROM messages m JOIN descendants d ON d.id = m.reply_to WHERE m.room_id = ?1
   ) SELECT id FROM descendants ORDER BY seq DESC LIMIT 1`);
   const versions = db.prepare("SELECT id FROM messages WHERE room_id = ? AND reply_to = ? AND kind = 'ai' ORDER BY seq");
+  const questionVersions = db.prepare(`SELECT id FROM messages WHERE room_id=? AND reply_to IS ? AND kind='user'
+    AND (id=? OR json_extract(data,'$.editedFrom')=?) ORDER BY seq`);
   const modelState = db.prepare("SELECT model_head_id AS head, model_branch_rev AS revision, seq AS rev FROM rooms WHERE id = ?");
   const extendModel = db.prepare("UPDATE rooms SET model_head_id = ? WHERE id = ?");
   const selectModel = db.prepare(`UPDATE rooms SET model_head_id = ?, seq = seq + 1, model_branch_rev = seq + 1
@@ -156,8 +158,10 @@ export function createMessages(db) {
       const rows = modelPage.all({ 1: roomId, 2: head, 3: before, 4: limit + 1 });
       const messages = rows.slice(0, limit).reverse().map(row => {
         const message = hydrate(row);
-        if (message.kind !== "ai") return message;
-        const siblings = versions.all(roomId, message.replyTo);
+        const root = message.data?.editedFrom ?? message.id;
+        const siblings = message.kind === "ai" ? versions.all(roomId, message.replyTo)
+          : message.kind === "user" ? questionVersions.all(roomId, message.replyTo, root, root) : [];
+
         if (siblings.length < 2) return message;
         const index = siblings.findIndex(({ id }) => id === message.id);
         return { ...message, branches: { index: index + 1, count: siblings.length,

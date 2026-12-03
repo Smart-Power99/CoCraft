@@ -164,6 +164,7 @@ function WorkbenchThread({ chatId, roomId, me, skills, isDesktop, canWrite, work
         }} />
       <Composer me={me} role="owner" skills={skills} isDesktop={isDesktop} roomId={roomId} privateChat
         placeholder="和 Agent 创作…" streamingAiMessages={chat.streamingAiMessages}
+        runApi={chat.runApi} activeRuns={chat.activeRuns}
         stoppingIds={chat.stoppingIds} onStopAi={chat.stopAi} onSend={chat.sendMessage}
         onFocusInput={() => {
           if (nearBottom.current) scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
