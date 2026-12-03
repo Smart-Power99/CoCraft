@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { promisify } from "node:util";
-import { assertLegacyExecution } from "../src/shared/env.mjs";
+import { assertLegacyExecution, harnessEnabled } from "../src/shared/env.mjs";
 import { backupDatabase } from "../src/shared/sqlite-backup.mjs";
 import { createStore } from "../src/local/store.mjs";
 import { createRoom, hosted, sourceEntry } from "./hosted-helpers.mjs";
@@ -20,10 +20,12 @@ async function temporary(t) {
   return directory;
 }
 
-test("M0 开关默认使用旧链路，未实现的 Harness 和非法值显式拒绝且不回显输入", async t => {
+test("M1 开关默认保留旧链路，Hosted显式启用，Local继续拒绝，非法值不回显且不建库", async t => {
   assert.doesNotThrow(() => assertLegacyExecution({}));
   assert.doesNotThrow(() => assertLegacyExecution({ HARNESS_ENABLED: "0" }));
   assert.throws(() => assertLegacyExecution({ HARNESS_ENABLED: "1" }), /尚不可用/);
+  assert.equal(harnessEnabled({}), false);
+  assert.equal(harnessEnabled({ HARNESS_ENABLED: "1" }), true);
   assert.throws(() => assertLegacyExecution({ HARNESS_ENABLED: "private-invalid-value" }), error => {
     assert.match(error.message, /只接受 0 或 1/);
     assert.doesNotMatch(error.message, /private-invalid-value/);
@@ -33,19 +35,29 @@ test("M0 开关默认使用旧链路，未实现的 Harness 和非法值显式�
   for (const mode of ["hosted", "local"]) {
     const dataDir = join(directory, mode);
     await assert.rejects(execute(process.execPath, [sourceEntry], {
-      env: { ...process.env, HARNESS_ENABLED: "1", COCRAFT_MODE: mode, COCRAFT_DATA_DIR: dataDir },
+      env: { ...process.env, HARNESS_ENABLED: mode === "local" ? "1" : "invalid-private-value", COCRAFT_MODE: mode, COCRAFT_DATA_DIR: dataDir },
       timeout: 5000,
     }), error => {
-      assert.match(error.stderr, /HARNESS_ENABLED=1 尚不可用/);
+      assert.match(error.stderr, mode === "local" ? /HARNESS_ENABLED=1 尚不可用/ : /HARNESS_ENABLED 只接受/);
+      assert.doesNotMatch(error.stderr, /invalid-private-value/);
       return true;
     });
     assert.equal(existsSync(dataDir), false, "拒绝必须早于创建或迁移数据库");
   }
   const app = await hosted(t, { HARNESS_ENABLED: "1" });
-  await assert.rejects(app.start(), /HARNESS_ENABLED=1 尚不可用/);
+  await app.start();
+  app.withDatabase(db => {
+    assert.equal(db.prepare("SELECT max(version) AS version FROM harness_migrations").get().version, 1);
+    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 10);
+  });
+  await app.stop();
   app.env.HARNESS_ENABLED = "0";
   await app.start();
   assert.equal((await app.call("/api/health")).status, 200);
+  const dev = await hosted(t, { HARNESS_ENABLED: "1" }, new URL("../scripts/dev-hosted.mjs", import.meta.url).pathname);
+  await dev.start();
+  assert.equal((await dev.call("/api/health")).status, 200);
+  dev.withDatabase(db => assert.equal(db.prepare("SELECT max(version) AS version FROM harness_migrations").get().version, 1));
 });
 
 test("M0 原生备份包含未 checkpoint 的 WAL，保留版本与 rowid，拒绝覆盖并恢复 Local 历史", async t => {

@@ -1,5 +1,11 @@
 # M0 现状调用链与数据边界
 
+M1最终（2026-12-03）：M1-01～24与G1全部通过，[最终证据](../validation/m1-final-gate.md)。Hosted个人/工作区与明确@AI使用同一真实Runtime组合；公共回复始终显示发起者，新旧执行保存最小观测元数据，前端滚动/输入与双会话通过验证。默认0及旧路径边界不变，M2未开始。以下补充为历史时点。
+
+最新补充：M1-16～18已把Hosted个人/工作区的旧HTTP/SSE接入assistant-ui外部状态投影，服务端仍拥有消息、分支和Run写入；状态元数据使用业务rev，不混用Run seq。[前端接入](chat-projection.md)。用户授权的真实qwen3.7-plus三次调用覆盖完成/停止/公共@AI，[M1-20结果](../validation/m1-real-model.md)；G1未验收。
+
+当前补充（2026-12-03）：M1-13～15已在Hosted开关1下接入个人普通聊天和明确@AI，原HTTP/业务消息/额度/SSE保持职责，默认0和未迁移触发仍走旧链路。详见[实际接入与边界](hosted-runtime.md)。以下M0及前批说明保留各自时点。
+
 核验时间：2026-12-02。基线 `f3e8c63`（最新拉取的 `origin/main`），实施分支 `chore/m0-audit-baseline`。本文件是 M0-01～M0-05 的源码事实，迁移建议见 [函数迁移表](function-migration.md)，决策见 [ADR](harness-adr.md)。没有把未来 Runtime 当作现有能力。
 
 M0收尾状态见[最终验收](../validation/m0-final-gate.md)：后续批次已新增独立Harness schemas/状态机/存储/回放模块，尚未接入下列产品执行链。下文“不存在Harness”等描述仅针对原始f3e8c63基线；当前双人领域关系/权限及业务引用见[共创领域契约](co-creation-domain.md)。
@@ -145,3 +151,19 @@ Local 表为 `settings/threads/messages/images/image_references`：消息是 UIM
 HTTP 先认证和检查成员，读 body 后写操作再次 `access()`。移除成员调用 `events.kick`，会话失效由发送/心跳检查。**已经开始的生成未逐步重查成员权限，离开后任务可能继续写公共结果**；后续需明确契约并测试，不能把入口鉴权等同运行期授权。
 
 SSE 的 `id` 是消息当前 `rev`（分配自 `rooms.seq`），按 `Last-Event-ID` 或 `after` 查询当前消息行，最多 500 行，过远 reset；每用户最多 6 连接、20 秒心跳、16MiB backlog 断流。delta、snapshot、work-edit、auto 事件没有持久化游标。回放是**当前快照投影**而非不可变事件日志，不能保证补齐每次历史状态变更；私人分支变化用 `chat-branch` 全量快照。公共房间和私人工作区有各自 roomId/seq，未来公共 Run 事件还需独立的可见性和游标设计。
+
+## M1-01～03 增量
+
+从合并后main 5782d98建立feat/m1-model-executor。两个模型工厂已抽到harness/models/ai-sdk-adapter.mjs，原shared/litellm和hosted/gateway重导出同一函数；以上生产入口仍保留原SDK循环、模型选择和HTTP/SSE协议。新增executeStep供ModelExecutor单步消费，没有接入聊天或新增另一套Loop。[模型契约](model-adapter.md) · [验收](../validation/m1-model-adapter.md)
+
+## M1-04～06 增量
+
+hosted/ai的prompt/contextHistory/imagePart与技能选项已分别抽到harness/context/hosted-context和harness/skills/options，旧createAi注入原读取器后继续使用，业务调用链、采用和原SSE不变。新增core/run-manager的submit写真实QUEUED，以及SDK唯一拥有的executeSkillLoop；二者目前由内部测试组合使用，不是新的生产入口或Worker。[契约](run-admission-loop.md) · [验收](../validation/m1-admission-loop.md)
+
+## M1-07～09 增量
+
+新增core/run-execution内部消费者：QUEUED CAS→Run/Step运行→现有SDK循环→Step结论→终态Run与最终正文Checkpoint；取消由同一实例控制器桥接。原HTTP与SSE没有改用此服务，尚无连续增量落库或通用外部工具。限制、每Run授权和安全错误见[控制契约](run-controls.md)，双人内部组合已使用实际服务而非测试手工提交终态。[验收](../validation/m1-controls.md)
+
+## M1-10～12 增量
+
+内部执行器现写message.started、合并message.delta+streaming Checkpoint，并原子提交message.completed/run.completed；失败/取消保留已提交前缀。committed-reader复用Reducer授权回放，legacy-adapters生成旧Hosted frame/真实业务rev和SDK UIMessage chunks/outcome。双人组件测试通过真实业务行和原SSE HTTP回放验证；生产routes与模型执行入口仍未迁移，未创建另一套Loop或Worker。[契约](output-events.md) · [验收](../validation/m1-output-events.md)

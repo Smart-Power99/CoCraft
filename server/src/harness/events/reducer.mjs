@@ -28,7 +28,7 @@ export function createProjection(value) {
   const run = Run.parse(value);
   return { schemaVersion: 1, runId: run.id, actorId: run.actorId, scope: run.input.scope, traceId: run.traceId,
     rootRunId: run.rootRunId, parentRunId: run.parentRunId, afterSeq: 0, status: null, suspension: null, error: null,
-    usage: { estimated: false }, messages: [], steps: {}, tools: {}, approvals: {}, artifacts: {}, checkpoint: null,
+    usage: { estimated: false }, messages: [], steps: {}, tools: {}, approvals: {}, artifacts: {}, checkpoint: null, cancelledBy: null,
     contextMessageCount: null, lastTimestamp: null, seen: {}, ids: {} };
 }
 
@@ -62,6 +62,7 @@ export function reduceEvent(state, value) {
       if (event.type === "run.queued" && state.status !== "CREATED") reject("invalid_transition", state);
     }
     next.status = payload.status;
+    if (payload.cancelledBy) next.cancelledBy = payload.cancelledBy;
     next.suspension = event.type === "run.suspended" ? payload.suspension : null;
     next.error = event.type === "run.failed" ? payload.error : null;
     if (event.type === "run.suspended") next.checkpoint = { version: payload.suspension.checkpointVersion, lastEventSeq: event.seq };

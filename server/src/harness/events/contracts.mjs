@@ -20,7 +20,7 @@ const toolStatuses = {
 export const HarnessEvent = z.discriminatedUnion("type", [
   envelope.extend({
     type: z.enum(["run.created", "run.queued", "run.started", "run.resumed", "run.cancelling", "run.completed", "run.cancelled"]),
-    payload: z.strictObject({ status: RunStatus }),
+    payload: z.strictObject({ status: RunStatus, cancelledBy: Id.optional() }),
   }),
   envelope.extend({ type: z.literal("run.suspended"), payload: z.strictObject({ status: z.literal("SUSPENDED"), suspension: Suspension }) }),
   envelope.extend({ type: z.literal("run.failed"), payload: z.strictObject({ status: z.literal("FAILED"), error: HarnessErrorData }) }),
@@ -47,6 +47,9 @@ export const HarnessEvent = z.discriminatedUnion("type", [
   envelope.extend({ type: z.literal("checkpoint.saved"), payload: z.strictObject({ version: Counter, lastEventSeq: Counter }) }),
   envelope.extend({ type: z.literal("usage.updated"), payload: z.strictObject({ usage: Usage }) }),
 ]).superRefine((event, ctx) => {
+  if ("cancelledBy" in event.payload && !["run.cancelling", "run.cancelled"].includes(event.type)) {
+    ctx.addIssue({ code: "custom", path: ["payload", "cancelledBy"], message: "取消主体仅用于取消事件" });
+  }
   const expected = runStatuses[event.type] ?? toolStatuses[event.type];
   if (expected && "status" in event.payload && event.payload.status !== expected) {
     ctx.addIssue({ code: "custom", path: ["payload", "status"], message: "事件名称与状态不一致" });

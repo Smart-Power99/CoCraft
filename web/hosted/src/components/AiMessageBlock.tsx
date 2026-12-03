@@ -9,6 +9,7 @@ import { formatErrorMessage } from "../lib/validation";
 import { CopyFallback } from "./CopyFallback";
 import { ModelReplyControls, ReplyBranchPicker, type ModelReplyAction } from "./ModelReplyControls";
 import { PersonalRunStatus } from "./PersonalRunStatus";
+import { replyLabels, replyRecovery, replyState } from "../state/chat-projection";
 
 const actionLabels = { notes: "整理聊天笔记", generate: "生成作品草稿", revise: "生成更新版本" };
 
@@ -25,8 +26,6 @@ function formatReasoningSummary(reasoningMs: number | null): string {
   const seconds = Math.max(1, Math.round(reasoningMs / 1000));
   return `思考了 ${seconds} 秒`;
 }
-const modelErrors = new Set(["gateway_error", "model_error", "model_not_configured", "default_model_unavailable",
-  "quota_exceeded", "quota_exceeded_global", "user_gateway_disabled"]);
 
 type AiMessageBlockProps = {
   message: Message;
@@ -92,6 +91,8 @@ export function AiMessageBlock({
   const isStreaming = status === "streaming";
   const isStopped = status === "stopped";
   const isFailed = status === "failed";
+  const state = replyState(message);
+  const recovery = replyRecovery(message.error?.code);
   // 个人对话单支流式，全局有生成中即禁用；房间多路并发，只看本条消息自身是否在生成。
   const blockActions = isStreaming || (privateChat && hasStreamingAi);
   const hasText = message.text.length > 0;
@@ -140,8 +141,11 @@ export function AiMessageBlock({
 
   async function handleRetryClick() {
     setRetrying(true);
+    setActionError("");
     try {
       await onRetry(message.id);
+    } catch (error) {
+      setActionError(formatErrorMessage(error, "重试请求未确认，请检查连接后再试。"));
     } finally {
       setRetrying(false);
     }
@@ -177,12 +181,16 @@ export function AiMessageBlock({
   return (
     <article
       className={`ai-block${privateChat ? " ai-block--personal" : ""}${isFailed ? " ai-block--failed" : ""}`}
+      data-reply-state={state}
       aria-label={isFailed ? `${replyLabel}失败` : replyLabel}
     >
       {(!privateChat || !isStreaming || showWriting || skillLabel || effort) && <header className="ai-block__head">
         {isFailed ? (
           <>
-            <span className="ai-block__title ai-block__title--danger">{replyLabel}失败</span>
+            <span className="ai-block__title">
+              <strong className="ai-block__title--danger">{replyLabel}失败</strong>
+              {!privateChat && <span className="ai-block__skill" title={`由 ${askerName} 发起`}>由 {askerName} 发起</span>}
+            </span>
             <span className="ai-block__meta">
                 <time className="ai-block__time" dateTime={message.createdAt}>{formatAiTime(message.createdAt)}</time>
             </span>
@@ -191,6 +199,7 @@ export function AiMessageBlock({
           <>
             <span className="ai-block__title">
               {!privateChat && <strong className="ai-block__label">CoCraft AI</strong>}
+              {!privateChat && <span className="ai-block__skill" title={`由 ${askerName} 发起`}> · 由 {askerName} 发起</span>}
               {skillLabel && <span className="ai-block__skill">{privateChat ? skillLabel : ` · ${skillLabel}`}</span>}
               {effort && <span className="ai-block__skill">思考 · {reasoningEffortLabels[effort]}</span>}
               {reasoningTokens !== undefined && <span className="ai-block__skill">{reasoningTokens.toLocaleString("zh-CN")} 推理 token</span>}
@@ -198,12 +207,12 @@ export function AiMessageBlock({
             <span className="ai-block__meta">
               {showWriting && (
                 <span className="ai-block__streaming personal-run__writing">
-                  <span aria-hidden="true" />正在生成
+                  <span aria-hidden="true" />{replyLabels[state]}
                 </span>
               )}
               {isStreaming && !privateChat && (
                 <>
-                  <span className="ai-block__streaming">正在回复…</span>
+                  <span className="ai-block__streaming">{replyLabels[state]}</span>
                   {canStop && onStop && (
                     <button
                       type="button"
@@ -218,7 +227,7 @@ export function AiMessageBlock({
               )}
               {!isStreaming && (
                 <>
-                  {!privateChat && !message.data?.automatic && <span className="ai-block__reply-to">回复 {askerName} · </span>}
+                  <span className="ai-block__state">{replyLabels[state]}</span>
                   <time className="ai-block__time" dateTime={message.createdAt}>{formatAiTime(message.createdAt)}</time>
                 </>
               )}
@@ -271,8 +280,8 @@ export function AiMessageBlock({
         ) : null}
         {isStreaming && !hasText ? (
           privateChat ? (
-            <PersonalRunStatus createdAt={message.createdAt} thinking={Boolean(message.data?.reasoningStarted)} />
-          ) : <p className="ai-block__waiting">等待模型返回…</p>
+            <PersonalRunStatus createdAt={message.createdAt} thinking={Boolean(message.data?.reasoningStarted)} state={state} />
+          ) : <p className="ai-block__waiting" role="status">{replyLabels[state]}{state === "generating" ? "，等待模型返回…" : "…"}</p>
         ) : null}
 
         {guardrail && (
@@ -315,8 +324,9 @@ export function AiMessageBlock({
         ) : null}
 
         {isFailed ? (
-          <p className="ai-block__error">
+          <p className="ai-block__error" role="alert">
             {message.error?.message || "回复失败，请稍后重试。"}
+            <span className="ai-block__recovery">{!privateChat && recovery.settings ? "请联系管理员检查共享 AI 配置或额度后，再重试。" : recovery.text}</span>
           </p>
         ) : null}
 
@@ -350,7 +360,7 @@ export function AiMessageBlock({
                   {retrying ? "重试中…" : "重试"}
                 </button>
               ) : null}
-              {privateChat && isFailed && canRetry && message.error && modelErrors.has(message.error.code) && (
+              {privateChat && isFailed && canRetry && recovery.settings && (
                 <button type="button" className="btn-link" onClick={() => navigate("/settings")}>去设置</button>
               )}
             </div>

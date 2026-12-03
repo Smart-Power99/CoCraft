@@ -43,6 +43,8 @@ Hosted 的 `files/` 或 S3 对象不在 SQLite 文件内。需要可恢复的整
 
 ## 执行开关
 
+本节表格是M0验收时点。**当前M1-13～15**：Hosted标准/开发入口的1会显式迁移并运行个人普通聊天/明确@AI新路径，Local1仍拒绝。0不迁移但能恢复本版新路径已提交正文；开关重启生效，不能删表或自动重执行Run。已用真实HTTP/网关/SSE验证1→0→1与强杀回退，无重复用户消息/Run。[接入与边界](../architecture/hosted-runtime.md) · [验收](../validation/m1-hosted-entry.md)。本批未操作生产，启用前仍需先备份并在副本检查；旧版本二进制另核兼容性。
+
 | `HARNESS_ENABLED` | 当前版本行为 |
 | --- | --- |
 | 不设置或 `0` | 使用原 Hosted/Local 执行链路，现有协议不变 |

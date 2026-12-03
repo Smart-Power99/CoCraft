@@ -61,6 +61,7 @@ export function RoomPage({
     revoked,
     connectionStatus,
     stoppingIds,
+    stopError,
     streamingAiMessages,
     reload,
     loadOlderMessages,
@@ -227,6 +228,7 @@ export function RoomPage({
     : "";
 
   const chat = room && role ? <div className={modelDialogue ? "room-chat-layer model-dialogue" : "room-chat-layer"}>
+      {stopError && <p className="status-banner status-banner--warn" role="alert">{stopError}</p>}
       {connectionStatus === "reconnecting" ? (
         <div className="status-banner status-banner--warn" role="status">
           连接断开了，正在重连…
@@ -296,7 +298,11 @@ export function RoomPage({
         onLoadOlder={loadOlderMessages}
         onRetryPending={(cid) => void retryPendingMessage(cid)}
         onRetryAi={handleRetryAi}
-        onStopAi={privateChat ? undefined : stopAi}
+        onStopAi={stopAi}
+        onSend={async text => {
+          const result = await sendMessage(text, true, me.skillPreferences.defaultSkill);
+          if (!result.ok) throw new Error(result.networkError ? "发送未确认，请在原消息重试。" : result.error.message);
+        }}
         onApproveAi={privateChat ? undefined : approveAiProposal}
         onOpenInvites={openInvites}
         privateChat={privateChat}

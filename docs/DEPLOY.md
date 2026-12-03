@@ -201,6 +201,8 @@ WantedBy=multi-user.target
 
 ## 本地前后端联调
 
+Harness默认关闭。开发副本可显式设置`HARNESS_ENABLED=1`，Hosted标准/开发入口会增加独立Harness表，并将个人普通对话及房间明确`@CoCraft AI`接入新Runtime；Local仍拒绝1。启用前备份SQLite、files/对象集合及原服务密钥，先验证副本。设回0重启保留已提交前缀，不重执行同号请求；不删表或修改user_version。真实模型及G1尚未验收，本批未部署生产。[接入范围与差异](architecture/hosted-runtime.md) · [备份与回退](runbooks/m0-backup-and-rollback.md)
+
 在仓库根目录运行 `pnpm dev:hosted`。默认 API 地址为 `http://127.0.0.1:4318`，数据与开发用密钥都在 `data-dev/`。首次启动会打印 `/setup` 使用的设置码。开发服务默认启动本机 LiteLLM 假网关，群聊可体验 CoCraft AI 的回复、确认和自动总结。
 
 也可运行 `node --env-file=/绝对路径/.env.local-dev server/scripts/dev-hosted.mjs`。配置 `COCRAFT_DEFAULT_GATEWAY_URL` 及对应的模型和密钥后，开发服务会直接使用该网关，兼容 `WE_FAMILY_` 前缀。

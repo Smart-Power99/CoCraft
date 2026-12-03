@@ -26,7 +26,19 @@ CoCraft 首版通过手机和桌面浏览器使用。打开链接即可加入，
 
 ## 开发进度
 
-Harness **M0 地基与G0验收完成**，完整340项回归、类型检查和构建通过。[最终验收](docs/validation/m0-final-gate.md) · [双人领域契约](docs/architecture/co-creation-domain.md)。尚未启用新Runtime：HARNESS_ENABLED=1明确拒绝，0运行原链路；真实新旧执行切换留在M1-15/G1-4。采用CAS等既有产品缺口已记录，本轮没有推进M1。
+2026-12-03发布前集成：M1开发提交 `032db31` 已接上主干 `7548e1a` 的作品版本对比/收藏与Room规划，447/447回归、类型/构建、新旧Chrome16/14项通过。[集成验证](docs/validation/m1-integration-validation.md)。下方“未提交/推送/暂不合入”为各批验收时点，实际发布状态以GitHub PR记录为准。
+
+最新：M1-01～24及G1-1～5已完成，447/447回归、类型/构建通过；新旧Chrome分别16/14项检查，14次可控请求建立延迟/用量基线；真实模型已通过3次Qwen联调。[最终验收与保留风险](docs/validation/m1-final-gate.md) · [真实模型结果](docs/validation/m1-real-model.md)。默认开关仍0，M2未开始，未提交/推送/部署。以下保留各批历史记录。
+
+前批M1-13～15已将Hosted个人普通对话与房间明确`@CoCraft AI`接入Runtime，复用原权限、额度、消息/分支和SSE，验证开关切回不重复执行。[接入契约](docs/architecture/hosted-runtime.md) · [验收记录](docs/validation/m1-hosted-entry.md)。默认0保持旧路径；Hosted1显式迁移/启用，Local1仍拒绝。真实模型与全部G1未完成，没有生产部署。下列批次记录保留各自交付时点。
+
+Harness **M0 地基与G0验收完成**。[最终验收](docs/validation/m0-final-gate.md) · [双人领域契约](docs/architecture/co-creation-domain.md)。M1-01～03已完成模型适配与单步执行，360/360回归、类型检查与构建通过；[本批验收](docs/validation/m1-model-adapter.md)。新Runtime尚未接入：HARNESS_ENABLED=1明确拒绝，0运行原链路；真实新旧执行切换留在M1-15/G1-4，M1-20真实模型与G1未完成，采用CAS等既有缺口保留。
+
+M1-04～06已完成RunManager.submit持久入队、SDK只读技能循环和已接回旧Hosted的ContextBuilder，385/385回归、实际类型检查与构建通过。[本批验收](docs/validation/m1-admission-loop.md) · [入队与循环契约](docs/architecture/run-admission-loop.md)。尚无生产新Runtime消费者或HTTP/SSE入口迁移，不改变上述开关与Gate边界。
+
+M1-07～09新增内部受控Run执行器，覆盖限制/每Run额度、取消竞争、未确认Step UNKNOWN和安全模型错误，最终正文Checkpoint与Run终态原子保存。412/412回归、类型检查与构建通过。[本批验收](docs/validation/m1-controls.md) · [控制契约](docs/architecture/run-controls.md)。生产HTTP/SSE、全局额度接入、增量持久化及真实模型仍待后续，G1未关闭。
+
+M1-10～12已完成输出事件、Hosted/Local旧协议组件和80ms/4096字节增量合并，强杀后可恢复已提交前缀，终态消息/Run双事件原子提交。428/428回归、类型及构建通过。[本批验收](docs/validation/m1-output-events.md) · [协议与持久化](docs/architecture/output-events.md)。生产入口与额度迁移留在M1-13起，开关1仍拒绝，真实模型及G1未完成。
 
 线上 H5 支持开房和邀请。房间以主题命名，作品区展示当前采用版和最新提案。聊天笔记和操作记录从作品区打开，确认过的事项和采用的版本可从操作记录导出。 [H5 实施计划](docs/PLAN.md) · [部署说明](docs/DEPLOY.md)
 
@@ -89,13 +101,13 @@ pnpm test
 
 技术选型、旧能力去留、协作数据边界与各阶段验收见[完整计划](docs/PLAN.md)。
 
-Harness M0 的实际调用链、函数迁移建议、技术决策和回归结果见 [M0 审计与基线](docs/validation/m0-baseline.md)。当前执行链路保持原实现；`HARNESS_ENABLED` 默认 `0`，设为 `1` 会明确拒绝启动，待真实 Runtime 就绪后再验收启用与切换。
+Harness M0 的原始调用链、函数迁移建议、技术决策和回归结果见 [M0 审计与基线](docs/validation/m0-baseline.md)。当前开关范围及回退以[M1接入契约](docs/architecture/hosted-runtime.md)为准。
 
 M0-08～14 已建立独立的 [Harness 数据与接口契约](docs/architecture/harness-contracts.md)，验收见 [契约测试结果](docs/validation/m0-contracts.md)。可运行 `pnpm check:harness` 检查 JSDoc接口和schema类型；完整回归仍用 `pnpm test`。
 
 M0-15～19 的 [状态机与恢复守卫](docs/architecture/harness-state-machine.md) 已完成纯状态规则与确定性测试。[该批验收记录](docs/validation/m0-state-machine.md)保留当时的CAS未完成状态，最新持久化结果见下方。
 
-M0-20～23 已完成 [SQLite持久化与原子提交](docs/architecture/harness-persistence.md)，双进程CAS测试闭合M0-17；迁移需显式调用，当前启动不自动加表或启用Harness。[持久化验收](docs/validation/m0-persistence.md)
+M0-20～23 已完成 [SQLite持久化与原子提交](docs/architecture/harness-persistence.md)，双进程CAS测试闭合M0-17；迁移需显式调用，默认关闭启动不加Harness表。M1已允许Hosted显式开关1调用迁移，宿主版本仍10。[持久化验收](docs/validation/m0-persistence.md)
 
 M0-24/25 已完成 [事件回放、授权与元数据观测](docs/architecture/harness-replay-privacy.md)，24组持久序列通过G0-2，完整335项回归通过。M0-26的副本迁移、备份恢复、事务崩溃回滚和禁用态回退通过；真实新旧Runtime切换仍未验收，G0整体未通过。下一批M0-27～31。[本批验收](docs/validation/m0-replay-recovery.md)
 

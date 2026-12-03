@@ -201,7 +201,10 @@ test("模型对话把选定档位传给网关，重试保留档位，拒绝和�
   const refused = (await finalOf(stream, retry.data.aiMessage.id)).data;
   assert.equal(refused.status, "done");
   assert.equal(refused.text, "无法完成这个请求。可以先给出公开信息。");
-  assert.deepEqual(refused.data, { reasoningEffort: "medium", reasoningTokens: 7, guardrail: "refused" });
+  const { executionMetrics: refusedMetrics, ...refusedData } = refused.data;
+  assert.deepEqual(refusedData, { reasoningEffort: "medium", reasoningTokens: 7, guardrail: "refused" });
+  assert.equal(refusedMetrics.path, "legacy");
+  assert.equal(refusedMetrics.outputTokens, 19);
 
   const next = await post(path, "default-effort");
   const third = await upstream.next();
@@ -211,7 +214,9 @@ test("模型对话把选定档位传给网关，重试保留档位，拒绝和�
   const filtered = (await finalOf(stream, next.data.aiMessage.id)).data;
   assert.equal(filtered.status, "done");
   assert.equal(filtered.text, "");
-  assert.deepEqual(filtered.data, { guardrail: "filtered" });
+  const { executionMetrics: filteredMetrics, ...filteredData } = filtered.data;
+  assert.deepEqual(filteredData, { guardrail: "filtered" });
+  assert.equal(filteredMetrics.outputTokens, undefined);
   const history = (await app.call(path, "GET", undefined, owner.cookie)).data.messages;
   assert.deepEqual(history.find(message => message.id === refused.id).data, refused.data);
   assert.deepEqual(history.find(message => message.id === filtered.id), filtered);

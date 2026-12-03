@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { readConfig } from "../src/hosted/config.mjs";
 import { startHosted } from "../src/hosted/main.mjs";
-import { assertLegacyExecution, coCraftEnv } from "../src/shared/env.mjs";
+import { harnessEnabled, coCraftEnv } from "../src/shared/env.mjs";
 import { projectRoot } from "../src/paths.mjs";
 import { fakeKey, fakeModel, startFakeLiteLLM } from "./fake-litellm.mjs";
 
@@ -18,7 +18,7 @@ async function devSecret(dataDir) {
 const env = coCraftEnv();
 let gateway;
 try {
-  assertLegacyExecution(env);
+  harnessEnabled(env);
   const dataDir = resolve(env.COCRAFT_DATA_DIR ?? join(projectRoot, "data-dev"));
   if (!env.COCRAFT_DEFAULT_GATEWAY_URL?.trim()) gateway = await startFakeLiteLLM();
   const config = readConfig({

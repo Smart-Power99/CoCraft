@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
+import { replyLabels, type ReplyState } from "../state/chat-projection";
 
 const cells = Array.from({ length: 9 }, (_, index) => index);
 
-export function PersonalRunStatus({ createdAt, thinking }: { createdAt: string; thinking: boolean }) {
+export function PersonalRunStatus({ createdAt, thinking, state }: { createdAt: string; thinking: boolean; state: ReplyState }) {
   const [elapsed, setElapsed] = useState(0);
 
   useEffect(() => {
@@ -14,7 +15,7 @@ export function PersonalRunStatus({ createdAt, thinking }: { createdAt: string; 
   }, [createdAt]);
 
   return (
-    <p className="personal-run">
+    <p className="personal-run" role="status">
       {thinking ? (
         <span className="personal-run__pencil" aria-hidden="true" />
       ) : (
@@ -22,7 +23,7 @@ export function PersonalRunStatus({ createdAt, thinking }: { createdAt: string; 
           {cells.map(cell => <span key={cell} />)}
         </span>
       )}
-      <span>{thinking ? "正在思考" : "等待模型响应"}</span>
+      <span>{state === "generating" ? thinking ? "正在思考" : "正在生成，等待模型响应" : replyLabels[state]}</span>
       <span className="personal-run__elapsed" aria-live="off">{elapsed} 秒</span>
     </p>
   );

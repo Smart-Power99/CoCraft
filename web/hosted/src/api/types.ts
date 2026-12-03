@@ -255,6 +255,7 @@ export type SystemEvent =
   | "notes.confirmed"
   | "notes.unconfirmed";
 export type AiStatus = "streaming" | "done" | "stopped" | "failed";
+export type RunStatus = "CREATED" | "QUEUED" | "RUNNING" | "CANCELLING" | "COMPLETED" | "FAILED" | "CANCELLED";
 export type FeedbackVote = "up" | "down";
 
 export type ReplyBranches = { index: number; count: number; previousId: string | null; nextId: string | null };
@@ -294,6 +295,9 @@ export type Message = {
   branches?: ReplyBranches;
   auto?: MessageAutoMeta;
   data: (Record<string, unknown> & {
+    execution?: "harness";
+    runStatus?: RunStatus;
+    executionMetrics?: { path: "harness" | "legacy"; durationMs: number; firstTokenMs?: number; firstTextMs?: number; outputTokens?: number };
     reasoningStarted?: boolean;
     reasoningEffort?: ReasoningEffort;
     reasoningTokens?: number;

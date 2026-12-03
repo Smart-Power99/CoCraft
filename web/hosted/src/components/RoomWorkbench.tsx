@@ -145,12 +145,18 @@ function WorkbenchThread({ chatId, roomId, me, skills, isDesktop, canWrite, work
     <div className="studio-agent-thread">
       {chat.connectionStatus === "reconnecting" && <p className="status-banner status-banner--warn" role="status">个人对话正在重连…</p>}
       {replyError && <p className="status-banner status-banner--warn" role="alert">{replyError}</p>}
+      {chat.stopError && <p className="status-banner status-banner--warn" role="alert">{chat.stopError}</p>}
       <Timeline roomId={chatId} ownerId={me.id} myUserId={me.id} myRole="owner" privateChat
         skills={skills} messages={chat.messages} pendingMessages={chat.pendingMessages} hasMore={chat.hasMore}
         loadingMore={chat.loadingMore} hasStreamingAi={chat.streamingAiMessages.length > 0}
         stoppingIds={chat.stoppingIds}
         scrollRef={scrollRef} isNearBottomRef={nearBottom} onLoadOlder={chat.loadOlderMessages}
         onRetryPending={id => void chat.retryPendingMessage(id)}
+        onStopAi={chat.stopAi}
+        onSend={async text => {
+          const result = await chat.sendMessage(text, true, me.skillPreferences.defaultSkill);
+          if (!result.ok) throw new Error(result.networkError ? "发送未确认，请在原消息重试。" : result.error.message);
+        }}
         onRetryAi={async id => {
           setReplyError("");
           const error = await chat.retryAi(id);
