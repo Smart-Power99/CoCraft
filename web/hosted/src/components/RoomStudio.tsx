@@ -375,6 +375,7 @@ export function RoomStudio({
             )}
           </div>
           <div className="studio-stage-actions">
+            <button type="button" onClick={() => open({ view: "favorites" })}>我的收藏</button>
             <button type="button" onClick={() => open({ view: "notes" })}>聊天笔记</button>
             <button type="button" aria-pressed={operationsOpen}
               onClick={() => setOperationsOpen(value => !value)}>{operationsOpen ? "返回作品" : "操作记录"}</button>
@@ -638,6 +639,7 @@ export function RoomStudio({
         </div>}
         <RoomContent
           roomId={roomId}
+          memberId={me.id}
           operationsOpen={operationsOpen}
           surface={surface}
           open={open}

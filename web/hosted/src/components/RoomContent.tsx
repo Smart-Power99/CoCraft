@@ -4,13 +4,15 @@ import { api } from "../api/client";
 import type { RoomNotes, RoomOperation, RoomWork } from "../api/types";
 import { generateClientId } from "../lib/id";
 import { stripLeadingTitle } from "../lib/markdownBlocks";
-import { formatAiTime, formatConfirmTime, formatDividerTime } from "../lib/time";
+import { formatConfirmTime, formatDividerTime } from "../lib/time";
 import { formatErrorMessage } from "../lib/validation";
 import type { UndoAutoResult } from "../state/useRoom";
 import { ResultText, WorkPreview } from "./WorkPreview";
+import { FavoriteVersions, useWorkFavorites } from "./WorkFavorites";
+import { WorkVersionComparison } from "./WorkVersionComparison";
 
 export type RoomSurface =
-  | { view: "notes" }
+  | { view: "notes" | "favorites" }
   | { view: "source" | "work"; id: string }
   | { view: "start"; text: string; sourceId?: string; baseId?: string }
   | null;
@@ -44,8 +46,8 @@ function Dialog({ title, className = "", onClose, children }: { title: string; c
   </dialog>, document.body);
 }
 
-export function RoomContent({ roomId, operationsOpen, surface, open, onOperationStarted, onSource, onUndoAuto, onStageRefresh, onUnconfirmed, canWrite, revision }:{
-  roomId: string; operationsOpen: boolean; surface: RoomSurface; open: (surface: RoomSurface) => void;
+export function RoomContent({ roomId, memberId, operationsOpen, surface, open, onOperationStarted, onSource, onUndoAuto, onStageRefresh, onUnconfirmed, canWrite, revision }:{
+  roomId: string; memberId: string; operationsOpen: boolean; surface: RoomSurface; open: (surface: RoomSurface) => void;
   onOperationStarted: () => void; onSource: (id: string) => void;
   onUndoAuto?: (versionId: string) => Promise<UndoAutoResult>;
   onStageRefresh?: () => void; onUnconfirmed?: (id: string) => void;
@@ -59,6 +61,8 @@ export function RoomContent({ roomId, operationsOpen, surface, open, onOperation
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmUndoAuto, setConfirmUndoAuto] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const { ids: favorites, setFavorite } = useWorkFavorites(roomId, memberId);
   const [refresh, setRefresh] = useState(0);
   const noteRequest = useRef<string | undefined>(undefined);
   const view = surface?.view;
@@ -85,7 +89,14 @@ export function RoomContent({ roomId, operationsOpen, surface, open, onOperation
     setNotice("");
     setSource(undefined);
     setConfirmUndoAuto(false);
+    setCompareOpen(false);
     open(next);
+  }
+
+  function saveFavorite(id: string, saved: boolean) {
+    setNotice("");
+    try { setFavorite(id, saved); }
+    catch { setNotice("当前浏览器无法保存收藏。"); }
   }
 
   async function run(action: () => Promise<void>) {
@@ -111,6 +122,9 @@ export function RoomContent({ roomId, operationsOpen, surface, open, onOperation
   const actionError = notice ? <p className="room-create__err" role="alert">{notice}</p> : null;
   const close = () => switchSurface(null);
   const workNow = view === "work" && work?.id === id ? work : undefined;
+  const versions = workNow?.versions ?? [];
+  const comparing = compareOpen && versions.length > 1;
+  const isFavorite = Boolean(workNow && favorites.includes(workNow.id));
 
   return <>
     {operationsOpen && <section className="chat-operations" aria-label="操作记录">
@@ -190,7 +204,14 @@ export function RoomContent({ roomId, operationsOpen, surface, open, onOperation
       </>}
     </Dialog>}
 
-    {view === "work" && <Dialog key="work" title="作品版本" className="room-content-dialog--work" onClose={close}>
+    {view === "favorites" && <Dialog key="favorites" title="我的收藏" onClose={close}>
+      {actionError}
+      <FavoriteVersions roomId={roomId} ids={favorites} onRemove={id => saveFavorite(id, false)}
+        onOpen={id => switchSurface({ view: "work", id })} />
+    </Dialog>}
+
+    {view === "work" && <Dialog key="work" title="作品版本"
+      className={`room-content-dialog--work${comparing ? " room-content-dialog--comparing" : ""}`} onClose={close}>
       {error}{actionError}
       {!workNow && !error && <p className="loading-line">读取作品…</p>}
       {workNow && <>
@@ -204,16 +225,26 @@ export function RoomContent({ roomId, operationsOpen, surface, open, onOperation
           ) : null}
           {workNow.author ? <span>{workNow.author}</span> : null}
           {workNow.createdAt ? <span className="ll-num">{formatDividerTime(workNow.createdAt)}</span> : null}
+          {(!workNow.adopted || isFavorite) && <button type="button" className="btn-link btn-link--compact"
+            onClick={() => saveFavorite(workNow.id, !isFavorite)}>{isFavorite ? "取消收藏" : "收藏候选"}</button>}
         </div>
-        {workNow.versions && workNow.versions.length > 1 && (
-          <div className="work-versions" aria-label="版本列表">
-            <p className="work-versions__label">共 {workNow.versions.length} 个版本，点选切换查看</p>
+        {versions.length > 0 && (
+          <section className="work-versions" aria-label="版本历史">
+            <div className="work-versions__head">
+              <h4 className="work-versions__label">版本历史 · {versions.length === 50 ? "最近" : "共"} {versions.length} 版</h4>
+              {versions.length > 1 && <button type="button" className="btn btn--secondary btn--compact" aria-expanded={comparing}
+                aria-controls={comparing ? "work-version-comparison" : undefined}
+                onClick={() => {
+                  setConfirmUndoAuto(false);
+                  setCompareOpen(value => !value);
+                }}>{comparing ? "返回预览" : "对比版本"}</button>}
+            </div>
             <ul className="work-versions__list">
-              {workNow.versions.map((ver, idx) => {
+              {versions.map((ver, idx) => {
                 const isCurrent = ver.id === workNow.id;
-                const versionNumber = workNow.versions!.length - idx;
+                const versionNumber = versions.length - idx;
                 const labelAuthor = ver.origin === "auto" ? "AI 总结" : ver.author;
-                const timeText = ver.createdAt ? formatAiTime(ver.createdAt) : "";
+                const timeText = formatConfirmTime(ver.createdAt);
                 return (
                   <li key={ver.id}>
                     <button
@@ -226,15 +257,18 @@ export function RoomContent({ roomId, operationsOpen, surface, open, onOperation
                       <span>{labelAuthor}</span>
                       {timeText ? <span className="ll-num">{timeText}</span> : null}
                       {ver.adopted ? <span className="work-version-btn__adopted">采用</span> : null}
+                      {favorites.includes(ver.id) ? <span className="work-version-btn__favorite">已收藏</span> : null}
                     </button>
                   </li>
                 );
               })}
             </ul>
-          </div>
+          </section>
         )}
-        <WorkPreview text={stripLeadingTitle(workNow.text, workNow.title)} />
-        {confirmUndoAuto && workNow.autoUndo && (
+        {comparing
+          ? <WorkVersionComparison key={workNow.id} roomId={roomId} work={workNow} versions={versions} />
+          : <WorkPreview text={stripLeadingTitle(workNow.text, workNow.title)} />}
+        {!comparing && confirmUndoAuto && workNow.autoUndo && (
           <div className="work-dialog-undo-confirm" role="region" aria-label="确认撤回 AI 总结">
             <p>撤回这次 AI 总结？方案会恢复到上一版，这一版会保留在历史里。</p>
             <div className="work-dialog-undo-confirm__actions">
@@ -272,7 +306,7 @@ export function RoomContent({ roomId, operationsOpen, surface, open, onOperation
             </div>
           </div>
         )}
-        <div className="room-content-dialog__actions">
+        {!comparing && <div className="room-content-dialog__actions">
           {workNow.baseId && <button type="button" className="btn btn--ghost btn--compact"
             onClick={() => switchSurface({ view: "work", id: workNow.baseId! })}>查看基于版本</button>}
           {canWrite && workNow.autoUndo && onUndoAuto && !confirmUndoAuto && (
@@ -303,7 +337,7 @@ export function RoomContent({ roomId, operationsOpen, surface, open, onOperation
                 onStageRefresh?.();
               })}>采用版本</button>
           ))}
-        </div>
+        </div>}
       </>}
     </Dialog>}
 
