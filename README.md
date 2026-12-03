@@ -26,6 +26,8 @@ CoCraft 首版通过手机和桌面浏览器使用。打开链接即可加入，
 
 ## 开发进度
 
+2026-12-03发布前集成：M1开发提交 `032db31` 已接上主干 `7548e1a` 的作品版本对比/收藏与Room规划，447/447回归、类型/构建、新旧Chrome16/14项通过。[集成验证](docs/validation/m1-integration-validation.md)。下方“未提交/推送/暂不合入”为各批验收时点，实际发布状态以GitHub PR记录为准。
+
 最新：M1-01～24及G1-1～5已完成，447/447回归、类型/构建通过；新旧Chrome分别16/14项检查，14次可控请求建立延迟/用量基线；真实模型已通过3次Qwen联调。[最终验收与保留风险](docs/validation/m1-final-gate.md) · [真实模型结果](docs/validation/m1-real-model.md)。默认开关仍0，M2未开始，未提交/推送/部署。以下保留各批历史记录。
 
 前批M1-13～15已将Hosted个人普通对话与房间明确`@CoCraft AI`接入Runtime，复用原权限、额度、消息/分支和SSE，验证开关切回不重复执行。[接入契约](docs/architecture/hosted-runtime.md) · [验收记录](docs/validation/m1-hosted-entry.md)。默认0保持旧路径；Hosted1显式迁移/启用，Local1仍拒绝。真实模型与全部G1未完成，没有生产部署。下列批次记录保留各自交付时点。

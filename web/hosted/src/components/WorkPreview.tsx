@@ -15,7 +15,7 @@ export function ResultText({ text, notes = false, preview = false }: { text: str
   </div>;
 }
 
-function artwork(text: string) {
+export function getWorkArtwork(text: string) {
   const content = text.trim().replace(/^#[ \t]+[^\r\n]+\r?\n+/, "").trim();
   const block = /^```html[ \t]*\r?\n([\s\S]*?)\r?\n```$/i.exec(content);
   if (block) return { kind: "html" as const, html: block[1]! };
@@ -45,7 +45,7 @@ function isolatedPage(html: string) {
 }
 
 export function WorkPreview({ text, compact = false }: { text: string; compact?: boolean }) {
-  const asset = useMemo(() => artwork(text), [text]);
+  const asset = useMemo(() => getWorkArtwork(text), [text]);
   const page = useMemo(() => asset?.kind === "html" && !compact ? isolatedPage(asset.html) : undefined, [asset, compact]);
   const [loaded, setLoaded] = useState("");
   const [failed, setFailed] = useState("");

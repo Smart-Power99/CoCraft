@@ -103,6 +103,78 @@ function normalizeBlock(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
+function matchingIndices(a: string[], b: string[]): [number, number][] {
+  const dp = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i--) {
+    const row = dp[i]!;
+    const nextRow = dp[i + 1]!;
+    for (let j = b.length - 1; j >= 0; j--) {
+      row[j] = a[i] === b[j] ? nextRow[j + 1]! + 1 : Math.max(nextRow[j]!, row[j + 1]!);
+    }
+  }
+
+  const matches: [number, number][] = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) {
+      matches.push([i++, j++]);
+    } else if (dp[i + 1]![j]! >= dp[i]![j + 1]!) {
+      i++;
+    } else {
+      j++;
+    }
+  }
+  return matches;
+}
+
+type MarkdownChange = {
+  beforeLine: number;
+  afterLine: number;
+  before: string[];
+  after: string[];
+};
+
+export function compareMarkdownLines(before: string, after: string) {
+  const oldLines = before ? before.replace(/\r\n?/g, "\n").split("\n") : [];
+  const newLines = after ? after.replace(/\r\n?/g, "\n").split("\n") : [];
+  let start = 0;
+  let oldEnd = oldLines.length;
+  let newEnd = newLines.length;
+  while (start < oldEnd && start < newEnd && oldLines[start] === newLines[start]) start++;
+  while (oldEnd > start && newEnd > start && oldLines[oldEnd - 1] === newLines[newEnd - 1]) {
+    oldEnd--;
+    newEnd--;
+  }
+
+  const oldLength = oldEnd - start;
+  const newLength = newEnd - start;
+  const grouped = oldLength * newLength > 1_000_000;
+  const matches = !grouped && oldLength && newLength
+    ? matchingIndices(oldLines.slice(start, oldEnd), newLines.slice(start, newEnd))
+    : [];
+  const changes: MarkdownChange[] = [];
+  let oldStart = start;
+  let newStart = start;
+  function addChange(oldStop: number, newStop: number) {
+    if (oldStart === oldStop && newStart === newStop) return;
+    changes.push({
+      beforeLine: oldStart + 1,
+      afterLine: newStart + 1,
+      before: oldLines.slice(oldStart, oldStop),
+      after: newLines.slice(newStart, newStop),
+    });
+  }
+
+  for (const [i, j] of matches) {
+    addChange(start + i, start + j);
+    oldStart = start + i + 1;
+    newStart = start + j + 1;
+  }
+  addChange(oldEnd, newEnd);
+  return { changes, grouped };
+}
+
 /**
  * 将新旧两版 Markdown 逐块对比，标出新增（new）和改动（changed）的块。
  */
@@ -132,38 +204,11 @@ export function diffMarkdownBlocks(
     }));
   }
 
-  const dp: Uint16Array[] = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
-  for (let i = m - 1; i >= 0; i--) {
-    const row = dp[i]!;
-    const nextRow = dp[i + 1]!;
-    for (let j = n - 1; j >= 0; j--) {
-      if (a[i] === b[j]) {
-        row[j] = nextRow[j + 1]! + 1;
-      } else {
-        row[j] = Math.max(nextRow[j]!, row[j + 1]!);
-      }
-    }
-  }
-
-  const matchedNext = new Set<number>();
-  const matchedPrev = new Set<number>();
-  let i = 0;
-  let j = 0;
-  while (i < m && j < n) {
-    if (a[i] === b[j]) {
-      matchedPrev.add(i);
-      matchedNext.add(j);
-      i++;
-      j++;
-    } else if (dp[i + 1]![j]! >= dp[i]![j + 1]!) {
-      i++;
-    } else {
-      j++;
-    }
-  }
+  const matches = matchingIndices(a, b);
+  const matchedNext = new Set(matches.map(([, index]) => index));
 
   // 把未匹配的旧块位置用来区分「改」和「新」
-  const unmatchedPrevCount = m - matchedPrev.size;
+  const unmatchedPrevCount = m - matches.length;
   let consumedPrevDiffs = 0;
 
   return nextBlocks.map((text, index) => {
