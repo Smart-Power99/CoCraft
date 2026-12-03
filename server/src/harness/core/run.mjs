@@ -6,10 +6,10 @@ import { HarnessError } from "./errors.mjs";
  * actorId/trigger/parent come from the trusted application layer after authorization.
  * @param {unknown} input
  * @param {unknown} definition
- * @param {{actorId: string, trigger: import('../schemas/contracts.mjs').RunValue['trigger'], parent?: import('../schemas/contracts.mjs').RunValue}} context
+ * @param {{actorId: string, trigger: import('../schemas/contracts.mjs').RunValue['trigger'], parent?: import('../schemas/contracts.mjs').RunValue, retryOfRunId?: string}} context
  * @returns {import('../schemas/contracts.mjs').RunValue}
  */
-export function createRun(input, definition, { actorId, trigger, parent }) {
+export function createRun(input, definition, { actorId, trigger, parent, retryOfRunId }) {
   const traceId = globalThis.crypto.randomUUID();
   try {
     const parsed = RunInput.parse(input);
@@ -28,7 +28,7 @@ export function createRun(input, definition, { actorId, trigger, parent }) {
     return Run.parse({
       schemaVersion: 1, id, actorId, input: parsed,
       agentId: agent.id, agentVersion: agent.version, definition: agent, trigger,
-      rootRunId: ancestor?.rootRunId ?? id, parentRunId: ancestor?.id ?? null,
+      rootRunId: ancestor?.rootRunId ?? id, parentRunId: ancestor?.id ?? null, ...(retryOfRunId && { retryOfRunId }),
       traceId, status: "CREATED", suspension: null, version: 0, lastEventSeq: 0,
       createdAt: time, updatedAt: time, usage: { estimated: false }, error: null,
     });

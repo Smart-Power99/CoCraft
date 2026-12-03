@@ -4,7 +4,7 @@ import { RunQuery } from "../persistence/contracts.mjs";
 
 export const Principal = z.strictObject({ actorId: Id });
 export const Submission = z.strictObject({
-  input: RunInput, definition: AgentDefinition, trigger: Trigger, parentRunId: Id.optional(),
+  input: RunInput, definition: AgentDefinition, trigger: Trigger, parentRunId: Id.optional(), retryOfRunId: Id.optional(),
 });
 export const CancelCommand = RunQuery.extend({ expectedVersion: Counter });
 export const ResumeCommand = CancelCommand.extend({ checkpointVersion: Counter, input: UserMessage.optional() });

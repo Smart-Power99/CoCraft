@@ -1,7 +1,10 @@
 import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { isStepCount, jsonSchema, streamText } from "ai";
+import { asSchema } from "@ai-sdk/provider-utils";
 import { HarnessError } from "../core/errors.mjs";
+import { LoopProgress } from "../schemas/contracts.mjs";
+import { requireRecovery } from "../core/recovery.mjs";
 import { persistenceGuard } from "../core/persistence-policy.mjs";
 import { ModelChunk, ModelRequest } from "./executor.mjs";
 import { modelFailure } from "./errors.mjs";
@@ -72,6 +75,10 @@ async function abortable(promise, signal) {
   }
 }
 
+function abortedModelFailure(signal) {
+  return signal.reason instanceof HarnessError ? modelFailure(signal.reason) : new HarnessError("cancelled");
+}
+
 /** Single SDK step; no tool execution, retry or application persistence.
  * @param {import('zod').infer<typeof ModelRequest>} input
  * @param {import('./executor.mjs').ModelExecutionOptions} options
@@ -80,26 +87,148 @@ export async function* executeStep(input, options) {
   yield* executeModel(input, options);
 }
 
-/** SDK owns the loop; only the existing read-only skill loader can execute.
+/** CoCraft runs one model call, commits its disposition, and then owns every tool call.
  * @param {import('zod').infer<typeof ModelRequest>} input
  * @param {import('./executor.mjs').ModelExecutionOptions} options
  * @param {{skills: Map<string, {slug: string, name: string, description: string, body: string}>, skill?: string,
- * authorize: (action: 'model'|'skill', context: {runId: string, stepId: string, signal: AbortSignal}) => Promise<void>}} policy
+ * authorize: (action: 'model'|'skill', context: {runId: string, stepId: string, signal: AbortSignal}) => Promise<void>,
+ * restore?: import('../schemas/contracts.mjs').CheckpointValue,
+ * boundary?: (phase: 'before-model'|'after-model'|'executing-tools'|'after-tools', loop: import('zod').infer<typeof LoopProgress>) => Promise<unknown>,
+ * onComplete?: (loop: import('zod').infer<typeof LoopProgress>) => void}} policy
  * @returns {AsyncGenerator<import('zod').infer<typeof ModelChunk>>} */
 export async function* executeSkillLoop(input, options, policy) {
-  if (!(policy?.skills instanceof Map) || typeof policy.authorize !== "function"
+  if (!(policy?.skills instanceof Map) || typeof policy.authorize !== "function" || input.tools?.length
     || (policy.skill && !["auto", "none"].includes(policy.skill) && !policy.skills.has(policy.skill))) {
     throw new HarnessError("invalid_input");
   }
-  const skills = new Map([...policy.skills].map(([slug, value]) => [slug, { ...value }]));
-  yield* executeModel(input, options, { ...policy, skills });
+  const bounds = ExecutionLimits.parse({ maxSteps: options.maxSteps, maxOutputChars: options.maxOutputChars });
+  const scoped = skillInstructions(policy.skills)(policy.skill ?? "auto");
+  const loader = scoped.tools?.load_skill;
+  const signal = options.signal;
+  const inspect = persistenceGuard(options.connection.apiKey ? [options.connection.apiKey] : []);
+  const context = { runId: input.runId, stepId: input.stepId, signal };
+  const progress = LoopProgress.parse(policy.restore?.execution?.loop ?? { modelIndex: 0, usage: [], outputChars: 0, tools: [] });
+  const output = { length: progress.outputChars };
+  /** @type {Map<string, import('ai').ToolCallPart>} */
+  const liveCalls = new Map();
+  const digest = async value => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",
+    new TextEncoder().encode(JSON.stringify(value)))), byte => byte.toString(16).padStart(2, "0")).join("");
+  const save = phase => policy.boundary?.(phase, LoopProgress.parse({ ...progress, outputChars: output.length }));
+  async function permit(action) {
+    signal.throwIfAborted();
+    if (await abortable(policy.authorize(action, context), signal) !== undefined) throw new HarnessError("forbidden");
+    signal.throwIfAborted();
+  }
+  /** @returns {Promise<import('ai').ModelMessage[]>} */
+  async function protocolForTools() {
+    if (!progress.tools.length) return [];
+    /** @type {import('ai').ToolCallPart[]} */
+    const calls = [];
+    /** @type {import('ai').ToolModelMessage['content']} */
+    const results = [];
+    for (const tool of progress.tools) {
+      const skill = policy.skills.get(tool.slug);
+      if (!skill || tool.status !== "completed") throw new HarnessError("resume_not_ready");
+      const value = { name: skill.name, instructions: skill.body };
+      if (await digest(value) !== tool.resultRef) throw new HarnessError("resume_not_ready");
+      inspect(value);
+      const live = liveCalls.get(tool.id);
+      const ref = { toolCallId: live?.toolCallId ?? tool.id, toolName: "load_skill" };
+      calls.push({ type: "tool-call", ...ref, input: { slug: tool.slug }, ...(live?.providerOptions && { providerOptions: live.providerOptions }) });
+      results.push({ type: "tool-result", ...ref, output: { type: "json", value } });
+    }
+    return [{ role: "assistant", content: calls }, { role: "tool", content: results }];
+  }
+  try {
+    let needsTools = policy.restore && requireRecovery(policy.restore) === "tools";
+    while (progress.modelIndex < bounds.maxSteps) {
+      if (!needsTools) {
+        await permit("model");
+        const index = progress.modelIndex;
+        const advertised = index === 0 ? loader : undefined;
+        const protocol = [...(options.protocolMessages ?? []), ...await protocolForTools()];
+        const calls = [];
+        /** @type {import('ai').ModelMessage[]} */
+        let response = [];
+        let finish, usage;
+        await save("before-model");
+        for await (const chunk of executeModel(input, {
+          ...options, protocolMessages: protocol, onProtocol: messages => { response = messages; },
+          beforeModel: options.beforeModel && (() => options.beforeModel(index)),
+        }, { instructions: scoped.additionalSystem, loader: advertised, output })) {
+          if (chunk.type === "tool-call") calls.push(chunk);
+          else if (chunk.type === "usage") usage = chunk.usage;
+          else if (chunk.type === "finish") finish = chunk;
+          else yield chunk;
+        }
+        signal.throwIfAborted();
+        if (!finish || (calls.length && finish.reason !== "tool-calls")) throw new HarnessError("model_error");
+        progress.responseRef = crypto.randomUUID();
+        progress.usage.push(usage ?? { estimated: false });
+        if (finish.reason !== "tool-calls") {
+          const totals = { estimated: false };
+          for (const field of ["inputTokens", "outputTokens", "reasoningTokens"]) {
+            if (!progress.usage.every(value => value[field] !== undefined)) continue;
+            totals[field] = progress.usage.reduce((sum, value) => sum + value[field], 0);
+            if (!Number.isSafeInteger(totals[field])) throw new HarnessError("model_error");
+          }
+          if (Object.keys(totals).length > 1) yield ModelChunk.parse({ type: "usage", usage: totals });
+          signal.throwIfAborted();
+          policy.onComplete?.(LoopProgress.parse({ ...progress, outputChars: output.length }));
+          if (options.onProtocol) await abortable(Promise.resolve(options.onProtocol([...protocol, ...response])), signal);
+          signal.throwIfAborted();
+          yield finish;
+          return;
+        }
+        if (!advertised || index + 1 >= bounds.maxSteps) throw new HarnessError("model_step_limit");
+        if (calls.length > 64 || new Set(calls.map(call => call.toolCallId)).size !== calls.length) throw new HarnessError("model_error");
+        const protocolCalls = response.flatMap(message => message.role === "assistant" && Array.isArray(message.content)
+          ? message.content.filter(part => part.type === "tool-call") : []);
+        const tools = [];
+        for (const call of calls) {
+          const parsed = await asSchema(advertised.inputSchema).validate?.(call.input);
+          if (call.toolName !== "load_skill" || !parsed?.success) throw new HarnessError("model_error");
+          const id = crypto.randomUUID();
+          const protocolCall = protocolCalls.find(part => part.toolCallId === call.toolCallId);
+          if (protocolCall) {
+            liveCalls.set(id, protocolCall);
+            if (Object.keys(protocolCall.providerOptions ?? {}).length) progress.requiresLiveProtocol = true;
+          }
+          tools.push({ id, slug: parsed.value.slug, status: /** @type {const} */ ("pending") });
+        }
+        progress.tools = tools;
+        await save("after-model");
+      }
+      if (!loader || progress.modelIndex !== 0 || progress.modelIndex + 1 >= bounds.maxSteps) throw new HarnessError("resume_not_ready");
+      for (const tool of progress.tools) {
+        if (tool.status === "completed") continue;
+        await permit("skill");
+        const args = await asSchema(loader.inputSchema).validate?.({ slug: tool.slug });
+        if (!args?.success) throw new HarnessError("resume_not_ready");
+        tool.status = "executing";
+        await save("executing-tools");
+        signal.throwIfAborted();
+        const value = await abortable(Promise.resolve(loader.execute(args.value, { toolCallId: tool.id, messages: [], abortSignal: signal, context: {} })), signal);
+        inspect(value);
+        tool.status = "completed";
+        tool.resultRef = await digest(value);
+        await save("executing-tools");
+      }
+      progress.modelIndex++;
+      await save("after-tools");
+      needsTools = false;
+    }
+  } catch (error) {
+    if (signal.aborted) throw abortedModelFailure(signal);
+    throw modelFailure(error);
+  }
 }
 
 /** @param {import('zod').infer<typeof ModelRequest>} input
  * @param {import('./executor.mjs').ModelExecutionOptions} options
- * @param {Parameters<typeof executeSkillLoop>[2]} [policy]
+ * @param {{instructions?: string, loader?: ReturnType<ReturnType<typeof skillInstructions>>['tools']['load_skill'], output: {length:number}}} [stepOptions]
  * @returns {AsyncGenerator<import('zod').infer<typeof ModelChunk>>} */
-async function* executeModel(input, options, policy) {
+async function* executeModel(input, options, stepOptions) {
   const controller = new AbortController();
   let timeout;
   let signal;
@@ -124,13 +253,6 @@ async function* executeModel(input, options, policy) {
     const inspect = persistenceGuard(options.connection.apiKey ? [options.connection.apiKey] : []);
     inspect(request);
     const context = { runId: request.runId, stepId: request.stepId, signal };
-    const permit = async (action, operationSignal = signal) => {
-      operationSignal.throwIfAborted();
-      if (await abortable(policy.authorize(action, { ...context, signal: operationSignal }), operationSignal) !== undefined) throw new HarnessError("forbidden");
-      operationSignal.throwIfAborted();
-    };
-    if (policy && request.tools?.length) throw new HarnessError("invalid_input");
-    const skillOptions = policy ? skillInstructions(policy.skills)(policy.skill ?? "auto") : {};
     /** @type {import('ai').ModelMessage[]} */
     const messages = [];
     const instructions = [];
@@ -164,9 +286,9 @@ async function* executeModel(input, options, policy) {
       inspect(options.protocolMessages);
       messages.push(...options.protocolMessages);
     }
-    if (skillOptions.additionalSystem) {
-      inspect(skillOptions.additionalSystem);
-      instructions.push(skillOptions.additionalSystem);
+    if (stepOptions?.instructions) {
+      inspect(stepOptions.instructions);
+      instructions.push(stepOptions.instructions);
     }
     const compatible = options.connection.api === "openai-compatible";
     const model = compatible
@@ -177,18 +299,10 @@ async function* executeModel(input, options, policy) {
       description: tool.description, inputSchema: jsonSchema(tool.inputSchema),
     }]));
     let policyFailure;
-    let outputLength = 0;
-    if (skillOptions.tools) {
-      const loader = skillOptions.tools.load_skill;
-      tools = { load_skill: { ...loader, execute: async (args, callOptions) => {
-        try {
-          const toolSignal = callOptions.abortSignal ? AbortSignal.any([signal, callOptions.abortSignal]) : signal;
-          await permit("skill", toolSignal);
-          const result = await loader.execute(args, callOptions);
-          inspect(result);
-          return result;
-        } catch (error) { policyFailure = modelFailure(error); controller.abort(); throw error; }
-      } } };
+    const output = stepOptions?.output ?? { length: 0 };
+    if (stepOptions?.loader) {
+      const { description, inputSchema } = stepOptions.loader;
+      tools = { load_skill: { description, inputSchema } };
     }
     const result = streamText({
       model, messages, tools, instructions: instructions.join("\n\n") || undefined,
@@ -196,31 +310,23 @@ async function* executeModel(input, options, policy) {
       ...(request.model.reasoningEffort && {
         providerOptions: { [compatible ? "litellm" : "openai"]: { reasoningEffort: request.model.reasoningEffort } },
       }),
-      abortSignal: signal, maxRetries: 0, stopWhen: isStepCount(skillOptions.tools ? limits.maxSteps : 1),
+      abortSignal: signal, maxRetries: 0, stopWhen: isStepCount(1),
       timeout: { stepMs: limits.modelTimeoutMs },
       onChunk: ({ chunk }) => {
         if (chunk.type === "text-delta" || chunk.type === "reasoning-delta" || chunk.type === "tool-input-delta") {
           options.onOutput?.();
-          outputLength += chunk.type === "tool-input-delta" ? chunk.delta.length : chunk.text.length;
-          if (outputLength > limits.maxOutputChars) {
+          output.length += chunk.type === "tool-input-delta" ? chunk.delta.length : chunk.text.length;
+          if (output.length > limits.maxOutputChars) {
             policyFailure = new HarnessError("model_output_limit");
             controller.abort();
             throw policyFailure;
           }
         }
       },
-      prepareStep: async step => {
-        // SDK may advance while the output consumer is paused; don't feed failed tools into another call.
-        const previous = step.steps.at(-1);
-        if (previous?.toolCalls.some(call => call.invalid)
-          || previous?.content.some(part => part.type === "tool-error")) throw new HarnessError("model_error");
-        if (step.stepNumber >= limits.maxSteps) throw new HarnessError("model_step_limit");
-        if (policy) await permit("model");
-        const reservation = options.beforeModel ? await abortable(options.beforeModel(step.stepNumber), signal) : undefined;
+      prepareStep: async () => {
+        const reservation = options.beforeModel ? await abortable(options.beforeModel(0), signal) : undefined;
         if (reservation && (!Number.isSafeInteger(reservation.maxOutputTokens) || reservation.maxOutputTokens < 1)) throw new HarnessError("budget_exceeded");
-        return { ...skillOptions.prepareStep?.(step),
-          ...(reservation && { maxOutputTokens: Math.min(reservation.maxOutputTokens, request.model.maxOutputTokens ?? limits.maxOutputTokens) }),
-        };
+        return reservation && { maxOutputTokens: Math.min(reservation.maxOutputTokens, request.model.maxOutputTokens ?? limits.maxOutputTokens) };
       },
       onAbort: ({ reason }) => { if (reason instanceof DOMException && reason.name === "TimeoutError") policyFailure = new HarnessError("model_timeout"); },
       onError: () => {}, telemetry: { isEnabled: false },
@@ -236,7 +342,7 @@ async function* executeModel(input, options, policy) {
       if (signal.aborted || failure) continue;
       if (part.type === "start-step") {
         step++;
-        holding = Boolean(skillOptions.tools && step === 0);
+        holding = Boolean(stepOptions?.loader && step === 0);
         dropping = false;
         held = "";
       } else if (part.type === "error" || part.type === "tool-error" || (part.type === "tool-call" && part.invalid)) {
@@ -287,7 +393,6 @@ async function* executeModel(input, options, policy) {
     signal.throwIfAborted();
     if (!finish?.success || finish.data.type !== "finish"
       || (finish.data.reason === "tool-calls" && !toolCalls)) throw new HarnessError("model_error");
-    if (policy && finish.data.reason === "tool-calls") throw new HarnessError("model_step_limit");
     if (textTail) yield ModelChunk.parse({ type: "text-delta", text: textTail });
     signal.throwIfAborted();
     if (options.onProtocol) {
@@ -318,10 +423,7 @@ async function* executeModel(input, options, policy) {
     signal.throwIfAborted();
     yield finish.data;
   } catch (error) {
-    if (options?.signal?.aborted) {
-      const reason = options.signal.reason;
-      throw reason instanceof HarnessError ? modelFailure(reason) : new HarnessError("cancelled");
-    }
+    if (options?.signal?.aborted) throw abortedModelFailure(options.signal);
     if (timeout?.aborted) throw new HarnessError("model_timeout");
     throw modelFailure(error);
   } finally {

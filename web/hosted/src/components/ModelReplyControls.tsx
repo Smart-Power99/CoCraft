@@ -5,20 +5,21 @@ export type ModelReplyAction =
   | { type: "regenerate" }
   | { type: "feedback"; vote: FeedbackVote | null };
 
-export function ReplyBranchPicker({ branches, disabled, select }: {
+export function ReplyBranchPicker({ branches, disabled, select, name = "回复" }: {
   branches: ReplyBranches;
   disabled: boolean;
   select: (id: string) => void;
+  name?: string;
 }) {
   const { previousId, nextId, index, count } = branches;
   return (
-    <div className="model-branch-picker" role="group" aria-label="回复版本">
-      <button type="button" className="btn model-reply-icon" aria-label="上一个回复版本" title="上一个回复版本"
+    <div className="model-branch-picker" role="group" aria-label={`${name}版本`}>
+      <button type="button" className="btn model-reply-icon" aria-label={`上一个${name}版本`} title={`上一个${name}版本`}
         disabled={disabled || !previousId} onClick={() => { if (previousId) select(previousId); }}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg>
       </button>
       <span aria-live="polite" aria-label={`第 ${index} 个版本，共 ${count} 个`}>{index} / {count}</span>
-      <button type="button" className="btn model-reply-icon" aria-label="下一个回复版本" title="下一个回复版本"
+      <button type="button" className="btn model-reply-icon" aria-label={`下一个${name}版本`} title={`下一个${name}版本`}
         disabled={disabled || !nextId} onClick={() => { if (nextId) select(nextId); }}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
       </button>

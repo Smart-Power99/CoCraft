@@ -5,6 +5,7 @@ import { fail, payload, requestNetwork, requireJson, securityHeaders } from "./h
 import { checkModelInput, modelInput, skillPreferenceInput } from "./models.mjs";
 import { roomAgentInput } from "./room-agent.mjs";
 import { createRoomRoutes } from "./room-routes.mjs";
+import { createRunRoutes } from "./run-routes.mjs";
 import { createStatic } from "./static.mjs";
 
 const setupInput = credentialsInput.extend({ code: z.string() });
@@ -12,9 +13,10 @@ const nicknameInput = z.object({ nickname: z.string() });
 const passwordInput = z.object({ currentPassword: z.string(), newPassword: z.string() });
 const emptyInput = z.object({});
 
-export function createRoutes({ auth, models, skills, config, signal, rooms, invites, messages, events, ai, content, files, autoSummary }) {
+export function createRoutes({ db, auth, models, skills, config, signal, rooms, invites, messages, events, ai, content, files, autoSummary, roomJournal }) {
+  const routeRuns = createRunRoutes({ db, config, rooms, messages, ai, signal });
   const serveStatic = createStatic(config.webDir);
-  const routeRooms = createRoomRoutes({ auth, rooms, invites, messages, events, models, ai, content, files, config, autoSummary });
+  const routeRooms = createRoomRoutes({ db, auth, rooms, invites, messages, events, models, ai, content, files, config, autoSummary, roomJournal });
   const catalog = Array.from(skills.values(), ({ slug, name, description }) => ({ slug, name, description }));
 
   return async function route(req, res) {
@@ -100,6 +102,9 @@ export function createRoutes({ auth, models, skills, config, signal, rooms, invi
         await body(emptyInput);
         return json(res, 201, { chat: rooms.createChat(authenticate().user) });
       }
+    }
+    if (path === "/api/agent/runs" || path.startsWith("/api/agent/runs/")) {
+      return routeRuns({ path, url, req, res, body, authenticate });
     }
     const fileId = path.match(/^\/api\/files\/([^/]+)$/)?.[1];
     if (fileId && method === "GET") return files.read(req, res, fileId, authenticate);

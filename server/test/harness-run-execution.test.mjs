@@ -87,7 +87,7 @@ test("M1-08 取消已接受后错误/迟到完成不能覆盖，部分正文与S
   assert.equal(f.db.prepare("SELECT status FROM agent_steps").get().status, "CANCELLED");
 });
 
-test("M1-08 无权或旧版本取消不触发Abort，另一实例不能假称控制在途Run", async t => {
+test("M2-02 无权/旧版本取消拒绝，另一实例只持久化取消意图，由执行者确认", async t => {
   const ready = deferred(); const release = deferred(); let signal;
   const f = await fixture(t, async function* (_, controls) {
     signal = controls.signal; await controls.beforeModel(0); ready.resolve(); await release.promise;
@@ -100,9 +100,9 @@ test("M1-08 无权或旧版本取消不触发Abort，另一实例不能假称控
   await assert.rejects(f.service.cancel({ runId: run.id, expectedVersion: run.version }, { actorId: randomUUID() }), error => error.code === "forbidden");
   await assert.rejects(f.service.cancel({ runId: run.id, expectedVersion: run.version - 1 }, f.principal), error => error.code === "conflict");
   const elsewhere = createRunExecution(f.dependencies);
-  await assert.rejects(elsewhere.cancel({ runId: run.id, expectedVersion: run.version }, f.principal), error => error.code === "conflict");
+  assert.equal((await elsewhere.cancel({ runId: run.id, expectedVersion: run.version }, f.principal)).status, "CANCELLING");
   assert.equal(signal.aborted, false);
-  release.resolve(); assert.equal((await task).status, "COMPLETED");
+  release.resolve(); assert.equal((await task).status, "CANCELLED");
 });
 
 test("M1-08 取消未确认记录Step UNKNOWN和失败，迟到结果不再写库", async t => {

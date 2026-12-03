@@ -1,8 +1,9 @@
-import { Checkpoint, Message, Step, Usage } from "../schemas/contracts.mjs";
+import { Checkpoint, CheckpointExecution, Message, Step, Usage } from "../schemas/contracts.mjs";
 import { HarnessEvent } from "../events/contracts.mjs";
 import { RunQuery } from "../persistence/contracts.mjs";
 import { ModelChunk } from "../models/executor.mjs";
 import { CancelCommand, Principal } from "./runtime.mjs";
+import { requireRecovery } from "./recovery.mjs";
 import { HarnessError } from "./errors.mjs";
 import { ExecutionBudget, ExecutionLimits } from "./execution-policy.mjs";
 import { transitionRun, transitionStep } from "./state-machine.mjs";
@@ -27,17 +28,20 @@ function safeError(error) {
   return error instanceof HarnessError ? new HarnessError(error.code, { traceId: error.traceId }) : new HarnessError("internal_error");
 }
 
-/** One owner for a queued Run. This consumes output; the SDK remains the sole model/tool loop owner.
- * Only text and existing read-only skill execution are supported. No worker or crash recovery.
+/** Owns committed output and transitions for a fresh or safely restored Run.
  * @param {{runs: import('../persistence/contracts.mjs').RunRepository,
  * checkpoints: import('../persistence/contracts.mjs').CheckpointStore,
  * authorize: (principal: import('zod').infer<typeof Principal>, action: 'execute'|'cancel', run: import('../schemas/contracts.mjs').RunValue) => Promise<void>,
  * readBudget: (run: import('../schemas/contracts.mjs').RunValue, principal: import('zod').infer<typeof Principal>, signal: AbortSignal) => Promise<unknown>,
  * execute: (run: import('../schemas/contracts.mjs').RunValue, controls: {signal: AbortSignal, stepId: string,
- * limits: import('./execution-policy.mjs').ExecutionLimitsValue, beforeModel: (stepNumber: number) => Promise<{maxOutputTokens: number}>}) => AsyncIterable<import('zod').infer<typeof ModelChunk>>,
+ * limits: import('./execution-policy.mjs').ExecutionLimitsValue, beforeModel: (stepNumber: number) => Promise<{maxOutputTokens: number}>,
+ * boundary: (phase: import('../schemas/contracts.mjs').CheckpointValue['phase'], contextVersion: string,
+ * loop: import('zod').infer<typeof import('../schemas/contracts.mjs').LoopProgress>) => Promise<void>}) => AsyncIterable<import('zod').infer<typeof ModelChunk>>,
+ * readCompletion?: () => { loop: import('zod').infer<typeof import('../schemas/contracts.mjs').LoopProgress>,
+ * metadata?: Omit<NonNullable<import('zod').infer<typeof CheckpointExecution>['completion']>, 'usage'> },
  * validateOutput?: (output: {text: string}) => void,
  * limits?: unknown, outputBuffer?: unknown}} dependencies */
-export function createRunExecution({ runs, checkpoints, authorize, readBudget, execute, validateOutput, limits: rawLimits = {}, outputBuffer = {} }) {
+export function createRunExecution({ runs, checkpoints, authorize, readBudget, execute, validateOutput, readCompletion, limits: rawLimits = {}, outputBuffer = {} }) {
   const parsed = ExecutionLimits.safeParse(rawLimits);
   const bufferOptions = OutputBufferOptions.safeParse(outputBuffer);
   if (!parsed.success || !bufferOptions.success || !runs || !checkpoints || typeof authorize !== "function"
@@ -80,19 +84,22 @@ export function createRunExecution({ runs, checkpoints, authorize, readBudget, e
     }
     return runs.commit(next, run.version, event, checkpoint);
   }
-  async function stepChange(run, job, type, unknown = false) {
+  async function stepChange(run, job, type, unknown = false, checkpoint) {
     const previous = job.step;
     const command = type === "cancelled" && previous.status === "PENDING" ? "cancel" : type;
     const record = transitionStep(previous, { type: command, expectedVersion: previous.version }, {
       now: now(), ...(command === "cancelled" && { cancellation: { entityId: previous.id, runId: run.id, confirmationId: globalThis.crypto.randomUUID() } }),
     });
     const event = unknown ? "step.unknown" : { complete: "step.completed", fail: "step.failed", cancelled: "step.cancelled", start: "step.started" }[type];
-    const saved = await write(run, event, { stepId: record.id }, { step: { record, expectedVersion: previous.version } });
+    const saved = await write(run, event, { stepId: record.id }, { step: { record, expectedVersion: previous.version } }, checkpoint);
     job.step = record;
     return saved;
   }
   return {
-    async executeRun(rawQuery, rawPrincipal) {
+    wake(runId) { active.get(runId)?.checkCancellation?.(); },
+    /** @param {unknown} rawQuery @param {unknown} rawPrincipal
+     * @param {{ checkpoint: import('../schemas/contracts.mjs').CheckpointValue, step: import('zod').infer<typeof Step> }} [restore] */
+    async executeRun(rawQuery, rawPrincipal, restore) {
       const query = RunQuery.safeParse(rawQuery);
       const identity = Principal.safeParse(rawPrincipal);
       if (!query.success || !identity.success) throw new HarnessError("invalid_input");
@@ -104,18 +111,33 @@ export function createRunExecution({ runs, checkpoints, authorize, readBudget, e
       if (active.has(query.data.runId)) throw new HarnessError("conflict");
       const job = { tail: Promise.resolve(), controller: new AbortController(), step: null };
       active.set(query.data.runId, job);
-      let timer, output;
+      let timer, cancellationPoll, output;
       try {
         const principal = identity.data;
+        const restored = restore && Checkpoint.parse(restore.checkpoint);
+        const action = restored && requireRecovery(restored);
+        let executionState = restored?.execution;
         let run = await serial(job, async () => {
           const current = await find(query.data);
           await permit(principal, "execute", current);
           if (current.actorId !== principal.actorId) throw new HarnessError("forbidden");
+          if (restored) {
+            const latest = await checkpoints.get(query.data);
+            const step = Step.parse(restore.step);
+            if (current.status !== "RUNNING" || restored.runId !== current.id || latest?.version !== restored.version
+              || latest.lastEventSeq !== current.lastEventSeq || step.runId !== current.id || step.id !== executionState.stepId
+              || (step.status !== "RUNNING" && !(step.status === "COMPLETED" && action === "finalize"))) {
+              throw new HarnessError("resume_not_ready");
+            }
+            job.step = step;
+            return current;
+          }
           if (current.status !== "QUEUED") throw new HarnessError("conflict");
           return change(current, { type: "start" });
         });
-        timer = setTimeout(() => job.controller.abort(new HarnessError("run_timeout")), limits.runTimeoutMs);
-        run = await serial(job, async () => {
+        const elapsed = restored ? Math.max(0, Date.now() - Date.parse(job.step.createdAt)) : 0;
+        timer = setTimeout(() => job.controller.abort(new HarnessError("run_timeout")), Math.max(1, limits.runTimeoutMs - elapsed));
+        if (!restored) run = await serial(job, async () => {
           const current = await find(query.data);
           const time = now();
           job.step = Step.parse({ schemaVersion: 1, id: globalThis.crypto.randomUUID(), runId: current.id,
@@ -124,20 +146,36 @@ export function createRunExecution({ runs, checkpoints, authorize, readBudget, e
           if (job.controller.signal.aborted || current.status === "CANCELLING") return created;
           return stepChange(created, job, "start");
         });
-        const messageId = globalThis.crypto.randomUUID();
-        run = await serial(job, async () => write(await find(query.data), "message.started", { messageId }));
+        const messageId = executionState?.messageId ?? globalThis.crypto.randomUUID();
+        if (!restored) run = await serial(job, async () => write(await find(query.data), "message.started", { messageId }));
         const signal = job.controller.signal;
-        let text = "", summary = "", usage = null, failure = null, unknown = false, finished = false;
+        let checkingCancellation = false;
+        job.checkCancellation = async () => {
+          if (checkingCancellation || signal.aborted) return;
+          checkingCancellation = true;
+          try {
+            const saved = await find(query.data);
+            if (saved.status === "CANCELLING") job.controller.abort(new HarnessError("cancelled"));
+          } catch (error) { job.controller.abort(safeError(error)); }
+          finally { checkingCancellation = false; }
+        };
+        cancellationPoll = setInterval(job.checkCancellation, 100);
+        await job.checkCancellation();
+        const priorOutput = restored?.messages[0];
+        let text = priorOutput?.text ?? "";
+        let summary = priorOutput?.parts?.filter(part => part.type === "reasoning-summary").map(part => part.text).join("") ?? "";
+        let usage = executionState?.completion?.usage ?? null, failure = null, unknown = false, finished = action === "finalize";
         const message = (body = { text, summary }) => Message.parse({ text: body.text, parts: [
           ...(body.text ? [{ type: "text", text: body.text }] : []),
           ...(body.summary ? [{ type: "reasoning-summary", text: body.summary, visibility: "public" }] : []),
         ] });
-        const checkpoint = async (current, body, phase) => {
+        const checkpoint = async (current, body, phase, progress = executionState) => {
           const latest = await checkpoints.get({ runId: current.id });
           return Checkpoint.parse({ schemaVersion: 1, runId: current.id, version: (latest?.version ?? 0) + 1,
-            lastEventSeq: current.lastEventSeq, phase, messages: [message(body)], pendingToolCallIds: [], createdAt: now() });
+            lastEventSeq: current.lastEventSeq, phase, messages: [message(body)], pendingToolCallIds: [],
+            ...(progress && { execution: progress }), createdAt: now() });
         };
-        output = createOutputBuffer({ options: bufferOptions.data, readOutput: () => ({ text, summary }),
+        output = createOutputBuffer({ options: bufferOptions.data, initial: { text, summary }, readOutput: () => ({ text, summary }),
           onFailure: error => job.controller.abort(safeError(error)),
           commitDelta: (field, delta, body) => serial(job, async () => {
             const current = await find(query.data);
@@ -146,10 +184,25 @@ export function createRunExecution({ runs, checkpoints, authorize, readBudget, e
               await checkpoint(current, body, "streaming"));
           }),
         });
-        let calls = 0, reserved = 0;
+        let calls = executionState?.calls ?? 0, reserved = executionState?.reservedTokens ?? 0;
+        async function saveBoundary(phase, contextVersion, loop) {
+          await output.flush();
+          return serial(job, async () => {
+            signal.throwIfAborted();
+            const current = await find(query.data);
+            if (current.status !== "RUNNING") throw new HarnessError("cancelled");
+            await permit(principal, "execute", current);
+            if (executionState && contextVersion !== executionState.contextVersion) throw new HarnessError("resume_not_ready");
+            const progress = CheckpointExecution.parse({ messageId, stepId: job.step.id, contextVersion, calls, reservedTokens: reserved, loop });
+            const saved = await checkpoint(current, output.snapshot(), phase, progress);
+            await write(current, "checkpoint.saved", { version: saved.version, lastEventSeq: current.lastEventSeq + 1 }, undefined, saved);
+            executionState = progress;
+          });
+        }
         const pump = (async () => {
           try {
             signal.throwIfAborted();
+            if (finished) return;
             const grant = ExecutionBudget.safeParse(await interruptible(readBudget(run, principal, signal), signal));
             if (!grant.success) throw new HarnessError("budget_exceeded");
             const beforeModel = async stepNumber => {
@@ -162,9 +215,10 @@ export function createRunExecution({ runs, checkpoints, authorize, readBudget, e
               const tokens = Math.min(limits.maxOutputTokens, run.definition.model.maxOutputTokens ?? limits.maxOutputTokens, available);
               if (tokens < 1) throw new HarnessError("budget_exceeded");
               calls++; reserved += tokens;
+              if (executionState) await saveBoundary("streaming", executionState.contextVersion, executionState.loop);
               return { maxOutputTokens: tokens };
             };
-            for await (const value of execute(run, { signal, stepId: job.step.id, limits: { ...limits }, beforeModel })) {
+            for await (const value of execute(run, { signal, stepId: job.step.id, limits: { ...limits }, beforeModel, boundary: saveBoundary })) {
               signal.throwIfAborted();
               if (finished) throw new HarnessError("invalid_input");
               const chunk = ModelChunk.parse(value);
@@ -208,9 +262,21 @@ export function createRunExecution({ runs, checkpoints, authorize, readBudget, e
           }
           const cancelled = current.status === "CANCELLING";
           if (unknown) failure = new HarnessError("cancellation_failed");
-          if (usage) current = await write({ ...current, usage }, "usage.updated", { usage });
-          current = await stepChange(current, job, unknown ? "unknown" : cancelled || job.step.status === "PENDING" ? "cancelled" : failure ? "fail" : "complete", unknown);
-          const finalCheckpoint = await checkpoint(current, output.snapshot(), "after-model");
+          if (executionState && !cancelled && !failure && !executionState.completion && readCompletion) {
+            const { loop, metadata } = readCompletion();
+            executionState = CheckpointExecution.parse({ ...executionState, loop, completion: { usage, ...metadata } });
+          }
+          const phase = !executionState || executionState.completion ? "after-model" : "streaming";
+          if (job.step.status !== "COMPLETED") {
+            const type = unknown ? "unknown" : cancelled || job.step.status === "PENDING" ? "cancelled" : failure ? "fail" : "complete";
+            const saved = executionState?.completion && type === "complete" ? await checkpoint(current, output.snapshot(), phase) : undefined;
+            current = await stepChange(current, job, type, unknown, saved);
+          }
+          if (usage && JSON.stringify(current.usage) !== JSON.stringify(usage)) {
+            const saved = executionState?.completion ? await checkpoint(current, output.snapshot(), phase) : undefined;
+            current = await write({ ...current, usage }, "usage.updated", { usage }, undefined, saved);
+          }
+          const finalCheckpoint = await checkpoint(current, output.snapshot(), phase);
           if (cancelled && !unknown) return change(current, { type: "cancelled" }, finalCheckpoint);
           if (failure) return change(current, { type: "fail", code: failure.code === "cancelled" ? "model_error" : failure.code }, finalCheckpoint);
           return change(current, { type: "complete" }, finalCheckpoint, { messageId, message: message() });
@@ -219,6 +285,7 @@ export function createRunExecution({ runs, checkpoints, authorize, readBudget, e
         throw safeError(error);
       } finally {
         clearTimeout(timer);
+        clearInterval(cancellationPoll);
         output?.stop();
         job.controller.abort();
         active.delete(query.data.runId);
@@ -233,8 +300,11 @@ export function createRunExecution({ runs, checkpoints, authorize, readBudget, e
         const run = await find({ runId: command.data.runId });
         await permit(identity.data, "cancel", run);
         if (run.version !== command.data.expectedVersion) throw new HarnessError("conflict");
-        // A controller in another process cannot be confirmed or guessed from a RUNNING row.
-        if (["RUNNING", "CANCELLING"].includes(run.status) && !job) throw new HarnessError("conflict");
+        if (run.status === "CANCELLING") {
+          job?.controller.abort(new HarnessError("cancelled"));
+          return run;
+        }
+        // Cross-process cancellation persists intent; only the execution owner acknowledges it.
         const cancelled = await change(run, { type: "cancel", cancelledBy: identity.data.actorId });
         job?.controller.abort(new HarnessError("cancelled"));
         return cancelled;

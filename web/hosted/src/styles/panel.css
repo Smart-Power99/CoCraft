@@ -914,3 +914,36 @@ html[data-keyboard="open"] .viewer-bar {
     font-size: 14px;
   }
 }
+
+.run-tasks {
+  max-width: min(100%, 44rem);
+  margin-inline: auto;
+  padding: 4px 12px;
+  font-size: 0.875rem;
+}
+
+.run-tasks ul {
+  max-height: 9rem;
+  overflow-y: auto;
+  list-style: none;
+  margin: 4px 0;
+  padding: 0;
+}
+
+.run-tasks li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.run-tasks li > button {
+  flex: none;
+}
+
+.run-tasks__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
-import { hosted, createInvite, createRoom, register } from "../server/test/hosted-helpers.mjs";
+import { hosted, createInvite, createRoom, register, password } from "../server/test/hosted-helpers.mjs";
 import { fakeUpstream } from "../server/test/hosted-upstream.mjs";
 
 const output = resolve(process.argv[2] ?? join(tmpdir(), "cocraft-m1-chat-ui"));
@@ -41,10 +41,15 @@ try {
   const pending = new Map();
   let sessionId;
   let intercept;
+  const eventSourceHeaders = new Map();
   ws.addEventListener("message", event => {
     const message = JSON.parse(event.data);
     if (message.id) { pending.get(message.id)?.(message); pending.delete(message.id); }
     if (message.method === "Runtime.exceptionThrown") report.exceptions.push(message.params.exceptionDetails.text);
+    if (message.method === "Network.requestWillBeSentExtraInfo") {
+      const cursor = Object.entries(message.params.headers).find(([key]) => key.toLowerCase() === "last-event-id")?.[1];
+      if (cursor) eventSourceHeaders.set(message.params.requestId, cursor);
+    }
     if (message.method === "Fetch.requestPaused") {
       void intercept?.(message.params).catch(error => report.exceptions.push(error.message));
     }
@@ -196,8 +201,25 @@ try {
   await until('document.querySelector(".studio-agent-thread .composer__textarea")', "private workbench composer");
   await evaluate(`(() => {const el=document.querySelector('.studio-agent-thread .composer__textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,'仅在工作区讨论的草稿');el.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   await evaluate(`document.querySelector('.studio-agent-thread .composer__send').click()`);
-  const bench = await upstream.next(); bench.write("工作区的私人回复。"); bench.done();
+  const bench = await upstream.next();
+  bench.write("工作区的私人回复。");
+  if (process.env.COCRAFT_TEST_M2_UI === "1") {
+    await until('document.querySelector(".studio-agent-thread .ai-block")?.textContent.includes("工作区的私人回复。")', "workbench sees committed prefix");
+    const requests = upstream.requestCount;
+    await send("Page.reload");
+    await until('document.querySelector(".studio-bench-toggle")', "room returns after active workbench reload");
+    if (!await evaluate('document.querySelector(".studio-bench-toggle")?.getAttribute("aria-expanded") === "true"')) await click("我的工作区");
+    await until('document.querySelector("#studio-bench-content:not([hidden]) .ai-block[data-reply-state=generating]")?.textContent.includes("工作区的私人回复。")',
+      "active workbench restores durable prefix");
+    bench.write("刷新后的内容。");
+    assert.equal(upstream.requestCount, requests);
+    report.checks.push({ label: "M2 active private workbench reload restores the committed prefix and adds no gateway request" });
+  }
+  bench.done();
   await until('document.querySelector(".studio-agent-thread .ai-block[data-reply-state=completed]")', "workbench uses the same projection");
+  if (process.env.COCRAFT_TEST_M2_UI === "1") {
+    assert.match(await evaluate('document.querySelector(".studio-agent-thread .ai-block")?.textContent'), /工作区的私人回复。刷新后的内容。/);
+  }
   await click("全屏");
   await screenshot("desktop-private-workbench");
   report.checks.push({ label: "private workbench uses shared assistant-ui projection and original draft surface" });
@@ -207,14 +229,16 @@ try {
     const editor = await register(app, await createInvite(app, roomPath, owner), "共创乙");
     const otherRoom = await createRoom(app, owner, "其他成员的房间");
     const outsider = await register(app, await createInvite(app, otherRoom, owner), "无权丙");
-    const openActor = async actor => {
+    const contexts = new Map();
+    const openActor = async (actor, path = `/rooms/${shared.id}`) => {
       const context = await send("Target.createBrowserContext", {}, null);
       const target = await send("Target.createTarget", { url: "about:blank", browserContextId: context.browserContextId }, null);
       sessionId = (await send("Target.attachToTarget", { targetId: target.targetId, flatten: true }, null)).sessionId;
+      contexts.set(sessionId, context.browserContextId);
       await send("Runtime.enable"); await send("Page.enable"); await send("Network.enable");
       const cookieAt = actor.cookie.indexOf("=");
       await send("Network.setCookie", { name: actor.cookie.slice(0,cookieAt), value: actor.cookie.slice(cookieAt+1), url: app.address });
-      await send("Page.navigate", { url: app.address + `/rooms/${shared.id}` });
+      await send("Page.navigate", { url: app.address + path });
       return sessionId;
     };
     sessionId = ownerSession;
@@ -241,6 +265,69 @@ try {
       assert.match(text, /由 聊天验收 发起/); assert.match(text, /由 共创乙 发起/);
       assert.doesNotMatch(text, /PRIVATE-RAW-REASONING|仅在工作区讨论的草稿|工作区的私人回复/);
     }
+    if (process.env.COCRAFT_TEST_M2_ROOM === "1") {
+      sessionId = editorSession;
+      await until('document.querySelector(".timeline")?.textContent.includes("甲的公共建议") && document.querySelector(".timeline")?.textContent.includes("乙的公共建议")',
+        "both committed Run outputs are visible before finishing");
+      // Reconnecting closes the current source. Hold its real replacement request at the network layer.
+      let heldRoomRequest;
+      intercept = async event => {
+        const url = new URL(event.request.url);
+        if (url.pathname === roomPath + "/events" && url.searchParams.get("cursor") === "room") {
+          heldRoomRequest = event.requestId;
+          return;
+        }
+        return send("Fetch.continueRequest", { requestId: event.requestId });
+      };
+      await send("Fetch.enable", { patterns: [{ urlPattern: "*/api/rooms/*/events*" }] });
+      await evaluate('window.dispatchEvent(new Event("online"))');
+      for (let i = 0; !heldRoomRequest && i < 80; i++) await pause(50);
+      assert.ok(heldRoomRequest, "member B's Room SSE was disconnected and pending reconnection");
+      const chat = await app.call(roomPath + "/messages", "POST", { clientId: "chrome-offline-contribution", text: "乙断线期间甲补充的公共消息" }, owner.cookie);
+      assert.equal(chat.status, 201);
+      const version = await app.call(roomPath + "/works", "POST", { clientId: "chrome-offline-adopted", text: "# 展厅恢复验收\n\n断线后双方采用一致。" }, owner.cookie);
+      assert.equal(version.status, 201, JSON.stringify(version.data));
+      assert.equal((await app.call(roomPath + "/confirmations", "POST", { messageId: version.data.id }, owner.cookie)).status, 204);
+      sessionId = ownerSession;
+      await until('document.querySelector(".timeline")?.textContent.includes("乙断线期间甲补充的公共消息") && document.querySelector("#studio-stage")?.textContent.includes("断线后双方采用一致。")',
+        "connected member sees contribution and adopted stage");
+      sessionId = editorSession;
+      assert.doesNotMatch(await evaluate('document.querySelector(".timeline").textContent'), /乙断线期间甲补充的公共消息/);
+      await send("Fetch.continueRequest", { requestId: heldRoomRequest });
+      await send("Fetch.disable"); intercept = null;
+      await until('document.querySelector(".timeline")?.textContent.includes("乙断线期间甲补充的公共消息") && document.querySelector("#studio-stage")?.textContent.includes("断线后双方采用一致。")',
+        "reconnected member replays contribution and adopted stage");
+      const roomSnapshot = (await app.call(roomPath, "GET", undefined, editor.cookie)).data;
+      assert.deepEqual(roomSnapshot.adoptedVersions, [{ rootId: version.data.id, versionId: version.data.id }]);
+      assert.deepEqual(new Set(roomSnapshot.activeRuns.map(run => run.actorId)), new Set([owner.data.me.id, editor.data.me.id]));
+      assert.equal((await evaluate('document.querySelector(".timeline").textContent')).split("乙断线期间甲补充的公共消息").length, 2);
+      report.checks.push({ label: "M2 Room two active Runs survive B going offline, and both rooms converge on A's new contribution and adopted work" });
+
+      // The next connection receives one repeated room ID and then a gap.
+      let injectedRoomGap = false;
+      const snapshotReads = `performance.getEntriesByType("resource").filter(e=>new URL(e.name).pathname===${JSON.stringify(roomPath)} && e.initiatorType==="fetch").length`;
+      const beforeGap = await evaluate(snapshotReads);
+      intercept = async event => {
+        const url = new URL(event.request.url);
+        if (injectedRoomGap || url.searchParams.get("cursor") !== "room") return send("Fetch.continueRequest", { requestId: event.requestId });
+        const cursor = Number(url.searchParams.get("after"));
+        const marker = { ...chat.data.message, text: "JOURNAL FRAME MUST NOT RENDER", rev: chat.data.message.rev + 1000 };
+        const makeFrame = seq => `id: ${seq}\nevent: room-event\ndata: ${JSON.stringify({ seq, roomId: shared.id, message: marker })}\n\n`;
+        injectedRoomGap = true;
+        return send("Fetch.fulfillRequest", { requestId: event.requestId, responseCode: 200,
+          responseHeaders: [{ name: "Content-Type", value: "text/event-stream" }],
+          body: Buffer.from(makeFrame(cursor) + makeFrame(cursor + 2)).toString("base64") });
+      };
+      await send("Fetch.enable", { patterns: [{ urlPattern: "*/api/rooms/*/events*" }] });
+      await evaluate('window.dispatchEvent(new Event("online"))');
+      await until(`${snapshotReads}>${beforeGap}`,
+        "room stream gap prompts full Room snapshot");
+      assert.ok(injectedRoomGap, "Chrome subscribed with the independent Room cursor");
+      await send("Fetch.disable"); intercept = null;
+      await until('document.querySelector("#studio-stage")?.textContent.includes("断线后双方采用一致。")', "stage is restored after full sync");
+      assert.doesNotMatch(await evaluate('document.querySelector(".timeline").textContent'), /JOURNAL FRAME MUST NOT RENDER/);
+      report.checks.push({ label: "M2 Room duplicate and gap frames are ignored and a fresh authorized snapshot restores the stage" });
+    }
     ownerRequest.done("stop", { prompt_tokens: 10, completion_tokens: 6, total_tokens: 16 });
     editorRequest.done("stop", { prompt_tokens: 11, completion_tokens: 8, total_tokens: 19 });
     await pause(500);
@@ -256,6 +343,7 @@ try {
     }
     await send("Emulation.setDeviceMetricsOverride", { width: 320, height: 700, deviceScaleFactor: 1, mobile: false });
     await until('document.querySelectorAll(".ai-block:not(.ai-block--personal)[data-reply-state=completed]").length===2', "shared replies after narrow shell change");
+    await until(`document.querySelector('.studio-tabs button[aria-controls="studio-chat"]')?.getClientRects().length`, "mobile room tabs mounted");
     await click("房间聊天");
     await until('document.querySelector("#studio-chat:not([hidden]) .composer__textarea")', "narrow public chat tab is visible");
     await checkLayout("320 public attribution and reply state"); await screenshot("shared-narrow-attribution");
@@ -277,6 +365,148 @@ try {
       }
     });
     report.checks.push({ label: "two isolated logged-in Chrome contexts concurrently initiate, stream and receive correctly attributed public Runs; third account denied HTTP/SSE; private workspace and raw reasoning absent; exactly two model calls" });
+    if (process.env.COCRAFT_TEST_M2_UI === "1") {
+      const m2Chat = (await app.call("/api/me/chats", "POST", {}, owner.cookie)).data.chat.id;
+      const chatUrl = `/chats/${m2Chat}`;
+      sessionId = ownerSession;
+      await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+      await send("Page.navigate", { url: app.address + chatUrl });
+      await until('document.querySelector(".composer__textarea")', "M2 personal composer");
+      const priorRequests = upstream.requestCount;
+      await input("原始问题"); await click("发送");
+      const active = await upstream.next();
+      active.write("持久前缀。");
+      await until('document.querySelector(".timeline")?.textContent.includes("持久前缀。")', "stored prefix");
+      await input("排队问题"); await click("发送");
+      await until('document.querySelector(".run-tasks > summary")?.textContent.includes("2")', "two active tasks");
+      await evaluate('document.querySelector(".run-tasks summary").click()');
+      await until('document.querySelector(".run-tasks")?.textContent.includes("排队中")', "queued task status rendered");
+      await checkLayout("M2 1440 queued generation"); await screenshot("m2-desktop-queued");
+      assert.equal(upstream.requestCount, priorRequests + 1, "queued message cannot enter the current model request");
+      assert.doesNotMatch(JSON.stringify(active.body), /排队问题/);
+
+      let injected = false;
+      let runPath;
+      let disconnectedAt;
+      let replayRequest;
+      let replayHeader;
+      intercept = async event => {
+        const url = new URL(event.request.url);
+        const after = Number(url.searchParams.get("after"));
+        const runId = url.pathname.split("/").at(-2);
+        runPath = `/api/agent/runs/${runId}`;
+        let frame;
+        if (!injected) {
+          injected = true;
+          frame = { runId, seq: after + 2, type: "message.delta", payload: { text: "GAP MUST NOT RENDER" } };
+        } else if (!disconnectedAt) {
+          // Forward one real frame and close the response so native EventSource must reconnect.
+          const live = await app.events(url.pathname + url.search, owner.cookie);
+          await live.next();
+          active.write("重连前帧。");
+          try { frame = (await live.next()).data; }
+          finally { await live.close(); }
+          assert.equal(frame.seq, after + 1);
+          disconnectedAt = frame.seq;
+        } else {
+          replayRequest = event.networkId;
+          replayHeader = Object.entries(event.request.headers)
+            .find(([key]) => key.toLowerCase() === "last-event-id")?.[1];
+          return send("Fetch.continueRequest", { requestId: event.requestId });
+        }
+        return send("Fetch.fulfillRequest", { requestId: event.requestId, responseCode: 200,
+          responseHeaders: [{ name: "Content-Type", value: "text/event-stream" }],
+          body: Buffer.from(`retry: 1000\n\nid: ${frame.seq}\nevent: run-event\ndata: ${JSON.stringify(frame)}\n\n`).toString("base64") });
+      };
+      await send("Fetch.enable", { patterns: [{ urlPattern: "*/api/agent/runs/*/events*" }] });
+      await send("Page.reload");
+      await until('document.querySelector(".timeline")?.textContent.includes("持久前缀。")', "active text restored after reload");
+      for (let i = 0; !injected && i < 70; i++) await pause(50);
+      assert.ok(injected, "browser subscribes to the Run stream after refresh");
+      await until(`performance.getEntriesByType("resource").some(e=>new URL(e.name).pathname===${JSON.stringify(runPath)}&&e.initiatorType==="fetch")`,
+        "gap triggers authenticated Run snapshot");
+      await until('document.querySelector(".timeline")?.textContent.includes("重连前帧。")', "real frame reached the browser before reconnect");
+      for (let i = 0; !replayHeader && i < 120; i++) {
+        await pause(50);
+        replayHeader = eventSourceHeaders.get(replayRequest);
+      }
+      assert.ok(disconnectedAt, "test disconnected immediately after a real committed frame");
+      assert.ok(replayRequest, "native EventSource starts a new request after the stream ends");
+      assert.equal(replayHeader, String(disconnectedAt), "native EventSource reconnects with last committed event ID");
+      await send("Fetch.disable"); intercept = null;
+      assert.doesNotMatch(await evaluate('document.querySelector(".timeline").textContent'), /GAP MUST NOT RENDER/);
+      const device = await app.call("/api/session", "POST", { nickname: "聊天验收", password });
+      assert.equal(device.status, 200);
+      assert.notEqual(device.cookie, owner.cookie);
+      const deviceSession = await openActor(device, chatUrl);
+      await send("Emulation.setDeviceMetricsOverride", { width: 320, height: 700, deviceScaleFactor: 1, mobile: false });
+      await until('document.querySelector(".timeline")?.textContent.includes("持久前缀。") && document.querySelector(".run-tasks > summary")?.textContent.includes("2")',
+        "separate session restores both saved text and queue");
+      await evaluate('document.querySelector(".run-tasks summary").click()');
+      await checkLayout("M2 320 queued generation"); await screenshot("m2-narrow-queued");
+      await click("取消排队 2");
+      await until(state("stopped"), "second session sees cancellation projection");
+      sessionId = ownerSession;
+      await until(state("stopped"), "original session sees cancellation");
+      active.write("继续一段。"); active.done();
+      for (const current of [ownerSession, deviceSession]) {
+        sessionId = current;
+        await until('document.querySelector(".ai-block[data-reply-state=completed]")?.textContent.includes("继续一段。")', "both browsers see replay continue");
+        const timeline = await evaluate('document.querySelector(".timeline").textContent');
+        for (const text of ["持久前缀。", "重连前帧。", "继续一段。", "原始问题", "排队问题"]) assert.equal(timeline.split(text).length, 2, text);
+      }
+      assert.equal(upstream.requestCount, priorRequests + 1, "reload, gap recovery, cross-session restore and cancellation add zero model calls");
+      report.checks.push({ label: "M2 active reload, native Last-Event-ID reconnect, client gap re-sync, cross-session restoration and queued cancellation without duplicate bubbles or model execution" });
+
+      sessionId = ownerSession;
+      await click("修改问题");
+      await evaluate(`(() => {const el=document.querySelector('.question-actions textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,'修改后的问题');el.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+      await click("保存并重新生成");
+      const edited = await upstream.next();
+      assert.doesNotMatch(JSON.stringify(edited.body), /原始问题|持久前缀|排队问题/);
+      edited.write("新分支回答。"); edited.done();
+      await until('document.querySelector(".ai-block[data-reply-state=completed]")?.textContent.includes("新分支回答。")', "edited branch completes");
+      await until('Array.from(document.querySelectorAll("button")).some(el=>el.getAttribute("aria-label")==="上一个问题版本" && !el.disabled)', "question branch picker");
+      assert.doesNotMatch(await evaluate('document.querySelector(".timeline").textContent'), /原始问题|排队问题/);
+      await checkLayout("M2 1440 question branch"); await screenshot("m2-desktop-question-branch");
+      await click("上一个问题版本");
+      await until('document.querySelector(".timeline")?.textContent.includes("原始问题") && document.querySelector(".timeline")?.textContent.includes("排队问题")',
+        "original question and all continuation restored");
+      await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 700, deviceScaleFactor: 1, mobile: false });
+      await until(`document.querySelector('button[aria-label="下一个问题版本"]:not(:disabled)')`, "question branches remain after responsive shell change");
+      await click("下一个问题版本");
+      await until('document.querySelector(".timeline")?.textContent.includes("新分支回答。")', "edited question restored on mobile");
+      await checkLayout("M2 390 question branch"); await screenshot("m2-narrow-question-branch");
+      assert.equal(upstream.requestCount, priorRequests + 2, "selecting branches adds zero model calls");
+      report.checks.push({ label: "M2 editing creates a separate question branch; both histories restore without a new gateway call" });
+    }
+    if (process.env.COCRAFT_TEST_M2_ROOM === "1") {
+      const chat = (await app.call("/api/me/chats", "POST", {}, owner.cookie)).data.chat.id;
+      const chatUrl = `/chats/${chat}`;
+      const firstClient = await openActor(owner, chatUrl);
+      await until('document.querySelector(".composer__textarea")', "isolated G2 browser context");
+      const beforeClose = upstream.requestCount;
+      await input("关闭浏览器仍可继续"); await click("发送");
+      const inFlight = await upstream.next();
+      inFlight.write("关闭前。");
+      await until('document.querySelector(".timeline")?.textContent.includes("关闭前。")', "committed before the browser closes");
+      await send("Target.disposeBrowserContext", { browserContextId: contexts.get(firstClient) }, null);
+      inFlight.write("关闭后完成。"); inFlight.done();
+      sessionId = await openActor(owner, chatUrl);
+      await until('document.querySelector(".ai-block[data-reply-state=completed]")?.textContent.includes("关闭前。关闭后完成。")',
+        "fresh browser context restores the completed Run");
+      assert.equal(upstream.requestCount, beforeClose + 1);
+      report.checks.push({ label: "G2 isolated browser context closes completely during generation, and reopening restores the completed reply without executing again" });
+
+      sessionId = ownerSession;
+      assert.equal((await app.call(roomPath + "/members/" + editor.data.me.id, "DELETE", {}, owner.cookie)).status, 204);
+      sessionId = editorSession;
+      await until('document.body.textContent.includes("移出")', "removed browser is sent a revocation");
+      assert.doesNotMatch(await evaluate('document.body.textContent'), /甲的公共建议|断线后双方采用一致。/);
+      const rejectedRead = await evaluate(`fetch(${JSON.stringify(roomPath)}).then(r=>r.status)`);
+      assert.equal(rejectedRead, 403);
+      report.checks.push({ label: "M2 browser clears previously displayed Room content after membership revocation, and subsequent reads are denied" });
+    }
   }
   assert.deepEqual(report.exceptions, [], "browser runtime exceptions");
   await writeFile(join(output, "report.json"), JSON.stringify(report, null, 2));

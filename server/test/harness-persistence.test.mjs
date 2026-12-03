@@ -62,9 +62,9 @@ test("M0-20 Harness迁移独立版本、幂等加表，外键启用，宿主版�
   t.after(() => db.close());
   assert.equal(db.prepare("PRAGMA user_version").get().user_version, 0);
   assert.deepEqual(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'agent_%' ORDER BY name")
-    .all().map(row => row.name), ["agent_checkpoints", "agent_events", "agent_runs", "agent_steps", "agent_tool_calls"]);
+    .all().map(row => row.name), ["agent_checkpoints", "agent_events", "agent_run_queue", "agent_runs", "agent_steps", "agent_tool_calls"]);
   const ledger = db.prepare("SELECT * FROM harness_migrations").all();
-  assert.equal(migrateHarness(db), 1);
+  assert.equal(migrateHarness(db), 2);
   assert.deepEqual(db.prepare("SELECT * FROM harness_migrations").all(), ledger);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
   assert.equal(db.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
@@ -81,7 +81,7 @@ test("M0-20 迁移失败整批回滚，不覆盖同名未知表，不接受未�
   assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name IN ('agent_runs','harness_migrations')").get().n, 0);
   const future = connect();
   t.after(() => future.close());
-  future.exec("INSERT INTO harness_migrations VALUES (2,'future');");
+  future.exec("INSERT INTO harness_migrations VALUES (3,'future');");
   assert.throws(() => migrateHarness(future), /高于当前/);
   db.exec("BEGIN IMMEDIATE");
   assert.throws(() => migrateHarness(db), /不在现有事务/);

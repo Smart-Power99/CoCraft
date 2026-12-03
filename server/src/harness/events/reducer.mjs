@@ -8,7 +8,7 @@ import { HarnessEvent } from "./contracts.mjs";
 const terminal = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
 const steps = { "step.created": "PENDING", "step.started": "RUNNING", "step.completed": "COMPLETED", "step.failed": "FAILED",
   "step.denied": "DENIED", "step.cancelled": "CANCELLED", "step.unknown": "UNKNOWN" };
-const tools = { "tool.requested": "PENDING", "tool.started": "RUNNING", "tool.completed": "COMPLETED", "tool.failed": "FAILED",
+const tools = { "tool.requested": "PENDING", "tool.started": "RUNNING", "tool.receipt": "RUNNING", "tool.completed": "COMPLETED", "tool.failed": "FAILED",
   "tool.denied": "DENIED", "tool.cancelled": "CANCELLED", "tool.unknown": "UNKNOWN" };
 
 function canonical(value) {
@@ -57,7 +57,7 @@ export function reduceEvent(state, value) {
     if (event.type === "run.created") {
       if (state.status !== null || event.seq !== 1) reject("invalid_transition", state);
     } else {
-      assertRunStatusTransition({ status: state.status, traceId: state.traceId }, { status: payload.status, error: payload.error });
+      assertRunStatusTransition({ status: state.status, traceId: state.traceId, suspension: state.suspension }, { status: payload.status, error: payload.error, suspension: payload.suspension });
       if (event.type === "run.resumed" && state.status !== "SUSPENDED") reject("invalid_transition", state);
       if (event.type === "run.queued" && state.status !== "CREATED") reject("invalid_transition", state);
     }
@@ -77,6 +77,8 @@ export function reduceEvent(state, value) {
     const previous = state[entityKind][entityId];
     if (previous === undefined) {
       if (entityStatus !== "PENDING") reject("invalid_transition", state);
+    } else if (event.type === "tool.receipt") {
+      if (previous !== "RUNNING") reject("invalid_transition", state);
     } else assertEntityStatusTransition({ status: previous }, { status: entityStatus });
     next[entityKind][entityId] = entityStatus;
   } else if (event.type.startsWith("message.")) {

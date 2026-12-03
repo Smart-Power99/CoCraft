@@ -63,6 +63,9 @@ export function RoomPage({
     stoppingIds,
     stopError,
     streamingAiMessages,
+    runApi,
+    activeRuns,
+    editQuestion,
     reload,
     loadOlderMessages,
     sendMessage,
@@ -310,6 +313,8 @@ export function RoomPage({
         modelDialogue={modelDialogue}
         branchRevision={branchRevision}
         onReplyAction={modelDialogue ? replyAction : undefined}
+        onEditQuestion={runApi ? editQuestion : undefined}
+        onSelectQuestion={id => selectReply(id, "question")}
         confirmations={confirmations}
         confirmedIds={confirmedIds}
         freshConfirmed={freshConfirmed}
@@ -331,6 +336,8 @@ export function RoomPage({
         modelDialogue={modelDialogue}
         streamingAiMessages={streamingAiMessages}
         aiConcurrency={room.aiConcurrency}
+        runApi={runApi}
+        activeRuns={activeRuns}
         stoppingIds={stoppingIds}
         onStopAi={stopAi}
         onSend={sendMessage}

@@ -14,7 +14,7 @@ const wait = z.strictObject({ id: Id, checkpointVersion: Counter });
 export const Suspension = z.discriminatedUnion("reason", [
   wait.extend({ reason: z.literal("approval"), approvalId: Id, expiresAt: Timestamp }),
   wait.extend({ reason: z.literal("input"), requestId: Id }),
-  wait.extend({ reason: z.literal("external"), jobId: z.string().min(1).max(180) }),
+  wait.extend({ reason: z.literal("external"), jobId: z.string().min(1).max(180), toolCallId: Id.optional() }),
   wait.extend({ reason: z.literal("retry"), retryAt: Timestamp }),
   wait.extend({ reason: z.literal("budget"), budgetId: Id, budgetRevision: Counter, requiredUnits: z.number().positive() }),
 ]);
@@ -137,6 +137,7 @@ export const Run = z.strictObject({
   trigger: Trigger,
   rootRunId: Id,
   parentRunId: Id.nullable(),
+  retryOfRunId: Id.optional(),
   traceId: Id,
   status: RunStatus,
   suspension: Suspension.nullable(),
@@ -150,7 +151,7 @@ export const Run = z.strictObject({
   if (run.agentId !== run.definition.id || run.agentVersion !== run.definition.version) {
     ctx.addIssue({ code: "custom", path: ["definition"], message: "Agent 定义版本与快照不一致" });
   }
-  if (run.parentRunId === run.id || (run.parentRunId === null && run.rootRunId !== run.id)
+  if (run.retryOfRunId === run.id || run.parentRunId === run.id || (run.parentRunId === null && run.rootRunId !== run.id)
     || (run.parentRunId !== null && run.rootRunId === run.id)) {
     ctx.addIssue({ code: "custom", path: ["rootRunId"], message: "运行归属关系无效" });
   }
@@ -180,13 +181,55 @@ export const ToolCall = z.strictObject({
   createdAt: Timestamp, updatedAt: Timestamp,
 }).refine(call => Date.parse(call.updatedAt) >= Date.parse(call.createdAt), { message: "工具调用时间无效" });
 
+const digest = z.string().regex(/^[0-9a-f]{64}$/);
+export const LoopProgress = z.strictObject({
+  modelIndex: z.int().min(0).max(2),
+  responseRef: Id.optional(),
+  requiresLiveProtocol: z.literal(true).optional(),
+  usage: z.array(Usage).max(2),
+  outputChars: z.int().min(0).max(100_000),
+  tools: z.array(z.strictObject({
+    id: Id, slug: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/),
+    status: z.enum(["pending", "executing", "completed"]), resultRef: digest.optional(),
+  }).refine(tool => (tool.status === "completed") === Boolean(tool.resultRef))).max(64),
+}).refine(loop => new Set(loop.tools.map(tool => tool.id)).size === loop.tools.length);
+
+const completion = z.strictObject({
+  usage: Usage.nullable(),
+  refused: z.literal(true).optional(),
+  proposal: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("notes"), text: z.string().min(1).max(1500) }),
+    z.strictObject({ kind: z.literal("generate"), text: z.string().min(1).max(1500) }),
+    z.strictObject({ kind: z.literal("revise"), text: z.string().min(1).max(1500), baseId: Id, baseTitle: z.string().max(100) }),
+  ]).optional(),
+});
+export const CheckpointExecution = z.strictObject({
+  messageId: Id, stepId: Id, contextVersion: digest,
+  calls: z.int().min(0).max(2), reservedTokens: z.int().min(0).max(200_000),
+  loop: LoopProgress, completion: completion.optional(),
+});
+
 export const Checkpoint = z.strictObject({
   schemaVersion: z.literal(1), runId: Id, version: Counter, lastEventSeq: Counter,
-  phase: z.enum(["before-model", "after-model", "before-tool", "after-tool", "suspended", "streaming"]),
+  phase: z.enum(["before-model", "after-model", "before-tool", "after-tool", "executing-tools", "after-tools", "suspended", "streaming"]),
   messages: z.array(Message).max(256),
   pendingToolCallIds: z.array(Id).max(256),
+  execution: CheckpointExecution.optional(),
   createdAt: Timestamp,
-});
+}).refine(({ execution, phase }) => {
+  if (!execution) return true; // Older output and suspension checkpoints remain readable.
+  const { loop, completion, calls } = execution;
+  if (["before-model", "after-tools"].includes(phase) && calls !== loop.modelIndex) return false;
+  if (["after-model", "executing-tools"].includes(phase) && calls !== loop.modelIndex + 1) return false;
+  if (completion) return phase === "after-model" && Boolean(loop.responseRef) && loop.usage.length === calls
+    && loop.tools.every(tool => tool.status === "completed");
+  if (["after-model", "executing-tools", "after-tools"].includes(phase)) {
+    if (!loop.responseRef || !loop.tools.length) return false;
+    if (phase === "after-model") return loop.tools.every(tool => tool.status === "pending");
+    if (phase === "after-tools") return loop.tools.every(tool => tool.status === "completed");
+  }
+  return true;
+}, { message: "执行检查点与阶段不一致" });
 
 /** @typedef {z.infer<typeof AgentDefinition>} AgentDefinitionValue */
 /** @typedef {z.infer<typeof RunInput>} RunInputValue */

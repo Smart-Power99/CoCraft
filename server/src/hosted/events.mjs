@@ -1,4 +1,5 @@
 import { fail } from "./http.mjs";
+import { publicRoomMessage } from "./room-view.mjs";
 
 const connectionLimit = 6;
 const backlogLimit = 16 * 1024 * 1024;
@@ -24,6 +25,7 @@ export function createEvents(messages, auth) {
   }
 
   function detach(connection) {
+    clearTimeout(connection.pollTimer);
     remove(byRoom, connection.roomId, connection);
     remove(byUser, connection.userId, connection);
   }
@@ -33,17 +35,50 @@ export function createEvents(messages, auth) {
     connection.res.end(event);
   }
 
+  function canSend(connection) {
+    if (!auth.sessionActive(connection.idHash)) { end(connection); return false; }
+    if (connection.authorize && !connection.authorize()) {
+      end(connection, frame("revoked", { reason: "removed" }));
+      return false;
+    }
+    return true;
+  }
+
+  function register(roomId, user, idHash, res, options) {
+    if ((byUser.get(user.id)?.size ?? 0) >= connectionLimit) fail("rate_limited", "实时连接已达上限");
+    res.writeHead(200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-store", "X-Accel-Buffering": "no",
+    });
+    res.write("retry: 3000\n\n");
+    const connection = { roomId, userId: user.id, idHash, res, snapshotLengths: new Map(), ...options };
+    add(byRoom, roomId, connection);
+    add(byUser, user.id, connection);
+    res.once("close", () => detach(connection));
+    return connection;
+  }
+
   function send(connection, event) {
     const { res } = connection;
-    if (res.destroyed || res.writableEnded) return;
+    if (res.destroyed || res.writableEnded) return false;
     // The admin CLI can invalidate sessions through a separate DB connection.
-    if (!auth.sessionActive(connection.idHash)) return end(connection);
+    if (!canSend(connection)) return false;
     if (res.writableLength + Buffer.byteLength(event) > backlogLimit) {
       detach(connection);
       res.destroy();
-      return;
+      return false;
     }
     res.write(event);
+    return true;
+  }
+
+  function sendInitial(connection, snapshots, edits, auto) {
+    for (const { id, text, reasoning } of snapshots) {
+      connection.snapshotLengths.set(id, { text: text.length, reasoning: (reasoning ?? "").length });
+      send(connection, frame("snapshot", { id, text, ...(!connection.publicView && { reasoning }) }));
+    }
+    if (edits) send(connection, frame("work-edits", edits));
+    if (auto) send(connection, frame("auto", auto));
   }
 
   const heartbeat = setInterval(() => {
@@ -54,54 +89,64 @@ export function createEvents(messages, auth) {
   heartbeat.unref();
 
   return {
-    subscribe(roomId, { user, idHash }, res, after, snapshots = [], edits, branch, auto) {
-      if ((byUser.get(user.id)?.size ?? 0) >= connectionLimit) fail("rate_limited", "实时连接已达上限");
+    subscribe(roomId, { user, idHash }, res, after, snapshots = [], edits, branch, auto, options = {}) {
+      const connection = register(roomId, user, idHash, res, options);
       const replay = branch ? [] : messages.replay(roomId, after);
-      res.writeHead(200, {
-        "Content-Type": "text/event-stream; charset=utf-8",
-        "Cache-Control": "no-store", "X-Accel-Buffering": "no",
-      });
-      res.write("retry: 3000\n\n");
-      if (replay === null) return res.end(frame("reset", { reason: "too_far_behind" }));
-
-      const connection = { roomId, userId: user.id, idHash, res, snapshotLengths: new Map() };
-      add(byRoom, roomId, connection);
-      add(byUser, user.id, connection);
-      res.once("close", () => detach(connection));
+      if (replay === null) return end(connection, frame("reset", { reason: "too_far_behind" }));
       if (branch) send(connection, frame("chat-branch", branch, branch.rev));
-      // A synchronous replay and registration leaves no gap for live mutations.
       const live = new Map(snapshots.map(snapshot => [snapshot.id, snapshot]));
       for (const message of replay) {
-        send(connection, frame("message", { ...message, ...live.get(message.id) }, message.rev));
+        const current = { ...message, ...live.get(message.id) };
+        send(connection, frame("message", connection.publicView ? publicRoomMessage(current) : current, message.rev));
       }
-      for (const { id, text, reasoning } of snapshots) {
-        connection.snapshotLengths.set(id, { text: text.length, reasoning: reasoning.length });
-        send(connection, frame("snapshot", { id, text, reasoning }));
+      sendInitial(connection, snapshots, edits, auto);
+    },
+    subscribeJournal(roomId, { user, idHash }, res, after, read, snapshots, edits, auto, authorize) {
+      const connection = register(roomId, user, idHash, res, { journal: true, publicView: true, authorize });
+      function poll(initial = false) {
+        if (res.destroyed || res.writableEnded || !canSend(connection)) return;
+        let batch;
+        try { batch = read(after); }
+        catch {
+          if (canSend(connection)) end(connection, frame("reset", { reason: "room_history_unavailable" }));
+          return;
+        }
+        if (batch === null) return end(connection, frame("reset", { reason: "room_history_unavailable" }));
+        for (const event of batch) {
+          if (!send(connection, frame("room-event", event, event.seq))) return;
+          after = event.seq;
+        }
+        if (initial) sendInitial(connection, snapshots, edits, auto);
+        if (!res.writableEnded && !res.destroyed) connection.pollTimer = setTimeout(poll, 100);
       }
-      if (edits) send(connection, frame("work-edits", edits));
-      if (auto) send(connection, frame("auto", auto));
+      poll(true);
     },
     message(message, eventName = "message") {
       if (!message) return;
       const group = byRoom.get(message.roomId);
       if (!group) return;
       const event = frame(eventName, message, message.rev);
+      let publicEvent;
       for (const connection of group) {
+        if (connection.journal) continue;
         if (message.status !== "streaming") connection.snapshotLengths.delete(message.id);
-        send(connection, event);
+        if (connection.publicView) publicEvent ??= frame(eventName, publicRoomMessage(message), message.rev);
+        send(connection, connection.publicView ? publicEvent : event);
       }
     },
     branch(roomId, branch) {
       const event = frame("chat-branch", branch, branch.rev);
       for (const connection of byRoom.get(roomId) ?? []) send(connection, event);
     },
-    delta(roomId, id, field, text, offset) {
+    delta(roomId, id, field, text, offset, harness = false) {
       const event = field === "text" ? "delta" : "reasoning";
       for (const connection of byRoom.get(roomId) ?? []) {
+        if ((connection.publicView && field === "reasoning") || (connection.journal && harness)) continue;
         const known = connection.snapshotLengths.get(id)?.[field] ?? 0;
         // A snapshot may already include part of the next merged delta.
-        const remainder = text.slice(Math.max(0, known - offset));
-        if (remainder) send(connection, frame(event, { id, text: remainder }));
+        const skipped = Math.max(0, known - offset);
+        const remainder = text.slice(skipped);
+        if (remainder) send(connection, frame(event, { id, text: remainder, ...(connection.journal && { offset: offset + skipped }) }));
       }
     },
     workEdit(roomId, rootId, edit) {

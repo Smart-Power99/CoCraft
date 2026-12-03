@@ -1,17 +1,20 @@
 import {
   ApiError,
   type ChatBranch,
-  type ChatSummary,  type FileRef,
+  type ChatSummary,
+  type FileRef,
   type ImageMediaType,  type Invite,
   type InvitePreview,
   type FeedbackVote,
   type Me,
   type Member,
   type Message,
-  type ReasoningEffort,  type RoomDetail,
+  type ReasoningEffort,
+  type RoomDetail,
   type RoomAuto,
   type RoomAgentConfig,
   type RoomSnapshotResponse,
+  type RunSnapshot,
   type RoomSummary,
   type RoomNotes,
   type RoomOperation,
@@ -30,6 +33,16 @@ type RequestOptions = {
   method?: HttpMethod;
   body?: unknown;
   signal?: AbortSignal;
+};
+
+type MessageInput = {
+  clientId: string;
+  text?: string;
+  attachments?: string[];
+  askAi?: boolean;
+  skill?: string;
+  reasoningEffort?: ReasoningEffort;
+  parentId?: string | null;
 };
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -386,20 +399,34 @@ export const api = {
 
   postRoomMessage(
     id: string,
-    payload: {
-      clientId: string;
-      text?: string;
-      attachments?: string[];
-      askAi?: boolean;
-      skill?: string;
-      reasoningEffort?: ReasoningEffort;
-      parentId?: string | null;
-    },
+    payload: MessageInput,
   ): Promise<{ message: Message; aiMessage: Message | null }> {
     return request(`/api/rooms/${encodeURIComponent(id)}/messages`, {
       method: "POST",
       body: payload,
     });
+  },
+
+  submitRun(sessionId: string, input: MessageInput & { editMessageId?: string }): Promise<{
+    runId: string; aiMessageId: string; message: Message; aiMessage: Message; branch?: ChatBranch;
+  }> {
+    return request("/api/agent/runs", { method: "POST", body: { sessionId, ...input } });
+  },
+
+  getRun(runId: string, signal?: AbortSignal): Promise<{ run: RunSnapshot }> {
+    return request(`/api/agent/runs/${encodeURIComponent(runId)}`, { signal });
+  },
+
+  cancelRun(runId: string): Promise<{ run: RunSnapshot }> {
+    return request(`/api/agent/runs/${encodeURIComponent(runId)}/cancel`, { method: "POST" });
+  },
+
+  getRoomMessage(roomId: string, id: string, signal?: AbortSignal): Promise<{ message: Message }> {
+    return request(`/api/rooms/${encodeURIComponent(roomId)}/messages/${encodeURIComponent(id)}`, { signal });
+  },
+
+  selectQuestion(roomId: string, id: string): Promise<ChatBranch> {
+    return request(`/api/rooms/${encodeURIComponent(roomId)}/messages/${encodeURIComponent(id)}/select`, { method: "POST" });
   },
 
   uploadRoomImage(

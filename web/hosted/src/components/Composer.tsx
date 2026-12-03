@@ -19,6 +19,7 @@ import {
   type PendingAttachment,
   type ReasoningEffort,
   type Role,
+  type RunTask,
   type Skill,
 } from "../api/types";
 import { generateClientId } from "../lib/id";
@@ -30,7 +31,7 @@ import {
   prepareImageForUpload,
 } from "../lib/image";
 import { navigate } from "../lib/router";
-import { formatErrorMessage } from "../lib/validation";
+import { aiMention as mention, formatErrorMessage } from "../lib/validation";
 import type { SendResult } from "../state/useRoom";
 import { useApp } from "../state/AppContext";
 
@@ -61,6 +62,8 @@ type ComposerProps = {
   placeholder?: string;
   streamingAiMessages: Message[];
   aiConcurrency?: number;
+  runApi?: boolean;
+  activeRuns?: (RunTask & { question?: string })[];
   stoppingIds: ReadonlySet<string>;
   onStopAi: (messageId: string) => Promise<void>;
   onSend: (
@@ -75,7 +78,6 @@ type ComposerProps = {
 
 const MAX_LENGTH = 4000;
 const COUNT_THRESHOLD = 3600;
-const mention = /(^|[\s\p{P}\p{Script=Han}])@CoCraft[ \t]+AI(?=[\s\p{P}\p{Script=Han}]|$)[ \t，,：:]*/iu;
 const partialMention = /(^|[\s\p{P}\p{Script=Han}])@([a-z]*[ \t]*[a-z]*)$/iu;
 
 export function Composer({
@@ -89,6 +91,8 @@ export function Composer({
   placeholder,
   streamingAiMessages,
   aiConcurrency,
+  runApi = false,
+  activeRuns = [],
   stoppingIds,
   onStopAi,
   onSend,
@@ -365,7 +369,7 @@ export function Composer({
   const atConcurrencyLimit = !privateChat && activeStreamingCount >= maxConcurrency;
   let precheck = "";
   if (askAi) {
-    if (atConcurrencyLimit) precheck = `AI 正在回答 ${activeStreamingCount}/${maxConcurrency}，稍等一下`;
+    if (atConcurrencyLimit && !runApi) precheck = `AI 正在回答 ${activeStreamingCount}/${maxConcurrency}，稍等一下`;
     else if (privateChat && privateModelError) precheck = privateModelError;
     else if ((!privateChat || source === "default") && quota.used >= quota.limit) precheck = "今天的共享 AI 额度已用完。";
   }
@@ -374,7 +378,7 @@ export function Composer({
   const firstUploadError = draftAttachments.find(item => item.status === "error") ?? null;
   const allAttachmentsReady = draftAttachments.every(item => item.status === "uploaded" && item.uploaded !== null);
   const canSend = (length > 0 || (canAttach && hasAttachments)) && length <= MAX_LENGTH && !precheck
-    && !(privateChat && activeStreamingCount > 0) && (!canAttach || allAttachmentsReady)
+    && !(privateChat && activeStreamingCount > 0 && !runApi) && (!canAttach || allAttachmentsReady)
     && (!mentioned || Boolean(trimmed.replace(mention, "$1").trim()));
   const showVisionHint = askAi && hasAttachments && !me.model.vision && !precheck;
 
@@ -564,7 +568,7 @@ export function Composer({
         {length} / {MAX_LENGTH}
       </span>
     )}
-    {privateChat && singleStreaming && canStopPrivate ? (
+    {privateChat && singleStreaming && canStopPrivate && (!runApi || !canSend) ? (
       <button type="button" className="btn btn--danger-outline btn--compact personal-run__stop"
         aria-label={isStoppingPrivate ? "正在停止" : "停止生成"}
         title={modelDialogue ? (isStoppingPrivate ? "正在停止" : "停止生成") : undefined}
@@ -589,6 +593,24 @@ export function Composer({
 
   return (
     <div className="composer-wrap">
+      {privateChat && activeRuns.length > 0 && (
+        <details className="run-tasks">
+          <summary>运行中任务（{activeRuns.length}）</summary>
+          <ul>
+            {activeRuns.map((run, index) => {
+              const queued = run.status === "QUEUED" || run.status === "CREATED";
+              const label = queued ? "排队中" : run.status === "SUSPENDED" ? "等待恢复"
+                : run.status === "CANCELLING" ? "正在停止" : "正在生成";
+              const stopping = stoppingIds.has(run.aiMessageId) || run.status === "CANCELLING";
+              return <li key={run.runId}>
+                <span className="run-tasks__label" title={run.question}>{index + 1}. {label}{run.question && ` · ${run.question}`}</span>
+                <button type="button" className="btn-link btn-link--compact" aria-label={`${queued ? "取消排队" : "停止任务"} ${index + 1}`}
+                  disabled={stopping} onClick={() => void onStopAi(run.aiMessageId)}>{queued ? "取消排队" : "停止任务"}</button>
+              </li>;
+            })}
+          </ul>
+        </details>
+      )}
       {activeStreamingCount > 0 && !privateChat && (
         <div className="ai-status-bar" role="status">
           <div className="ai-status-bar__inner">

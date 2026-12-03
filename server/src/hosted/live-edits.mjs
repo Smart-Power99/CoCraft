@@ -79,6 +79,9 @@ export function createLiveEdits(db, events) {
       Object.assign(edit, next, { text, revision, author: user.nickname });
       if (changed) events.workEdit(roomId, edit.rootId, status(edit));
     },
+    revokeWriter(roomId, userId) {
+      for (const edit of leases.values()) if (edit.roomId === roomId && edit.userId === userId) end(edit);
+    },
     get: owned,
     end,
     close() { clearInterval(timer); },

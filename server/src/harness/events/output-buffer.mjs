@@ -8,12 +8,12 @@ export const OutputBufferOptions = z.strictObject({
 
 /** Coalesce output, and advance committed offsets only after the injected transaction succeeds.
  * No observer receives model memory or uncommitted text. */
-export function createOutputBuffer({ readOutput, commitDelta, onFailure, options = {} }) {
+export function createOutputBuffer({ readOutput, commitDelta, onFailure, options = {}, initial = { text: "", summary: "" } }) {
   const parsed = OutputBufferOptions.safeParse(options);
   if (!parsed.success || typeof readOutput !== "function" || typeof commitDelta !== "function"
     || typeof onFailure !== "function") throw new HarnessError("invalid_input");
   const { intervalMs, maxBytes } = parsed.data;
-  const committed = { text: "", summary: "" };
+  const committed = { ...initial };
   let timer, failure, closed = false, tail = Promise.resolve();
   function flush() {
     clearTimeout(timer); timer = undefined;
@@ -32,6 +32,7 @@ export function createOutputBuffer({ readOutput, commitDelta, onFailure, options
     return result;
   }
   return {
+    flush,
     async append() {
       if (failure) throw failure;
       if (closed) throw new HarnessError("invalid_transition");

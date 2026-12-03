@@ -1,14 +1,20 @@
+import { createHmac } from "node:crypto";
+import { Checkpoint, Step, ToolCall } from "../harness/schemas/contracts.mjs";
+import { recoveryAction, recordRecoveredAttempt, settleInterrupted } from "../harness/core/recovery.mjs";
 import { createRunManager } from "../harness/core/run-manager.mjs";
 import { createRunExecution } from "../harness/core/run-execution.mjs";
+import { transitionRun } from "../harness/core/state-machine.mjs";
 import { HarnessError } from "../harness/core/errors.mjs";
 import { persistenceGuard } from "../harness/core/persistence-policy.mjs";
 import { createSQLiteRepositories } from "../harness/persistence/sqlite.mjs";
+import { createSQLiteQueue, ownsLease } from "../harness/persistence/queue.mjs";
 import { migrateHarness } from "../harness/persistence/migrations.mjs";
 import { createCommittedReader } from "../harness/events/committed-reader.mjs";
 import { createHostedRunAdapter } from "../harness/events/legacy-adapters.mjs";
 import { executeSkillLoop } from "../harness/models/ai-sdk-adapter.mjs";
 import { imagePart, actionMarker } from "../harness/context/hosted-context.mjs";
 import { observePersonalResponse } from "./model-observation.mjs";
+import { createRunWorker } from "./run-worker.mjs";
 import { requireWriter } from "./rooms.mjs";
 import { transaction } from "./db.mjs";
 import { z } from "zod";
@@ -23,32 +29,102 @@ const proposalSchema = z.discriminatedUnion("kind", [
 
 // Synchronous history/SSE snapshots read only committed state, including when the flag is off.
 // The application has already authorized the business message's room before calling this.
-export function persistedOutput(db, message) {
+export function persistedOutput(db, message, knownRun) {
   if (message.data?.execution !== "harness") return null;
-  const row = db.prepare("SELECT data FROM agent_runs WHERE session_id=? AND client_request_id=?").get(message.roomId, message.id);
-  if (!row) return { text: "", reasoning: "", reasoningMs: null, run: null };
-  const run = JSON.parse(row.data);
-  const saved = db.prepare("SELECT data FROM agent_checkpoints WHERE run_id=? ORDER BY version DESC LIMIT 1").get(run.id);
-  const body = saved ? JSON.parse(saved.data).messages[0] : null;
+  const row = !knownRun && db.prepare("SELECT data FROM agent_runs WHERE session_id=? AND client_request_id=?").get(message.roomId, message.id);
+  if (!knownRun && !row) return { text: "", reasoning: "", reasoningMs: null, run: null };
+  const run = knownRun ?? JSON.parse(row.data);
+  const saved = db.prepare("SELECT data FROM agent_checkpoints WHERE run_id=? AND last_event_seq<=? ORDER BY version DESC LIMIT 1").get(run.id, run.lastEventSeq);
+  const checkpoint = saved ? JSON.parse(saved.data) : null;
+  const body = checkpoint?.messages[0];
   return { text: body?.text ?? "", reasoning: body?.parts?.filter(p => p.type === "reasoning-summary").map(p => p.text).join("") ?? "",
-    reasoningMs: null, run };
+    reasoningMs: null, run, checkpoint };
 }
 
-/** Hosted application adapter. SDK remains the only tool loop; no worker or automatic retry. */
-export function createHostedRuntime({ db, config, rooms, messages, models, events, skills, storage, prompt }) {
+/** Hosted application adapter for Run admission and worker execution. */
+export function createHostedRuntime({ db, config, rooms, messages, models, events, skills, storage, prompt, legacyCount }) {
   migrateHarness(db);
+  const worker = createRunWorker({ config, legacyCount });
   const readUser = db.prepare("SELECT * FROM users WHERE id=?");
   const fileById = db.prepare("SELECT * FROM files WHERE id=? AND room_id=? AND message_id IS NOT NULL AND state='ready'");
+  const runStatus = db.prepare("SELECT status,last_event_seq FROM agent_runs WHERE id=?");
   const activeSecrets = settings => [settings.apiKey, config.secret, config.storage?.secretKey, config.storage?.accessKey].filter(Boolean);
 
+  async function failUnclaimed(run, code) {
+    if (run?.status !== "QUEUED") return;
+    // Failure cleanup can settle a never-started task after membership is revoked.
+    const pending = db.prepare("SELECT attempt FROM agent_run_queue WHERE run_id=?").get(run.id);
+    if (pending?.attempt !== 0) return;
+    const repo = createSQLiteRepositories(db, { authorize: access => access.runId === run.id && access.action === "commit" });
+    const next = transitionRun(run, { type: "fail", expectedVersion: run.version, code }, { now: new Date().toISOString() });
+    try {
+      await repo.runs.commit(next, run.version, { schemaVersion: 1, id: crypto.randomUUID(), runId: run.id,
+        actorId: run.actorId, scope: run.input.scope, traceId: run.traceId, seq: run.lastEventSeq + 1,
+        timestamp: next.updatedAt, type: "run.failed", payload: { status: "FAILED", error: next.error } });
+    } catch (error) { if (error.code !== "conflict") throw error; }
+  }
+
+  const abandoned = db.prepare(`SELECT r.id, r.session_id, r.client_request_id FROM agent_runs r
+    LEFT JOIN agent_run_queue q ON q.run_id=r.id
+    WHERE r.status IN ('CREATED','RUNNING','CANCELLING') OR (r.status='QUEUED' AND q.attempt>0)`);
+  const pendingEffect = db.prepare(`SELECT data FROM agent_tool_calls WHERE run_id=? AND status IN ('RUNNING','UNKNOWN')
+    AND coalesce(json_extract(data,'$.externalJobId'),json_extract(data,'$.idempotencyKey')) IS NOT NULL ORDER BY id LIMIT 1`);
+  async function settleBoundRun(record, runId, error, currentLease) {
+    const saved = persistedOutput(db, record);
+    const run = saved?.run;
+    if (!run || run.id !== runId || terminal.has(run.status) || run.status === "SUSPENDED"
+      || run.actorId !== record.author?.id || run.trigger.messageId !== record.replyTo) return null;
+    const policy = { authorize: access => access.runId === runId && access.scope.sessionId === record.roomId };
+    const queue = createSQLiteQueue(db, policy);
+    const existing = queue.get(runId);
+    if (run.status === "QUEUED" && !existing?.attempt) return null;
+    // A cleanup lease invalidates the prior writer without counting as a model attempt.
+    const held = currentLease ?? (existing?.attempt > 0
+      ? queue.claimInterrupted({ owner: `settle:${process.pid}:${crypto.randomUUID()}`, runId, expectedVersion: run.version }) : null);
+    if (existing?.attempt > 0 && !held) return null;
+    const repo = createSQLiteRepositories(db, { ...policy, lease: () => held });
+    const fresh = await repo.runs.get({ runId });
+    if (!fresh || terminal.has(fresh.status) || fresh.status === "SUSPENDED") return null;
+    const checkpoint = await repo.checkpoints.get({ runId });
+    const stepRow = db.prepare("SELECT data FROM agent_steps WHERE run_id=? AND status IN ('PENDING','RUNNING') ORDER BY step_index DESC LIMIT 1").get(runId);
+    const effectRow = pendingEffect.get(runId);
+    try {
+      return await settleInterrupted(repo.runs, { run: fresh, checkpoint, attempt: held?.attempt ?? existing?.attempt ?? 0, error: error === "cancelled" ? "interrupted" : error,
+        step: stepRow && Step.parse(JSON.parse(stepRow.data)), effect: effectRow && ToolCall.parse(JSON.parse(effectRow.data)) });
+    } catch (cause) { if (cause.code === "conflict") return null; throw cause; }
+  }
+
   return {
+    wake: worker.wake,
+    close: worker.close,
+    failUnclaimed,
+    orphanCandidates() { return abandoned.all(); },
+    settleBoundRun,
+    findRecovery(record) {
+      const saved = persistedOutput(db, record);
+      const run = saved?.run;
+      if (run?.status !== "RUNNING" || run.actorId !== record.author?.id || run.trigger.messageId !== record.replyTo) return null;
+      if (!saved.checkpoint || pendingEffect.get(run.id)) return null;
+      const checkpoint = Checkpoint.parse(saved.checkpoint);
+      const action = recoveryAction(checkpoint);
+      if (!action || checkpoint.lastEventSeq !== run.lastEventSeq) return null;
+      const row = db.prepare("SELECT data FROM agent_steps WHERE run_id=? AND id=?").get(run.id, checkpoint.execution.stepId);
+      if (!row) return null;
+      const step = Step.parse(JSON.parse(row.data));
+      if (step.status !== "RUNNING" && !(step.status === "COMPLETED" && action === "finalize")) return null;
+      return { run, checkpoint, step, action };
+    },
     validateInput(text, settings) { persistenceGuard(activeSecrets(settings))(text); },
-    async run(job, room, trigger, assistant, settings) {
+    async run(job, room, trigger, assistant, settings, restore, retryOfRunId) {
       const principal = { actorId: assistant.author.id };
-      let adapter, execution, runId, publishing = Promise.resolve(), cancelling;
-      let proposal;
+      let adapter, execution, runId, heldLease, heartbeat, publishing = Promise.resolve(), cancelling;
+      let proposal = restore?.checkpoint.execution?.completion?.proposal;
+      let completedLoop;
       const observation = { pending: [], refusal: "", filtered: false };
       const data = { ...assistant.data };
+      if (restore?.checkpoint.execution?.completion?.refused) data.guardrail = "refused";
+      const reportedReasoning = restore?.checkpoint.execution?.completion?.usage?.reasoningTokens;
+      if (reportedReasoning !== undefined) data.reasoningTokens = reportedReasoning;
       const authorize = (actorId, write = false) => {
         try {
           if (!readUser.get(actorId)) throw new Error();
@@ -61,8 +137,13 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
       const secrets = activeSecrets(settings);
       const inspect = persistenceGuard(secrets);
       const repo = createSQLiteRepositories(db, {
-        secrets,
+        secrets, lease: () => heldLease,
         authorize: access => {
+          if (access.action === "retry-source") {
+            if (access.runId !== retryOfRunId || access.scope.sessionId !== room.id) return false;
+            try { return access.actorId === principal.actorId || authorize(principal.actorId, true).role === "owner"; }
+            catch { return false; }
+          }
           if (access.actorId !== principal.actorId || access.scope.sessionId !== room.id
             || access.scope.visibility !== (room.private_chat ? "private" : "room")
             || access.scope.roomId !== (room.private_chat ? undefined : room.id)) return false;
@@ -70,46 +151,60 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
           catch { return false; }
         },
       });
+      function assertLease() {
+        if (!ownsLease(db, runId, heldLease)) throw new HarnessError("conflict");
+      }
       const projectMessage = ({ run, projection }) => transaction(db, () => {
         authorize(principal.actorId);
         const record = messages.get(room.id, assistant.id);
         if (!record || record.replyTo !== trigger.id || record.author?.id !== principal.actorId) throw new HarnessError("forbidden");
         if (!terminal.has(run.status) || record.status !== "streaming") return record;
+        const latest = persistedOutput(db, record);
+        if (latest?.run?.version !== run.version) throw new HarnessError("conflict");
+        if (heldLease) assertLease();
+        else if (db.prepare("SELECT attempt FROM agent_run_queue WHERE run_id=?").get(runId)?.attempt > 0) throw new HarnessError("conflict");
         const output = projection.messages[0];
         data.runStatus = run.status;
-        data.executionMetrics = job.metrics.finish(run.status === "COMPLETED");
+        if (!restore) data.executionMetrics = job.metrics.finish(run.status === "COMPLETED");
         inspect(data);
-        if (proposal) inspect(proposal);
+        const committedProposal = latest.checkpoint?.execution?.completion?.proposal;
+        if (committedProposal) inspect(committedProposal);
         const final = messages.finish(room.id, assistant.id, {
           status: { COMPLETED: "done", FAILED: "failed", CANCELLED: "stopped" }[run.status],
           text: output?.body.text ?? "", reasoning: output?.reasoningSummary ?? "",
           error: run.error ? { code: run.error.code, message: run.error.userMessage } : null,
-          stoppedBy: projection.cancelledBy, data: { ...data, ...(proposal && { proposal }) },
+          stoppedBy: projection.cancelledBy, data: { ...data, ...(committedProposal && run.status === "COMPLETED" && { proposal: committedProposal }) },
         });
-        models.settle(assistant.id, run.status === "FAILED");
+        models.settle(assistant.id, run.status === "FAILED" || (run.status === "CANCELLED" && !heldLease));
         return final;
       });
       let sentText = 0, sentReasoning = 0;
       const publish = () => {
         const next = publishing.then(async () => {
           const run = await repo.runs.get({ runId });
+          if (heldLease) assertLease();
+          if (!heldLease && run.status !== "QUEUED" && !terminal.has(run.status)) return;
           if (!terminal.has(run.status) && data.runStatus !== run.status) {
             authorize(principal.actorId);
             data.runStatus = run.status;
-            events.message(transaction(db, () => messages.updateData(room.id, assistant.id, data)));
+            events.message(transaction(db, () => {
+              if (heldLease) assertLease();
+              return messages.updateData(room.id, assistant.id, data);
+            }));
           }
           const batch = await adapter.read(principal);
+          if (heldLease) assertLease();
           for (const frame of batch.frames) {
             if (frame.event === "message") events.message(frame.data);
             else if (frame.event === "snapshot") {
               for (const field of ["text", "reasoning"]) {
                 const text = frame.data[field];
-                if (text) events.delta(room.id, assistant.id, field, text, 0);
+                if (text) events.delta(room.id, assistant.id, field, text, 0, true);
                 if (field === "text") sentText = text.length; else sentReasoning = text.length;
               }
             } else {
               const field = frame.event === "delta" ? "text" : "reasoning";
-              events.delta(room.id, assistant.id, field, frame.data.text, field === "text" ? sentText : sentReasoning);
+              events.delta(room.id, assistant.id, field, frame.data.text, field === "text" ? sentText : sentReasoning, true);
               if (field === "text") sentText += frame.data.text.length; else sentReasoning += frame.data.text.length;
             }
           }
@@ -126,14 +221,10 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
           catch (error) { if (error.code !== "conflict" || attempts === 7) throw error; }
         }
       };
-      const onAbort = () => {
-        if (job.interrupted) return;
-        cancelling ??= cancel(); void cancelling.catch(() => {});
-      };
       try {
         authorize(principal.actorId, true);
-        const { request, works = [] } = await prompt(authorize(principal.actorId, true), trigger,
-          { ...settings, options: {} }, false, job.controller.signal, true);
+        const { request, works = [] } = restore?.action === "finalize" ? { request: { system: restore.run.definition.systemPrompt } }
+          : await prompt(authorize(principal.actorId, true), trigger, { ...settings, options: {} }, false, job.controller.signal, true);
         const assembledRoom = authorize(principal.actorId, true);
         const disabled = JSON.parse(readUser.get(principal.actorId).disabled_skills);
         const selectedSkills = settings.groupAi ? new Map() : new Map([...skills].filter(([slug]) => !disabled.includes(slug)));
@@ -147,11 +238,16 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
         const manager = createRunManager({ runs: repo.runs, authorize: permit, readDefinition: async () => definition });
         const scope = room.private_chat ? { sessionId: room.id, visibility: "private" }
           : { sessionId: room.id, roomId: room.id, visibility: "room", roomContextRevision: assembledRoom.seq };
-        const run = await manager.submit({ definition, trigger: { kind: settings.groupAi ? "room-mention" : "chat", messageId: trigger.id },
+        const run = restore?.run ?? await manager.submit({ definition, ...(retryOfRunId && { retryOfRunId }), trigger: { kind: settings.groupAi ? "room-mention" : "chat", messageId: trigger.id },
           input: { clientRequestId: assistant.id, scope, message: { text: trigger.text,
             parts: [...(trigger.text ? [{ type: "text", text: trigger.text }] : []),
               ...trigger.attachments.map(file => ({ type: "image", fileId: file.id, mediaType: file.mediaType }))] } } }, principal);
         runId = run.id;
+        data.runId = runId;
+        const queue = createSQLiteQueue(db, { authorize: access => {
+          if (access.actorId !== principal.actorId || access.scope.sessionId !== room.id) return false;
+          try { authorize(principal.actorId, true); return true; } catch { return false; }
+        } });
         const reader = createCommittedReader({ ...repo, authorize: async identity => { authorize(identity.actorId); } });
         adapter = createHostedRunAdapter({ reader, runId, messageId: assistant.id, projectMessage });
         const runs = { ...repo.runs, commit: async (...args) => {
@@ -160,6 +256,9 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
           return saved;
         } };
         execution = createRunExecution({ runs, checkpoints: repo.checkpoints,
+          readCompletion: () => ({ loop: completedLoop, metadata: {
+            ...(proposal && { proposal }), ...(data.guardrail === "refused" && { refused: true }),
+          } }),
           validateOutput: ({ text }) => { if (!text.trim() && !proposal) throw new HarnessError("model_error"); },
           authorize: async (identity, action, current) => {
             const member = authorize(identity.actorId, true);
@@ -179,7 +278,11 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
               job.metrics.token();
               authorize(principal.actorId, true);
               if (outputMarked) return;
-              models.markOutput(assistant.id);
+              transaction(db, () => {
+                assertLease();
+                if (!['RUNNING', 'CANCELLING'].includes(runStatus.get(runId)?.status)) throw new HarnessError("conflict");
+                models.markOutput(assistant.id);
+              });
               outputMarked = true;
             };
             const connection = { ...settings, api: settings.groupAi ? "openai-compatible" : "openai-chat" };
@@ -188,14 +291,22 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
               markOutput();
               if (!data.reasoningStarted) {
                 data.reasoningStarted = true;
-                events.message(transaction(db, () => messages.updateData(room.id, assistant.id, data)));
+                events.message(transaction(db, () => { assertLease(); return messages.updateData(room.id, assistant.id, data); }));
               }
             });
-            const rawMessages = request.messages ?? [{ role: "user", content: request.prompt }];
+            // The accepted branch is fixed by trigger.id. Re-read its committed parents after waiting.
+            const currentRequest = room.private_chat ? (await prompt(authorize(principal.actorId, true), trigger,
+              { ...settings, options: {} }, false, controls.signal, true)).request : request;
+            const rawMessages = currentRequest.messages ?? [{ role: "user", content: currentRequest.prompt }];
             const modelMessages = [{ role: "system", parts: [{ type: "text", text: request.system }] },
               ...rawMessages.map(message => ({ role: message.role, parts: typeof message.content === "string"
                 ? [{ type: "text", text: message.content }]
                 : message.content.map(part => part.type === "image" ? { type: "image", fileId: part.image } : part) }))];
+            const contextVersion = createHmac("sha256", config.secret).update(JSON.stringify({ model, modelMessages,
+              settings: [settings.baseURL, settings.apiKey, settings.skill, Boolean(settings.usage), Boolean(settings.groupAi)],
+              skills: [...selectedSkills.entries()].sort(([a], [b]) => a.localeCompare(b)),
+            })).digest("hex");
+            if (restore && restore.checkpoint.execution.contextVersion !== contextVersion) throw new HarnessError("resume_not_ready");
             let tail = "", marked = false;
             for await (const chunk of executeSkillLoop({ runId, stepId: controls.stepId, model, messages: modelMessages }, {
               connection, signal: AbortSignal.any([controls.signal, job.controller.signal]),
@@ -209,6 +320,8 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
                 return { bytes: part.image, mediaType: part.mediaType };
               },
             }, { skills: selectedSkills, skill: settings.groupAi ? "none" : settings.skill,
+              restore: restore?.checkpoint, boundary: (phase, loop) => controls.boundary(phase, contextVersion, loop),
+              onComplete: loop => { completedLoop = loop; },
               authorize: async () => { authorize(principal.actorId, true); } })) {
               if (chunk.type === "text-delta") { markOutput(); job.metrics.text(); }
               if (chunk.type === "usage") job.metrics.usage(chunk.usage);
@@ -253,26 +366,55 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
             }
           },
         });
-        job.cancel = () => { cancelling ??= cancel(); return cancelling; };
-        job.controller.signal.addEventListener("abort", onAbort, { once: true });
+        job.wake = () => { execution.wake(runId); worker.wake(); };
+        job.cancel = async () => {
+          cancelling ??= cancel();
+          try { return await cancelling; }
+          finally { cancelling = undefined; job.wake(); }
+        };
         await publish();
-        if (job.controller.signal.aborted) {
-          if (job.interrupted) throw new HarnessError("interrupted");
-          await cancel(); return;
+        job.admission?.resolve(runId);
+        const owner = `hosted:${process.pid}:${globalThis.crypto.randomUUID()}`;
+        heldLease = await worker.wait({ runId, actorId: principal.actorId, roomId: room.id, order: job.order,
+          isPending: () => {
+            const current = runStatus.get(runId);
+            return restore ? current?.status === "RUNNING" && current.last_event_seq === restore.checkpoint.lastEventSeq
+              : current?.status === "QUEUED";
+          },
+          authorize: () => authorize(principal.actorId, true),
+          claim: limits => queue.claim({ owner, runId, ...(restore && { checkpointVersion: restore.checkpoint.version }) }, limits) });
+        if (heldLease) {
+          const leaseIdentity = { runId, owner, fencingToken: heldLease.fencingToken };
+          heartbeat = setInterval(() => {
+            try { heldLease = queue.renew(leaseIdentity); }
+            catch { job.interrupted = true; job.controller.abort(new HarnessError("interrupted")); }
+          }, 5000);
+          heartbeat.unref();
+          if ((await repo.runs.get({ runId })).status === (restore ? "RUNNING" : "QUEUED")) {
+            if (restore) {
+              const current = await repo.runs.get({ runId });
+              restore = { ...restore, checkpoint: await recordRecoveredAttempt(runs, current, restore.checkpoint, heldLease.attempt - 1) };
+            }
+            await execution.executeRun({ runId }, principal, restore);
+          }
         }
-        if (run.status === "QUEUED") await execution.executeRun({ runId }, principal);
-        else if (terminal.has(run.status)) await publish();
-        else throw new HarnessError("conflict");
-        if (cancelling) await cancelling;
+        await publish();
       } catch (cause) {
         // Security/storage cleanup publishes only already committed text, never late model memory.
+        job.admission?.reject(cause);
         const error = job.interrupted ? new HarnessError("interrupted") : cause instanceof HarnessError ? cause : new HarnessError("internal_error");
+        if ((restore && !heldLease) || (heldLease && !ownsLease(db, runId, heldLease))) return;
         const current = messages.get(room.id, assistant.id);
         if (current?.status === "streaming") {
+          if (heldLease) await settleBoundRun(current, runId, error.code, heldLease);
+          else await failUnclaimed(persistedOutput(db, current)?.run, error.code);
+          if (heldLease && !ownsLease(db, runId, heldLease)) return;
           data.executionMetrics = job.metrics.finish();
           const saved = persistedOutput(db, current);
           const final = transaction(db, () => {
+            if (heldLease) assertLease();
             const status = saved?.run?.status;
+            if (status === "SUSPENDED") return messages.updateData(room.id, assistant.id, { ...data, runStatus: status });
             const cancelledBy = status === "CANCELLED" && db.prepare(`SELECT json_extract(data,'$.payload.cancelledBy') AS actor
               FROM agent_events WHERE run_id=? AND type IN ('run.cancelling','run.cancelled')
               AND json_extract(data,'$.payload.cancelledBy') IS NOT NULL ORDER BY seq DESC LIMIT 1`).get(saved.run.id)?.actor;
@@ -288,7 +430,8 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
         }
         console.error(`Hosted Runtime 未完成：${error.code}`);
       } finally {
-        job.controller.signal.removeEventListener("abort", onAbort);
+        clearInterval(heartbeat);
+        if (heldLease) worker.release(runId);
         await Promise.all(observation.pending);
         await publishing;
       }

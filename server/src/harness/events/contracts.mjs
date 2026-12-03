@@ -13,7 +13,7 @@ const runStatuses = {
   "run.completed": "COMPLETED", "run.failed": "FAILED", "run.cancelled": "CANCELLED",
 };
 const toolStatuses = {
-  "tool.requested": "PENDING", "tool.started": "RUNNING", "tool.completed": "COMPLETED",
+  "tool.requested": "PENDING", "tool.started": "RUNNING", "tool.receipt": "RUNNING", "tool.completed": "COMPLETED",
   "tool.failed": "FAILED", "tool.denied": "DENIED", "tool.cancelled": "CANCELLED", "tool.unknown": "UNKNOWN",
 };
 
@@ -35,7 +35,7 @@ export const HarnessEvent = z.discriminatedUnion("type", [
   }),
   envelope.extend({ type: z.literal("message.completed"), payload: z.strictObject({ messageId: Id, message: Message }) }),
   envelope.extend({
-    type: z.enum(["tool.requested", "tool.started", "tool.completed", "tool.failed", "tool.denied", "tool.cancelled", "tool.unknown"]),
+    type: z.enum(["tool.requested", "tool.started", "tool.receipt", "tool.completed", "tool.failed", "tool.denied", "tool.cancelled", "tool.unknown"]),
     payload: z.strictObject({ toolCallId: Id, status: ToolCallStatus }),
   }),
   envelope.extend({
@@ -44,6 +44,10 @@ export const HarnessEvent = z.discriminatedUnion("type", [
   }),
   envelope.extend({ type: z.enum(["context.built", "context.compacted"]), payload: z.strictObject({ messageCount: Counter }) }),
   envelope.extend({ type: z.enum(["artifact.created", "artifact.updated"]), payload: z.strictObject({ artifactId: Id, versionId: Id }) }),
+  envelope.extend({ type: z.literal("attempt.interrupted"), payload: z.strictObject({
+    attempt: Counter, phase: z.enum(["before-model", "after-model", "executing-tools", "after-tools", "streaming", "unknown"]),
+    modelIndex: Counter.optional(), disposition: z.enum(["resume", "fail", "verify-effect"]),
+  }) }),
   envelope.extend({ type: z.literal("checkpoint.saved"), payload: z.strictObject({ version: Counter, lastEventSeq: Counter }) }),
   envelope.extend({ type: z.literal("usage.updated"), payload: z.strictObject({ usage: Usage }) }),
 ]).superRefine((event, ctx) => {

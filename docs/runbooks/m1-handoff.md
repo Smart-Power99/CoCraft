@@ -20,7 +20,7 @@ M0已按v2清单原阶段范围完成，G0证据在[最终验收](../validation/
 
 CoCraft是受《我的世界》创造模式和Git启发的多人AI共创沙盒。共享建造、权限、公共状态、版本和贡献始终是约束，不能退化为个人聊天加分享，也不以堆叠Agent框架代替双人纵向验证。
 
-实际开发副本位于harness的`worktrees/cocraft-m0`，远端Smart-Power99/CoCraft；harness根不是Git仓库。原`repos/we-family`及`worktrees/cocraft-main`有其他未提交内容，不覆盖、不重置、不从中混入功能。M1先核对实际状态、fetch最新main，再从最新main建立专用分支；不要把原M0基线f3e8c63误作合并后的起点。
+实际开发副本位于harness的`worktrees/cocraft-m0`，远端Smart-Power99/CoCraft；harness根不是Git仓库。原`repos/CoCraft`及`worktrees/cocraft-main`有其他未提交内容，不覆盖、不重置、不从中混入功能。（2026-12-03 注：repos/CoCraft 时名 repos/we-family，其未提交 rooms 改动当日已按用户指示丢弃，main 干净=8b3c52a；cocraft-main 仍有未提交内容。）M1先核对实际状态、fetch最新main，再从最新main建立专用分支；不要把原M0基线f3e8c63误作合并后的起点。
 
 ## 必须先读
 

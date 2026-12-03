@@ -7,7 +7,7 @@ const runTransitions = {
   QUEUED: { start: "RUNNING", fail: "FAILED", cancel: "CANCELLED" },
   RUNNING: { suspend: "SUSPENDED", cancel: "CANCELLING", complete: "COMPLETED", fail: "FAILED" },
   SUSPENDED: { resume: "QUEUED", fail: "FAILED", cancel: "CANCELLED" },
-  CANCELLING: { cancelled: "CANCELLED", fail: "FAILED" },
+  CANCELLING: { cancelled: "CANCELLED", fail: "FAILED", suspend: "SUSPENDED" },
   COMPLETED: {}, FAILED: {}, CANCELLED: {},
 };
 
@@ -22,7 +22,9 @@ const entityTransitions = {
 // Storage reuses the same graph; evidence/authorization still belongs to command handling.
 export function assertRunStatusTransition(current, next) {
   if (!Object.values(runTransitions[current.status]).includes(next.status)
-    || (current.status === "CANCELLING" && next.status === "FAILED" && next.error?.code !== "cancellation_failed")) {
+    || (current.status === "CANCELLING" && next.status === "FAILED" && next.error?.code !== "cancellation_failed")
+    || (current.status === "CANCELLING" && next.status === "SUSPENDED" && next.suspension?.reason !== "external")
+    || (current.status === "SUSPENDED" && current.suspension?.toolCallId && next.status === "CANCELLED")) {
     throw new HarnessError("invalid_transition", { traceId: current.traceId });
   }
 }
@@ -74,7 +76,7 @@ function resumeFailure(run, command, context) {
       if (proof.requestId !== wait.requestId || !command.input) throw new HarnessError("resume_not_ready", { traceId: run.traceId });
       return null;
     case "external":
-      if (proof.jobId !== wait.jobId) throw new HarnessError("resume_not_ready", { traceId: run.traceId });
+      if (proof.jobId !== wait.jobId || (wait.toolCallId && proof.toolCallId !== wait.toolCallId)) throw new HarnessError("resume_not_ready", { traceId: run.traceId });
       return proof.outcome === "failed" ? "external_failed" : null;
     case "budget":
       if (proof.budgetId !== wait.budgetId) throw new HarnessError("resume_not_ready", { traceId: run.traceId });
@@ -96,6 +98,7 @@ export function transitionRun(current, command, context) {
   command = parse(RunCommand, command, run.traceId);
   context = parse(RunTransitionContext, context, run.traceId);
   checkVersion(run, command, context.now, run.traceId);
+  if (command.type === "cancel" && run.suspension?.reason === "external" && run.suspension.toolCallId) throw new HarnessError("resume_not_ready");
   let status = runTransitions[run.status][command.type];
   if (!status) throw new HarnessError("invalid_transition", { traceId: run.traceId });
   let failure = command.type === "fail" ? command.code : null;
@@ -105,6 +108,7 @@ export function transitionRun(current, command, context) {
   let suspension = null;
   if (command.type === "suspend") {
     suspension = command.suspension;
+    if (run.status === "CANCELLING" && suspension.reason !== "external") throw new HarnessError("invalid_transition");
     checkpointFor(run, suspension, context);
     if (suspension.reason === "approval" && Date.parse(suspension.expiresAt) <= Date.parse(context.now)) {
       throw new HarnessError("invalid_input", { traceId: run.traceId });

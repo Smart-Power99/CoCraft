@@ -12,6 +12,7 @@ import { sendError } from "./http.mjs";
 import { createInvites } from "./invites.mjs";
 import { createMessages } from "./messages.mjs";
 import { createModels } from "./models.mjs";
+import { createRoomJournal } from "./room-journal.mjs";
 import { createRooms } from "./rooms.mjs";
 import { createRoomContent } from "./room-content.mjs";
 import { createRoutes } from "./routes.mjs";
@@ -43,9 +44,10 @@ export async function startHosted(config, log = console.log) {
     events = createEvents(messages, auth);
     autoSummary = createAutoSummary({ db, config, messages, models, events });
     ai = createAi({ db, config, rooms, messages, models, events, skills, storage, notifyAuto: autoSummary.notify });
+    const roomJournal = config.harnessEnabled ? createRoomJournal(db) : null;
     await ai.recover();
     content = createRoomContent({ db, rooms, messages, events, ai });
-    const route = createRoutes({ auth, models, skills, rooms, invites, messages, events, ai, content, files, config, signal, autoSummary });
+    const route = createRoutes({ db, auth, models, skills, rooms, invites, messages, events, ai, content, files, config, signal, autoSummary, roomJournal });
     const server = createServer((req, res) => {
       const handling = route(req, res).catch(error => sendError(res, error));
       pending.add(handling);

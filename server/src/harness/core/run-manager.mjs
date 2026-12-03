@@ -25,7 +25,7 @@ export function createRunManager({ runs, authorize, readDefinition }) {
         const command = Submission.safeParse(raw);
         const principal = Principal.safeParse(identity);
         if (!command.success || !principal.success) throw new HarnessError("invalid_input");
-        const { input, trigger, parentRunId } = command.data;
+        const { input, trigger, parentRunId, retryOfRunId } = command.data;
         await permit(principal.data, input.scope);
         const { id, version } = command.data.definition;
         const definition = AgentDefinition.safeParse(await readDefinition({ id, version }, principal.data, input.scope));
@@ -33,7 +33,7 @@ export function createRunManager({ runs, authorize, readDefinition }) {
         if (definition.data.id !== id || definition.data.version !== version) throw new HarnessError("conflict");
         const parent = parentRunId ? await runs.get({ runId: parentRunId }) : undefined;
         if (parentRunId && !parent) throw new HarnessError("not_found");
-        const proposed = createRun(input, definition.data, { actorId: principal.data.actorId, trigger, parent });
+        const proposed = createRun(input, definition.data, { actorId: principal.data.actorId, trigger, parent, retryOfRunId });
         await permit(principal.data, input.scope);
         const created = await runs.create(proposed);
         const current = created.run;

@@ -390,3 +390,21 @@
     animation: none;
   }
 }
+
+.question-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.question-actions form {
+  width: min(100%, 36rem);
+}
+
+.question-actions form > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
