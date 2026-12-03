@@ -54,7 +54,7 @@ export function createSQLiteRepositories(db, { authorize, secrets = [] } = {}) {
   const insertRun = db.prepare(`INSERT INTO agent_runs
     (id,actor_id,session_id,client_request_id,room_id,visibility,root_run_id,parent_run_id,status,version,last_event_seq,schema_version,created_at,updated_at,data)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
-  const updateRun = db.prepare(`UPDATE agent_runs SET status=?,version=?,last_event_seq=last_event_seq+1,updated_at=?,data=?
+  const updateRun = db.prepare(`UPDATE agent_runs SET status=?,version=?,last_event_seq=last_event_seq+?,updated_at=?,data=?
     WHERE id=? AND version=? RETURNING last_event_seq`);
   const insertCheckpoint = db.prepare("INSERT INTO agent_checkpoints(run_id,version,last_event_seq,schema_version,created_at,data) VALUES (?,?,?,?,?,?)");
   const readEvents = db.prepare("SELECT data FROM agent_events WHERE run_id=? AND seq>? ORDER BY seq LIMIT ?");
@@ -146,10 +146,14 @@ export function createSQLiteRepositories(db, { authorize, secrets = [] } = {}) {
         return safe(() => {
           const proposed = parse(Run, value);
           expectedVersion = parse(Counter, expectedVersion);
-          const event = parse(HarnessEvent, rawEvent);
+          const batch = Array.isArray(rawEvent) ? rawEvent.map(value => parse(HarnessEvent, value)) : [parse(HarnessEvent, rawEvent)];
+          const event = batch.at(-1);
           const checkpoint = rawCheckpoint === undefined ? null : parse(Checkpoint, rawCheckpoint);
           const entities = parse(CommitEntities, rawEntities);
-          inspect([proposed, event, checkpoint, entities]);
+          if (!event || (Array.isArray(rawEvent) && (batch.length !== 2 || batch[0].type !== "message.completed"
+            || event.type !== "run.completed" || !checkpoint || entities.step || entities.toolCall))) throw new HarnessError("invalid_input");
+          if (batch.length === 2) requireEqual(checkpoint.messages, [batch[0].payload.message]);
+          inspect([proposed, batch, checkpoint, entities]);
           return transaction(db, () => {
             const previous = decode(Run, findRun.get(proposed.id));
             if (!previous) throw new HarnessError("not_found");
@@ -169,9 +173,11 @@ export function createSQLiteRepositories(db, { authorize, secrets = [] } = {}) {
             requireEqual(identity(proposed), identity(previous));
             if (proposed.version !== expectedVersion + 1 || proposed.lastEventSeq !== previous.lastEventSeq
               || Date.parse(proposed.updatedAt) < Date.parse(previous.updatedAt)) throw new HarnessError("invalid_input");
-            requireEqual([event.runId, event.actorId, event.scope, event.traceId, event.timestamp],
-              [previous.id, previous.actorId, previous.input.scope, previous.traceId, proposed.updatedAt]);
-            if (event.seq !== previous.lastEventSeq + 1) throw new HarnessError("conflict");
+            for (const [index, item] of batch.entries()) {
+              requireEqual([item.runId, item.actorId, item.scope, item.traceId, item.timestamp],
+                [previous.id, previous.actorId, previous.input.scope, previous.traceId, proposed.updatedAt]);
+              if (item.seq !== previous.lastEventSeq + index + 1) throw new HarnessError("conflict");
+            }
             if (proposed.status !== previous.status) {
               assertRunStatusTransition(previous, proposed);
               const type = previous.status === "SUSPENDED" && proposed.status === "QUEUED" ? "run.resumed" : runTypes[proposed.status];
@@ -193,15 +199,17 @@ export function createSQLiteRepositories(db, { authorize, secrets = [] } = {}) {
             if (previous.status === "SUSPENDED" && !checkpointAt(previous.id, previous.suspension.checkpointVersion)) {
               throw new HarnessError("resume_not_ready");
             }
-            const run = { ...proposed, lastEventSeq: previous.lastEventSeq + 1 };
-            const updated = updateRun.get(run.status, run.version, run.updatedAt, JSON.stringify(run), run.id, expectedVersion);
+            const run = { ...proposed, lastEventSeq: previous.lastEventSeq + batch.length };
+            const updated = updateRun.get(run.status, run.version, batch.length, run.updatedAt, JSON.stringify(run), run.id, expectedVersion);
             if (!updated) throw new HarnessError("conflict");
             if (entities.step) writeEntity("step", entities.step, event);
             if (entities.toolCall) writeEntity("toolCall", entities.toolCall, event);
             if ((event.type.startsWith("step.") && !entities.step) || (event.type.startsWith("tool.") && !entities.toolCall)) throw new HarnessError("invalid_input");
-            if (event.stepId && !entityStatements.step.get.get(run.id, event.stepId)) throw new HarnessError("invalid_input");
-            if ("toolCallId" in event.payload && !entityStatements.toolCall.get.get(run.id, event.payload.toolCallId)) throw new HarnessError("invalid_input");
-            append(event);
+            for (const item of batch) {
+              if (item.stepId && !entityStatements.step.get.get(run.id, item.stepId)) throw new HarnessError("invalid_input");
+              if ("toolCallId" in item.payload && !entityStatements.toolCall.get.get(run.id, item.payload.toolCallId)) throw new HarnessError("invalid_input");
+            }
+            for (const item of batch) append(item);
             if (checkpoint) {
               const latest = checkpointAt(run.id);
               if (checkpoint.runId !== run.id || checkpoint.lastEventSeq !== previous.lastEventSeq

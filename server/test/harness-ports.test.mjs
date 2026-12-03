@@ -102,7 +102,7 @@ test("M0-11 模型请求引用配置，连接凭据独立注入，模型边界�
 
 test("M0-08 核心模块依赖不包含 Hosted/Local 数据库或模型 SDK", async () => {
   const result = await build({
-    entryPoints: ["src/harness/core/run.mjs", "src/harness/core/runtime.mjs", "src/harness/core/errors.mjs", "src/harness/core/state-machine.mjs"],
+    entryPoints: ["src/harness/core/run.mjs", "src/harness/core/runtime.mjs", "src/harness/core/errors.mjs", "src/harness/core/state-machine.mjs", "src/harness/core/run-manager.mjs", "src/harness/core/run-execution.mjs"],
     bundle: true, platform: "node", format: "esm", outdir: "unused", write: false, metafile: true,
   });
   for (const path of Object.keys(result.metafile.inputs)) {

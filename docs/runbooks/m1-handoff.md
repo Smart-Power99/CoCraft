@@ -1,6 +1,20 @@
 # M1 开发交接
 
+最新（2026-12-03）：M1-01～24及G1-1～5已完成，权威结果见[最终G1验收](../validation/m1-final-gate.md)。447/447回归、类型/构建通过；新旧Chrome分别16/14项、合计31张截图；新增14次可控新旧延迟/用量基线，真实模型沿用已通过的3次Qwen请求，本批未追加收费调用。默认开关0、Local保留旧链路；M2尚未开始，硬崩溃/撤权后的Run收敛、Worker/租约与恢复留给M2。未提交/推送/部署，远端7548e1a（比HEAD多2提交）按用户约定暂不合入。此前各批记录保留时点状态，以此最终报告为准。
+
+最新（2026-12-03）：M1-16～18通过445项回归、类型/构建和开关0/1各11项真实Chrome检查，Hosted个人/工作区采用assistant-ui投影，服务端仍为事实源，[本批验收](../validation/m1-chat-ui.md)。随后用户提供并明确授权真实网关，3次qwen3.7-plus实际Hosted调用通过，M1-20可勾选，[真实验收](../validation/m1-real-model.md)。凭据未写文件/环境/仓库，临时数据库/服务已清理。下一步M1-19与21，再按22～24完成多人界面/G1；不要重复收费验证已通过场景，不把停止未知用量当0。未经指令不提交/推送/部署。以下为各批历史交接。
+
+最新（2026-12-03）：M1-13～15接通Hosted个人普通聊天与明确@AI的真实HTTP/SQLite/SDK/原SSE链路，[契约](../architecture/hosted-runtime.md) · [验收](../validation/m1-hosted-entry.md)。默认0、Hosted1显式迁移/启用、Local1拒绝。后续M1-16～18接现有前端投影并验收普通用户交互/状态；不重复迁移本批已接通路径，也不因此关闭M1-20、22～24或G1。HEAD仍5782d98，远端4ad4c63作品UI提交按用户指令暂不合入；此前全部未提交改动保留，不自动提交/推送。以下为历史交接。
+
 M0已按v2清单原阶段范围完成，G0证据在[最终验收](../validation/m0-final-gate.md)。本文件在M0提交/合并时交付；实际提交与合并SHA以远端main和PR记录为准。这里没有宣称已经实施M1。
+
+后续进度：M1-01～03已在feat/m1-model-executor实现并通过360项回归、check:harness和build，[本批验收](../validation/m1-model-adapter.md)与[模型协议](../architecture/model-adapter.md)为最新依据。尚未提交/推送、接入Runtime或关闭G1；下文保留M0交接时点的范围与风险。
+
+2026-12-03续批完成M1-04～06，385项回归/类型/构建通过：[submit、技能循环与ContextBuilder验收](../validation/m1-admission-loop.md)。仍未提交/推送；下一批M1-07～09限制/取消/错误分类，之后补事件与协议桥再迁移入口。当前仅submit入队和内部SDK消费，未实现生产Worker/完整Runtime；不得将组合测试当作M1-22～24或G1通过。
+
+同日再续批完成M1-07～09，412项回归/类型/构建通过：[受控执行与取消验收](../validation/m1-controls.md)。当前已有内部executeRun/cancel及终态正文Checkpoint，SDK唯一LoopOwner不变；无生产HTTP/SSE迁移、全局额度接入或连续增量恢复。下一批M1-10～12输出事件/旧协议桥/增量持久化；G1与真实模型仍未验收，未经指令不提交/推送。
+
+同日M1-10～12完成，428项回归/类型/构建通过：[输出事件与协议验收](../validation/m1-output-events.md)。已提交增量可回放/刷新恢复，成功message/Run事件同事务；Hosted Adapter必须绑定真实业务行及幂等projectMessage，Local SDK需通过writeUIMessageBatch显式setOutcome。下批M1-13～15接入口/额度/历史查询与切换对比；生产入口、真实模型、G1仍未验收，streaming Checkpoint不能自动续跑，不自动提交/推送。
 
 ## 项目与目标
 

@@ -1,5 +1,7 @@
 # M0 执行与存储契约
 
+2026-12-03接入更新：Hosted开关1已组合真实Runtime组件，详见[应用接入](hosted-runtime.md)。新增安全错误interrupted区分停服与用户取消；ModelExecutionOptions.onOutput只通知产出以接原次数账本；核心validateOutput允许应用验证已有结构化结果（公开操作建议），默认仍拒绝空文本。旧协议保留code/message与业务rev，Run/Checkpoint不拥有采用权。下文M0及前批说明保留当时边界。
+
 2026-12-02，M0-08～M0-14，沿用 `f3e8c63` 和 `chore/m0-audit-baseline`。这是可验证的数据与接口边界，尚不是可运行的 Harness。`HARNESS_ENABLED=1` 继续显式拒绝；现有 Hosted/Local 聊天、作品、SSE 和数据库保持原行为。
 
 后续M0-15～19新增的挂起字段、独立实体版本及转换规则见 [状态机说明](harness-state-machine.md)；本页保留接口边界和M0-08～14交付时点的说明。
@@ -7,6 +9,14 @@
 后续M0-20～23已实现 [SQLite持久化](harness-persistence.md)，并扩展commit的可选实体参数；本页中的未实现列表是早期接口交付时点，不代表最新存储进度。
 
 M0已完成，[最终验收](../validation/m0-final-gate.md)为当前状态。M0-28复用本页RunInput/Scope/Run.actorId定义[业务映射](co-creation-domain.md#run业务引用契约)，并要求roomId/roomContextRevision成对，公共Run仍必须二者齐全；私有工作区可携带父Room引用而保持private。没有另建平行DTO、Task表或生产Runtime。
+
+M1-01～03已实现[模型单步适配](model-adapter.md)：ModelRequest新增可选工具描述，ModelChunk新增私有工具请求与tool-calls结束；ModelExecutor新增可信运行期图片/私有协议/摘要能力。原文未实现列表保留M0交付时点，当前Runtime仍未接入。
+
+M1-04～06实现[RunManager.submit子集、SDK技能循环及ContextBuilder](run-admission-loop.md)：未改变Submission/Principal形状，submit新增可信readDefinition依赖，缺省无放行策略；executeStep接口保持单步。完整AgentRuntime及产品入口仍未接入。
+
+M1-07～09实现[执行服务与取消桥](run-controls.md)，cancel复用原CancelCommand及签名，新增ExecutionLimits/ExecutionBudget和明确错误码。最终Checkpoint与Run状态同事务；尚无公共message事件桥或增量写入，不能据此声称完整AgentRuntime已经接入。
+
+M1-10～12接入[输出事件及增量契约](output-events.md)：复用message事件，取消payload可选cancelledBy只用于取消事件；Checkpoint增加streaming；Repository.commit兼容单事件并支持受限message.completed/run.completed原子pair。Run.version与事件seq分离，Room业务rev仍独立；完整生产入口仍未迁移。
 
 ## 实际模块
 

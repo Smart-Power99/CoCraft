@@ -160,7 +160,7 @@ export function createRoomRoutes({ auth, rooms, invites, messages, events, model
         return json(res, 201, ai.retry(room, user, id, operation === "regenerate"));
       }
       if (operation === "select") return json(res, 200, ai.selectBranch(room, user, id));
-      ai.stop(room, user, id);
+      await ai.stop(room, user, id);
       return json(res, 202, {});
     }
     const feedbackId = action?.match(/^ai\/([^/]+)\/feedback$/)?.[1];

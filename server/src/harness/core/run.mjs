@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { AgentDefinition, Id, Run, RunInput, Trigger } from "../schemas/contracts.mjs";
 import { HarnessError } from "./errors.mjs";
 
@@ -11,7 +10,7 @@ import { HarnessError } from "./errors.mjs";
  * @returns {import('../schemas/contracts.mjs').RunValue}
  */
 export function createRun(input, definition, { actorId, trigger, parent }) {
-  const traceId = randomUUID();
+  const traceId = globalThis.crypto.randomUUID();
   try {
     const parsed = RunInput.parse(input);
     const agent = AgentDefinition.parse(definition);
@@ -24,7 +23,7 @@ export function createRun(input, definition, { actorId, trigger, parent }) {
       || (ancestor.input.scope.visibility === "private" && parsed.scope.visibility === "room"))) {
       throw new HarnessError("forbidden", { traceId });
     }
-    const id = randomUUID();
+    const id = globalThis.crypto.randomUUID();
     const time = new Date().toISOString();
     return Run.parse({
       schemaVersion: 1, id, actorId, input: parsed,

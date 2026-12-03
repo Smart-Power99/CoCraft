@@ -5,14 +5,35 @@ import { HarnessEvent } from "../../src/harness/events/contracts.mjs";
 import { Principal, Submission, CancelCommand, ResumeCommand } from "../../src/harness/core/runtime.mjs";
 import { RunQuery, EventQuery, CheckpointQuery, CommitEntities } from "../../src/harness/persistence/contracts.mjs";
 import { ModelRequest } from "../../src/harness/models/executor.mjs";
+import { aiSdkModelExecutor } from "../../src/harness/models/ai-sdk-adapter.mjs";
+import { createRunManager } from "../../src/harness/core/run-manager.mjs";
+import { createRunExecution } from "../../src/harness/core/run-execution.mjs";
+import { createUIMessageRunAdapter, writeUIMessageBatch } from "../../src/harness/events/legacy-adapters.mjs";
+import type { ModelExecutor } from "../../src/harness/models/executor.mjs";
 import { StorageAccess, RunObservation } from "../../src/harness/schemas/observation.mjs";
 import type { StorageAuthorization } from "../../src/harness/schemas/observation.mjs";
 import { RunCommand, RunTransitionContext, EntityCommand, EntityTransitionContext } from "../../src/harness/schemas/transitions.mjs";
 
 // Compile-only consumer: checks JSDoc ports without supplying a fake production Runtime.
 export function checkPorts(runtime: AgentRuntime, dependencies: RuntimeDependencies, raw: unknown, signal: AbortSignal) {
+  const sdkExecutor: ModelExecutor = aiSdkModelExecutor;
+  sdkExecutor.execute(ModelRequest.parse(raw), { signal, connection: { baseURL: "https://model.invalid/v1", apiKey: "ephemeral-only", api: "openai-compatible" } });
   const principal = Principal.parse(raw);
   const submission = Submission.parse(raw);
+  const manager = createRunManager({ runs: dependencies.runs, authorize: dependencies.authorize,
+    readDefinition: async () => submission.definition });
+  manager.submit(submission, principal);
+  const execution = createRunExecution({ runs: dependencies.runs, checkpoints: dependencies.checkpoints,
+    authorize: async () => {}, readBudget: async () => ({ modelCalls: 1, outputTokens: 1024 }),
+    execute: async function* () {} });
+  execution.cancel(CancelCommand.parse(raw), principal);
+  const cancelExecution: AgentRuntime["cancel"] = execution.cancel;
+  const ui = createUIMessageRunAdapter({ reader: raw, runId: submission.input.scope.sessionId });
+  ui.read(principal).then(batch => {
+    const chunks: import('ai').UIMessageChunk[] = batch.chunks;
+    const outcome: import('ai').UIMessageStreamOutcome | undefined = batch.outcome;
+    return { chunks, outcome, writeUIMessageBatch };
+  });
   const query = RunQuery.parse(raw);
   const events = EventQuery.parse(raw);
   const run: Promise<RunValue> = runtime.submit(submission, principal);

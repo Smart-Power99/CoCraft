@@ -1341,11 +1341,21 @@ li:last-child > .room-row::after {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  flex: none;
+  flex: 1 1 auto;
   min-width: 0;
 }
 
+.ai-block:not(.ai-block--personal) .ai-block__head {
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+.ai-block:not(.ai-block--personal) .ai-block__title {
+  flex-basis: 100%;
+}
+
 .ai-block__label {
+  white-space: nowrap;
   color: var(--ll-ink);
   font-size: 14px;
   font-weight: 700;
@@ -1370,13 +1380,16 @@ li:last-child > .room-row::after {
   gap: 4px;
   min-width: 0;
   font-variant-numeric: tabular-nums lining-nums;
+  flex-wrap: wrap;
 }
 
-.ai-block__reply-to {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.ai-block__state {
+  flex-shrink: 0;
+}
+
+.ai-block__recovery {
+  display: block;
+  margin-top: 4px;
 }
 
 .ai-block__time {

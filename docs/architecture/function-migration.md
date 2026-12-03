@@ -1,5 +1,11 @@
 # M0 函数迁移表
 
+M1最终补充：M1-01～24/G1通过，[权威验收](../validation/m1-final-gate.md)。后续批次已接入个人assistant-ui与公共归因/滚动输入；新旧generate终态共用execution-metrics白名单元数据，reportedUsage复用当前模型适配器。旧Hosted generate/askAi-only/automatic/operations/auto-summary与Local仍有真实调用方，未删除；无新的执行循环。以下为各阶段迁移记录。
+
+M1-16～18前端增量：useRoom继续接原HTTP/SSE与pending/分支，消息合并抽入message-projection；HostedThreadProjection调用锁定ExternalStoreRuntime，Timeline实际消费投影，原Composer/停止/版本命令保留。Hosted Runtime只在真实Run状态提交后更新data.runStatus与业务rev。Local执行/UI未改。[契约](chat-projection.md) · [验证](../validation/m1-chat-ui.md)
+
+最新已实现：M1-13～15的hosted/harness-runtime组合现有submit/执行/事件/协议组件；ai.post保留业务事务，start按持久占位行选择唯一消费者。observePersonalResponse移入hosted/model-observation供新旧复用；图片builder新增引用组装方式，读取仍复用原imagePart。Hosted标准/开发启动显式开关1接入，Local及其他触发保留。当前迁移清单与差异见[Hosted Runtime](hosted-runtime.md)，下面为原M0建议及各批历史。
+
 来源：`f3e8c63` 的 `server/src/hosted/ai.mjs`。**下列目标均为后续建议，本轮没有移动执行函数或创建空模块。** 保持现有方法签名、HTTP 状态码、消息 DTO、SSE 名称、额度和权限。先完成 M0 契约与 Gate，M1 才迁移普通聊天及最小房间路径。
 
 | 原函数 / 状态 | 建议新归属 | 兼容策略与关键验证 |
@@ -48,3 +54,19 @@
 ## M0-27～31 收尾记录
 
 本批只在既有Scope schema补房间引用/水位成对校验，没有迁移旧执行函数。领域/权限事实源见[共创领域契约](co-creation-domain.md)，新增hosted-m0-domain.test.mjs实际消费现有HTTP/SSE和Harness契约。M0最终验收见[Gate报告](../validation/m0-final-gate.md)；后续M1-01～03才抽取模型适配，真实开关切换由M1-15/G1-4验证。
+
+## M1-01～03 实际迁移
+
+connectLiteLLM与createChatModel已原样抽到harness/models/ai-sdk-adapter.mjs，旧文件原名重导出；新增executeStep请求/输出转换并满足ModelExecutor，原Hosted/Local/auto-summary调用点不变。generate、observePersonalResponse、automaticSkillOptions及应用生命周期尚未迁移，不将上表建议误报为已完成。[实现与限制](model-adapter.md)
+
+## M1-04～06 实际迁移
+
+automaticSkillOptions/skillInstructions已移至harness/skills/options，prompt/contextHistory/imagePart移至harness/context/hosted-context并通过createHostedContextBuilder注入原读取器；旧Hosted实际调用已接回，原分支/字符预算/图片与错误关闭逻辑逐段比对一致。RunManager.submit新实现入队，executeSkillLoop复用原技能选项与SDK，不迁移generate/start/finish/recover或Local/auto-summary，不虚报完整Runtime。[本批契约](run-admission-loop.md)
+
+## M1-07～09 实际增量
+
+新core/run-execution消费注入的SDK执行器，处理Run/Step、AbortController、限制和最终Checkpoint；models/errors统一模型错误，原Hosted generationError与stop/finish保持原入口。没有把新服务存在当作这些HTTP业务函数已经迁移，也没有删除原额度结算。[控制与未完成项](run-controls.md)
+
+## M1-10～12 实际增量
+
+新输出缓冲/reader/legacy-adapters接入内部执行消费者和真实协议测试；原Hosted flush/finish、Room events.delta/subscribe、Local pipeUIMessageStreamToResponse调用尚未替换。SQLite commit保留单事件接口并新增受限终态pair，Checkpoint新增streaming；新旧业务入口不双执行。[事件与协议边界](output-events.md)

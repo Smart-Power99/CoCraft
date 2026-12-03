@@ -73,7 +73,8 @@ const schema = `
   ) STRICT;
 `;
 
-// Explicit opt-in: never change the host application's PRAGMA user_version or start-up path.
+// Explicit invocation only. Hosted's opted-in startup calls this; disabled startup does not.
+// Never change the host application's PRAGMA user_version.
 export function migrateHarness(db) {
   if (!db.prepare("PRAGMA foreign_keys").get().foreign_keys || db.isTransaction) {
     throw new Error("Harness 迁移需要启用外键且不在现有事务内");

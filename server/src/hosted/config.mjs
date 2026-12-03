@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { z } from "zod";
-import { coCraftEnv } from "../shared/env.mjs";
+import { coCraftEnv, harnessEnabled } from "../shared/env.mjs";
 import { parseGatewayURL, reasoningEfforts } from "../shared/litellm.mjs";
 
 const integer = (fallback, min = 0, max = Number.MAX_SAFE_INTEGER) => z
@@ -115,11 +115,13 @@ function storageConfig(driver, env) {
 }
 
 export function readConfig(env = process.env) {
+  const harness = harnessEnabled(env);
   const vars = parseEnv(environment, coCraftEnv(env));
   const timeZone = vars.COCRAFT_TIMEZONE;
   try { new Intl.DateTimeFormat("en", { timeZone }); }
   catch { throw new Error("COCRAFT_TIMEZONE 需要有效的时区，例如 Asia/Shanghai"); }
   return {
+    harnessEnabled: harness,
     host: vars.HOST,
     port: vars.PORT,
     dataDir: resolve(vars.COCRAFT_DATA_DIR),

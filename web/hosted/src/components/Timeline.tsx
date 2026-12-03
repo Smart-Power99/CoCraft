@@ -5,6 +5,8 @@ import {
   useMemo,
   useRef,
   useState,
+  lazy,
+  Suspense,
   type RefObject,
 } from "react";
 import type { Message, PendingMessage, Role, RoomAuto, Skill } from "../api/types";
@@ -18,6 +20,8 @@ import type { MessageActionKind } from "./MessageActionBubble";
 import type { AttachmentLike } from "./MessageAttachments";
 import { PendingMessageRow, UserMessageRow, type OpenImageHandler } from "./MessageBubble";
 import type { ModelReplyAction } from "./ModelReplyControls";
+
+const HostedThreadProjection = lazy(() => import("./HostedThreadProjection").then(module => ({ default: module.HostedThreadProjection })));
 
 type TimelineProps = {
   roomId: string;
@@ -36,6 +40,7 @@ type TimelineProps = {
   onLoadOlder: () => Promise<boolean>;
   onRetryPending: (clientId: string) => void;
   onRetryAi: (messageId: string) => Promise<void>;
+  onSend?: (text: string) => Promise<void>;
   onStopAi?: (messageId: string) => Promise<void>;
   onApproveAi?: (messageId: string) => Promise<void>;
   onOpenInvites?: () => void;
@@ -97,6 +102,7 @@ export function Timeline({
   onLoadOlder,
   onRetryPending,
   onRetryAi,
+  onSend,
   onStopAi,
   onApproveAi,
   onOpenInvites,
@@ -137,6 +143,7 @@ export function Timeline({
   const prevLastKeyRef = useRef<string | null>(null);
   const prependingHeightRef = useRef<number | null>(null);
   const loadingOlderLockRef = useRef(false);
+  const contentRef = useRef<HTMLDivElement | null>(null);
   const branchAnchor = useRef<{ id: string; top: number; revision?: number; restoreFocus: boolean } | null>(null);
 
   function holdBranchPosition(message: Message) {
@@ -223,21 +230,20 @@ export function Timeline({
     }
   }, [isNearBottomRef, lastKey, roomId, scrollRef, scrollToBottom]);
 
-  // 软键盘弹出或窗口缩窄导致消息视口高度变化时，若原本在底部附近则保持贴底。
+  // Follow both viewport and content growth (lazy projection, markdown and images).
+  // The scroll handler owns user intent: reading older content must never snap down.
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    let lastHeight = el.clientHeight;
     const observer = new ResizeObserver(() => {
-      const nextHeight = el.clientHeight;
-      if (nextHeight !== lastHeight) {
-        lastHeight = nextHeight;
-        if (isNearBottomRef.current) {
-          el.scrollTop = el.scrollHeight;
-        }
+      if (isNearBottomRef.current && prependingHeightRef.current === null && !branchAnchor.current) {
+        el.scrollTop = el.scrollHeight;
+      } else if (el.scrollHeight - el.scrollTop - el.clientHeight > NEAR_BOTTOM_PX) {
+        setShowNewPill(true);
       }
     });
     observer.observe(el);
+    if (contentRef.current) observer.observe(contentRef.current);
     return () => observer.disconnect();
   }, [isNearBottomRef, scrollRef]);
 
@@ -269,6 +275,96 @@ export function Timeline({
     [auto, failedAutoMessageIds, messages, privateChat],
   );
 
+  const renderMessage = (msg: Message, idx: number) => {
+    const prev = idx > 0 ? messages[idx - 1]! : null;
+    const showDivider = shouldShowDivider(msg, prev);
+    const grouped = shouldGroupWithPrev(msg, prev, showDivider);
+    const confirmMeta = msg.kind === "user" ? confirmations?.get(msg.id) : undefined;
+    const confirmed = msg.kind === "user"
+      && (Boolean(confirmMeta) || Boolean(confirmedIds?.has(msg.id)));
+    const stampFresh = Boolean(freshConfirmed?.has(msg.id));
+    const peeling = msg.kind === "user" && Boolean(peelingConfirmed?.has(msg.id));
+    const canAct = Boolean(onAction && myRole !== "viewer" && msg.kind === "user");
+
+    return (
+      <div key={msg.id} id={`message-${msg.id}`} tabIndex={-1}>
+        {showDivider ? (
+          <div className="time-divider">{formatDividerTime(msg.createdAt)}</div>
+        ) : null}
+
+        {msg.kind === "system" ? (
+          msg.event === "work.auto" ? (
+            <AutoSummaryEventCard
+              message={msg}
+              myRole={myRole}
+              undoneExternal={Boolean(
+                extractAutoMessageMeta(msg).workId &&
+                undoneWorkIds.has(extractAutoMessageMeta(msg).workId!),
+              )}
+              superseded={Boolean(
+                extractAutoMessageMeta(msg).workId &&
+                supersededWorkIds.has(extractAutoMessageMeta(msg).workId!),
+              )}
+              onOpenWork={onOpenWork}
+              onUndoAuto={onUndoAuto}
+            />
+          ) : (
+            <div className="system-event">
+              {msg.event === "work.submitted" && msg.replyTo && onAction ?
+                <button type="button" className="btn-link btn-link--compact"
+                  onClick={() => onAction(msg, "work")}>{msg.text}</button> : msg.text}
+            </div>
+          )
+        ) : msg.kind === "ai" ? (
+          <AiMessageBlock
+            message={msg}
+            skills={skills}
+            canRetry={myRole !== "viewer" && (myRole === "owner" || msg.author?.id === myUserId)}
+            canStop={myRole !== "viewer" && (myRole === "owner" || msg.author?.id === myUserId)}
+            isStopping={Boolean(stoppingIds?.has(msg.id))}
+            onStop={onStopAi}
+            hasStreamingAi={hasStreamingAi}
+            onRetry={async id => {
+              if (modelDialogue) holdBranchPosition(msg);
+              await onRetryAi(id);
+            }}
+            onApprove={myRole === "viewer" ? undefined : onApproveAi}
+            privateChat={privateChat}
+            modelDialogue={modelDialogue}
+            onReplyAction={onReplyAction && (async action => {
+              if (action.type !== "feedback") holdBranchPosition(msg);
+              try {
+                await onReplyAction(msg, action);
+              } catch (error) {
+                branchAnchor.current = null;
+                throw error;
+              }
+            })}
+          />
+        ) : (
+          <UserMessageRow
+            message={privateChat ? { ...msg, askAi: false } : msg}
+            isSelf={!compactFeed && msg.author?.id === myUserId}
+            isOwnerAuthor={!privateChat && msg.author?.id === ownerId}
+            grouped={grouped}
+            skills={skills}
+            confirmed={confirmed}
+            confirmMeta={confirmMeta ?? peelingConfirmed?.get(msg.id)}
+            stampFresh={stampFresh}
+            autoMark={privateChat ? undefined : autoMarkByMessageId.get(msg.id)}
+            onOpenWork={onOpenWork}
+            peeling={peeling}
+            canAct={canAct}
+            menuOpen={activeMenuId === msg.id}
+            onMenuOpenChange={(next) => setActiveMenuId((cur) => (next ? msg.id : cur === msg.id ? null : cur))}
+            onAction={onAction}
+            onOpenImage={handleOpenImage}
+          />
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="timeline-shell">
       <div
@@ -276,9 +372,10 @@ export function Timeline({
         className="timeline"
         onScroll={handleScroll}
         role="log"
+        tabIndex={-1}
         aria-label={privateChat ? "对话消息" : "房间消息"}
       >
-        <div className="timeline__inner">
+        <div className="timeline__inner" ref={contentRef}>
           {loadingMore ? (
             <p className="timeline__older-status">加载更早的消息…</p>
           ) : hasMore ? (
@@ -297,95 +394,13 @@ export function Timeline({
             </div>
           ) : null}
 
-          {messages.map((msg, idx) => {
-            const prev = idx > 0 ? messages[idx - 1]! : null;
-            const showDivider = shouldShowDivider(msg, prev);
-            const grouped = shouldGroupWithPrev(msg, prev, showDivider);
-            const confirmMeta = msg.kind === "user" ? confirmations?.get(msg.id) : undefined;
-            const confirmed = msg.kind === "user"
-              && (Boolean(confirmMeta) || Boolean(confirmedIds?.has(msg.id)));
-            const stampFresh = Boolean(freshConfirmed?.has(msg.id));
-            const peeling = msg.kind === "user" && Boolean(peelingConfirmed?.has(msg.id));
-            const canAct = Boolean(onAction && myRole !== "viewer" && msg.kind === "user");
+          {privateChat ? <Suspense fallback={<p className="loading-line" role="status">正在打开对话…</p>}><HostedThreadProjection key={roomId} messages={messages}
+            onNew={async text => {
+              if (!onSend) throw new Error("请使用消息输入区发送问题。");
+              await onSend(text);
+            }}
 
-            return (
-              <div key={msg.id} id={`message-${msg.id}`} tabIndex={-1}>
-                {showDivider ? (
-                  <div className="time-divider">{formatDividerTime(msg.createdAt)}</div>
-                ) : null}
-
-                {msg.kind === "system" ? (
-                  msg.event === "work.auto" ? (
-                    <AutoSummaryEventCard
-                      message={msg}
-                      myRole={myRole}
-                      undoneExternal={Boolean(
-                        extractAutoMessageMeta(msg).workId &&
-                        undoneWorkIds.has(extractAutoMessageMeta(msg).workId!),
-                      )}
-                      superseded={Boolean(
-                        extractAutoMessageMeta(msg).workId &&
-                        supersededWorkIds.has(extractAutoMessageMeta(msg).workId!),
-                      )}
-                      onOpenWork={onOpenWork}
-                      onUndoAuto={onUndoAuto}
-                    />
-                  ) : (
-                    <div className="system-event">
-                      {msg.event === "work.submitted" && msg.replyTo && onAction ?
-                        <button type="button" className="btn-link btn-link--compact"
-                          onClick={() => onAction(msg, "work")}>{msg.text}</button> : msg.text}
-                    </div>
-                  )
-                ) : msg.kind === "ai" ? (
-                  <AiMessageBlock
-                    message={msg}
-                    skills={skills}
-                    canRetry={myRole === "owner" || msg.author?.id === myUserId}
-                    canStop={myRole === "owner" || msg.author?.id === myUserId}
-                    isStopping={Boolean(stoppingIds?.has(msg.id))}
-                    onStop={onStopAi}
-                    hasStreamingAi={hasStreamingAi}
-                    onRetry={async id => {
-                      if (modelDialogue) holdBranchPosition(msg);
-                      await onRetryAi(id);
-                    }}
-                    onApprove={myRole === "viewer" ? undefined : onApproveAi}
-                    privateChat={privateChat}
-                    modelDialogue={modelDialogue}
-                    onReplyAction={onReplyAction && (async action => {
-                      if (action.type !== "feedback") holdBranchPosition(msg);
-                      try {
-                        await onReplyAction(msg, action);
-                      } catch (error) {
-                        branchAnchor.current = null;
-                        throw error;
-                      }
-                    })}
-                  />
-                ) : (
-                  <UserMessageRow
-                    message={privateChat ? { ...msg, askAi: false } : msg}
-                    isSelf={!compactFeed && msg.author?.id === myUserId}
-                    isOwnerAuthor={!privateChat && msg.author?.id === ownerId}
-                    grouped={grouped}
-                    skills={skills}
-                    confirmed={confirmed}
-                    confirmMeta={confirmMeta ?? peelingConfirmed?.get(msg.id)}
-                    stampFresh={stampFresh}
-                    autoMark={privateChat ? undefined : autoMarkByMessageId.get(msg.id)}
-                    onOpenWork={onOpenWork}
-                    peeling={peeling}
-                    canAct={canAct}
-                    menuOpen={activeMenuId === msg.id}
-                    onMenuOpenChange={(next) => setActiveMenuId((cur) => (next ? msg.id : cur === msg.id ? null : cur))}
-                    onAction={onAction}
-                    onOpenImage={handleOpenImage}
-                  />
-                )}
-              </div>
-            );
-          })}
+          >{renderMessage}</HostedThreadProjection></Suspense> : messages.map((message, index) => renderMessage(message, index))}
 
           {pendingMessages.map((pending) => (
             <PendingMessageRow
@@ -398,7 +413,8 @@ export function Timeline({
 
           {showEmptyRoomHint ? (
             <div className="empty-room">
-              <p className="empty-room__line">{privateChat ? "还没有消息。" : "房间建好了，还没有人说话。"}</p>
+              <p className="empty-room__line">{privateChat ? "从一个问题开始，也可以贴上想一起完善的想法。" : "房间建好了，还没有人说话。"}</p>
+              {privateChat && <p className="empty-room__line">这里的对话仅自己可见；需要共创时，进入共享房间并 @CoCraft AI。</p>}
               {!privateChat && myRole !== "viewer" ? (
                 <p className="empty-room__line">
                   先把邀请链接发给要一起商量的人。
@@ -420,9 +436,9 @@ export function Timeline({
         <button
           type="button"
           className="new-msg-pill"
-          onClick={() => scrollToBottom("smooth")}
+          onClick={() => { scrollToBottom("smooth"); scrollRef.current?.focus({ preventScroll: true }); }}
         >
-          有新消息 ↓
+          回到最新消息 ↓
         </button>
       ) : null}
 

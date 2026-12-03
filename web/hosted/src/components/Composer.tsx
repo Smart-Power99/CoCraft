@@ -102,6 +102,7 @@ export function Composer({
   const [selectedSkill, setSkill] = useState<string | null>(null);
   const [effortSelection, setEffortSelection] = useState<{ model: string; level: ReasoningEffort }>();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const sendingRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const draftAttachmentsRef = useRef<ComposerAttachment[]>([]);
   const controllersRef = useRef<Map<string, AbortController>>(new Map());
@@ -385,6 +386,7 @@ export function Composer({
   }, [text]);
 
   async function triggerSend() {
+    if (sendingRef.current) return;
     if (!canSend) {
       if (canAttach && hasUploading) setAttachmentNotice("图片还在上传，完成后即可发送。");
       else if (canAttach && firstUploadError) setAttachmentNotice("有图片上传失败，请重试或移除后再发送。");
@@ -400,7 +402,13 @@ export function Composer({
     // previewUrl 的所有权移交给 useRoom，这里不回收。
     draftAttachmentsRef.current = [];
     setDraftAttachments([]);
-    const result = await onSend(trimmed, askAi, privateChat ? skill : null, effort, sendingAttachments);
+    sendingRef.current = true;
+    let result: SendResult;
+    try {
+      result = await onSend(trimmed, askAi, privateChat ? skill : null, effort, sendingAttachments);
+    } finally {
+      sendingRef.current = false;
+    }
     if (!result.ok && !result.networkError) {
       if (roomIdRef.current !== sendRoomId) {
         for (const att of result.restoreDraft.attachments) revokeBlobUrl(att.previewUrl);
@@ -436,7 +444,7 @@ export function Composer({
       event.stopPropagation();
       setDismissMention(true);
     }
-    if (event.key !== "Enter" || event.shiftKey || !isDesktop) return;
+    if (event.key !== "Enter" || event.shiftKey || (!isDesktop && !event.ctrlKey && !event.metaKey)) return;
     event.preventDefault();
     if (suggestMention) insertMention();
     else void triggerSend();

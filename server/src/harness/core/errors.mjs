@@ -1,12 +1,23 @@
-import { randomUUID } from "node:crypto";
 import { HarnessErrorData } from "../schemas/contracts.mjs";
 
+/** @type {Record<string, [boolean, string]>} */
 const errors = {
   invalid_input: [false, "运行输入格式无效"],
   forbidden: [false, "没有执行此操作的权限"],
   not_found: [false, "没有找到这项运行"],
   conflict: [true, "运行状态已更新，请刷新后重试"],
   cancelled: [false, "运行已取消"],
+  interrupted: [true, "服务重启，回复中断"],
+  model_timeout: [true, "模型回复超时，请稍后重试"],
+  model_authentication: [false, "模型网关认证失败，请检查模型设置"],
+  model_rate_limited: [true, "模型网关请求过于频繁，请稍后重试"],
+  model_network: [true, "模型网关连接失败，请稍后重试"],
+  model_context_limit: [false, "模型上下文超出限制，请缩小输入范围"],
+  model_provider: [true, "模型供应商暂时不可用，请稍后重试"],
+  model_content_filtered: [false, "模型未能提供符合内容限制的回复"],
+  model_output_limit: [false, "模型输出达到限制，请缩小任务范围"],
+  model_step_limit: [false, "模型执行达到最大步数，任务未完成"],
+  run_timeout: [true, "运行超过执行期限，已终止"],
   model_error: [true, "模型未能完成请求，请稍后重试"],
   internal_error: [false, "服务暂时无法处理请求"],
   invalid_transition: [false, "当前状态不允许这个操作"],
@@ -23,14 +34,19 @@ const errors = {
 };
 
 export class HarnessError extends Error {
-  constructor(code, { traceId = randomUUID(), cause } = {}) {
+  /** @param {string} code
+   * @param {{traceId?: string, cause?: unknown}} options */
+  constructor(code, { traceId = globalThis.crypto.randomUUID(), cause } = {}) {
     const [retryable, userMessage] = Object.hasOwn(errors, code) ? errors[code] : errors.internal_error;
     super(userMessage, { cause });
     this.name = "HarnessError";
     const data = HarnessErrorData.parse({
       code: Object.hasOwn(errors, code) ? code : "internal_error", retryable, userMessage, traceId,
     });
-    Object.assign(this, data);
+    this.code = data.code;
+    this.retryable = data.retryable;
+    this.userMessage = data.userMessage;
+    this.traceId = data.traceId;
   }
 
   toJSON() {

@@ -17,7 +17,9 @@ export async function fakeUpstream(t) {
     const body = JSON.parse(Buffer.concat(chunks).toString());
     const requestNumber = ++requestCount;
     const system = body.messages.find(message => message.role === "system")?.content;
-    const input = system?.startsWith("你是 CoCraft AI。") ? JSON.parse(body.messages.at(-1).content) : null;
+    const content = body.messages.at(-1).content;
+    const prompt = typeof content === "string" ? content : content.find(part => part.type === "text")?.text;
+    const input = system?.startsWith("你是 CoCraft AI。") ? JSON.parse(prompt.split("\n\n附图来自")[0]) : null;
     const closed = once(res, "close");
     const begin = () => {
       if (!res.headersSent) res.writeHead(200, { "Content-Type": "text/event-stream" });
@@ -48,9 +50,13 @@ export async function fakeUpstream(t) {
         if (usage) res.write("data: " + JSON.stringify({ id: "hosted-fake", created: 1, model: body.model, choices: [], usage }) + "\n\n");
         res.end("data: [DONE]\n\n");
       },
-      reject() {
-        res.writeHead(401, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: { message: "private-upstream-error-fixture" } }));
+      closeWithoutFinish() {
+        begin();
+        res.end("data: [DONE]\n\n");
+      },
+      reject(status = 401, code) {
+        res.writeHead(status, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "private-upstream-error-fixture", ...(code && { code }) } }));
       },
       failMidStream() {
         begin();

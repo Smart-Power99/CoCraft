@@ -101,9 +101,10 @@ test("M0-26 非空Hosted副本升级、业务/图片/Harness备份恢复与禁�
   await copyFile(after, restored.database);
   await cp(join(dataDir, "files"), join(dirname(restored.database), "files"), { recursive: true });
   restored.env.HARNESS_ENABLED = "1";
-  const restoredBytes = await readFile(restored.database);
-  await assert.rejects(restored.start(), /尚不可用/);
-  assert.deepEqual(await readFile(restored.database), restoredBytes);
+  await restored.start();
+  restored.withDatabase(db => assert.deepEqual(JSON.parse(db.prepare("SELECT data FROM agent_runs WHERE id=?").get(run.id).data), run,
+    "启用不自动执行或恢复既有Run"));
+  await restored.stop();
   restored.env.HARNESS_ENABLED = "0";
   await restored.start();
   const read = await restored.call(room + "/works/" + versionId, "GET", undefined, owner.cookie);

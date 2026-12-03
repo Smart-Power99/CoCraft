@@ -6,7 +6,7 @@ import {
   normalizeAutoDone,
   normalizeAutoPreview,
   normalizeRoomAuto,
-  type ApiError,
+  ApiError,
   type AutoDoneEvent,
   type AutoPreview,
   type ChatBranch,
@@ -25,6 +25,7 @@ import { generateClientId } from "../lib/id";
 import { navigate } from "../lib/router";
 import { formatErrorMessage } from "../lib/validation";
 import { useApp } from "./AppContext";
+import { upsertMessage, mergeOlderMessages } from "./message-projection";
 
 /** 房间并发设置在接口响应的顶层，合进房间详情里一起保存。 */
 function withAiSettings(
@@ -79,56 +80,6 @@ function revokeAttachmentPreviews(attachments: PendingAttachment[] | undefined) 
   }
 }
 
-function normalizeMessage(m: Message): Message {
-  return {
-    ...m,
-    attachments: Array.isArray(m.attachments) ? m.attachments : [],
-    reasoning: typeof m.reasoning === "string" ? m.reasoning : "",
-    reasoningMs: typeof m.reasoningMs === "number" ? m.reasoningMs : null,
-  };
-}
-
-function upsertMessage(list: Message[], rawIncoming: Message, modelChat = false): Message[] {
-  const incoming = normalizeMessage(rawIncoming);
-  const idx = list.findIndex((m) => m.id === incoming.id);
-  if (idx >= 0) {
-    const existing = list[idx]!;
-    if (incoming.rev < existing.rev || (incoming.rev === existing.rev &&
-      incoming.status === "streaming" && existing.status === "streaming" &&
-      existing.text.length > incoming.text.length && existing.reasoning.length > incoming.reasoning.length)) {
-      return list;
-    }
-    let merged = incoming;
-    if (incoming.rev === existing.rev && existing.status === "streaming" && incoming.status === "streaming") {
-      merged = {
-        ...incoming,
-        text: existing.text.length > incoming.text.length ? existing.text : incoming.text,
-        reasoning: existing.reasoning.length > incoming.reasoning.length ? existing.reasoning : incoming.reasoning,
-        reasoningMs: incoming.reasoningMs ?? existing.reasoningMs,
-      };
-    }
-    const next = list.slice();
-    next[idx] = existing.branches && !merged.branches ? { ...merged, branches: existing.branches } : merged;
-    return next.sort((a, b) => a.seq - b.seq);
-  }
-  if (modelChat && incoming.replyTo !== (list.at(-1)?.id ?? null)) return list;
-  const next = [...list, incoming];
-  next.sort((a, b) => a.seq - b.seq);
-  return next;
-}
-
-function mergeOlderMessages(existing: Message[], older: Message[]): Message[] {
-  if (older.length === 0) return existing;
-  const map = new Map<string, Message>();
-  for (const m of older) map.set(m.id, m);
-  for (const m of existing) {
-    const prev = map.get(m.id);
-    if (!prev || m.rev >= prev.rev) {
-      map.set(m.id, m);
-    }
-  }
-  return Array.from(map.values()).sort((a, b) => a.seq - b.seq);
-}
 
 export function useRoom(roomId: string) {
   const {
@@ -162,6 +113,7 @@ export function useRoom(roomId: string) {
   const [revoked, setRevoked] = useState<RevokedState | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>("connected");
   const [stoppingIds, setStoppingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [stopError, setStopError] = useState<string | null>(null);
   const [branchRevision, setBranchRevision] = useState<number>();
 
   const esRef = useRef<EventSource | null>(null);
@@ -802,6 +754,8 @@ export function useRoom(roomId: string) {
       setMessages((prev) =>
         prev.map((m) =>
           m.id === payload.id
+            && m.status === "streaming"
+            && payload.text.length >= m.text.length
             ? { ...m, text: payload.text, reasoning: payload.reasoning ?? m.reasoning }
             : m,
         ),
@@ -891,6 +845,7 @@ export function useRoom(roomId: string) {
     setRevoked(null);
     setConnStatus("connected");
     setStoppingIds(new Set());
+    setStopError(null);
     autoRef.current = DEFAULT_ROOM_AUTO;
     setAuto(DEFAULT_ROOM_AUTO);
     setAutoPreview(null);
@@ -1232,10 +1187,12 @@ export function useRoom(roomId: string) {
 
   const stopAi = useCallback(
     async (messageId: string) => {
+      setStopError(null);
       setStoppingIds((cur) => new Set([...cur, messageId]));
       try {
         await api.stopAi(roomId, messageId);
       } catch (err) {
+        setStopError(formatErrorMessage(err, "停止请求未确认，请重试停止。"));
         setStoppingIds((cur) => {
           if (!cur.has(messageId)) return cur;
           const next = new Set(cur);
@@ -1274,7 +1231,7 @@ export function useRoom(roomId: string) {
           }
           return err;
         }
-        return null;
+        return new ApiError(0, "network_error", "重试请求未确认，请检查连接后再试。");
       }
     },
     [applyBranch, handleUnauthenticated, refreshMe, reportGlobalQuotaExhausted, roomId],
@@ -1460,6 +1417,7 @@ export function useRoom(roomId: string) {
     revoked,
     connectionStatus,
     stoppingIds,
+    stopError,
     streamingAiMessages,
     reload: loadRoom,
     loadOlderMessages,

@@ -112,7 +112,8 @@ export const Usage = z.strictObject({
 });
 
 export const HarnessErrorData = z.strictObject({
-  code: z.enum(["invalid_input", "forbidden", "not_found", "conflict", "cancelled", "model_error", "internal_error",
+  code: z.enum(["invalid_input", "forbidden", "not_found", "conflict", "cancelled", "interrupted", "model_error", "model_timeout", "model_authentication", "model_rate_limited", "internal_error",
+    "model_network", "model_context_limit", "model_provider", "model_content_filtered", "model_output_limit", "model_step_limit", "run_timeout",
     "invalid_transition", "resume_not_ready", "approval_expired", "approval_denied", "budget_exceeded", "external_failed", "cancellation_failed", "storage_busy",
     "event_gap", "event_conflict", "sensitive_data"]),
   retryable: z.boolean(),
@@ -181,7 +182,7 @@ export const ToolCall = z.strictObject({
 
 export const Checkpoint = z.strictObject({
   schemaVersion: z.literal(1), runId: Id, version: Counter, lastEventSeq: Counter,
-  phase: z.enum(["before-model", "after-model", "before-tool", "after-tool", "suspended"]),
+  phase: z.enum(["before-model", "after-model", "before-tool", "after-tool", "suspended", "streaming"]),
   messages: z.array(Message).max(256),
   pendingToolCallIds: z.array(Id).max(256),
   createdAt: Timestamp,
