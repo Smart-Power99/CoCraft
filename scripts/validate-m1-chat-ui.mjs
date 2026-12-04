@@ -16,11 +16,14 @@ const cleanup = [];
 const t = { after: callback => cleanup.push(callback) };
 let browser, ws;
 const report = { checks: [], exceptions: [], screenshots: [] };
+const m3 = process.env.COCRAFT_TEST_M3_UI === "1" && (process.env.HARNESS_ENABLED ?? "1") === "1";
 try {
   const upstream = await fakeUpstream(t);
   const app = await hosted(t, { ...upstream.env, HARNESS_ENABLED: process.env.HARNESS_ENABLED ?? "1", COCRAFT_AUTO_DAILY_LIMIT: "0",
-    COCRAFT_WEB_DIR: resolve("web/dist-hosted") });
+    COCRAFT_WEB_DIR: resolve("web/dist-hosted") }, m3 ? resolve("server/test/m3-approval-entry.mjs") : undefined);
   await app.start();
+  if (m3) await writeFile(join(app.env.COCRAFT_DATA_DIR, "fixture-resource.json"),
+    JSON.stringify({ revision: 1, text: "UI_APPROVAL_PRIVATE_FIXTURE" }));
   const owner = await app.setup("聊天验收");
   const chat = (await app.call("/api/me/chats", "POST", {}, owner.cookie)).data.chat;
   const api = `/api/rooms/${chat.id}`;
@@ -92,7 +95,7 @@ try {
       composer:document.querySelector('.composer').getBoundingClientRect().toJSON(),
       blocks:Array.from(document.querySelectorAll('.ai-block')).map(el=>el.getBoundingClientRect().toJSON())})`);
     assert.ok(result.doc <= result.width + 1 && result.body <= result.width + 1, `${label}: page overflow`);
-    assert.ok(result.composer.x >= -1 && result.composer.right <= result.width + 1, `${label}: composer bounds`);
+    assert.ok(result.composer.x >= -1 && result.composer.right <= result.width + 1, `${label}: composer bounds ${JSON.stringify(result.composer)} within ${result.width}`);
     assert.ok(result.blocks.every(b => b.x >= -1 && b.right <= result.width + 1), `${label}: reply bounds`);
     report.checks.push({ label, ...result });
   };
@@ -506,6 +509,105 @@ try {
       const rejectedRead = await evaluate(`fetch(${JSON.stringify(roomPath)}).then(r=>r.status)`);
       assert.equal(rejectedRead, 403);
       report.checks.push({ label: "M2 browser clears previously displayed Room content after membership revocation, and subsequent reads are denied" });
+    }
+    if (m3) {
+      const chat = (await app.call("/api/me/chats", "POST", {}, owner.cookie)).data.chat.id;
+      sessionId = await openActor(owner, `/chats/${chat}`);
+      const resize = (width, height) => send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+      await resize(1440, 900);
+      await until('document.querySelector(".composer__textarea")', "M3 personal composer");
+      for (const [button, value] of [["拒绝", "approval_denied"], ["批准读取", "UI_APPROVAL_PRIVATE_FIXTURE"]]) {
+        await input(`请读取受控资料，准备${button}`); await click("发送");
+        const first = await upstream.next();
+        first.tools(["review_private_material", { purpose: "提供资料摘要" }]);
+        await until('document.querySelector(".run-wait button")', "approval request");
+        const requests = upstream.requestCount;
+        await send("Page.reload");
+        await until('document.querySelector(".run-wait button")', "approval restored after reload");
+        assert.equal(upstream.requestCount, requests);
+        assert.equal(await evaluate('document.querySelector(".run-wait details").open'), false);
+        assert.match(await evaluate('document.querySelector(".run-wait").textContent'), /费用|计费/);
+        if (button === "批准读取") {
+          await checkLayout("M3 1440 approval"); await screenshot("m3-desktop-approval");
+          await resize(320, 720);
+          await until('innerWidth === 320 && document.querySelector(".run-wait")?.getBoundingClientRect().right <= 320',
+            "M3 narrow viewport and card layout");
+          await screenshot("m3-narrow-approval"); await checkLayout("M3 320 approval");
+        }
+        await click(button);
+        const resumed = await upstream.next();
+        assert.ok(resumed.body.messages.find(item => item.role === "tool").content.includes(value));
+        resumed.write(`已处理${button}。`); resumed.done();
+        await until(`!document.querySelector(".run-wait") && document.querySelector(".timeline")?.textContent.includes(${JSON.stringify(`已处理${button}。`)})`,
+          "approval handled on the original Run");
+      }
+      report.checks.push({ label: "M3 approval and rejection survive browser refresh and feed the original Run" });
+      await input("请整理纪要"); await click("发送");
+      const first = await upstream.next();
+      first.tools(["request_input", { question: "请确认纪要的用途", fields: [
+        { key: "audience", label: "读者", type: "choice", options: ["团队", "公开"] },
+        { key: "title", label: "标题", type: "text" },
+        { key: "citations", label: "包含引用", type: "boolean" },
+      ] }]);
+      await until('document.querySelector(".run-wait form")', "structured request");
+      await send("Page.reload");
+      await until('document.querySelector(".run-wait form")', "structured request restored after reload");
+      assert.equal(await evaluate('document.querySelector(".run-wait form").checkValidity()'), false);
+      await checkLayout("M3 320 input"); await screenshot("m3-narrow-input");
+      await evaluate('document.querySelector(".run-wait summary, .run-wait select").focus()');
+      await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+      await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+      assert.equal(await evaluate('document.activeElement.name'), "title");
+      await evaluate(`(() => { const form = document.querySelector(".run-wait form"); form.elements.audience.value = "团队";
+        form.elements.title.value = "纪要"; form.elements.citations.value = "false"; })()`);
+      await click("提交并继续");
+      const answered = await upstream.next();
+      assert.deepEqual(JSON.parse(answered.body.messages.find(item => item.role === "tool").content),
+        { audience: "团队", title: "纪要", citations: false });
+      answered.write("纪要已完成。"); answered.done();
+      await until('!document.querySelector(".run-wait") && document.querySelector(".timeline")?.textContent.includes("纪要已完成。")',
+        "structured response finishes the original Run");
+      report.checks.push({ label: "M3 structured form survives refresh, supports keyboard movement, and submits typed fields" });
+
+      await send("Page.navigate", { url: app.address + "/settings" });
+      await until('document.querySelector("[aria-controls=settings-mcp]")', "Hosted 1 settings tabs");
+      await click("技能管理");
+      await until('document.querySelector("#settings-skills input[type=file]")', "skill package form");
+      const skillFile = join(output, "m3-browser-SKILL.md");
+      await writeFile(skillFile, "---\nname: browser-skill\ndescription: 用于验收的文档技能\nmetadata:\n  display-name: 浏览器技能\n  version: '1.0'\n---\n只总结已验证的验收结果。\n");
+      const { root } = await send("DOM.getDocument");
+      const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector: "input[name=document]" });
+      await send("DOM.setFileInputFiles", { nodeId, files: [skillFile] });
+      await click("安装技能");
+      await until('document.querySelector("button") && Array.from(document.querySelectorAll("#settings-skills .settings-list strong")).some(el => el.textContent === "浏览器技能")',
+        "skill package installed in browser");
+      const settingsFit = 'document.querySelector(".settings-inner").getBoundingClientRect().right <= innerWidth && document.documentElement.scrollWidth <= innerWidth';
+      await until(settingsFit, "M3 Skill management 320 layout");
+      await screenshot("m3-narrow-skill-settings");
+      await click("停用");
+      await until('Array.from(document.querySelectorAll("#settings-skills button")).some(button => button.textContent === "启用")',
+        "managed package disabled");
+      await click("启用");
+      await until('Array.from(document.querySelectorAll("#settings-skills button")).some(button => button.textContent === "停用")',
+        "managed package enabled again");
+      await click("卸载"); await click("确认卸载");
+      await until('!Array.from(document.querySelectorAll("#settings-skills .settings-list strong")).some(el => el.textContent === "浏览器技能")',
+        "managed skill uninstalled");
+      report.checks.push({ label: "M3 skill settings imports a local document, disables, enables and uninstalls it at 320px" });
+
+      await click("MCP 连接");
+      await until('document.querySelector("#settings-mcp input[name=endpoint]")', "MCP settings form");
+      const enterEndpoint = 'document.querySelector("#settings-mcp input[name=endpoint]").value = "https://localhost/mcp"';
+      await evaluate(enterEndpoint);
+      await click("保存连接");
+      await until('document.querySelector("#settings-mcp [role=alert]")?.textContent.includes("未获部署允许")',
+        "MCP settings shows a blocked destination");
+      await until(settingsFit, "M3 MCP settings 320 layout");
+      await screenshot("m3-narrow-mcp-settings");
+      await resize(1440, 900);
+      await until(`innerWidth === 1440 && (${settingsFit})`, "M3 MCP settings desktop layout");
+      await screenshot("m3-desktop-mcp-settings");
+      report.checks.push({ label: "M3 MCP settings reports rejection of an unapproved path and fits desktop and 320px" });
     }
   }
   assert.deepEqual(report.exceptions, [], "browser runtime exceptions");

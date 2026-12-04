@@ -7,6 +7,7 @@ import { rateLimit } from "./limits.mjs";
 import { publicRoomMessage } from "./room-view.mjs";
 import { requireWriter } from "./rooms.mjs";
 import { tokenHash } from "./secrets.mjs";
+import { sameApprovalResource } from "../harness/tools/approval-access.mjs";
 
 const clientId = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/);
 const submit = z.object({
@@ -88,6 +89,8 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
     WHERE c.room_id=? ORDER BY c.created_at DESC, c.rowid DESC`);
   const adopted = db.prepare(`SELECT work_root AS rootId, message_id AS versionId FROM room_confirmations
     WHERE room_id=? AND work_root IS NOT NULL ORDER BY work_root`);
+  const adoptedHead = db.prepare("SELECT message_id AS versionId FROM room_confirmations WHERE room_id=? AND work_root=?");
+  const activeUser = db.prepare("SELECT id,nickname FROM users WHERE id=?");
   const hasConfirmation = db.prepare("SELECT 1 FROM room_confirmations WHERE room_id=? AND message_id=?");
   const deleteConfirmation = db.prepare(`DELETE FROM room_confirmations
     WHERE room_id=? AND message_id=? RETURNING work_root AS workRoot`);
@@ -197,10 +200,11 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
     return publishedResult.get(room.id, existing.id).id;
   }
 
-  function publishVersion(room, user, { clientId, text, baseId, fallbackTitle, draftFingerprint }) {
+  function publishVersion(room, user, { clientId, text, baseId, fallbackTitle, draftFingerprint, checkTarget }) {
     const outcome = transaction(db, () => {
       const duplicate = duplicateVersion(room, user, clientId, draftFingerprint);
       if (duplicate) return { id: duplicate, duplicate: true };
+      checkTarget?.();
       takeSubmission(`${user.id}:${room.id}`);
       const title = workTitle(text, fallbackTitle);
       const trigger = messages.add(room.id, {
@@ -259,12 +263,13 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
     };
   }
 
-  function record(room, user, id) {
+  function record(room, user, id, checkTarget) {
     const item = messages.get(room.id, id);
     const version = item?.purpose === "operation" ? work(room.id, id) : null;
     if (!version && discussion(room.id, id).kind !== "user") fail("invalid_input", "请选择成员发出的消息");
     const root = version ? workRootId(room.id, id) : null;
     const event = transaction(db, () => {
+      checkTarget?.();
       if (hasConfirmation.get(room.id, id)) return null;
       if (root) db.prepare("DELETE FROM room_confirmations WHERE room_id=? AND work_root=?").run(room.id, root);
       db.prepare("INSERT INTO room_confirmations (room_id,message_id,confirmed_by,work_root,created_at) VALUES (?,?,?,?,?)")
@@ -418,5 +423,70 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
     }
     fail("not_found");
   }
-  return { serve, liveEdits, adoptedVersions: roomId => adopted.all(roomId) };
+  function scopedRoom(scope, write) {
+    if (!scope.roomId) fail("not_found");
+    if (write && (scope.visibility !== "private" || rooms.workbenchRoom(scope.sessionId, scope.actorId) !== scope.roomId)) {
+      fail("forbidden");
+    }
+    const room = rooms.requireMember(scope.roomId, scope.actorId);
+    if (room.private_chat) fail("forbidden");
+    if (write) {
+      requireWriter(room);
+      if (write === "adopt" && room.role !== "owner") fail("forbidden");
+    }
+    return room;
+  }
+
+  function target(scope, action, args) {
+    const room = scopedRoom(scope, action);
+    const versionId = action === "adopt" ? args.versionId : args.baseId;
+    if (!versionId) {
+      if (action === "adopt" || args.expectedHead !== null) fail("head_changed");
+      return { kind: "room", id: room.id, revision: room.seq, expectedHeadVersionId: null };
+    }
+    work(room.id, versionId);
+    const version = messages.get(room.id, versionId);
+    const root = workRootId(room.id, versionId);
+    const head = adoptedHead.get(room.id, root)?.versionId ?? null;
+    if (head !== args.expectedHead) fail("head_changed");
+    if (action === "adopt") {
+      const source = messages.get(room.id, version.replyTo);
+      if ((source.data?.baseId ?? null) !== head || head === versionId) fail("stale_base");
+    }
+    return { kind: "artifact", id: root, versionId, revision: version.seq, expectedHeadVersionId: head };
+  }
+
+  return { serve, liveEdits, adoptedVersions: roomId => adopted.all(roomId),
+    readVersionForMember(roomId, actorId, versionId) {
+      rooms.requireMember(roomId, actorId);
+      const { title, text } = work(roomId, versionId);
+      return { artifactId: workRootId(roomId, versionId), versionId, title, text };
+    },
+    readSharedGoal(scope) {
+      const room = scopedRoom(scope);
+      return { roomId: room.id, name: room.name,
+        confirmed: confirmed.all(room.id).filter(item => !item.workRoot).slice(0, 8).map(item => item.text.slice(0, 500)),
+        adopted: adopted.all(room.id).slice(0, 12) };
+    },
+    toolRoom(scope, action) { return scopedRoom(scope, action); },
+    toolTarget: target,
+    toolCandidate(scope, args, toolCallId, approved) {
+      const room = scopedRoom(scope, "publish");
+      const user = activeUser.get(scope.actorId);
+      const draftFingerprint = tokenHash(JSON.stringify([args.baseId, args.expectedHead, args.text]));
+      const result = publishVersion(room, user, { clientId: `tool-${toolCallId}`, text: args.text,
+        baseId: args.baseId, fallbackTitle: "共创候选", draftFingerprint, checkTarget() {
+          if (!approved || !sameApprovalResource(approved, target(scope, "publish", args))) fail("head_changed");
+        } });
+      return { roomId: room.id, artifactId: workRootId(room.id, result.id), versionId: result.id };
+    },
+    toolAdopt(scope, args, approved) {
+      const room = scopedRoom(scope, "adopt");
+      const user = activeUser.get(scope.actorId);
+      record(room, user, args.versionId, () => {
+        if (!approved || !sameApprovalResource(approved, target(scope, "adopt", args))) fail("head_changed");
+      });
+      return { roomId: room.id, artifactId: workRootId(room.id, args.versionId), versionId: args.versionId };
+    },
+  };
 }

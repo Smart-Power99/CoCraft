@@ -81,8 +81,9 @@ test("M2-03 v1非空库增量迁移保留既有Run/事件且不自动回填未�
   const { db, repo } = fixture(t);
   const run = await queued(repo);
   const before = JSON.stringify(db.prepare("SELECT * FROM agent_runs").all());
-  db.exec("DROP TABLE agent_run_queue; DELETE FROM harness_migrations WHERE version=2;");
-  assert.equal(migrateHarness(db), 2);
+  db.exec(`DROP TABLE agent_skill_versions; DROP TABLE agent_skill_packages; DROP TABLE agent_mcp_servers;
+    DROP TABLE agent_approvals; DROP TABLE agent_run_queue; DELETE FROM harness_migrations WHERE version>=2;`);
+  assert.equal(migrateHarness(db), 4);
   assert.equal(JSON.stringify(db.prepare("SELECT * FROM agent_runs").all()), before);
   assert.equal(db.prepare("SELECT count(*) n FROM agent_run_queue").get().n, 0);
   assert.equal(db.prepare("SELECT count(*) n FROM agent_events WHERE run_id=?").get(run.id).n, 2);

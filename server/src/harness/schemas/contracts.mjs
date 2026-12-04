@@ -1,10 +1,12 @@
 import { z } from "zod";
 import { reasoningEffort } from "../../shared/model-options.mjs";
+import { ElicitationResponse } from "./elicitation.mjs";
 
 export const Id = z.uuid();
 export const Counter = z.int().min(0);
 export const Timestamp = z.iso.datetime();
 const name = z.string().trim().min(1).max(180);
+export const ModelToolName = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 
 export const RunStatus = z.enum([
   "CREATED", "QUEUED", "RUNNING", "SUSPENDED", "CANCELLING", "COMPLETED", "FAILED", "CANCELLED",
@@ -38,6 +40,7 @@ export const AgentDefinition = z.strictObject({
   model: ModelConfiguration,
   tools: z.array(name).max(256),
   skills: z.array(name).max(256),
+  skillRevisions: z.record(name, z.string().regex(/^[0-9a-f]{64}$/)).optional(),
 });
 
 export const MessagePart = z.discriminatedUnion("type", [
@@ -115,7 +118,7 @@ export const HarnessErrorData = z.strictObject({
   code: z.enum(["invalid_input", "forbidden", "not_found", "conflict", "cancelled", "interrupted", "model_error", "model_timeout", "model_authentication", "model_rate_limited", "internal_error",
     "model_network", "model_context_limit", "model_provider", "model_content_filtered", "model_output_limit", "model_step_limit", "run_timeout",
     "invalid_transition", "resume_not_ready", "approval_expired", "approval_denied", "budget_exceeded", "external_failed", "cancellation_failed", "storage_busy",
-    "event_gap", "event_conflict", "sensitive_data"]),
+    "event_gap", "event_conflict", "sensitive_data", "tool_error", "tool_timeout", "tool_invalid_output", "tool_result_unknown", "tool_output_limit"]),
   retryable: z.boolean(),
   userMessage: z.string().min(1).max(500),
   traceId: Id,
@@ -173,26 +176,55 @@ export const Step = z.strictObject({
   createdAt: Timestamp, updatedAt: Timestamp,
 }).refine(step => Date.parse(step.updatedAt) >= Date.parse(step.createdAt), { message: "步骤时间无效" });
 
+const toolPresentation = z.strictObject({
+  artifactRefs: z.array(z.strictObject({ artifactId: Id, versionId: Id })).max(64),
+  displayData: z.strictObject({ title: z.string().min(1).max(160), summary: z.string().max(500).optional() }).nullable(),
+  usage: Usage.nullable(),
+});
+const toolError = HarnessErrorData.omit({ traceId: true });
+export const ToolResult = z.discriminatedUnion("status", [
+  toolPresentation.extend({ status: z.literal("completed"), modelContent: z.json(), error: z.null() }),
+  toolPresentation.extend({ status: z.enum(["failed", "denied", "cancelled", "unknown"]), modelContent: z.null(), error: toolError }),
+]);
+export const ToolResultRecord = z.strictObject({
+  view: toolPresentation.extend({ status: z.enum(["completed", "failed", "denied", "cancelled", "unknown"]), error: toolError.nullable() }),
+  audit: z.strictObject({ status: z.enum(["completed", "failed", "denied", "cancelled", "unknown"]),
+    artifactCount: Counter, code: toolError.shape.code.nullable(), usage: Usage.nullable() }),
+});
+
 export const ToolCall = z.strictObject({
   schemaVersion: z.literal(1), id: Id, runId: Id, stepId: Id, version: Counter,
   callId: name, toolName: name, arguments: z.record(z.string(), z.json()),
+  definition: z.strictObject({ id: name, version: z.int().min(1) }).optional(),
   status: ToolCallStatus,
-  resultRef: name.optional(), idempotencyKey: name.optional(), externalJobId: name.optional(),
+  result: ToolResultRecord.optional(), resultRef: name.optional(), idempotencyKey: name.optional(), externalJobId: name.optional(),
   createdAt: Timestamp, updatedAt: Timestamp,
-}).refine(call => Date.parse(call.updatedAt) >= Date.parse(call.createdAt), { message: "工具调用时间无效" });
+}).superRefine((call, ctx) => {
+  if (Date.parse(call.updatedAt) < Date.parse(call.createdAt)) ctx.addIssue({ code: "custom", message: "工具调用时间无效" });
+  if (call.result && (call.result.view.status.toUpperCase() !== call.status || call.result.audit.status !== call.result.view.status)) {
+    ctx.addIssue({ code: "custom", message: "工具结果与调用状态不一致" });
+  }
+});
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
+export const maxToolCalls = 64;
+const loopTool = z.strictObject({ id: Id, batch: z.literal(1).optional(),
+  status: z.enum(["pending", "executing", "completed"]), resultRef: digest.optional(),
+  errorCode: HarnessErrorData.shape.code.optional() });
 export const LoopProgress = z.strictObject({
   modelIndex: z.int().min(0).max(2),
   responseRef: Id.optional(),
   requiresLiveProtocol: z.literal(true).optional(),
-  usage: z.array(Usage).max(2),
+  usage: z.array(Usage).max(3),
   outputChars: z.int().min(0).max(100_000),
-  tools: z.array(z.strictObject({
-    id: Id, slug: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/),
-    status: z.enum(["pending", "executing", "completed"]), resultRef: digest.optional(),
-  }).refine(tool => (tool.status === "completed") === Boolean(tool.resultRef))).max(64),
-}).refine(loop => new Set(loop.tools.map(tool => tool.id)).size === loop.tools.length);
+  tools: z.array(z.union([
+    loopTool.extend({ slug: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/) }),
+    loopTool.extend({ name: ModelToolName, version: z.int().min(1), args: z.record(z.string(), z.json()) }),
+  ]).refine(tool => (tool.status === "completed") === Boolean(tool.resultRef)
+    && (!tool.errorCode || tool.status === "completed"))).max(maxToolCalls),
+}).refine(loop => new Set(loop.tools.map(tool => tool.id)).size === loop.tools.length
+  && loop.tools.every(tool => (tool.batch ?? 0) <= loop.modelIndex
+    && ((tool.batch ?? 0) === loop.modelIndex || tool.status === "completed")));
 
 const completion = z.strictObject({
   usage: Usage.nullable(),
@@ -205,8 +237,8 @@ const completion = z.strictObject({
 });
 export const CheckpointExecution = z.strictObject({
   messageId: Id, stepId: Id, contextVersion: digest,
-  calls: z.int().min(0).max(2), reservedTokens: z.int().min(0).max(200_000),
-  loop: LoopProgress, completion: completion.optional(),
+  calls: z.int().min(0).max(3), reservedTokens: z.int().min(0).max(200_000),
+  loop: LoopProgress, completion: completion.optional(), resumedAt: Timestamp.optional(), elicitation: ElicitationResponse.optional(),
 });
 
 export const Checkpoint = z.strictObject({
@@ -225,7 +257,10 @@ export const Checkpoint = z.strictObject({
     && loop.tools.every(tool => tool.status === "completed");
   if (["after-model", "executing-tools", "after-tools"].includes(phase)) {
     if (!loop.responseRef || !loop.tools.length) return false;
-    if (phase === "after-model") return loop.tools.every(tool => tool.status === "pending");
+    if (phase === "after-model") {
+      const batch = loop.tools.filter(tool => (tool.batch ?? 0) === loop.modelIndex);
+      return batch.length > 0 && batch.every(tool => tool.status === "pending");
+    }
     if (phase === "after-tools") return loop.tools.every(tool => tool.status === "completed");
   }
   return true;

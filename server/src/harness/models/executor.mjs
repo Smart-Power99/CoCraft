@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Id, ModelConfiguration, Usage } from "../schemas/contracts.mjs";
+import { Id, ModelConfiguration, ModelToolName, Usage } from "../schemas/contracts.mjs";
 
 // The model boundary accepts model input, not UI approvals or persisted credentials.
 const modelPart = z.discriminatedUnion("type", [
@@ -10,7 +10,7 @@ export const ModelRequest = z.strictObject({
   runId: Id, stepId: Id, model: ModelConfiguration,
   messages: z.array(z.strictObject({ role: z.enum(["system", "user", "assistant"]), parts: z.array(modelPart).min(1).max(256) })).min(1).max(256),
   tools: z.array(z.strictObject({
-    name: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/),
+    name: ModelToolName,
     description: z.string().max(4000),
     inputSchema: z.record(z.string(), z.json()),
   })).max(256).optional(),
@@ -42,7 +42,7 @@ export const ModelChunk = z.discriminatedUnion("type", [
  * One model invocation, no internal retries or tool loop. Abort is mandatory to honor.
  * Failure rejects/throws HarnessError; a failed request must not emit a successful finish.
  * Tool requests are untrusted private input, never approval or execution authority.
- * JSON schemas describe tools to the model; the future ToolRegistry must validate arguments before execution.
+ * JSON schemas describe tools to the model; ToolExecutor validates arguments before execution.
  * Protocol messages/callbacks are trusted server-only capabilities, never HTTP DTOs, events or checkpoints.
  * Their raw reasoning/provider options must retain original order for a subsequent model request.
  * readImage must authorize the file against this run and return bounded bytes; no model-supplied URL fetch.

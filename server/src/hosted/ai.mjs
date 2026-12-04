@@ -64,7 +64,8 @@ export const postInput = z.object({
   parentId: z.uuid().nullable().optional(),
 });
 
-export function createAi({ db, config, rooms, messages, models, events, skills, storage, notifyAuto }) {
+export function createAi({ db, config, rooms, messages, models, events, skills, storage, notifyAuto, readRunFile, readWorkVersion,
+  approvalTools, approvalTtlMs, toolsForScope, skillLibrary }) {
   const active = new Map();
   const activeByRoom = new Map();
   const localSkillOptions = skillInstructions(skills);
@@ -86,27 +87,43 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
   let dispatchOrder = 0;
   const roomReplyCount = roomId => activeByRoom.get(roomId)?.size ?? 0;
 
-  function preferredSkill(user, fallback = "auto") {
-    const { defaultSkill, disabled } = readSkillPreferences(user);
-    return defaultSkill && (["auto", "none"].includes(defaultSkill) ||
-      (skills.has(defaultSkill) && !disabled.includes(defaultSkill))) ? defaultSkill : fallback;
+  function skillScope(room, actorId) {
+    return { actorId, visibility: room.private_chat ? "private" : "room",
+      roomId: room.private_chat ? rooms.workbenchRoom(room.id, actorId) : room.id };
   }
 
-  function verifyReply(room, user, skill, groupAi, effort, queue = false, recovery) {
+  function preferredSkill(user, fallback = "auto", catalog = skills) {
+    const { defaultSkill, disabled } = readSkillPreferences(user);
+    return defaultSkill && (["auto", "none"].includes(defaultSkill) ||
+      (catalog.has(defaultSkill) && !disabled.includes(defaultSkill))) ? defaultSkill : fallback;
+  }
+
+  function verifyReply(room, user, skill, groupAi, effort, queue = false, recovery, useHarness = false) {
     if (!recovery && queue && active.size >= config.aiConcurrency * 5) fail("ai_capacity", "等待执行的 AI 任务已满，请稍后再试");
     const count = roomReplyCount(room.id);
     if (!recovery && !queue && count >= roomAiSettings(room, config.roomAiConcurrencyMax).aiConcurrency) failRoomBusy(count);
     if (!recovery && !queue && active.size >= config.aiConcurrency) fail("ai_capacity");
+    const useLibrary = skillLibrary && useHarness && (!recovery?.agentVersion || recovery.agentVersion >= 4);
+    const scope = useLibrary && skillScope(room, user.id);
+    const resolve = useLibrary ? pins => skillLibrary.catalog(scope, pins) : null;
+    const source = resolve ? resolve(recovery?.skillRevisions) : skills;
+    const skillOptions = resolve && { skillCatalog: source, canUseSkill: (slug, rev) => {
+      try { return resolve({ [slug]: rev }).has(slug); }
+      catch (error) { if (error instanceof HarnessError || [403, 404].includes(error.status)) return false; throw error; }
+    } };
     if (groupAi) {
       const { instructions, disabledSkills, ...serverModel } = models.roomAgent.select();
-      const enabled = [...skills.values()].filter(item => !disabledSkills.includes(item.slug));
-      const skillGuidance = enabled.length ? [
+      const roomSkillContext = [...skills.values()].filter(item => !disabledSkills.includes(item.slug))
+        .map(({ slug, name, description, body }) => ({ slug, name, description, body }));
+      const skillGuidance = roomSkillContext.length ? [
         "需要时自动选用以下合适的 CoCraft 技能，直接给结果。",
-        ...enabled.map(({ name, description, body }) => `「${name}」${description}\n${body}`),
+        ...roomSkillContext.map(({ name, description, body }) => `「${name}」${description}\n${body}`),
       ].join("\n\n") : "";
       return {
         ...serverModel, groupAi: true, usage: recovery?.reservation ?? models.sharedUsage(user), skill: "auto",
         instructions: [instructions, skillGuidance].filter(Boolean).join("\n\n"),
+        roomInstructions: instructions, roomSkillContext,
+        ...skillOptions,
       };
     }
     const local = models.selectForReply(user, recovery?.reservation);
@@ -114,12 +131,12 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
       fail("invalid_input", "当前模型不支持这档思考强度，请重新选择后发送。");
     }
     const disabled = new Set(readSkillPreferences(user).disabled);
-    if (skill !== "auto" && skill !== "none" && !skills.has(skill)) fail("invalid_input", "没有找到这个技能");
+    if (skill !== "auto" && skill !== "none" && !source.has(skill)) fail("invalid_input", "没有找到这个技能");
     if (disabled.has(skill)) fail("invalid_input", "该技能已停用，请在设置中启用");
-    const options = skill === "auto" && disabled.size
+    const options = useLibrary ? {} : skill === "auto" && disabled.size
       ? skillInstructions(new Map([...skills].filter(([slug]) => !disabled.has(slug))))(skill)
       : localSkillOptions(skill);
-    return { ...local, options, skill, reasoningEffort: effort };
+    return { ...local, options, skill, reasoningEffort: effort, ...skillOptions };
   }
 
   function reserveReply(trigger, settings, isAutomatic = false, useHarness = false, actorId = trigger.author.id) {
@@ -180,7 +197,8 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
     readRecentWorks: roomId => recentWorks.all(roomId),
   });
   const runtime = config.harnessEnabled
-    ? createHostedRuntime({ db, config, rooms, messages, models, events, skills, storage, prompt, legacyCount }) : null;
+    ? createHostedRuntime({ db, config, rooms, messages, models, events, skills, storage, prompt, legacyCount, readRunFile, readWorkVersion,
+      approvalTools, approvalTtlMs, toolsForScope }) : null;
   const useRuntime = (room, trigger) => Boolean(runtime && !trigger.purpose
     && (room.private_chat || mention.test(trigger.text)));
 
@@ -482,7 +500,8 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
     const groupAi = !room.private_chat;
     const reservation = db.prepare("SELECT user_id AS userId, day FROM ai_pending_usage WHERE message_id=? AND user_id=?").get(record.id, user.id);
     const settings = restore.action === "finalize" ? { groupAi, skill: record.skill }
-      : verifyReply(room, user, record.skill, groupAi, trigger.data?.reasoningEffort, true, { reservation });
+      : verifyReply(room, user, record.skill, groupAi, trigger.data?.reasoningEffort, true,
+        { reservation, agentVersion: restore.run.agentVersion, skillRevisions: restore.run.definition.skillRevisions }, true);
     start(room, trigger, record, settings, false, restore);
   }
 
@@ -523,14 +542,20 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
       const record = messages.get(message.room_id, message.id);
       if (!record) continue;
       let saved = persistedOutput(db, record);
+      if (runtime && saved?.run?.suspension?.reason === "approval") {
+        await runtime.advanceApproval(saved.run);
+        saved = persistedOutput(db, record);
+      }
       if (runtime && saved?.run && !["COMPLETED", "FAILED", "CANCELLED", "SUSPENDED"].includes(saved.run.status)) {
         let failure = "interrupted";
         const restore = runtime.findRecovery(record);
         if (restore) {
           try { resumeRecord(record, restore); continue; }
           catch (error) {
-            if (!error.status || error.status >= 500) throw error;
-            failure = [401, 403, 404].includes(error.status) ? "forbidden" : "resume_not_ready";
+            if (error instanceof HarnessError && ["resume_not_ready", "forbidden"].includes(error.code)) failure = error.code;
+            else if ([401, 403, 404].includes(error.status)) failure = "forbidden";
+            else if (error.status && error.status < 500) failure = "resume_not_ready";
+            else throw error;
           }
         }
         if (saved.run.status === "QUEUED" && startup) await runtime.failUnclaimed(saved.run, failure);
@@ -555,6 +580,7 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
   }
 
   return {
+    approvalBinding(run, call) { return runtime?.approvalBinding(run, call); },
     async submitRun(room, user, input) {
       if (!runtime) fail("not_found");
       if (!useRuntime(room, { text: input.text })) fail("invalid_input", "公共 Run 需要明确 @CoCraft AI");
@@ -610,13 +636,15 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
       if (mentioned && !text.replace(mention, "$1").trim()) fail("invalid_input", "请在 @CoCraft AI 后输入问题");
       const askAi = Boolean(purpose || room.private_chat || input.askAi || mentioned);
       const groupAi = Boolean(proposal || (!room.private_chat && !purpose));
+      const useHarness = useRuntime(room, { text, purpose });
+      const preferredCatalog = skillLibrary && useHarness && room.private_chat ? skillLibrary.catalog(skillScope(room, user.id)) : skills;
       const skill = !askAi ? null : groupAi ? "auto" : purpose ? "none"
-        : input.skill ?? preferredSkill(user, "none");
+        : input.skill ?? preferredSkill(user, "none", preferredCatalog);
       const { message, aiMessage, settings, approved } = transaction(db, () => {
         if (proposal && messages.get(room.id, proposal.id).data.approval) return {};
         const head = room.model_chat ? messages.modelState(room.id).head : null;
         if (input.parentId !== undefined && input.parentId !== head) fail("branch_changed");
-        const settings = askAi ? verifyReply(room, user, skill, groupAi, effort, queue) : null;
+        const settings = askAi ? verifyReply(room, user, skill, groupAi, effort, queue, undefined, useHarness) : null;
         if (settings && useRuntime(room, { text, purpose })) {
           try { runtime.validateInput(text, settings); }
           catch (error) {
@@ -701,7 +729,8 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
       if (retryOf && !["COMPLETED", "FAILED", "CANCELLED"].includes(retryOf.status)) fail("cannot_retry");
       const { assistant, settings } = transaction(db, () => {
         const settings = verifyReply(room, user, message.skill ?? "auto",
-          (!room.private_chat && !trigger.purpose) || trigger.data?.groupAi === true, trigger.data?.reasoningEffort);
+          (!room.private_chat && !trigger.purpose) || trigger.data?.groupAi === true, trigger.data?.reasoningEffort,
+          false, undefined, !isAutomatic && useRuntime(room, trigger));
         if (room.model_chat) takePost(`${user.id}:${room.id}`);
         const assistant = reserveReply(trigger, settings, isAutomatic, !isAutomatic && useRuntime(room, trigger), user.id);
         if (room.model_chat) messages.selectModel(room.id, assistant.id);

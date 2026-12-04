@@ -71,7 +71,8 @@ export function createSQLiteQueue(db, { authorize }) {
       return transaction(db, () => {
         const now = Date.now();
         const row = db.prepare(`SELECT q.* FROM agent_run_queue q JOIN agent_runs r ON r.id=q.run_id
-          WHERE q.run_id=? AND q.lease_until<=? AND r.version=? AND r.status IN ('QUEUED','RUNNING','CANCELLING')`).get(runId, now, expectedVersion);
+          WHERE q.run_id=? AND (q.lease_until<=? OR (q.lease_until IS NULL AND q.attempt>0 AND r.status='QUEUED'))
+            AND r.version=? AND r.status IN ('QUEUED','RUNNING','CANCELLING')`).get(runId, now, expectedVersion);
         if (!row) return null;
         permit(runId, "commit");
         return { ...view(db.prepare(`UPDATE agent_run_queue SET lease_owner=?,lease_until=?,fencing_token=fencing_token+1

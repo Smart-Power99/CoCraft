@@ -59,12 +59,18 @@ export type Skill = {
   slug: string;
   name: string;
   description: string;
+  version?: string | null;
+  enabled?: boolean;
 };
 
 export type SkillPreferences = {
   disabled: string[];
   defaultSkill: string | null;
 };
+export type SkillPackage = Skill & { id: string; revision: string; enabled: boolean; source: "personal" | "room" | "approved" };
+export type McpServer = { id: string; endpoint: string; roomId: string | null; revision: number; enabled: boolean;
+  hasCredential: boolean; status: "ready" | "unchecked" | "disabled" | "unavailable"; checkedAt: string | null;
+  tools: { name: string; description: string; risk: "read" | "write" }[] };
 
 type RoomAgentBehavior = {
   instructions: string;
@@ -346,9 +352,33 @@ export type RunSnapshot = {
   status: RunStatus;
   lastEventSeq: number;
   text: string;
+  approvalId?: string;
+  inputRequestId?: string;
+  waitReason?: "approval" | "input" | "external" | "retry" | "budget";
 };
 
-export type RunTask = Pick<RunSnapshot, "runId" | "aiMessageId" | "messageId" | "status">;
+export type RunApproval = {
+  toolCallId: string;
+  status: "pending" | "approved" | "denied" | "cancelled" | "expired";
+  expiresAt: string;
+  description?: string;
+  resourceKind?: string;
+  risk?: "read" | "write" | "external";
+  effect?: string;
+  action?: "publish" | "adopt";
+  preview?: string;
+};
+
+type RunInputField = { key: string; label: string } & (
+  { type: "text" | "boolean" } | { type: "choice"; options: string[] }
+);
+
+export type RunInput = {
+  pending: boolean;
+  request: { question: string; fields: RunInputField[] };
+};
+
+export type RunTask = Pick<RunSnapshot, "runId" | "aiMessageId" | "messageId" | "status"> & { messageRevision?: number };
 
 export type RoomSnapshotResponse = {
   room: RoomDetail;

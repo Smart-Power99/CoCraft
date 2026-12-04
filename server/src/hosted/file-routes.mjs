@@ -7,6 +7,9 @@ import { requireImageType, sanitizeImage } from "./image-meta.mjs";
 import { toFileRef } from "./messages.mjs";
 import { quotaClock } from "./models.mjs";
 import { requireWriter } from "./rooms.mjs";
+import { HarnessError } from "../harness/core/errors.mjs";
+import { imagePart } from "../harness/context/hosted-context.mjs";
+import { attachmentBytesLimit } from "../harness/tools/read-tools.mjs";
 
 const hour = 60 * 60 * 1000;
 const unsentLifetime = 24 * hour;
@@ -84,6 +87,25 @@ export function createFileRoutes({ db, config, storage, rooms, signal }) {
   sweep();
 
   return {
+    async readForRun({ fileId, sessionId, messageId, actorId }, readSignal) {
+      function authorizedFile() {
+        try { rooms.requireMember(sessionId, actorId); }
+        catch (error) {
+          if ([403, 404].includes(error.status)) throw new HarnessError("forbidden");
+          throw error;
+        }
+        const row = select.get(fileId);
+        if (!row || row.room_id !== sessionId || row.message_id !== messageId) throw new HarnessError("forbidden");
+        return row;
+      }
+      const file = authorizedFile();
+      if (file.size > attachmentBytesLimit) throw new HarnessError("tool_output_limit");
+      const { image, mediaType } = await imagePart(storage, file, readSignal);
+      if (authorizedFile().sha256 !== file.sha256 || createHash("sha256").update(image).digest("hex") !== file.sha256) {
+        throw new HarnessError("tool_invalid_output");
+      }
+      return { fileId, mediaType, base64: image.toString("base64") };
+    },
     async upload(req, { room, user }, access) {
       requireWriter(room);
       const mediaType = requireImageType(req.headers["content-type"]);

@@ -111,6 +111,8 @@ test("M1-04～06 两个真实成员的入队/上下文/SDK内部消费闭环，�
           maxOutputChars: controls.limits.maxOutputChars, connection: {
             baseURL: upstream.env.COCRAFT_DEFAULT_GATEWAY_URL + "/v1", apiKey: upstream.env.COCRAFT_DEFAULT_GATEWAY_KEY, api: "openai-compatible",
           } }, { skills: new Map([...catalog].filter(([name]) => current.definition.skills.includes(name))),
+            agentToolIds: new Set(), toolPermissions: new Set(),
+            beforeTool: controls.beforeTool,
             authorize: async () => { service.permit(current.input.scope); } });
       },
     });

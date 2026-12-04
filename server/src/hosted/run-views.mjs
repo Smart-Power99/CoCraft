@@ -1,14 +1,23 @@
-import { Run } from "../harness/schemas/contracts.mjs";
+import { Run, ToolCall } from "../harness/schemas/contracts.mjs";
 import { persistedOutput } from "./harness-runtime.mjs";
 
-export function runView(db, run, message) {
+export function runView(db, run, message, includeTools = false) {
   const saved = persistedOutput(db, message, run);
   return { runId: run.id, sessionId: run.input.scope.sessionId, actorId: run.actorId,
     visibility: run.input.scope.visibility, ...(run.retryOfRunId && { retryOfRunId: run.retryOfRunId }),
     messageId: message.replyTo, aiMessageId: message.id, status: run.status, version: run.version,
     lastEventSeq: run.lastEventSeq, createdAt: run.createdAt, updatedAt: run.updatedAt, text: saved?.text ?? "",
     ...(run.suspension && { waitReason: run.suspension.reason }),
+    ...(includeTools && run.input.scope.visibility === "private" && run.suspension?.reason === "approval"
+      && { approvalId: run.suspension.approvalId }),
+    ...(includeTools && run.input.scope.visibility === "private" && run.suspension?.reason === "input"
+      && { inputRequestId: run.suspension.requestId }),
     ...(run.error && { error: { code: run.error.code, message: run.error.userMessage } }),
+    ...(includeTools && run.input.scope.visibility === "private" && { toolCalls: db.prepare(
+      "SELECT data FROM agent_tool_calls WHERE run_id=? ORDER BY created_at,id").all(run.id).map(row => {
+      const call = ToolCall.parse(JSON.parse(row.data));
+      return { id: call.id, name: call.toolName, status: call.status, result: call.result?.view ?? null };
+    }) }),
   };
 }
 

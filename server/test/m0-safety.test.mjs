@@ -47,7 +47,7 @@ test("M1 开关默认保留旧链路，Hosted显式启用，Local继续拒绝，
   const app = await hosted(t, { HARNESS_ENABLED: "1" });
   await app.start();
   app.withDatabase(db => {
-    assert.equal(db.prepare("SELECT max(version) AS version FROM harness_migrations").get().version, 2);
+    assert.equal(db.prepare("SELECT max(version) AS version FROM harness_migrations").get().version, 4);
     assert.equal(db.prepare("PRAGMA user_version").get().user_version, 10);
   });
   await app.stop();
@@ -57,7 +57,7 @@ test("M1 开关默认保留旧链路，Hosted显式启用，Local继续拒绝，
   const dev = await hosted(t, { HARNESS_ENABLED: "1" }, new URL("../scripts/dev-hosted.mjs", import.meta.url).pathname);
   await dev.start();
   assert.equal((await dev.call("/api/health")).status, 200);
-  dev.withDatabase(db => assert.equal(db.prepare("SELECT max(version) AS version FROM harness_migrations").get().version, 2));
+  dev.withDatabase(db => assert.equal(db.prepare("SELECT max(version) AS version FROM harness_migrations").get().version, 4));
 });
 
 test("M0 原生备份包含未 checkpoint 的 WAL，保留版本与 rowid，拒绝覆盖并恢复 Local 历史", async t => {

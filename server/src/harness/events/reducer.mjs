@@ -4,6 +4,7 @@ import { Run, Message } from "../schemas/contracts.mjs";
 import { HarnessError } from "../core/errors.mjs";
 import { assertEntityStatusTransition, assertRunStatusTransition } from "../core/state-machine.mjs";
 import { HarnessEvent } from "./contracts.mjs";
+import { canonicalJson } from "../schemas/canonical-json.mjs";
 
 const terminal = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
 const steps = { "step.created": "PENDING", "step.started": "RUNNING", "step.completed": "COMPLETED", "step.failed": "FAILED",
@@ -11,11 +12,6 @@ const steps = { "step.created": "PENDING", "step.started": "RUNNING", "step.comp
 const tools = { "tool.requested": "PENDING", "tool.started": "RUNNING", "tool.receipt": "RUNNING", "tool.completed": "COMPLETED", "tool.failed": "FAILED",
   "tool.denied": "DENIED", "tool.cancelled": "CANCELLED", "tool.unknown": "UNKNOWN" };
 
-function canonical(value) {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value && typeof value === "object") return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])]));
-  return value;
-}
 function parseEvent(value) {
   const parsed = HarnessEvent.safeParse(value);
   if (!parsed.success) throw new HarnessError("invalid_input", { cause: parsed.error });
@@ -36,7 +32,7 @@ export function createProjection(value) {
 export function reduceEvent(state, value) {
   const event = parseEvent(value);
   if (!equal([event.runId, event.actorId, event.scope, event.traceId], [state.runId, state.actorId, state.scope, state.traceId])) reject("forbidden", state);
-  const digest = createHash("sha256").update(JSON.stringify(canonical(event))).digest("hex");
+  const digest = createHash("sha256").update(JSON.stringify(canonicalJson(event))).digest("hex");
   if (event.seq <= state.afterSeq) {
     if (state.seen[event.seq]?.id === event.id && state.seen[event.seq]?.digest === digest) return state;
     reject("event_conflict", state);

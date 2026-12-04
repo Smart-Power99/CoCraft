@@ -17,7 +17,7 @@ export async function fakeUpstream(t) {
     const body = JSON.parse(Buffer.concat(chunks).toString());
     const requestNumber = ++requestCount;
     const system = body.messages.find(message => message.role === "system")?.content;
-    const content = body.messages.at(-1).content;
+    const content = body.messages.find(message => message.role === "user")?.content;
     const prompt = typeof content === "string" ? content : content.find(part => part.type === "text")?.text;
     const input = system?.startsWith("你是 CoCraft AI。") ? JSON.parse(prompt.split("\n\n附图来自")[0]) : null;
     const closed = once(res, "close");

@@ -2,6 +2,7 @@ import { HarnessError } from "./errors.mjs";
 import { HarnessEvent } from "../events/contracts.mjs";
 import { Checkpoint, HarnessErrorData, Id } from "../schemas/contracts.mjs";
 import { transitionRun, transitionStep, transitionToolCall } from "./state-machine.mjs";
+import { failedToolResult, toolResultForStorage } from "../tools/results.mjs";
 
 /**
  * The persisted stage determines which operation can safely follow.
@@ -48,9 +49,11 @@ export async function recordRecoveredAttempt(runs, run, checkpoint, attempt) {
 
 /** The caller owns a settlement lease, or has verified this is a legacy Run with no queue row.
  * These transitions never invoke a tool or make a model request. */
-export async function settleInterrupted(runs, { run, checkpoint, step, effect, attempt, error = "interrupted" }) {
+export async function settleInterrupted(runs, { run, checkpoint, step, effect, activeTools = [], attempt, error = "interrupted" }) {
   const now = new Date().toISOString();
-  let next, snapshot, mutation, outcome;
+  let next, snapshot, outcome;
+  /** @type {import('zod').infer<typeof import('../persistence/contracts.mjs').CommitEntities> | undefined} */
+  let mutation;
   let seq = run.lastEventSeq + 1;
   if (effect) {
     const jobId = effect.externalJobId ?? effect.idempotencyKey;
@@ -65,6 +68,7 @@ export async function settleInterrupted(runs, { run, checkpoint, step, effect, a
     outcome = { type: "run.suspended", payload: { status: next.status, suspension } };
     if (effect.status === "RUNNING") {
       const record = transitionToolCall(effect, { type: "unknown", expectedVersion: effect.version }, { now });
+      record.result = toolResultForStorage(failedToolResult("unknown", new HarnessError("tool_result_unknown")));
       mutation = { toolCall: { record, expectedVersion: effect.version } };
     }
   } else {
@@ -76,10 +80,20 @@ export async function settleInterrupted(runs, { run, checkpoint, step, effect, a
       const record = transitionStep(step, { type: step.status === "RUNNING" ? "unknown" : "cancel", expectedVersion: step.version }, { now });
       mutation = { step: { record, expectedVersion: step.version } };
     }
+    if (activeTools.length) mutation = { ...mutation, abandonedTools: activeTools.map(tool => {
+      const record = transitionToolCall(tool, { type: tool.status === "RUNNING" ? "unknown" : "cancel", expectedVersion: tool.version }, { now });
+      const status = record.status === "UNKNOWN" ? "unknown" : "cancelled";
+      record.result = toolResultForStorage(failedToolResult(status, new HarnessError(code)));
+      return { record, expectedVersion: tool.version };
+    }) };
   }
   const events = [interruptedAttempt(next, checkpoint, attempt, effect ? "verify-effect" : "fail")];
   if (mutation?.toolCall) events.push(eventFor(next, ++seq, "tool.unknown", { toolCallId: effect.id, status: "UNKNOWN" }, effect.stepId));
   if (mutation?.step) events.push(eventFor(next, ++seq, step.status === "RUNNING" ? "step.unknown" : "step.cancelled", { stepId: step.id }, step.id));
+  for (const { record } of mutation?.abandonedTools ?? []) {
+    events.push(eventFor(next, ++seq, record.status === "UNKNOWN" ? "tool.unknown" : "tool.cancelled",
+      { toolCallId: record.id, status: record.status }, record.stepId));
+  }
   events.push(eventFor(next, ++seq, outcome.type, outcome.payload));
   return runs.commit(next, run.version, events, snapshot, mutation);
 }

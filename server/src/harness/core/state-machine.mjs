@@ -71,7 +71,7 @@ function resumeFailure(run, command, context) {
   switch (proof.reason) {
     case "approval":
       if (proof.approvalId !== wait.approvalId) throw new HarnessError("resume_not_ready", { traceId: run.traceId });
-      return proof.decision === "denied" ? "approval_denied" : null;
+      return proof.decision === "denied" && !proof.deliverDenial ? "approval_denied" : null;
     case "input":
       if (proof.requestId !== wait.requestId || !command.input) throw new HarnessError("resume_not_ready", { traceId: run.traceId });
       return null;
@@ -140,7 +140,9 @@ function transitionEntity(schema, current, rawCommand, rawContext) {
       throw new HarnessError("resume_not_ready");
     }
   }
-  return parse(schema, { ...record, status, version: record.version + 1, updatedAt: context.now });
+  const next = { ...record, status, version: record.version + 1, updatedAt: context.now };
+  if (command.type === "resolve") delete next.result;
+  return parse(schema, next);
 }
 
 /** @param {import('../schemas/contracts.mjs').StepValue} current

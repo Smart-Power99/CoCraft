@@ -4,6 +4,7 @@ import type { Me, RoomWork, Skill, StageWork } from "../api/types";
 import { generateClientId } from "../lib/id";
 import { formatErrorMessage } from "../lib/validation";
 import { useRoom } from "../state/useRoom";
+import { useApp } from "../state/AppContext";
 import { Composer } from "./Composer";
 import { WorkPreview } from "./WorkPreview";
 import { Timeline } from "./Timeline";
@@ -66,6 +67,19 @@ export function RoomWorkbench(props: WorkbenchProps) {
 
 function WorkbenchThread({ chatId, roomId, me, skills, isDesktop, canWrite, works, seed, onPublished }: WorkbenchProps & { chatId: string }) {
   const chat = useRoom(chatId);
+  const { managedTools } = useApp();
+  const [roomSkills, setRoomSkills] = useState<Skill[]>([]);
+  useEffect(() => {
+    if (!managedTools) return;
+    const controller = new AbortController();
+    api.getSkills(roomId, controller.signal).then(({ skills: scoped }) => {
+      if (!controller.signal.aborted) setRoomSkills(scoped);
+    }).catch(() => {
+      if (!controller.signal.aborted) setRoomSkills([]);
+    });
+    return () => controller.abort();
+  }, [managedTools, roomId, skills]);
+  const visibleSkills = managedTools ? roomSkills : skills;
   const scrollRef = useRef<HTMLDivElement>(null);
   const nearBottom = useRef(true);
   const [replyError, setReplyError] = useState("");
@@ -147,7 +161,7 @@ function WorkbenchThread({ chatId, roomId, me, skills, isDesktop, canWrite, work
       {replyError && <p className="status-banner status-banner--warn" role="alert">{replyError}</p>}
       {chat.stopError && <p className="status-banner status-banner--warn" role="alert">{chat.stopError}</p>}
       <Timeline roomId={chatId} ownerId={me.id} myUserId={me.id} myRole="owner" privateChat
-        skills={skills} messages={chat.messages} pendingMessages={chat.pendingMessages} hasMore={chat.hasMore}
+        skills={visibleSkills} messages={chat.messages} pendingMessages={chat.pendingMessages} hasMore={chat.hasMore}
         loadingMore={chat.loadingMore} hasStreamingAi={chat.streamingAiMessages.length > 0}
         stoppingIds={chat.stoppingIds}
         scrollRef={scrollRef} isNearBottomRef={nearBottom} onLoadOlder={chat.loadOlderMessages}
@@ -162,7 +176,7 @@ function WorkbenchThread({ chatId, roomId, me, skills, isDesktop, canWrite, work
           const error = await chat.retryAi(id);
           if (error) setReplyError(formatErrorMessage(error));
         }} />
-      <Composer me={me} role="owner" skills={skills} isDesktop={isDesktop} roomId={roomId} privateChat
+      <Composer me={me} role="owner" skills={visibleSkills} isDesktop={isDesktop} roomId={roomId} privateChat
         placeholder="和 Agent 创作…" streamingAiMessages={chat.streamingAiMessages}
         runApi={chat.runApi} activeRuns={chat.activeRuns}
         stoppingIds={chat.stoppingIds} onStopAi={chat.stopAi} onSend={chat.sendMessage}

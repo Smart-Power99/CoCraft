@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { executeSkillLoop } from "../src/harness/models/ai-sdk-adapter.mjs";
 import { recoveryAction } from "../src/harness/core/recovery.mjs";
 import { HarnessError } from "../src/harness/core/errors.mjs";
+import { LOAD_SKILL_ID, LOAD_SKILL_PERMISSION } from "../src/harness/skills/options.mjs";
 import { fakeUpstream } from "./hosted-upstream.mjs";
 import { bounded } from "./hosted-helpers.mjs";
 
@@ -20,7 +21,8 @@ async function fixture(t, body = "私有技能正文".padEnd(6001, "计")) {
     apiKey: upstream.env.COCRAFT_DEFAULT_GATEWAY_KEY, api: "openai-compatible",
   } };
   const actions = [];
-  const policy = { skills: new Map([["planning", skill(body)]]), authorize: async (action, context) => {
+  const policy = { skills: new Map([["planning", skill(body)]]), agentToolIds: new Set([LOAD_SKILL_ID]),
+    toolPermissions: new Set([LOAD_SKILL_PERMISSION]), beforeTool: async () => true, boundary: async () => {}, authorize: async (action, context) => {
     actions.push(action);
     assert.equal(context.runId, input.runId);
     assert.equal(context.stepId, input.stepId);
@@ -88,16 +90,28 @@ test("M2-09 供应商私有签名保持在线续步，检查点只记不可跨�
   assert.equal((await run.task).at(-1).reason, "stop");
 });
 
-test("M1-05 技能正文正好6000个Unicode字符内联，一步完成且不执行技能工具", async t => {
-  const body = "🧭".repeat(6000);
-  const f = await fixture(t, body);
+test("M3-20 小型技能也只公布摘要，普通回答可以跳过加载", async t => {
+  const f = await fixture(t, "短正文🧭");
   const { task } = f.start();
   const call = await f.upstream.next();
-  assert.ok(!call.body.tools?.length);
-  assert.match(call.body.messages[0].content, /🧭/);
+  assert.equal(call.body.tools[0].function.name, "load_skill");
+  assert.doesNotMatch(JSON.stringify(call.body.messages), /短正文🧭/);
+  assert.match(call.body.messages.find(message => message.role === "user" && message.content.includes("Skill")).content, /制定计划/);
   call.write("直接回答"); call.done();
   assert.deepEqual(await task, [{ type: "text-delta", text: "直接回答" }, { type: "finish", reason: "stop" }]);
   assert.deepEqual(f.actions, ["model"]);
+});
+
+test("M3-02 Agent 或用户缺少技能读取授权时，模型看不到此工具和目录", async t => {
+  const f = await fixture(t);
+  for (const field of ["agentToolIds", "toolPermissions"]) {
+    const { task } = f.start({}, { [field]: new Set() });
+    const call = await f.upstream.next();
+    assert.ok(!call.body.tools?.length);
+    assert.doesNotMatch(JSON.stringify(call.body), /planning|私有技能正文|load_skill/);
+    call.write("普通回答"); call.done();
+    assert.equal((await task).at(-1).reason, "stop");
+  }
 });
 
 test("M1-05 长技能不调用工具时首步正文保留，多个合法工具调用只产生一次SDK续步", async t => {
@@ -123,7 +137,8 @@ for (const mode of ["none", "planning"]) {
     const call = await f.upstream.next();
     f.policy.skills.get("planning").body = "后改的私有正文";
     assert.ok(!call.body.tools?.length);
-    assert.equal(call.body.messages[0].content.includes("私有技能正文"), mode === "planning");
+    assert.doesNotMatch(call.body.messages[0].content, /私有技能正文/);
+    assert.equal(call.body.messages.some(message => message.role === "user" && message.content.includes("私有技能正文")), mode === "planning");
     assert.doesNotMatch(JSON.stringify(call.body), /后改的私有正文/);
     call.write("结果"); call.done(); await task;
   });

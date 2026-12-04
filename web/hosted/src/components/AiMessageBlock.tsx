@@ -280,7 +280,9 @@ export function AiMessageBlock({
         ) : null}
         {isStreaming && !hasText ? (
           privateChat ? (
-            <PersonalRunStatus createdAt={message.createdAt} thinking={Boolean(message.data?.reasoningStarted)} state={state} />
+            message.data?.runStatus === "SUSPENDED"
+              ? <p className="personal-run" role="status">等待你的操作</p>
+              : <PersonalRunStatus createdAt={message.createdAt} thinking={Boolean(message.data?.reasoningStarted)} state={state} />
           ) : <p className="ai-block__waiting" role="status">{replyLabels[state]}{state === "generating" ? "，等待模型返回…" : "…"}</p>
         ) : null}
 

@@ -915,6 +915,97 @@ html[data-keyboard="open"] .viewer-bar {
   }
 }
 
+.settings-tool-form,
+.settings-tool-form label {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.settings-tool-form {
+  margin-block: 8px 12px;
+}
+
+.settings-tool-form .input {
+  width: 100%;
+  min-width: 0;
+}
+
+.settings-tool-detail {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.run-wait .run-wait__preview {
+  max-height: 10rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  padding: 6px 8px;
+  border: 1px solid var(--pine-line);
+}
+
+.run-wait {
+  display: grid;
+  gap: 8px;
+  width: min(calc(100% - 24px), 44rem);
+  max-height: 52dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  margin: 4px auto 8px;
+  padding: 12px 16px;
+  border: 1px solid var(--pine-line);
+  border-radius: 12px;
+  background: var(--pine-tint);
+  color: var(--ink);
+  font-size: 0.875rem;
+}
+
+.run-wait h2, .run-wait p, .run-wait dl, .run-wait dd {
+  margin: 0;
+}
+
+.run-wait h2 {
+  font-size: 1rem;
+}
+
+.run-wait summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.run-wait__details {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 10px;
+}
+
+.run-wait__actions, .run-wait__form {
+  display: flex;
+  gap: 8px;
+}
+
+.run-wait__actions {
+  flex-wrap: wrap;
+}
+
+.run-wait__form {
+  flex-direction: column;
+}
+
+.run-wait__form label {
+  display: grid;
+  gap: 4px;
+}
+
+.run-wait__form .input {
+  width: 100%;
+  min-width: 0;
+}
+
+.run-wait__error {
+  font-weight: 600;
+}
+
 .run-tasks {
   max-width: min(100%, 44rem);
   margin-inline: auto;

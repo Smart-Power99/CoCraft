@@ -9,7 +9,7 @@ import { createSQLiteRepositories } from "../src/harness/persistence/sqlite.mjs"
 import { createSQLiteQueue } from "../src/harness/persistence/queue.mjs";
 import { externalEffectKey, settleInterrupted } from "../src/harness/core/recovery.mjs";
 import { transitionRun } from "../src/harness/core/state-machine.mjs";
-import { bounded, createRoom, hosted } from "./hosted-helpers.mjs";
+import { bounded, createInvite, createRoom, hosted, register } from "./hosted-helpers.mjs";
 import { fakeUpstream } from "./hosted-upstream.mjs";
 
 const root = "/api/agent/runs";
@@ -35,12 +35,54 @@ async function fixture(t, point) {
     COCRAFT_DAILY_LIMIT: "1", COCRAFT_TEST_RECOVERY_POINT: point }, entry);
   const file = join(app.skillsDir, "planning", "SKILL.md");
   await mkdir(dirname(file));
-  await writeFile(file, "---\nname: planning\ndescription: 规划\n---\n" + skillText);
+  const references = point === "second-after-model";
+  await writeFile(file, "---\nname: planning\ndescription: 规划\n---\n" + skillText
+    + (references ? "\n[参考](references/guide.md)" : ""));
+  if (references) {
+    await mkdir(join(dirname(file), "references"));
+    await writeFile(join(dirname(file), "references/guide.md"), "M3-PRIVATE-SKILL-REFERENCE");
+  }
   await app.start();
   const owner = await app.setup();
   const sessionId = (await app.call("/api/me/chats", "POST", {}, owner.cookie)).data.chat.id;
   return { upstream, app, owner, file, sessionId };
 }
+
+test("M3-20 分三步加载 Skill 正文与引用文件，强杀后原 Run 从第二批工具继续", { timeout: 20_000 }, async t => {
+  const { upstream, app, owner, sessionId } = await fixture(t, "second-after-model");
+  const submitted = await app.call(root, "POST", { sessionId, clientId: "m3-reference-recovery", text: "规划展厅", skill: "auto" }, owner.cookie);
+  assert.equal(submitted.status, 202);
+  const first = await upstream.next();
+  assert.ok(first.body.tools.some(tool => tool.function.name === "load_skill"));
+  assert.ok(!first.body.tools.some(tool => tool.function.name === "read_skill_reference"));
+  assert.doesNotMatch(JSON.stringify(first.body), /M2-PRIVATE-SKILL-TEXT|M3-PRIVATE-SKILL-REFERENCE/);
+  first.tools(["load_skill", { slug: "planning" }]);
+  const second = await upstream.next();
+  assert.deepEqual(second.body.tools.map(tool => tool.function.name), ["read_skill_reference"]);
+  assert.match(second.body.messages.find(message => message.role === "tool").content, /M2-PRIVATE-SKILL-TEXT/);
+  assert.doesNotMatch(JSON.stringify(second.body), /M3-PRIVATE-SKILL-REFERENCE/);
+  second.tools(["read_skill_reference", { slug: "planning", path: "references/guide.md" }],
+    ["read_skill_reference", { slug: "planning", path: "../SKILL.md" }]);
+  const runId = await killed(app);
+  assert.equal(runId, submitted.data.runId);
+  const checkpoint = readRows(app, runId).at(-1);
+  assert.equal(checkpoint.execution.calls, 2);
+  assert.deepEqual(checkpoint.execution.loop.tools.map(tool => [tool.batch ?? 0, tool.status]),
+    [[0, "completed"], [1, "pending"], [1, "pending"]]);
+  assert.doesNotMatch(JSON.stringify(checkpoint), /M3-PRIVATE-SKILL-REFERENCE|M2-PRIVATE-SKILL-TEXT/);
+  expire(app, runId);
+  await app.start();
+  const third = await upstream.next();
+  assert.ok(!third.body.tools?.length);
+  const results = third.body.messages.filter(message => message.role === "tool").map(message => JSON.parse(message.content));
+  assert.deepEqual(results.slice(1), [{ path: "references/guide.md", text: "M3-PRIVATE-SKILL-REFERENCE" },
+    { error: { code: "forbidden", message: "没有执行此操作的权限" } }]);
+  assert.ok(results[0].instructions.includes("M2-PRIVATE-SKILL-TEXT"));
+  third.write("展厅从三个方向验收。"); third.done();
+  assert.equal((await final(app, runId, owner)).status, "COMPLETED");
+  assert.equal(upstream.requestCount, 3);
+  assertAtomic(app, runId);
+});
 async function killed(app) {
   const id = await until(() => readFile(markerPath(app), "utf8").catch(error => {
     if (error.code !== "ENOENT") throw error;
@@ -108,6 +150,11 @@ for (const point of ["after-model", "tool-before", "partial-tools", "after-tools
     const oldCompleted = interrupted.execution.loop.tools.filter(tool => tool.status === "completed");
     assert.equal(oldCompleted.length, { "after-model": 0, "tool-before": 0, "partial-tools": 1, "after-tools": 2 }[point]);
     assert.doesNotMatch(JSON.stringify(interrupted), /M2-PRIVATE-SKILL-TEXT|fixture-default-gateway-key|http:\/\//);
+    if (point === "after-model") app.withDatabase(db => {
+      // Recreate the M2 personal Agent envelope around the unchanged checkpoint payload.
+      db.prepare(`UPDATE agent_runs SET data=json_set(data, '$.agentVersion', 1, '$.definition.version', 1,
+        '$.definition.tools', json('[]')) WHERE id=?`).run(runId);
+    });
     if (point === "partial-tools") {
       await app.start();
       await delay(170);
@@ -127,6 +174,11 @@ for (const point of ["after-model", "tool-before", "partial-tools", "after-tools
     assert.equal(completed.status, "COMPLETED");
     assert.equal(completed.text, "同一回复恢复完成");
     assert.equal(completed.aiMessageId, submitted.data.aiMessageId);
+    assert.equal(completed.toolCalls.length, 2);
+    assert.ok(completed.toolCalls.every(call => call.status === "COMPLETED" && call.result.displayData.title === "已读取创作技能"));
+    assert.doesNotMatch(JSON.stringify(completed.toolCalls), /arguments|planning|resultRef|M2-PRIVATE-SKILL-TEXT|\"audit\"/);
+    const toolEvents = app.withDatabase(db => db.prepare("SELECT type FROM agent_events WHERE run_id=? AND type LIKE 'tool.%' ORDER BY seq").all(runId));
+    assert.deepEqual(toolEvents.map(row => row.type), ["tool.requested", "tool.started", "tool.completed", "tool.requested", "tool.started", "tool.completed"]);
     const usage = app.withDatabase(db => JSON.parse(db.prepare("SELECT data FROM agent_runs WHERE id=?").get(runId).data).usage);
     assert.deepEqual(usage, { estimated: false, inputTokens: 17, outputTokens: 5 });
     const progress = readRows(app, runId);
@@ -142,6 +194,52 @@ for (const point of ["after-model", "tool-before", "partial-tools", "after-tools
     assert.equal(me.model.quota.used, 1, "原次数保留一次，续跑不重新预占");
   });
 }
+
+test("M3-05 执行进程强杀后收到持久取消，工具未知与步骤和 Run 失败原子结算", { timeout: 20_000 }, async t => {
+  const { upstream, app, owner, sessionId } = await fixture(t, "tool-before");
+  const submitted = await app.call(root, "POST", { sessionId, clientId: "m3-unknown-skill",
+    text: "规划房间", skill: "auto" }, owner.cookie);
+  assert.equal(submitted.status, 202);
+  (await upstream.next()).tools(["load_skill", { slug: "planning" }]);
+  const runId = await killed(app);
+  await app.start();
+  const cancel = await app.call(`${root}/${runId}/cancel`, "POST", {}, owner.cookie);
+  assert.equal(cancel.status, 202);
+  assert.equal(cancel.data.run.status, "CANCELLING");
+  expire(app, runId);
+  const failed = await final(app, runId, owner);
+  assert.equal(failed.status, "FAILED");
+  assert.equal(failed.error.code, "cancellation_failed");
+  assert.deepEqual(failed.toolCalls.map(call => [call.status, call.result.error.code]), [["UNKNOWN", "cancellation_failed"]]);
+  assert.equal(upstream.requestCount, 1);
+  const events = app.withDatabase(db => db.prepare("SELECT type FROM agent_events WHERE run_id=? ORDER BY seq DESC LIMIT 4").all(runId));
+  assert.deepEqual(events.map(row => row.type), ["run.failed", "tool.unknown", "step.unknown", "attempt.interrupted"]);
+  assert.doesNotMatch(JSON.stringify(failed), /M2-PRIVATE-SKILL-TEXT/);
+});
+
+test("M3-08 作品工具结果已提交后强杀，按同一固定版本恢复且不重复发布工具事件", { timeout: 20_000 }, async t => {
+  const { upstream, app, owner } = await fixture(t, "after-tools");
+  const room = await createRoom(app, owner);
+  const { data: { chat } } = await app.call(`${room}/workbench`, "POST", {}, owner.cookie);
+  const work = await app.call(`${room}/works`, "POST", { clientId: "m3-restore-version", text: "# 恢复资料\n\n固定版本正文标记" }, owner.cookie);
+  assert.equal(work.status, 201);
+  const posted = await app.call(root, "POST", { sessionId: chat.id, clientId: "m3-restore-read",
+    text: `读取作品 ${work.data.id}`, skill: "none" }, owner.cookie);
+  assert.equal(posted.status, 202);
+  (await upstream.next()).tools(["read_artifact", { versionId: work.data.id }]);
+  const runId = await killed(app);
+  const snapshot = readRows(app, runId).at(-1);
+  assert.deepEqual(snapshot.execution.loop.tools.map(slot => [slot.name, slot.version, slot.status]), [["read_artifact", 1, "completed"]]);
+  assert.doesNotMatch(JSON.stringify(snapshot), /固定版本正文标记/);
+  expire(app, runId); await app.start();
+  const second = await upstream.next();
+  assert.match(second.body.messages.find(message => message.role === "tool").content, /固定版本正文标记/);
+  second.write("固定作品版本读取完毕。"); second.done();
+  assert.equal((await final(app, runId, owner)).status, "COMPLETED");
+  assert.equal(upstream.requestCount, 2);
+  const events = app.withDatabase(db => db.prepare("SELECT type FROM agent_events WHERE run_id=? AND type LIKE 'tool.%' ORDER BY seq").all(runId));
+  assert.deepEqual(events.map(item => item.type), ["tool.requested", "tool.started", "tool.completed"]);
+});
 
 test("M2-10 活跃旧进程失约，新持有者接管后迟到正文与同版本写入均不能覆盖", { timeout: 20_000 }, async t => {
   const { app, upstream, owner, sessionId } = await fixture(t);
@@ -224,6 +322,7 @@ for (const withReceipt of [false, true]) {
       return snapshot?.status === "SUSPENDED" && snapshot;
     }, "未知外部任务未挂起");
     assert.equal(result.waitReason, "external");
+    assert.equal(result.toolCalls[0].status, "UNKNOWN");
     assert.doesNotMatch(JSON.stringify(result), /fixture-private-external-job|effect:/);
     assert.equal((await app.call(`${root}/${runId}/cancel`, "POST", {}, owner.cookie)).status, 409);
     assert.equal(upstream.requestCount, 1);
@@ -319,4 +418,58 @@ test("M2-09 技能目录在重启期间变化，旧恢复点明确失败且不�
   assert.equal(failed.status, "FAILED");
   assert.equal(failed.error.code, "resume_not_ready");
   assert.equal(upstream.requestCount, 1);
+});
+
+test("M3-21～23 私有安装的不可变技能版本跨升级和重启，包与权限按范围隔离", { timeout: 20_000 }, async t => {
+  const { app, upstream, owner, sessionId } = await fixture(t, "after-tools");
+  const packages = "/api/skill-packages/personal";
+  const doc = (slug, body) => `---\nname: ${slug}\ndescription: 技能包验收\n---\n${body}\n`;
+  const install = input => app.call(packages, "POST", input, owner.cookie);
+  const created = await install({ document: doc("managed-plan", "M3_PINNED_PLAN_FIRST") });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  const item = created.data.package;
+  const unsafe = await install({ document: doc("managed-escape", "[无效](../unsafe.md)"), references: { "../unsafe.md": "private" } });
+  assert.equal(unsafe.status, 400);
+  const archive = await fetch(`${app.address}${packages}`, { method: "POST", headers: {
+    Cookie: owner.cookie, Origin: app.address, "Content-Type": "application/zip",
+  }, body: Buffer.from([0x50, 0x4b, 3, 4]) });
+  assert.ok([400, 415].includes(archive.status));
+  const submitted = await app.call(root, "POST", { sessionId, clientId: "m3-pinned-version", text: "规划会议", skill: "auto" }, owner.cookie);
+  assert.equal(submitted.status, 202);
+  const first = await upstream.next();
+  assert.doesNotMatch(JSON.stringify(first.body), /M3_PINNED_PLAN_FIRST/);
+  const updated = await app.call(`${packages}/${item.id}`, "PUT", {
+    document: doc("managed-plan", "M3_PINNED_PLAN_LATEST"), expectedRevision: item.revision,
+  }, owner.cookie);
+  assert.equal(updated.status, 200);
+  assert.notEqual(updated.data.package.revision, item.revision);
+  first.tools(["load_skill", { slug: "managed-plan" }]);
+  const runId = await killed(app);
+  assert.equal(runId, submitted.data.runId);
+  expire(app, runId);
+  await app.start();
+  const next = await upstream.next();
+  assert.match(next.body.messages.find(message => message.role === "tool").content, /M3_PINNED_PLAN_FIRST/);
+  assert.doesNotMatch(JSON.stringify(next.body), /M3_PINNED_PLAN_LATEST/);
+  next.write("完成旧版本的规划。"); next.done();
+  assert.equal((await final(app, runId, owner)).status, "COMPLETED");
+  assertAtomic(app, runId);
+
+  const room = await createRoom(app, owner);
+  const editor = await register(app, await createInvite(app, room, owner), "协作编辑");
+  const roomId = room.split("/").at(-1);
+  const roomPackages = `/api/skill-packages/room?roomId=${roomId}`;
+  const roomInput = { document: doc("room-plan", "供房间使用") };
+  assert.equal((await app.call(roomPackages, "POST", roomInput, editor.cookie)).status, 403);
+  assert.equal((await app.call(roomPackages, "POST", roomInput, owner.cookie)).status, 201);
+  const approved = "/api/skill-packages/approved";
+  const approvedInput = { document: doc("approved-plan", "供平台使用") };
+  assert.equal((await app.call(approved, "POST", approvedInput, editor.cookie)).status, 403);
+  assert.equal((await app.call(approved, "POST", approvedInput, owner.cookie)).status, 201);
+  const catalog = async (user, suffix = "") => (await app.call("/api/skills" + suffix, "GET", undefined, user.cookie)).data.skills;
+  assert.deepEqual((await catalog(editor, `?roomId=${roomId}`)).map(skill => skill.slug).sort(),
+    ["approved-plan", "planning", "room-plan"]);
+  assert.equal((await app.call(`${packages}/${item.id}`, "PATCH", { expectedRevision: updated.data.package.revision, enabled: false }, owner.cookie)).status, 200);
+  assert.ok(!(await catalog(owner)).some(skill => skill.slug === item.slug));
+  assert.equal((await app.call(`${packages}/${item.id}`, "DELETE", { expectedRevision: updated.data.package.revision }, owner.cookie)).status, 204);
 });
