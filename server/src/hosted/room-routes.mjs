@@ -83,6 +83,7 @@ export function createRoomRoutes({ db, auth, rooms, invites, messages, events, m
     const messageRoute = action?.match(/^messages\/([0-9a-f-]+)(?:\/(select))?$/i);
     if (initial.room.private_chat && action !== undefined && !messageRoute &&
       !["messages", "events", "read"].includes(action) &&
+      !(action === "uploads" && method === "POST" && config.harnessEnabled) &&
       !/^ai\/[^/]+\/(stop|retry|regenerate|select|feedback)$/.test(action)) fail("not_found");
     if (initial.room.private_chat && action === undefined && method !== "GET") fail("not_found");
     // A request can pause while reading its body. Mutations call access again

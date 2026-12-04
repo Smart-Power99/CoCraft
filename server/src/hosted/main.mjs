@@ -1,6 +1,8 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { loadSkills } from "../shared/skills.mjs";
+import { migrateHarness } from "../harness/persistence/migrations.mjs";
+import { roomTools } from "../harness/tools/room-tools.mjs";
 import { createAi } from "./ai.mjs";
 import { createAuth } from "./auth.mjs";
 import { createAutoSummary } from "./auto-summary.mjs";
@@ -15,6 +17,8 @@ import { createModels } from "./models.mjs";
 import { createRoomJournal } from "./room-journal.mjs";
 import { createRooms } from "./rooms.mjs";
 import { createRoomContent } from "./room-content.mjs";
+import { createHostedMcp } from "./mcp.mjs";
+import { createSkillLibrary } from "./skill-library.mjs";
 import { createRoutes } from "./routes.mjs";
 import { createStorage, StorageStartupError } from "./storage.mjs";
 
@@ -24,7 +28,7 @@ function displayAddress(host, port) {
   return `http://${host.includes(":") ? `[${host}]` : host}:${port}`;
 }
 
-export async function startHosted(config, log = console.log) {
+export async function startHosted(config, log = console.log, capabilities = {}) {
   process.umask(0o077);
   globalThis.AI_SDK_LOG_WARNINGS = false;
   const storage = await createStorage(config);
@@ -33,21 +37,28 @@ export async function startHosted(config, log = console.log) {
   const shutdown = new AbortController();
   const signal = shutdown.signal;
   const pending = new Set();
-  let models, events, ai, content, files, autoSummary;
+  let models, events, ai, content, files, autoSummary, mcp;
   try {
     const auth = createAuth(db, config, log);
     models = createModels(db, config, skills);
     const messages = createMessages(db);
     const rooms = createRooms(db, messages);
+    if (config.harnessEnabled) migrateHarness(db);
+    const skillLibrary = config.harnessEnabled ? createSkillLibrary(db, rooms, skills) : null;
+    mcp = config.harnessEnabled ? createHostedMcp({ db, config, rooms, signal, network: capabilities.mcpNetwork }) : null;
     files = createFileRoutes({ db, config, storage, rooms, signal });
     const invites = createInvites(db, config, auth, rooms);
     events = createEvents(messages, auth);
     autoSummary = createAutoSummary({ db, config, messages, models, events });
-    ai = createAi({ db, config, rooms, messages, models, events, skills, storage, notifyAuto: autoSummary.notify });
+    ai = createAi({ db, config, rooms, messages, models, events, skills, storage, notifyAuto: autoSummary.notify,
+      readRunFile: files.readForRun, readWorkVersion: (...args) => content.readVersionForMember(...args), approvalTools: capabilities.approvalTools,
+      approvalTtlMs: capabilities.approvalTtlMs, skillLibrary,
+      toolsForScope: scope => [...(scope.visibility === "private" ? mcp?.snapshot(scope) ?? [] : []), ...roomTools(content),
+        ...(capabilities.toolsForScope?.(scope) ?? [])] });
     const roomJournal = config.harnessEnabled ? createRoomJournal(db) : null;
-    await ai.recover();
     content = createRoomContent({ db, rooms, messages, events, ai });
-    const route = createRoutes({ db, auth, models, skills, rooms, invites, messages, events, ai, content, files, config, signal, autoSummary, roomJournal });
+    await ai.recover();
+    const route = createRoutes({ db, auth, models, skills, skillLibrary, mcp, rooms, invites, messages, events, ai, content, files, config, signal, autoSummary, roomJournal });
     const server = createServer((req, res) => {
       const handling = route(req, res).catch(error => sendError(res, error));
       pending.add(handling);
@@ -74,6 +85,7 @@ export async function startHosted(config, log = console.log) {
           await autoStopped;
           await ai.close();
           await files.close();
+          await mcp?.close();
           await models.close();
           db.close();
         })();
@@ -87,6 +99,7 @@ export async function startHosted(config, log = console.log) {
     events?.close();
     await ai?.close();
     await files?.close();
+    await mcp?.close();
     await models?.close();
     db.close();
     throw error;

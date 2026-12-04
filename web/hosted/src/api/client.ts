@@ -14,6 +14,8 @@ import {
   type RoomAuto,
   type RoomAgentConfig,
   type RoomSnapshotResponse,
+  type RunApproval,
+  type RunInput,
   type RunSnapshot,
   type RoomSummary,
   type RoomNotes,
@@ -22,6 +24,8 @@ import {
   type LiveWorkSession,
   type StageSnapshot,
   type Skill,
+  type SkillPackage,
+  type McpServer,
   type SkillPreferences,
   type UpdateModelPayload,
   type UpdateRoomAgent,
@@ -204,6 +208,14 @@ function uploadRawImage(
   });
 }
 
+function skillPackagePath(scope: SkillPackage["source"], roomId?: string, id?: string) {
+  return `/api/skill-packages/${scope}${id ? `/${encodeURIComponent(id)}` : ""}${roomId ? `?roomId=${encodeURIComponent(roomId)}` : ""}`;
+}
+
+function mcpPath(roomId?: string, id?: string, refresh = false) {
+  return `/api/mcp/servers${id ? `/${encodeURIComponent(id)}` : ""}${refresh ? "/refresh" : ""}${roomId ? `?roomId=${encodeURIComponent(roomId)}` : ""}`;
+}
+
 export const api = {
   getHealth(): Promise<{ ok: boolean }> {
     return request("/api/health");
@@ -253,8 +265,38 @@ export const api = {
     return request("/api/admin/room-agent", { method: "PUT", body: payload });
   },
 
-  getSkills(): Promise<{ skills: Skill[] }> {
-    return request("/api/skills");
+  getSkills(roomId?: string, signal?: AbortSignal): Promise<{ skills: Skill[]; managed?: true }> {
+    return request(`/api/skills${roomId ? `?roomId=${encodeURIComponent(roomId)}` : ""}`, { signal });
+  },
+
+  skillPackages(scope: SkillPackage["source"], roomId?: string, signal?: AbortSignal): Promise<{ packages: SkillPackage[] }> {
+    return request(skillPackagePath(scope, roomId), { signal });
+  },
+
+  saveSkillPackage(scope: SkillPackage["source"], roomId: string | undefined, id: string | undefined,
+    input: { document: string; references: Record<string, string>; expectedRevision: string | null }): Promise<{ package: SkillPackage }> {
+    return request(skillPackagePath(scope, roomId, id), { method: id ? "PUT" : "POST", body: input });
+  },
+
+  setSkillPackage(scope: SkillPackage["source"], roomId: string | undefined, item: SkillPackage, enabled: boolean): Promise<{ package: SkillPackage }> {
+    return request(skillPackagePath(scope, roomId, item.id), { method: "PATCH", body: { enabled, expectedRevision: item.revision } });
+  },
+
+  removeSkillPackage(scope: SkillPackage["source"], roomId: string | undefined, item: SkillPackage): Promise<void> {
+    return request(skillPackagePath(scope, roomId, item.id), { method: "DELETE", body: { expectedRevision: item.revision } });
+  },
+
+  mcpServers(roomId?: string, signal?: AbortSignal): Promise<{ servers: McpServer[] }> {
+    return request(mcpPath(roomId), { signal });
+  },
+
+  saveMcpServer(roomId: string | undefined, id: string | undefined, input: { endpoint: string; enabled: boolean;
+    expectedRevision: number | null; credential?: string | null }): Promise<{ server: McpServer }> {
+    return request(mcpPath(roomId, id), { method: id ? "PUT" : "POST", body: input });
+  },
+
+  refreshMcpServer(roomId: string | undefined, item: McpServer): Promise<{ server: McpServer }> {
+    return request(mcpPath(roomId, item.id, true), { method: "POST", body: { expectedRevision: item.revision } });
   },
 
   updateSkillPreferences(payload: SkillPreferences): Promise<{ me: Me }> {
@@ -415,6 +457,24 @@ export const api = {
 
   getRun(runId: string, signal?: AbortSignal): Promise<{ run: RunSnapshot }> {
     return request(`/api/agent/runs/${encodeURIComponent(runId)}`, { signal });
+  },
+
+  getRunApproval(runId: string, id: string, signal: AbortSignal): Promise<{ approval: RunApproval }> {
+    return request(`/api/agent/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(id)}`, { signal });
+  },
+
+  decideRunApproval(runId: string, id: string, decision: "approved" | "denied"): Promise<unknown> {
+    return request(`/api/agent/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(id)}`,
+      { method: "POST", body: { decision } });
+  },
+
+  getRunInput(runId: string, id: string, signal: AbortSignal): Promise<{ input: RunInput }> {
+    return request(`/api/agent/runs/${encodeURIComponent(runId)}/inputs/${encodeURIComponent(id)}`, { signal });
+  },
+
+  submitRunInput(runId: string, id: string, answers: Record<string, string | boolean>): Promise<unknown> {
+    return request(`/api/agent/runs/${encodeURIComponent(runId)}/inputs/${encodeURIComponent(id)}`,
+      { method: "POST", body: { answers } });
   },
 
   cancelRun(runId: string): Promise<{ run: RunSnapshot }> {

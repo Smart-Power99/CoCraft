@@ -21,6 +21,7 @@ DatabaseSync.prototype.exec = function (sql) {
     && execution.loop.tools.some(tool => tool.status === "executing") && execution.loop.tools.every(tool => tool.status !== "completed")
     : point === "partial-tools"
     ? checkpoint.phase === "executing-tools" && execution.loop.tools.filter(tool => tool.status === "completed").length === 1
+    : point === "second-after-model" ? checkpoint.phase === "after-model" && execution.loop.modelIndex === 1 && !execution.completion
     : point === "finalize" ? row.type === "step.completed" && Boolean(execution.completion)
       : checkpoint.phase === point;
   if (hit) {

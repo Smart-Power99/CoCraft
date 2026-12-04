@@ -8,10 +8,12 @@ import { HarnessError } from "../harness/core/errors.mjs";
 import { persistenceGuard } from "../harness/core/persistence-policy.mjs";
 import { createSQLiteRepositories } from "../harness/persistence/sqlite.mjs";
 import { createSQLiteQueue, ownsLease } from "../harness/persistence/queue.mjs";
-import { migrateHarness } from "../harness/persistence/migrations.mjs";
 import { createCommittedReader } from "../harness/events/committed-reader.mjs";
 import { createHostedRunAdapter } from "../harness/events/legacy-adapters.mjs";
 import { executeSkillLoop } from "../harness/models/ai-sdk-adapter.mjs";
+import { LOAD_SKILL_ID, LOAD_SKILL_PERMISSION, READ_SKILL_REFERENCE_ID } from "../harness/skills/options.mjs";
+import { artifactTool, attachmentTool } from "../harness/tools/read-tools.mjs";
+import { inputToolId, inputToolPermission } from "../harness/schemas/elicitation.mjs";
 import { imagePart, actionMarker } from "../harness/context/hosted-context.mjs";
 import { observePersonalResponse } from "./model-observation.mjs";
 import { createRunWorker } from "./run-worker.mjs";
@@ -42,13 +44,41 @@ export function persistedOutput(db, message, knownRun) {
 }
 
 /** Hosted application adapter for Run admission and worker execution. */
-export function createHostedRuntime({ db, config, rooms, messages, models, events, skills, storage, prompt, legacyCount }) {
-  migrateHarness(db);
+export function createHostedRuntime({ db, config, rooms, messages, models, events, skills, storage, prompt, legacyCount, readRunFile, readWorkVersion,
+  approvalTools = [], approvalTtlMs = 300_000, toolsForScope = () => [] }) {
+  if (!Number.isSafeInteger(approvalTtlMs) || approvalTtlMs < 1 || approvalTtlMs > 86_400_000
+    || approvalTools.some(tool => tool.definition.risk !== "read" || tool.definition.approvalRequired !== true)) {
+    throw new HarnessError("invalid_input");
+  }
   const worker = createRunWorker({ config, legacyCount });
   const readUser = db.prepare("SELECT * FROM users WHERE id=?");
   const fileById = db.prepare("SELECT * FROM files WHERE id=? AND room_id=? AND message_id IS NOT NULL AND state='ready'");
   const runStatus = db.prepare("SELECT status,last_event_seq FROM agent_runs WHERE id=?");
   const activeSecrets = settings => [settings.apiKey, config.secret, config.storage?.secretKey, config.storage?.accessKey].filter(Boolean);
+  function toolScope(session, actorId) {
+    const roomId = session.private_chat ? rooms.workbenchRoom(session.id, actorId) : session.id;
+    return { sessionId: session.id, actorId, visibility: session.private_chat ? "private" : "room", ...(roomId && { roomId }) };
+  }
+  function mayUseApprovalTools(scope) {
+    try {
+      const session = rooms.requireMember(scope.sessionId, scope.actorId);
+      if ((session.private_chat ? "private" : "room") !== scope.visibility) return false;
+      requireWriter(session);
+      if (scope.roomId) requireWriter(rooms.requireMember(scope.roomId, scope.actorId));
+      return true;
+    } catch (error) {
+      if ([401, 403, 404].includes(error.status)) return false;
+      throw error;
+    }
+  }
+  async function scopedTools(scope) {
+    if (!mayUseApprovalTools(scope)) return [];
+    const configured = await toolsForScope(scope);
+    const tools = scope.visibility === "private" ? [...approvalTools, ...configured]
+      : configured.filter(tool => tool.definition.risk === "read" && !tool.definition.approvalRequired);
+    return tools.filter(tool => tool.available(scope)).map(tool => ({ ...tool,
+      available: current => mayUseApprovalTools(current) && tool.available(current) }));
+  }
 
   async function failUnclaimed(run, code) {
     if (run?.status !== "QUEUED") return;
@@ -90,7 +120,8 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
     const effectRow = pendingEffect.get(runId);
     try {
       return await settleInterrupted(repo.runs, { run: fresh, checkpoint, attempt: held?.attempt ?? existing?.attempt ?? 0, error: error === "cancelled" ? "interrupted" : error,
-        step: stepRow && Step.parse(JSON.parse(stepRow.data)), effect: effectRow && ToolCall.parse(JSON.parse(effectRow.data)) });
+        step: stepRow && Step.parse(JSON.parse(stepRow.data)), effect: effectRow && ToolCall.parse(JSON.parse(effectRow.data)),
+        activeTools: effectRow ? [] : await repo.toolCalls.unfinished({ runId }) });
     } catch (cause) { if (cause.code === "conflict") return null; throw cause; }
   }
 
@@ -100,19 +131,39 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
     failUnclaimed,
     orphanCandidates() { return abandoned.all(); },
     settleBoundRun,
+    advanceApproval(run) {
+      const repo = createSQLiteRepositories(db, { authorize: access => access.runId === run.id && access.actorId === run.actorId });
+      return repo.approvals.advance({ runId: run.id });
+    },
+    async approvalBinding(run, call) {
+      if (run.input.scope.visibility !== "private") return null;
+      let session;
+      try { session = rooms.requireMember(run.input.scope.sessionId, run.actorId); }
+      catch (error) { if ([401, 403, 404].includes(error.status)) return null; throw error; }
+      const scope = toolScope(session, run.actorId);
+      const tool = (await scopedTools(scope)).find(item =>
+        item.definition.id === call.definition?.id && item.definition.version === call.definition?.version);
+      if (!tool || !run.definition.tools.includes(tool.definition.id) || !tool.available(scope)) return null;
+      const resource = tool.bind(call.arguments, scope);
+      return resource && { resource, description: tool.definition.description, risk: tool.definition.risk, effect: tool.effect,
+        ...tool.describe?.(call.arguments, scope) };
+    },
     findRecovery(record) {
       const saved = persistedOutput(db, record);
       const run = saved?.run;
-      if (run?.status !== "RUNNING" || run.actorId !== record.author?.id || run.trigger.messageId !== record.replyTo) return null;
+      if (!["RUNNING", "QUEUED"].includes(run?.status) || run.actorId !== record.author?.id || run.trigger.messageId !== record.replyTo) return null;
       if (!saved.checkpoint || pendingEffect.get(run.id)) return null;
       const checkpoint = Checkpoint.parse(saved.checkpoint);
       const action = recoveryAction(checkpoint);
       if (!action || checkpoint.lastEventSeq !== run.lastEventSeq) return null;
+      const resumedPause = run.status === "QUEUED" && action === "tools" && checkpoint.pendingToolCallIds.length === 1
+        && Boolean(checkpoint.execution.resumedAt);
+      if (run.status === "QUEUED" && !resumedPause) return null;
       const row = db.prepare("SELECT data FROM agent_steps WHERE run_id=? AND id=?").get(run.id, checkpoint.execution.stepId);
       if (!row) return null;
       const step = Step.parse(JSON.parse(row.data));
       if (step.status !== "RUNNING" && !(step.status === "COMPLETED" && action === "finalize")) return null;
-      return { run, checkpoint, step, action };
+      return { run, checkpoint, step, action, resumedPause };
     },
     validateInput(text, settings) { persistenceGuard(activeSecrets(settings))(text); },
     async run(job, room, trigger, assistant, settings, restore, retryOfRunId) {
@@ -223,18 +274,41 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
       };
       try {
         authorize(principal.actorId, true);
+        const agentVersion = restore?.run.agentVersion ?? 4;
+        const roomSkillContext = settings.groupAi && agentVersion === 3 ? settings.roomSkillContext : undefined;
         const { request, works = [] } = restore?.action === "finalize" ? { request: { system: restore.run.definition.systemPrompt } }
-          : await prompt(authorize(principal.actorId, true), trigger, { ...settings, options: {} }, false, job.controller.signal, true);
+          : await prompt(authorize(principal.actorId, true), trigger, { ...settings, options: {},
+            ...(settings.groupAi && agentVersion >= 3 && { instructions: settings.roomInstructions }),
+          }, false, job.controller.signal, true);
         const assembledRoom = authorize(principal.actorId, true);
-        const disabled = JSON.parse(readUser.get(principal.actorId).disabled_skills);
-        const selectedSkills = settings.groupAi ? new Map() : new Map([...skills].filter(([slug]) => !disabled.includes(slug)));
+        const disabled = settings.groupAi ? models.roomAgent.get().disabledSkills : JSON.parse(readUser.get(principal.actorId).disabled_skills);
+        const skillSelection = settings.groupAi ? agentVersion >= 4 ? "auto" : "none" : settings.skill;
+        const selectedSkills = new Map(settings.groupAi && agentVersion < 4 ? [] : [...(settings.skillCatalog ?? skills)]
+          .filter(([slug]) => !disabled.includes(slug) && (agentVersion < 4 || skillSelection === "auto" || skillSelection === slug))
+          .map(([slug, skill]) => [slug, agentVersion >= 4 ? skill : {
+            slug, name: skill.name, description: skill.description, body: skill.body,
+          }]));
+        const hasSkillReferences = skillSelection !== "none" && [...selectedSkills.values()].some(skill => Object.keys(skill.references ?? {}).length);
+        const modelCalls = hasSkillReferences && skillSelection === "auto" ? 3 : 2;
+        const artifactRoomId = room.private_chat ? rooms.workbenchRoom(room.id, principal.actorId) : room.id;
+        const attachmentIds = room.private_chat && settings.vision ? trigger.attachments.map(file => file.id) : [];
+        const grantScope = toolScope(room, principal.actorId);
+        const candidates = restore?.action === "finalize" ? [] : await scopedTools(grantScope);
+        const scopedApprovalTools = restore ? candidates.filter(tool => restore.run.definition.tools.includes(tool.definition.id)) : candidates;
         const model = { connectionId: settings.groupAi ? "hosted-room" : "hosted-personal", modelId: settings.chatModel,
           ...(settings.temperature !== undefined && { temperature: settings.temperature }),
           ...(settings.maxOutputTokens && { maxOutputTokens: settings.maxOutputTokens }),
           ...(settings.reasoningEffort && { reasoningEffort: settings.reasoningEffort }) };
-        const definition = { id: settings.groupAi ? "hosted-room" : "hosted-personal", version: 1,
+        const definition = { id: settings.groupAi ? "hosted-room" : "hosted-personal", version: 4,
           kind: settings.groupAi ? "room" : "chat", systemPrompt: request.system,
-          model, tools: [], skills: [...selectedSkills.keys()] };
+          model, tools: [LOAD_SKILL_ID, ...(room.private_chat ? [inputToolId] : []),
+            ...(hasSkillReferences ? [READ_SKILL_REFERENCE_ID] : []),
+            ...(attachmentIds.length ? [attachmentTool.id] : []),
+            ...(artifactRoomId && (room.private_chat || works.length) ? [artifactTool.id] : []),
+            ...scopedApprovalTools.map(tool => tool.definition.id),
+          ], skills: [...selectedSkills.keys()], ...(settings.skillCatalog && {
+            skillRevisions: Object.fromEntries([...selectedSkills].map(([slug, skill]) => [slug, skill.revision])),
+          }) };
         const manager = createRunManager({ runs: repo.runs, authorize: permit, readDefinition: async () => definition });
         const scope = room.private_chat ? { sessionId: room.id, visibility: "private" }
           : { sessionId: room.id, roomId: room.id, visibility: "room", roomContextRevision: assembledRoom.seq };
@@ -255,7 +329,7 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
           await publish();
           return saved;
         } };
-        execution = createRunExecution({ runs, checkpoints: repo.checkpoints,
+        execution = createRunExecution({ runs, checkpoints: repo.checkpoints, toolCalls: repo.toolCalls,
           readCompletion: () => ({ loop: completedLoop, metadata: {
             ...(proposal && { proposal }), ...(data.guardrail === "refused" && { refused: true }),
           } }),
@@ -269,9 +343,9 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
             authorize(principal.actorId, true);
             // The admission transaction already reserved the real daily quota exactly once.
             if (settings.usage && !db.prepare("SELECT 1 FROM ai_pending_usage WHERE message_id=?").get(assistant.id)) throw new HarnessError("budget_exceeded");
-            return { modelCalls: 2, outputTokens: 200_000 };
+            return { modelCalls, outputTokens: 200_000 };
           },
-          limits: { maxOutputChars: settings.groupAi ? 30_000 : 100_000, maxOutputTokens: settings.maxOutputTokens ?? 4096 },
+          limits: { maxSteps: modelCalls, maxOutputChars: settings.groupAi ? 30_000 : 100_000, maxOutputTokens: settings.maxOutputTokens ?? 4096 },
           execute: async function* (current, controls) {
             let outputMarked = false;
             const markOutput = () => {
@@ -302,9 +376,36 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
               ...rawMessages.map(message => ({ role: message.role, parts: typeof message.content === "string"
                 ? [{ type: "text", text: message.content }]
                 : message.content.map(part => part.type === "image" ? { type: "image", fileId: part.image } : part) }))];
+            const hasAttachmentScope = current.definition.tools.includes(attachmentTool.id) && attachmentIds.length;
+            const hasArtifactScope = current.definition.tools.includes(artifactTool.id) && artifactRoomId;
+            function artifactAccess(work) {
+              try {
+                authorize(principal.actorId, true);
+                rooms.requireMember(artifactRoomId, principal.actorId);
+                return work?.();
+              } catch (error) {
+                if ([403, 404].includes(error.status)) throw new HarnessError("forbidden");
+                throw error;
+              }
+            }
+            const resources = {
+              ...(hasAttachmentScope && { files: { ids: attachmentIds, read: (fileId, signal) =>
+                readRunFile({ fileId, sessionId: room.id, messageId: trigger.id, actorId: principal.actorId }, signal) } }),
+              ...(hasArtifactScope && { artifact: { authorize: versionId => artifactAccess(versionId
+                ? () => readWorkVersion(artifactRoomId, principal.actorId, versionId) : undefined), read: versionId =>
+                artifactAccess(() => readWorkVersion(artifactRoomId, principal.actorId, versionId)) } }),
+            };
             const contextVersion = createHmac("sha256", config.secret).update(JSON.stringify({ model, modelMessages,
               settings: [settings.baseURL, settings.apiKey, settings.skill, Boolean(settings.usage), Boolean(settings.groupAi)],
-              skills: [...selectedSkills.entries()].sort(([a], [b]) => a.localeCompare(b)),
+              skills: [...selectedSkills.values()].sort((a, b) => a.slug.localeCompare(b.slug))
+                .map(({ slug, name, description, body, references }) => [slug, { slug, name, description, body,
+                  ...(references && { references }), ...((agentVersion >= 4 && selectedSkills.get(slug).version) && {
+                    version: selectedSkills.get(slug).version,
+                  }) }]),
+              ...(roomSkillContext && { roomSkillContext }),
+              ...(agentVersion >= 4 && scopedApprovalTools.length && { scopedTools: scopedApprovalTools.map(({ definition }) =>
+                [definition.id, definition.version]).sort(([a], [b]) => String(a).localeCompare(String(b))) }),
+              ...(hasAttachmentScope && { attachmentIds }), ...(hasArtifactScope && { artifactRoomId }),
             })).digest("hex");
             if (restore && restore.checkpoint.execution.contextVersion !== contextVersion) throw new HarnessError("resume_not_ready");
             let tail = "", marked = false;
@@ -319,10 +420,33 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
                 authorize(principal.actorId, true);
                 return { bytes: part.image, mediaType: part.mediaType };
               },
-            }, { skills: selectedSkills, skill: settings.groupAi ? "none" : settings.skill,
-              restore: restore?.checkpoint, boundary: (phase, loop) => controls.boundary(phase, contextVersion, loop),
+            }, { skills: selectedSkills, skill: skillSelection, roomSkillContext,
+              resources,
+              ...(room.private_chat && { pauseForInput: controls.pauseForInput }),
+              ...(scopedApprovalTools.length && { approvals: { tools: scopedApprovalTools, scope: grantScope,
+                get: toolCallId => repo.approvals.forCall({ runId, toolCallId }), pause: controls.pauseForApproval, ttlMs: approvalTtlMs } }),
+              beforeTool: controls.beforeTool,
+              // Hosted personal v1 checkpoints already granted the built-in skill read implicitly.
+              agentToolIds: new Set(current.agentId === "hosted-personal" && current.agentVersion === 1
+                ? [LOAD_SKILL_ID] : current.definition.tools),
+              toolPermissions: new Set([...(selectedSkills.size ? [LOAD_SKILL_PERMISSION] : []),
+                ...(room.private_chat ? [inputToolPermission] : []),
+                ...(hasAttachmentScope ? [attachmentTool.permission] : []), ...(hasArtifactScope ? [artifactTool.permission] : []),
+                ...scopedApprovalTools.flatMap(tool => tool.definition.permissions),
+              ]),
+              restore: restore?.checkpoint, boundary: (phase, loop, update) => controls.boundary(phase, contextVersion, loop, update),
               onComplete: loop => { completedLoop = loop; },
-              authorize: async () => { authorize(principal.actorId, true); } })) {
+              authorize: async (action, { slug }) => {
+                authorize(principal.actorId, true);
+                const disabledNow = settings.groupAi ? models.roomAgent.get().disabledSkills : JSON.parse(readUser.get(principal.actorId).disabled_skills);
+                if ((action === "skill" && disabledNow.includes(slug))
+                  || (action === "model" && disabledNow.some(id => selectedSkills.has(id)))) throw new HarnessError("forbidden");
+                if (settings.canUseSkill && (action === "skill"
+                  ? !settings.canUseSkill(slug, selectedSkills.get(slug)?.revision)
+                  : action === "model" && [...selectedSkills].some(([id, skill]) => !settings.canUseSkill(id, skill.revision)))) {
+                  throw new HarnessError("forbidden");
+                }
+              } })) {
               if (chunk.type === "text-delta") { markOutput(); job.metrics.text(); }
               if (chunk.type === "usage") job.metrics.usage(chunk.usage);
               if (chunk.type === "usage" && chunk.usage.reasoningTokens !== undefined) data.reasoningTokens = chunk.usage.reasoningTokens;
@@ -375,14 +499,15 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
         await publish();
         job.admission?.resolve(runId);
         const owner = `hosted:${process.pid}:${globalThis.crypto.randomUUID()}`;
+        const recoveringLease = restore && !restore.resumedPause;
+        const expectedStatus = recoveringLease ? "RUNNING" : "QUEUED";
         heldLease = await worker.wait({ runId, actorId: principal.actorId, roomId: room.id, order: job.order,
           isPending: () => {
             const current = runStatus.get(runId);
-            return restore ? current?.status === "RUNNING" && current.last_event_seq === restore.checkpoint.lastEventSeq
-              : current?.status === "QUEUED";
+            return current?.status === expectedStatus && (!restore || current.last_event_seq === restore.checkpoint.lastEventSeq);
           },
           authorize: () => authorize(principal.actorId, true),
-          claim: limits => queue.claim({ owner, runId, ...(restore && { checkpointVersion: restore.checkpoint.version }) }, limits) });
+          claim: limits => queue.claim({ owner, runId, ...(recoveringLease && { checkpointVersion: restore.checkpoint.version }) }, limits) });
         if (heldLease) {
           const leaseIdentity = { runId, owner, fencingToken: heldLease.fencingToken };
           heartbeat = setInterval(() => {
@@ -390,8 +515,8 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
             catch { job.interrupted = true; job.controller.abort(new HarnessError("interrupted")); }
           }, 5000);
           heartbeat.unref();
-          if ((await repo.runs.get({ runId })).status === (restore ? "RUNNING" : "QUEUED")) {
-            if (restore) {
+          if ((await repo.runs.get({ runId })).status === expectedStatus) {
+            if (recoveringLease) {
               const current = await repo.runs.get({ runId });
               restore = { ...restore, checkpoint: await recordRecoveredAttempt(runs, current, restore.checkpoint, heldLease.attempt - 1) };
             }

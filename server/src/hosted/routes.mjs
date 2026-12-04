@@ -2,18 +2,24 @@ import { z } from "zod";
 import { json } from "../shared/http.mjs";
 import { credentialsInput } from "./auth.mjs";
 import { fail, payload, requestNetwork, requireJson, securityHeaders } from "./http.mjs";
-import { checkModelInput, modelInput, skillPreferenceInput } from "./models.mjs";
+import { checkModelInput, modelInput, readSkillPreferences, skillPreferenceInput } from "./models.mjs";
 import { roomAgentInput } from "./room-agent.mjs";
 import { createRoomRoutes } from "./room-routes.mjs";
 import { createRunRoutes } from "./run-routes.mjs";
 import { createStatic } from "./static.mjs";
+import { skillPackageInput, skillScopeKind, skillToggleInput } from "./skill-library.mjs";
 
 const setupInput = credentialsInput.extend({ code: z.string() });
 const nicknameInput = z.object({ nickname: z.string() });
 const passwordInput = z.object({ currentPassword: z.string(), newPassword: z.string() });
 const emptyInput = z.object({});
+const mcpRevision = z.int().min(1);
+const mcpSettings = z.strictObject({ endpoint: z.string().trim().min(1).max(300), enabled: z.boolean(),
+  expectedRevision: mcpRevision.nullable(), credential: z.string().regex(/^[!-~]{8,2048}$/).nullable().optional() });
+const mcpRefresh = z.strictObject({ expectedRevision: mcpRevision });
+const skillDelete = z.strictObject({ expectedRevision: z.string().regex(/^[a-f0-9]{64}$/) });
 
-export function createRoutes({ db, auth, models, skills, config, signal, rooms, invites, messages, events, ai, content, files, autoSummary, roomJournal }) {
+export function createRoutes({ db, auth, models, skills, skillLibrary, mcp, config, signal, rooms, invites, messages, events, ai, content, files, autoSummary, roomJournal }) {
   const routeRuns = createRunRoutes({ db, config, rooms, messages, ai, signal });
   const serveStatic = createStatic(config.webDir);
   const routeRooms = createRoomRoutes({ db, auth, rooms, invites, messages, events, models, ai, content, files, config, autoSummary, roomJournal });
@@ -89,12 +95,53 @@ export function createRoutes({ db, auth, models, skills, config, signal, rooms, 
       return json(res, 200, method === "PUT" ? models.roomAgent.save(input) : models.roomAgent.get());
     }
     if (path === "/api/skills" && method === "GET") {
-      authenticate();
-      return json(res, 200, { skills: catalog });
+      const { user } = authenticate();
+      if (!skillLibrary) return json(res, 200, { skills: catalog });
+      const roomId = url.searchParams.get("roomId");
+      const disabled = new Set(readSkillPreferences(user).disabled);
+      return json(res, 200, { managed: true,
+        skills: [...skillLibrary.catalog({ actorId: user.id, visibility: "private", roomId }).values()]
+          .map(({ slug, name, description, version }) => ({ slug, name, description, version, enabled: !disabled.has(slug) })) });
     }
     if (path === "/api/me/skills" && method === "PUT") {
       const input = await body(skillPreferenceInput);
-      return json(res, 200, { me: models.setSkillPreferences(authenticate().user, input, skills) });
+      const { user } = authenticate();
+      return json(res, 200, { me: models.setSkillPreferences(user, input,
+        skillLibrary?.catalog({ actorId: user.id, visibility: "private" }) ?? skills) });
+    }
+    const skillPath = path.match(/^\/api\/skill-packages\/(personal|room|approved)(?:\/([^/]+))?$/);
+    if (skillPath && skillLibrary) {
+      const [, kind, id] = skillPath;
+      const roomId = url.searchParams.get("roomId");
+      if (!skillScopeKind.safeParse(kind).success || (id && !z.uuid().safeParse(id).success)) fail("invalid_input");
+      const { user } = authenticate();
+      if (method === "GET" && !id) return json(res, 200, { packages: skillLibrary.list(user, kind, roomId) });
+      if ((method === "POST" && !id) || (method === "PUT" && id)) {
+        const input = await body(skillPackageInput, 512 * 1024);
+        return json(res, id ? 200 : 201, { package: skillLibrary.save(user, kind, roomId, id, input) });
+      }
+      if (method === "PATCH" && id) {
+        return json(res, 200, { package: skillLibrary.setEnabled(user, kind, roomId, id, await body(skillToggleInput)) });
+      }
+      if (method === "DELETE" && id) {
+        skillLibrary.uninstall(user, kind, roomId, id, (await body(skillDelete)).expectedRevision);
+        return res.writeHead(204).end();
+      }
+    }
+    const mcpPath = path.match(/^\/api\/mcp\/servers(?:\/([^/]+)(\/refresh)?)?$/);
+    if (mcpPath && mcp) {
+      const [, id, refresh] = mcpPath;
+      const { user } = authenticate();
+      const roomId = url.searchParams.get("roomId") || undefined;
+      if ((id && !z.uuid().safeParse(id).success) || (roomId && !z.uuid().safeParse(roomId).success)) fail("invalid_input");
+      const scope = { actorId: user.id, roomId };
+      if (method === "GET" && !id) return json(res, 200, { servers: mcp.list(scope) });
+      if (method === "POST" && refresh) {
+        return json(res, 200, { server: await mcp.refresh(scope, id, (await body(mcpRefresh)).expectedRevision) });
+      }
+      if ((method === "POST" && !id) || (method === "PUT" && id && !refresh)) {
+        return json(res, id ? 200 : 201, { server: mcp.save(scope, id ?? mcp.newId(), await body(mcpSettings)) });
+      }
     }
     if (path === "/api/me/chats") {
       if (method === "GET") return json(res, 200, { chats: rooms.chats(authenticate().user.id) });

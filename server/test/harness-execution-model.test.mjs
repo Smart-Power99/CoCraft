@@ -6,6 +6,7 @@ import { createRunExecution } from "../src/harness/core/run-execution.mjs";
 import { createRunManager } from "../src/harness/core/run-manager.mjs";
 import { executeSkillLoop, executeStep } from "../src/harness/models/ai-sdk-adapter.mjs";
 import { HarnessError, publicError } from "../src/harness/core/errors.mjs";
+import { LOAD_SKILL_ID, LOAD_SKILL_PERMISSION } from "../src/harness/skills/options.mjs";
 import { createSQLiteRepositories } from "../src/harness/persistence/sqlite.mjs";
 import { connect, newRun } from "./harness-storage-fixtures.mjs";
 import { fakeUpstream } from "./hosted-upstream.mjs";
@@ -22,21 +23,28 @@ async function fixture(t, limits = {}, grant = { modelCalls: 2, outputTokens: 81
   const run = await manager.submit({ input: source.input, definition: source.definition, trigger: source.trigger }, principal);
   const skills = new Map([["planning", { slug: "planning", name: "规划", description: "规划展厅", body: "遵守共创要求".padEnd(6001, "计") }]]);
   let outputReady;
+  let completedLoop;
   const output = new Promise(resolve => { outputReady = resolve; });
-  const service = createRunExecution({ runs: repos.runs, checkpoints: repos.checkpoints, authorize: async () => {},
+  const service = createRunExecution({ runs: repos.runs, checkpoints: repos.checkpoints, toolCalls: repos.toolCalls, authorize: async () => {},
+    readCompletion: () => ({ loop: completedLoop }),
     limits, readBudget: async () => grant,
     execute: async function* (value, controls) {
       const request = { runId: value.id, stepId: controls.stepId, model: value.definition.model,
         messages: [{ role: "user", parts: [{ type: "text", text: value.input.message.text }] }] };
       for await (const chunk of executeSkillLoop(request, { connection, signal: controls.signal, beforeModel: controls.beforeModel,
         timeoutMs: controls.limits.runTimeoutMs, modelTimeoutMs: controls.limits.modelTimeoutMs,
-        maxSteps: controls.limits.maxSteps, maxOutputChars: controls.limits.maxOutputChars }, { skills, authorize })) {
+        maxSteps: controls.limits.maxSteps, maxOutputChars: controls.limits.maxOutputChars }, { skills, authorize,
+        agentToolIds: new Set([LOAD_SKILL_ID]), toolPermissions: new Set([LOAD_SKILL_PERMISSION]),
+        beforeTool: controls.beforeTool,
+        boundary: (phase, loop, update) => controls.boundary(phase, "f".repeat(64), loop, update),
+        onComplete: loop => { completedLoop = loop; },
+      })) {
         yield chunk;
         if (chunk.type === "text-delta") outputReady();
       }
     },
   });
-  return { upstream, db, repos, principal, run, service, connection, output,
+  return { upstream, db, repos, principal, run, service, connection, output, skills,
     start: () => { const task = service.executeRun({ runId: run.id }, principal); void task.catch(() => {}); return task; },
   };
 }
@@ -61,12 +69,26 @@ test("M2-06 CoCraft等待模型完成后逐个授权执行工具，再开启唯�
   allowTool.resolve();
   const next = await f.upstream.next();
   assert.deepEqual(observed, ["model", "skill", "skill", "model"]);
+  const checkpoints = f.db.prepare(`SELECT c.data FROM agent_checkpoints c JOIN agent_events e
+    ON c.run_id=e.run_id AND c.last_event_seq=e.seq WHERE c.run_id=? AND e.type IN ('tool.started','tool.completed') ORDER BY c.version`)
+    .all(f.run.id).map(row => JSON.parse(row.data));
+  assert.deepEqual(checkpoints.map(row => row.execution.loop.tools.map(tool => tool.status)), [
+    ["executing", "pending"], ["completed", "pending"], ["completed", "executing"], ["completed", "completed"],
+  ]);
+  assert.match(checkpoints.at(-1).execution.loop.tools[0].resultRef, /^[0-9a-f]{64}$/);
+  assert.doesNotMatch(JSON.stringify(checkpoints), /遵守共创要求/);
   assert.equal(next.body.messages.filter(m => m.role === "tool").length, 2);
   assert.ok(!next.body.tools?.length);
   next.write("经两项工具结果生成"); next.done();
   assert.equal((await task).status, "COMPLETED");
   assert.equal(f.upstream.requestCount, 2);
   assert.doesNotMatch(JSON.stringify(f.db.prepare("SELECT data FROM agent_events").all()), /遵守共创要求|planning|load_skill/);
+  const events = f.db.prepare("SELECT type FROM agent_events WHERE run_id=? AND type LIKE 'tool.%' ORDER BY seq").all(f.run.id);
+  assert.deepEqual(events.map(row => row.type), ["tool.requested", "tool.started", "tool.completed", "tool.requested", "tool.started", "tool.completed"]);
+  const calls = f.db.prepare("SELECT data FROM agent_tool_calls WHERE run_id=? ORDER BY created_at,id").all(f.run.id).map(row => JSON.parse(row.data));
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(call => call.status === "COMPLETED" && call.result.view.displayData.title === "已读取创作技能"));
+  assert.doesNotMatch(JSON.stringify(calls), /遵守共创要求|modelContent/);
 });
 
 test("M2-06 读技能撤权后中止模型循环并持久失败", { timeout: 15_000 }, async t => {
@@ -77,6 +99,67 @@ test("M2-06 读技能撤权后中止模型循环并持久失败", { timeout: 15_
   (await f.upstream.next()).tools(["load_skill", { slug: "planning" }]);
   assert.equal((await task).error.code, "forbidden");
   assert.equal(f.upstream.requestCount, 1);
+  const events = f.db.prepare("SELECT type FROM agent_events WHERE run_id=? AND type LIKE 'tool.%' ORDER BY seq").all(f.run.id);
+  assert.deepEqual(events.map(row => row.type), ["tool.requested", "tool.denied"]);
+});
+
+test("M3-06 不同授权只读资源可并行，结果按模型原调用顺序回填", { timeout: 15_000 }, async t => {
+  const wait = Promise.withResolvers();
+  t.after(() => wait.resolve());
+  const readSecond = Promise.withResolvers();
+  const f = await fixture(t, {}, undefined, async (action, { slug }) => {
+    if (action === "skill" && slug === "planning") await wait.promise;
+    if (action === "skill" && slug === "review") readSecond.resolve();
+  });
+  f.skills.set("review", { slug: "review", name: "复核", description: "核对展厅设计", body: "检查展厅材料。" });
+  const task = f.start();
+  (await f.upstream.next()).tools(["load_skill", { slug: "planning" }], ["load_skill", { slug: "review" }]);
+  await bounded(readSecond.promise, "第二项独立读取未进入授权");
+  assert.equal(f.upstream.requestCount, 1);
+  const calls = f.db.prepare("SELECT data FROM agent_tool_calls WHERE run_id=?").all(f.run.id).map(row => JSON.parse(row.data));
+  assert.equal(calls.find(call => call.arguments.slug === "planning").status, "PENDING");
+  assert.equal(calls.length, 2);
+  wait.resolve();
+  const second = await f.upstream.next();
+  const messages = second.body.messages.filter(message => message.role === "tool");
+  assert.match(messages[0].content, /遵守共创要求/);
+  assert.match(messages[1].content, /检查展厅材料/);
+  second.write("已读取两份资料"); second.done();
+  assert.equal((await task).status, "COMPLETED");
+});
+
+test("M3-05 等待工具授权时取消，持久工具取消且未进入执行或续步", { timeout: 15_000 }, async t => {
+  const asking = Promise.withResolvers();
+  const waiting = Promise.withResolvers();
+  t.after(() => waiting.resolve());
+  const f = await fixture(t, {}, undefined, async action => {
+    if (action === "skill") { asking.resolve(); await waiting.promise; }
+  });
+  const task = f.start();
+  (await f.upstream.next()).tools(["load_skill", { slug: "planning" }]);
+  await bounded(asking.promise, "未进入工具授权");
+  const current = await f.repos.runs.get({ runId: f.run.id });
+  assert.equal((await f.service.cancel({ runId: f.run.id, expectedVersion: current.version }, f.principal)).status, "CANCELLING");
+  assert.equal((await task).status, "CANCELLED");
+  assert.equal(f.upstream.requestCount, 1);
+  const calls = f.db.prepare("SELECT data FROM agent_tool_calls WHERE run_id=?").all(f.run.id).map(row => JSON.parse(row.data));
+  assert.deepEqual(calls.map(call => [call.status, call.result.audit.code]), [["CANCELLED", "cancelled"]]);
+  const events = f.db.prepare("SELECT type FROM agent_events WHERE run_id=? AND type LIKE 'tool.%' ORDER BY seq").all(f.run.id);
+  assert.deepEqual(events.map(row => row.type), ["tool.requested", "tool.cancelled"]);
+});
+
+test("M3-09 同一步重复供应商调用 ID 被拒绝，工具意图和结果均未提交", { timeout: 15_000 }, async t => {
+  const f = await fixture(t);
+  const task = f.start();
+  const first = await f.upstream.next();
+  first.chunk({ role: "assistant", tool_calls: [0, 1].map(index => ({ index, id: "duplicate-tool-id", type: "function",
+    function: { name: "load_skill", arguments: '{"slug":"planning"}' } })) });
+  first.done("tool_calls");
+  const failed = await bounded(task, "重复调用未结束");
+  assert.equal(failed.status, "FAILED");
+  assert.equal(failed.error.code, "model_error");
+  assert.equal(f.upstream.requestCount, 1);
+  assert.equal(f.db.prepare("SELECT count(*) AS n FROM agent_tool_calls").get().n, 0);
 });
 
 test("M1-07 真实SDK单步超时关闭HTTP，区别于Run总截止且不返回成功", async t => {

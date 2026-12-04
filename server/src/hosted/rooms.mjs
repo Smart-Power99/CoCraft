@@ -63,6 +63,7 @@ export function createRooms(db, messages) {
   const chats = db.prepare(`SELECT id, name FROM rooms WHERE owner_id = ? AND private_chat = 1
     AND NOT EXISTS (SELECT 1 FROM room_workbenches WHERE chat_id = rooms.id) ORDER BY updated_at DESC, rowid DESC`);
   const findWorkbench = db.prepare("SELECT chat_id AS id FROM room_workbenches WHERE room_id = ? AND user_id = ?");
+  const workbenchParent = db.prepare("SELECT room_id AS roomId FROM room_workbenches WHERE chat_id = ? AND user_id = ?");
   const linkWorkbench = db.prepare("INSERT INTO room_workbenches VALUES (?, ?, ?)");
   const insertChat = db.prepare("INSERT INTO rooms (id, name, owner_id, created_at, updated_at, private_chat) VALUES (?,?,?,?,?,1)");
   const getMember = db.prepare(memberInfo + " AND m.user_id = ?");
@@ -102,6 +103,7 @@ export function createRooms(db, messages) {
     chats: userId => chats.all(userId),
     createChat: user => transaction(db, () => createChat(user)),
     getWorkbench: (roomId, userId) => findWorkbench.get(roomId, userId) ?? null,
+    workbenchRoom: (chatId, userId) => workbenchParent.get(chatId, userId)?.roomId,
     openWorkbench(roomId, user) {
       return transaction(db, () => {
         const existing = findWorkbench.get(roomId, user.id);

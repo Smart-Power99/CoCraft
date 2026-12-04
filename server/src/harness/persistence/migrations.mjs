@@ -1,5 +1,7 @@
 import { transaction } from "../../shared/sqlite-transaction.mjs";
 
+export const harnessVersion = 4;
+
 const schema = `
   CREATE TABLE agent_runs (
     id TEXT PRIMARY KEY,
@@ -82,7 +84,7 @@ export function migrateHarness(db) {
   return transaction(db, () => {
     db.exec("CREATE TABLE IF NOT EXISTS harness_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL) STRICT;");
     const version = db.prepare("SELECT coalesce(max(version),0) AS version FROM harness_migrations").get().version;
-    if (version > 2) throw new Error("Harness 数据版本高于当前支持版本");
+    if (version > harnessVersion) throw new Error("Harness 数据版本高于当前支持版本");
     if (version === 0) {
       db.exec(schema);
       db.prepare("INSERT INTO harness_migrations VALUES (1,?)").run(new Date().toISOString());
@@ -100,6 +102,38 @@ export function migrateHarness(db) {
       // Deliberately do not enqueue M1's unfinished runs: their execution outcome is unknown.
       db.prepare("INSERT INTO harness_migrations VALUES (2,?)").run(new Date().toISOString());
     }
-    return 2;
+    if (version < 3) {
+      db.exec(`CREATE TABLE agent_approvals (
+        id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES agent_runs(id) ON DELETE RESTRICT,
+        tool_call_id TEXT NOT NULL UNIQUE REFERENCES agent_tool_calls(id) ON DELETE RESTRICT,
+        status TEXT NOT NULL CHECK(status IN ('pending','approved','denied','expired','cancelled')),
+        expires_at TEXT NOT NULL, data TEXT NOT NULL CHECK(json_valid(data)),
+        CHECK(json_extract(data,'$.id') IS id AND json_extract(data,'$.runId') IS run_id
+          AND json_extract(data,'$.toolCallId') IS tool_call_id AND json_extract(data,'$.status') IS status
+          AND json_extract(data,'$.expiresAt') IS expires_at)
+      ) STRICT;
+      CREATE INDEX agent_approvals_run ON agent_approvals(run_id);
+      CREATE INDEX agent_approvals_expiry ON agent_approvals(expires_at) WHERE status='pending';`);
+      db.prepare("INSERT INTO harness_migrations VALUES (3,?)").run(new Date().toISOString());
+    }
+    if (version < 4) {
+      db.exec(`CREATE TABLE agent_skill_packages (
+        id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('personal','room','approved')),
+        scope_id TEXT NOT NULL, slug TEXT NOT NULL, revision TEXT NOT NULL, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+        UNIQUE(kind, scope_id, slug)
+      ) STRICT;
+      CREATE TABLE agent_skill_versions (
+        package_id TEXT NOT NULL REFERENCES agent_skill_packages(id) ON DELETE CASCADE,
+        revision TEXT NOT NULL, data TEXT NOT NULL CHECK(json_valid(data)), PRIMARY KEY(package_id,revision)
+      ) STRICT;
+      CREATE TABLE agent_mcp_servers (
+        id TEXT PRIMARY KEY, actor_id TEXT NOT NULL, workspace_id TEXT NOT NULL, endpoint TEXT NOT NULL,
+        revision INTEGER NOT NULL CHECK(revision>=1), enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+        credential TEXT, tools TEXT NOT NULL CHECK(json_valid(tools)), status TEXT NOT NULL, checked_at TEXT
+      ) STRICT;
+      CREATE INDEX agent_mcp_servers_scope ON agent_mcp_servers(actor_id,workspace_id);`);
+      db.prepare("INSERT INTO harness_migrations VALUES (4,?)").run(new Date().toISOString());
+    }
+    return harnessVersion;
   });
 }

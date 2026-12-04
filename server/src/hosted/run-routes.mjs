@@ -9,9 +9,12 @@ import { Run } from "../harness/schemas/contracts.mjs";
 import { HarnessError } from "../harness/core/errors.mjs";
 import { transitionRun } from "../harness/core/state-machine.mjs";
 import { createSQLiteRepositories } from "../harness/persistence/sqlite.mjs";
+import { ElicitationAnswers } from "../harness/schemas/elicitation.mjs";
 
 const submit = postInput.extend({ sessionId: z.uuid(), editMessageId: z.uuid().optional() }).strict();
 const empty = z.strictObject({});
+const approvalDecision = z.strictObject({ decision: z.enum(["approved", "denied", "cancelled", "expired"]) });
+const inputResponse = z.strictObject({ answers: ElicitationAnswers });
 const terminal = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
 function integer(raw, min = 0, max = Number.MAX_SAFE_INTEGER) {
   if (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw)) || Number(raw) < min || Number(raw) > max) fail("invalid_input");
@@ -52,7 +55,25 @@ export function createRunRoutes({ db, config, rooms, messages, ai, signal }) {
       }
       return { run, room, user, message };
     }
-    const view = ({ run, message }) => runView(db, run, message);
+    const view = ({ run, message, user }, includeTools = false) => runView(db, run, message, includeTools && user.id === run.actorId);
+    function privateRunRepository(runId) {
+      return createSQLiteRepositories(db, { authorize: request => {
+        if (request.runId !== runId) return false;
+        try {
+          const { user, run, room } = access(runId);
+          if (request.action === "commit") requireWriter(room);
+          return room.private_chat && user.id === run.actorId;
+        } catch (error) {
+          if ([401, 403, 404].includes(error.status)) return false;
+          throw error;
+        }
+      } });
+    }
+    function approvalView(approval, details) {
+      return { id: approval.id, toolCallId: approval.toolCallId, status: approval.status, expiresAt: approval.expiresAt,
+        ...(details && { description: details.description, resourceKind: details.resource.kind,
+          risk: details.risk, effect: details.effect, action: details.action, preview: details.preview }) };
+    }
     try {
       if (path === "/api/agent/runs") {
         if (req.method === "POST") {
@@ -83,13 +104,53 @@ export function createRunRoutes({ db, config, rooms, messages, ai, signal }) {
           return json(res, 200, { runs: rows.map(row => view(access(row.id))), nextBefore: rows.length === limit ? rows.at(-1).id : null });
         }
       }
+      const approvalPath = path.match(/^\/api\/agent\/runs\/([^/]+)\/approvals\/([^/]+)$/);
+      if (approvalPath && ["GET", "POST"].includes(req.method)) {
+        const [, runId, approvalId] = approvalPath;
+        if (!z.uuid().safeParse(runId).success || !z.uuid().safeParse(approvalId).success) fail("invalid_input");
+        const decision = req.method === "POST" ? (await body(approvalDecision)).decision : null;
+        const { run, user, room } = access(runId);
+        if (!room.private_chat || user.id !== run.actorId) fail("not_found");
+        const repo = privateRunRepository(runId);
+        const approval = await repo.approvals.get({ runId, approvalId });
+        if (!approval) fail("not_found");
+        const call = await repo.toolCalls.get({ runId, toolCallId: approval.toolCallId });
+        if (!call) fail("not_found");
+        const details = await ai.approvalBinding(run, call);
+        if (!decision) return json(res, 200, { approval: approvalView(approval, details) });
+        if (decision === "approved" && !details) fail("forbidden");
+        const { approval: decided, duplicate } = await repo.approvals.decide({ runId, approvalId, decision,
+          actorId: decision === "expired" ? null : user.id, paramsHash: approval.paramsHash,
+          resource: decision === "approved" ? details.resource : approval.resource });
+        await repo.approvals.advance({ runId });
+        ai.wakeRun(run.input.clientRequestId);
+        return json(res, duplicate ? 200 : 202, { approval: approvalView(decided, details), run: view(access(runId), true) });
+      }
+      const inputPath = path.match(/^\/api\/agent\/runs\/([^/]+)\/inputs\/([^/]+)$/);
+      if (inputPath && ["GET", "POST"].includes(req.method)) {
+        const [, runId, requestId] = inputPath;
+        if (!z.uuid().safeParse(runId).success || !z.uuid().safeParse(requestId).success) fail("invalid_input");
+        const response = req.method === "POST" ? await body(inputResponse) : null;
+        const { run, user, room, message } = access(runId);
+        if (!room.private_chat || user.id !== run.actorId) fail("not_found");
+        const repo = privateRunRepository(runId);
+        const query = { runId, requestId, actorId: user.id };
+        if (!response) {
+          const input = await repo.inputs.get(query);
+          if (!input) fail("not_found");
+          return json(res, 200, { input });
+        }
+        const { duplicate } = await repo.inputs.submit({ ...query, answers: response.answers });
+        ai.wakeRun(message.id);
+        return json(res, duplicate ? 200 : 202, { run: view(access(runId), true) });
+      }
       const match = path.match(/^\/api\/agent\/runs\/([^/]+)(?:\/(cancel|events))?$/);
       if (!match) fail("not_found");
       const [, runId, action] = match;
       if (!z.uuid().safeParse(runId).success) fail("invalid_input");
       if (!action && req.method === "GET") {
         const user = identity();
-        return json(res, 200, { run: readSnapshot(db, () => view(access(runId, false, user))) });
+        return json(res, 200, { run: readSnapshot(db, () => view(access(runId, false, user), true)) });
       }
       if (action === "cancel" && req.method === "POST") {
         await body(empty);
@@ -97,6 +158,28 @@ export function createRunRoutes({ db, config, rooms, messages, ai, signal }) {
         for (let n = 0; n < 16; n++) {
           const { run, user, message } = access(runId, true);
           if (terminal.has(run.status) || run.status === "CANCELLING") return json(res, 202, { run: view(access(runId)) });
+          if (run.suspension?.reason === "approval" && run.input.scope.visibility === "private") {
+            const repo = privateRunRepository(runId);
+            const { approvalId } = run.suspension;
+            const approval = await repo.approvals.get({ runId, approvalId });
+            if (approval) {
+              try {
+                if (approval.status === "pending") await repo.approvals.decide({ runId, approvalId, actorId: user.id,
+                  decision: "cancelled", paramsHash: approval.paramsHash, resource: approval.resource });
+                await repo.approvals.advance({ runId });
+              } catch (error) { if (error.code !== "conflict" || n === 15) throw error; }
+              continue;
+            }
+          }
+          if (run.suspension?.reason === "input" && run.input.scope.visibility === "private") {
+            const repo = privateRunRepository(runId);
+            const query = { runId, requestId: run.suspension.requestId, actorId: user.id };
+            if (await repo.inputs.get(query)) {
+              try { await repo.inputs.cancel(query); }
+              catch (error) { if (error.code !== "conflict" || n === 15) throw error; }
+              continue;
+            }
+          }
           const repo = createSQLiteRepositories(db, { authorize: () => {
             try { access(runId, true); return true; }
             catch (error) {
@@ -184,7 +267,8 @@ export function createRunRoutes({ db, config, rooms, messages, ai, signal }) {
       fail("not_found");
     } catch (error) {
       if (!(error instanceof HarnessError)) throw error;
-      throw new HttpError({ forbidden: 403, not_found: 404, invalid_input: 400, conflict: 409, resume_not_ready: 409, storage_busy: 503 }[error.code] ?? 500,
+      throw new HttpError({ forbidden: 403, not_found: 404, invalid_input: 400, conflict: 409, invalid_transition: 409,
+        approval_expired: 409, resume_not_ready: 409, storage_busy: 503 }[error.code] ?? 500,
         error.userMessage, error.code);
     }
   };

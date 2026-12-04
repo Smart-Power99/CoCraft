@@ -34,6 +34,7 @@ import { navigate } from "../lib/router";
 import { aiMention as mention, formatErrorMessage } from "../lib/validation";
 import type { SendResult } from "../state/useRoom";
 import { useApp } from "../state/AppContext";
+import { RunWaitCard } from "./RunWaitCard";
 
 type ComposerAttachment = {
   localId: string;
@@ -593,6 +594,8 @@ export function Composer({
 
   return (
     <div className="composer-wrap">
+      {privateChat && activeRuns.filter(run => run.status === "SUSPENDED").map(run =>
+        <RunWaitCard key={`${run.runId}:${run.messageRevision ?? ""}`} runId={run.runId} />)}
       {privateChat && activeRuns.length > 0 && (
         <details className="run-tasks">
           <summary>运行中任务（{activeRuns.length}）</summary>

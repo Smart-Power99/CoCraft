@@ -18,6 +18,7 @@ type AppContextValue = {
   me: Me | null;
   skills: Skill[];
   skillsFailed: boolean;
+  managedTools: boolean;
   loadSkills: () => Promise<void>;
   rooms: RoomSummary[];
   roomsLoading: boolean;
@@ -49,6 +50,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [me, setMeState] = useState<Me | null>(null);
   const [skills, setSkills] = useState<Skill[]>([]);
   const [skillsFailed, setSkillsFailed] = useState(false);
+  const [managedTools, setManagedTools] = useState(false);
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [roomsLoading, setRoomsLoading] = useState(false);
   const [roomsLoaded, setRoomsLoaded] = useState(false);
@@ -138,6 +140,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     try {
       const res = await api.getSkills();
       setSkills(res.skills);
+      setManagedTools(res.managed === true);
       setSkillsFailed(false);
     } catch {
       setSkillsFailed(true);
@@ -288,6 +291,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       me,
       skills,
       skillsFailed,
+      managedTools,
       loadSkills,
       rooms,
       roomsLoading,
@@ -316,6 +320,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       me,
       skills,
       skillsFailed,
+      managedTools,
       loadSkills,
       rooms,
       roomsLoading,

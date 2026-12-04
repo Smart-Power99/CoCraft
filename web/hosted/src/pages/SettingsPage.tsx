@@ -5,19 +5,22 @@ import { AccountSettings } from "./AccountSettings";
 import { RoomAgentSettings } from "./RoomAgentSettings";
 import { ModelSettings } from "./ModelSettings";
 import { SkillSettings } from "./SkillSettings";
+import { SkillPackages } from "./SkillPackages";
+import { McpSettings } from "./McpSettings";
 
 const sections = [
   { id: "models", name: "模型管理" },
   { id: "room-agent", name: "CoCraft AI", admin: true },
   { id: "skills", name: "技能管理" },
+  { id: "mcp", name: "MCP 连接", managed: true },
   { id: "account", name: "账号安全" },
 ] as const;
 
 export function SettingsPage({ isDesktop }: { isDesktop: boolean }) {
   const [section, setSection] = useState<(typeof sections)[number]["id"]>("models");
-  const { me } = useApp();
+  const { me, managedTools } = useApp();
   if (!me) return null;
-  const visibleSections = sections.filter(item => !("admin" in item) || me.isAdmin);
+  const visibleSections = sections.filter(item => (!("admin" in item) || me.isAdmin) && (!("managed" in item) || managedTools));
 
   return (
     <div className="settings-page">
@@ -64,7 +67,11 @@ export function SettingsPage({ isDesktop }: { isDesktop: boolean }) {
           </section>}
           <section id="settings-skills" className="settings-content" aria-label="技能管理" hidden={section !== "skills"}>
             <SkillSettings preferences={me.skillPreferences} />
+            {managedTools && section === "skills" && <SkillPackages />}
           </section>
+          {managedTools && <section id="settings-mcp" className="settings-content" aria-label="MCP 连接" hidden={section !== "mcp"}>
+            {section === "mcp" && <McpSettings />}
+          </section>}
           <section id="settings-account" className="settings-content" aria-label="账号安全" hidden={section !== "account"}>
             <AccountSettings />
           </section>

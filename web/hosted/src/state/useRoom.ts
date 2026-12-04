@@ -396,7 +396,7 @@ export function useRoom(roomId: string) {
     if (message.rev <= (taskRevisions.current.get(runId) ?? runSnapshotRevision.current)) return;
     if (message.status !== "streaming") runSeeds.current.delete(runId);
     taskRevisions.current.set(runId, message.rev);
-    const task = { runId, messageId, aiMessageId: message.id, status };
+    const task = { runId, messageId, aiMessageId: message.id, status, messageRevision: message.rev };
     setActiveRuns(previous => {
       if (message.status !== "streaming") return previous.filter(run => run.runId !== runId);
       // Terminal Run status can arrive before the business reply is projected.
