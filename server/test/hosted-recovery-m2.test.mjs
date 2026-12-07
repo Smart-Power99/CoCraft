@@ -150,11 +150,6 @@ for (const point of ["after-model", "tool-before", "partial-tools", "after-tools
     const oldCompleted = interrupted.execution.loop.tools.filter(tool => tool.status === "completed");
     assert.equal(oldCompleted.length, { "after-model": 0, "tool-before": 0, "partial-tools": 1, "after-tools": 2 }[point]);
     assert.doesNotMatch(JSON.stringify(interrupted), /M2-PRIVATE-SKILL-TEXT|fixture-default-gateway-key|http:\/\//);
-    if (point === "after-model") app.withDatabase(db => {
-      // Recreate the M2 personal Agent envelope around the unchanged checkpoint payload.
-      db.prepare(`UPDATE agent_runs SET data=json_set(data, '$.agentVersion', 1, '$.definition.version', 1,
-        '$.definition.tools', json('[]')) WHERE id=?`).run(runId);
-    });
     if (point === "partial-tools") {
       await app.start();
       await delay(170);

@@ -390,6 +390,14 @@ export function createSQLiteRepositories(db, { authorize, secrets = [], lease } 
             if (!updated) throw new HarnessError("conflict");
             if (entities.step) writeEntity("step", entities.step, entityEvent);
             if (entities.toolCall) writeEntity("toolCall", entities.toolCall, entityEvent);
+            if (entities.toolPayload !== undefined) {
+              const call = entities.toolCall?.record;
+              const completed = checkpoint?.execution?.loop.tools.find(tool => tool.id === call?.id && tool.status === "completed");
+              if (batch.length !== 1 || event.type !== "tool.completed" || !call?.resultRef || completed?.resultRef !== call.resultRef) {
+                throw new HarnessError("invalid_input");
+              }
+              db.prepare("INSERT INTO agent_tool_payloads VALUES (?,?)").run(call.id, entities.toolPayload);
+            }
             if (approvalRequest) requestApproval(run, approvalRequest, batch[0], checkpoint);
             if (approvalDecision) decideApproval(run, approvalDecision, event);
             for (const [index, tool] of abandoned.entries()) {

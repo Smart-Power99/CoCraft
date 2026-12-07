@@ -8,6 +8,8 @@ import { createRoomRoutes } from "./room-routes.mjs";
 import { createRunRoutes } from "./run-routes.mjs";
 import { createStatic } from "./static.mjs";
 import { skillPackageInput, skillScopeKind, skillToggleInput } from "./skill-library.mjs";
+import { searchContextInput, taskMemoryInput } from "./context-data.mjs";
+import { agentSettingsInput } from "./agent-settings.mjs";
 
 const setupInput = credentialsInput.extend({ code: z.string() });
 const nicknameInput = z.object({ nickname: z.string() });
@@ -19,7 +21,7 @@ const mcpSettings = z.strictObject({ endpoint: z.string().trim().min(1).max(300)
 const mcpRefresh = z.strictObject({ expectedRevision: mcpRevision });
 const skillDelete = z.strictObject({ expectedRevision: z.string().regex(/^[a-f0-9]{64}$/) });
 
-export function createRoutes({ db, auth, models, skills, skillLibrary, mcp, config, signal, rooms, invites, messages, events, ai, content, files, autoSummary, roomJournal }) {
+export function createRoutes({ db, auth, models, skills, skillLibrary, mcp, config, signal, rooms, invites, messages, events, ai, content, files, autoSummary, roomJournal, contextData, agentSettings }) {
   const routeRuns = createRunRoutes({ db, config, rooms, messages, ai, signal });
   const serveStatic = createStatic(config.webDir);
   const routeRooms = createRoomRoutes({ db, auth, rooms, invites, messages, events, models, ai, content, files, config, autoSummary, roomJournal });
@@ -87,6 +89,40 @@ export function createRoutes({ db, auth, models, skills, skillLibrary, mcp, conf
       const input = await body(checkModelInput);
       const list = await models.check(authenticate().user, input, signal);
       return json(res, 200, { models: list });
+    }
+    const contextPath = path.match(/^\/api\/rooms\/([^/]+)\/context\/(search|memory)$/);
+    if (contextPath && contextData) {
+      const [, id, action] = contextPath;
+      if (!z.uuid().safeParse(id).success) fail("invalid_input");
+      if (action === "search" && method === "GET") {
+        const input = searchContextInput.safeParse({ query: url.searchParams.get("q"), kind: url.searchParams.get("kind") ?? undefined });
+        if (!input.success) fail("invalid_input");
+        return json(res, 200, { matches: contextData.search(id, authenticate().user.id, input.data) });
+      }
+      if (action === "memory") {
+        if (method === "GET") return json(res, 200, contextData.memory(id, authenticate().user.id));
+        if (method === "PUT") {
+          const input = await body(taskMemoryInput);
+          return json(res, 200, contextData.save(id, authenticate().user.id, input));
+        }
+        if (method === "DELETE") {
+          await body(emptyInput);
+          contextData.clear(id, authenticate().user.id);
+          return res.writeHead(204).end();
+        }
+      }
+      fail("not_found");
+    }
+    const agentPath = /^\/api\/me\/agents\/(chat|workspace)$/.exec(path);
+    if (agentPath && agentSettings) {
+      const [, kind] = agentPath;
+      if (method === "GET") return json(res, 200, agentSettings.read(authenticate().user.id, kind));
+      if (method === "PUT") {
+        const input = await body(agentSettingsInput);
+        const { user } = authenticate();
+        if (input.modelId) models.selectForReply(user, { userId: user.id }, input.modelId);
+        return json(res, 200, agentSettings.save(user.id, kind, input));
+      }
     }
     if (path === "/api/admin/room-agent" && (method === "GET" || method === "PUT")) {
       const input = method === "PUT" ? await body(roomAgentInput, 64 * 1024) : null;

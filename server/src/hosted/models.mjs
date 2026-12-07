@@ -5,6 +5,7 @@ import { createUserGateway, ownGatewayURL } from "./gateway.mjs";
 import { fail } from "./http.mjs";
 import { createRoomAgent } from "./room-agent.mjs";
 import { encryption } from "./secrets.mjs";
+import { chatProfile, routeModel } from "../harness/models/registry.mjs";
 
 const gatewayFields = {
   baseURL: z.string().trim().min(1).max(2048),
@@ -176,20 +177,30 @@ export function createModels(db, config, skills) {
         fail("gateway_unreachable");
       }
     },
-    selectForReply(user, reservation) {
+    selectForReply(user, reservation, selected, required) {
       if (user.model_source === "own") {
         allowGateway();
         if (!user.gateway_url || !user.gateway_model) fail("model_not_configured");
+        const model = selected ?? user.gateway_model;
+        if (selected && !JSON.parse(user.gateway_models).includes(selected)) fail("model_incompatible", "请求的模型不在个人网关的已配置列表中");
         let apiKey = "";
         if (user.gateway_key_enc) {
           try { apiKey = keys.decrypt(user.gateway_key_enc); }
           catch { fail("model_not_configured", "个人网关的密钥已失效，请在设置里重新填写"); }
         }
-        return { baseURL: user.gateway_url, apiKey, chatModel: user.gateway_model, fetch: userGateway.fetch,
-          reasoningEfforts: effortsFor(readReasoning(user), user.gateway_model), vision: Boolean(user.gateway_vision) };
+        return { baseURL: user.gateway_url, apiKey, chatModel: model, fetch: userGateway.fetch,
+          reasoningEfforts: effortsFor(readReasoning(user), model), vision: model === user.gateway_model && Boolean(user.gateway_vision) };
       }
       if (!config.defaultGateway) fail("default_model_unavailable");
-      return { ...config.defaultGateway, usage: reservation ?? sharedUsage(user) };
+      const primary = config.defaultGateway;
+      let model = primary;
+      if (required || selected) {
+        const alternatives = (config.alternateModels ?? []).map(option => ({ ...primary, contextWindow: undefined, ...option }));
+        const choices = [primary, ...alternatives].map(settings => ({ id: settings.chatModel, profile: chatProfile(settings), settings }));
+        try { model = routeModel(choices, { selected, required: required ?? ["text"] }).settings; }
+        catch { fail("model_incompatible", "没有可用于本次任务的已配置平台模型，请检查所选模型及能力要求。"); }
+      }
+      return { ...model, usage: reservation ?? sharedUsage(user) };
     },
     sharedUsage,
     reserve(messageId, { usage }) {

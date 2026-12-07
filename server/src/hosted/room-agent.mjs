@@ -10,6 +10,9 @@ const behavior = {
   temperature: z.number().min(0).max(2).nullable(),
   maxOutputTokens: z.int().min(64).max(32_768).nullable(),
   disabledSkills: z.array(z.string().max(64)).max(256),
+  vision: z.boolean().optional(),
+  tools: z.boolean().optional(),
+  contextWindow: z.int().min(1024).max(2_000_000).nullable().optional(),
 };
 
 export const roomAgentInput = z.discriminatedUnion("source", [
@@ -75,7 +78,7 @@ export function createRoomAgent(db, config, gateway, skills) {
         settings.baseURL = previous.settings.baseURL;
         settings.chatModel = previous.settings.chatModel;
       }
-      write.run(JSON.stringify({ ...settings, disabledSkills: disabled }), key);
+      write.run(JSON.stringify({ ...settings, disabledSkills: disabled, revision: crypto.randomUUID() }), key);
       return get();
     },
     select() {
@@ -92,6 +95,10 @@ export function createRoomAgent(db, config, gateway, skills) {
       }
       return {
         ...model,
+        ...(settings.vision !== undefined && { vision: settings.vision && (settings.source === "custom" || model.vision === true) }),
+        ...(settings.tools !== undefined && { tools: settings.tools && model.tools !== false }),
+        ...(settings.contextWindow && { contextWindow: Math.min(settings.contextWindow, model.contextWindow ?? settings.contextWindow) }),
+        roomRevision: settings.revision,
         instructions: settings.instructions,
         disabledSkills: settings.disabledSkills,
         temperature: settings.temperature ?? undefined,

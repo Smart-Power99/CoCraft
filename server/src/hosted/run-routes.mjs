@@ -55,7 +55,10 @@ export function createRunRoutes({ db, config, rooms, messages, ai, signal }) {
       }
       return { run, room, user, message };
     }
-    const view = ({ run, message, user }, includeTools = false) => runView(db, run, message, includeTools && user.id === run.actorId);
+    const view = ({ run, message, user }, includeTools = false) => {
+      const notice = user.id === run.actorId && ai.contextNotice(run);
+      return { ...runView(db, run, message, includeTools && user.id === run.actorId), ...(notice && { contextNotice: notice }) };
+    };
     function privateRunRepository(runId) {
       return createSQLiteRepositories(db, { authorize: request => {
         if (request.runId !== runId) return false;
@@ -103,6 +106,23 @@ export function createRunRoutes({ db, config, rooms, messages, ai, signal }) {
             .all(sessionId, before, cursor?.createdAt ?? null, before, limit);
           return json(res, 200, { runs: rows.map(row => view(access(row.id))), nextBefore: rows.length === limit ? rows.at(-1).id : null });
         }
+      }
+      const contextPath = path.match(/^\/api\/agent\/runs\/([^/]+)\/context$/);
+      if (contextPath && req.method === "GET") {
+        const [, runId] = contextPath;
+        if (!z.uuid().safeParse(runId).success) fail("invalid_input");
+        const { run, message, user } = access(runId);
+        if (run.actorId !== user.id) fail("not_found");
+        const anchor = run.input.contextAnchor;
+        const snapshot = readSnapshot(db, () => {
+          const row = db.prepare("SELECT data FROM agent_checkpoints WHERE run_id=? ORDER BY version DESC LIMIT 1").get(run.id);
+          return row ? JSON.parse(row.data).execution?.loop.context : undefined;
+        });
+        return json(res, 200, { runId, agentVersion: run.agentVersion, configRevision: run.definition.configRevision,
+          model: run.definition.model, historyThrough: anchor?.historyThrough, branchHead: anchor?.branchHead,
+          roomContextRevision: anchor?.roomRevision, baseVersionId: run.input.baseVersionId,
+          sourceVersions: anchor?.works?.map(work => work.id) ?? [],
+          skillRevisions: run.definition.skillRevisions, steps: snapshot ?? [] });
       }
       const approvalPath = path.match(/^\/api\/agent\/runs\/([^/]+)\/approvals\/([^/]+)$/);
       if (approvalPath && ["GET", "POST"].includes(req.method)) {

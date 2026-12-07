@@ -16,6 +16,7 @@ const toolMutation = z.strictObject({ record: ToolCall, expectedVersion: Counter
 export const CommitEntities = z.strictObject({
   step: z.strictObject({ record: Step, expectedVersion: Counter.nullable() }).optional(),
   toolCall: toolMutation.optional(),
+  toolPayload: z.string().regex(/^v1\.[\w.-]+$/).max(180_000).optional(),
   abandonedTools: z.array(toolMutation.extend({ expectedVersion: Counter })).min(1).max(64).optional(),
   approval: Approval.optional(),
   approvalContinuation: Id.optional(),

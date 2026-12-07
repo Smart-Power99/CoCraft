@@ -87,7 +87,7 @@ export function createFileRoutes({ db, config, storage, rooms, signal }) {
   sweep();
 
   return {
-    async readForRun({ fileId, sessionId, messageId, actorId }, readSignal) {
+    async readForRun({ fileId, sessionId, messageId, actorId }, readSignal, { inlineImage = false } = {}) {
       function authorizedFile() {
         try { rooms.requireMember(sessionId, actorId); }
         catch (error) {
@@ -99,7 +99,7 @@ export function createFileRoutes({ db, config, storage, rooms, signal }) {
         return row;
       }
       const file = authorizedFile();
-      if (file.size > attachmentBytesLimit) throw new HarnessError("tool_output_limit");
+      if (file.size > (inlineImage ? config.uploadMaxBytes : attachmentBytesLimit)) throw new HarnessError("tool_output_limit");
       const { image, mediaType } = await imagePart(storage, file, readSignal);
       if (authorizedFile().sha256 !== file.sha256 || createHash("sha256").update(image).digest("hex") !== file.sha256) {
         throw new HarnessError("tool_invalid_output");

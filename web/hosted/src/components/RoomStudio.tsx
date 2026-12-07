@@ -35,6 +35,7 @@ import {
 import { LiveWorkEditor } from "./LiveWorkEditor";
 import { PanelResizeHandle } from "./PanelResizeHandle";
 import { RoomContent, type RoomSurface } from "./RoomContent";
+import { useApp } from "../state/AppContext";
 import { RoomWorkbench } from "./RoomWorkbench";
 import { WorkPreview } from "./WorkPreview";
 
@@ -98,6 +99,7 @@ export function RoomStudio({
   onUndoAuto,
   chat,
 }: RoomStudioProps) {
+  const { managedTools } = useApp();
   const [mobilePane, setMobilePane] = useState<"stage" | "chat">("stage");
   const [workspace, setWorkspace] = useState<WorkspaceMode>("closed");
   const [floatingChat, setFloatingChat] = useState(false);
@@ -383,6 +385,9 @@ export function RoomStudio({
         </header>
         {!operationsOpen && showEditingAutoBanner && workspace === "closed" && <AutoEditingBanner />}
         {!operationsOpen && <div className="studio-stage-scroll">
+          {managedTools && <div className="studio-stage-status">
+            <button type="button" className="btn-link" onClick={() => open({ view: "progress" })}>房间进展</button>
+          </div>}
           {error && <p className="room-create__err studio-stage-status" role="alert">{error}{" "}
             <button type="button" className="btn-link" onClick={() => setRefresh(value => value + 1)}>重试</button>
           </p>}
@@ -699,7 +704,7 @@ export function RoomStudio({
           {showEditingAutoBanner && <AutoEditingBanner />}
           <div className="studio-bench-private" hidden={Boolean(direct)}>
             <RoomWorkbench roomId={roomId} me={me} skills={skills} isDesktop={isDesktop} canWrite={canWrite}
-              works={stage?.works ?? []} seed={privateBase} onPublished={() => setRefresh(value => value + 1)} />
+              works={stage?.works ?? []} seed={privateBase} revision={revision} onPublished={() => setRefresh(value => value + 1)} />
           </div>
           {direct && <LiveWorkEditor key={direct.id} roomId={roomId} session={direct} canWrite={canWrite}
             onEnd={() => { setDirect(null); collapseWorkspace(); }} onPublished={() => {

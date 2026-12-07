@@ -43,8 +43,10 @@ export function RoomAgentSettings() {
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const { source, instructions, replyMode, cooldownSeconds, temperature, maxOutputTokens, disabledSkills } = draft;
-    const behavior = { instructions, replyMode, cooldownSeconds, temperature, maxOutputTokens, disabledSkills };
+    const { source, instructions, replyMode, cooldownSeconds, temperature, maxOutputTokens, disabledSkills,
+      vision, tools, contextWindow } = draft;
+    const behavior = { instructions, replyMode, cooldownSeconds, temperature, maxOutputTokens, disabledSkills,
+      vision, tools, contextWindow };
     const payload: UpdateRoomAgent = source === "custom" ? {
       ...behavior, source, baseURL: draft.baseURL ?? "", chatModel: draft.chatModel ?? "",
       apiKey: clearKey ? "" : apiKey.trim() || undefined,
@@ -121,6 +123,21 @@ export function RoomAgentSettings() {
                 placeholder="模型默认" value={draft.maxOutputTokens ?? ""}
                 onChange={event => change({ maxOutputTokens: event.target.value ? event.target.valueAsNumber : null })} />
             </div>
+            <div className="field">
+              <label className="field__label" htmlFor="agent-context-window">上下文窗口</label>
+              <input className="input" id="agent-context-window" type="number" min={1024} max={2000000}
+                placeholder="自动" value={draft.contextWindow ?? ""}
+                onChange={event => change({ contextWindow: event.target.value ? event.target.valueAsNumber : null })} />
+            </div>
+            {(["vision", "tools"] as const).map(capability => <label className="field" key={capability}>
+              <span className="field__label">{capability === "vision" ? "图片理解" : "工具调用"}</span>
+              <select className="input" value={draft[capability]?.toString() ?? ""}
+                onChange={event => change({ [capability]: event.target.value ? event.target.value === "true" : undefined })}>
+                <option value="">随网关设置</option>
+                <option value="true">支持</option>
+                <option value="false">关闭</option>
+              </select>
+            </label>)}
           </div>
         </details>
       </fieldset>
