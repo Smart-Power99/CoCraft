@@ -622,6 +622,49 @@
   flex-direction: column;
 }
 
+.room-home-page > .topbar,
+.room-home-page > main {
+  width: min(42rem, calc(100% - 20px));
+  margin-inline: auto;
+}
+
+.room-home {
+  display: grid;
+  gap: 0.5rem;
+  padding: clamp(0.75rem, 4vw, 2rem);
+  overflow-wrap: anywhere;
+}
+
+.room-home h1,
+.room-home h2 {
+  margin: 0 0 0.5rem;
+}
+
+.room-home summary {
+  width: fit-content;
+  min-height: 44px;
+  padding-block: 0.5rem;
+  cursor: pointer;
+}
+
+.room-home .room-create {
+  padding-inline: 0;
+}
+
+.room-home__examples-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.room-home__tasks {
+  margin-block: 0.75rem 1.25rem;
+}
+
+.room-home__tasks .notes-confirmed-item__meta {
+  display: block;
+}
+
 /* 顶栏直接落在桌面上：字标、我的头像。 */
 .topbar {
   flex: none;

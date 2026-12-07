@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
+import { starterPrompts, type StarterPrompt } from "./starterPrompts";
 
 export type Route =
   | { name: "setup" }
   | { name: "login"; next: string | null }
   | { name: "invite"; token: string }
   | { name: "rooms" }
-  | { name: "room"; roomId: string }
-  | { name: "chat"; roomId: string }
+  | { name: "room"; roomId: string; taskId?: string }
+  | { name: "chat"; roomId: string; starter?: StarterPrompt }
   | { name: "settings"; section: string | null };
 
 const listeners = new Set<() => void>();
@@ -33,10 +34,16 @@ export function parseLocation(pathname = window.location.pathname, search = wind
 
   const roomMatch = pathname.match(/^\/rooms\/([^/]+)\/?$/);
   if (roomMatch && roomMatch[1]) {
-    return { name: "room", roomId: decodeURIComponent(roomMatch[1]) };
+    const task = new URLSearchParams(search).get("task");
+    const taskId = task && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(task) ? task : undefined;
+    return { name: "room", roomId: decodeURIComponent(roomMatch[1]), taskId };
   }
   const chatMatch = /^\/chats\/([^/]+)\/?$/.exec(pathname);
-  if (chatMatch) return { name: "chat", roomId: decodeURIComponent(chatMatch[1]!) };
+  if (chatMatch) {
+    const suggested = new URLSearchParams(search).get("starter");
+    const starter = suggested && Object.hasOwn(starterPrompts, suggested) ? suggested as StarterPrompt : undefined;
+    return { name: "chat", roomId: decodeURIComponent(chatMatch[1]!), starter };
+  }
 
   return { name: "rooms" };
 }

@@ -23,7 +23,7 @@ DatabaseSync.prototype.exec = function (sql) {
     ? checkpoint.phase === "executing-tools" && execution.loop.tools.filter(tool => tool.status === "completed").length === 1
     : point === "second-after-model" ? checkpoint.phase === "after-model" && execution.loop.modelIndex === 1 && !execution.completion
     : point === "finalize" ? row.type === "step.completed" && Boolean(execution.completion)
-      : checkpoint.phase === point;
+      : point === "run-completed" ? row.type === "run.completed" : checkpoint.phase === point;
   if (hit) {
     writeFileSync(marker, checkpoint.runId, { flag: "wx" });
     process.kill(process.pid, "SIGKILL");

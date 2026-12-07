@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { createInvite, createRoom, expectError, hosted, register } from "./hosted-helpers.mjs";
+import { adopt, createInvite, createRoom, expectError, hosted, register } from "./hosted-helpers.mjs";
 import { fakeUpstream } from "./hosted-upstream.mjs";
 
 const runs = "/api/agent/runs";
@@ -80,7 +80,7 @@ test("M3-08 公共 Room 固定版本读取不跟随采用 head，跨房间版本
   assert.equal(posted.status, 202, JSON.stringify(posted.data));
   const first = await upstream.next();
   assert.ok(first.body.tools.some(tool => tool.function.name === "read_artifact"));
-  assert.equal((await app.call(`${room}/confirmations`, "POST", { messageId: newHead }, owner.cookie)).status, 204);
+  assert.equal((await adopt(app, room, owner, newHead)).status, 204);
   first.tools(["read_artifact", { versionId: initial }], ["read_artifact", { versionId: foreign }]);
   const second = await upstream.next();
   const [allowed, refused] = second.body.messages.filter(message => message.role === "tool").map(message => JSON.parse(message.content));

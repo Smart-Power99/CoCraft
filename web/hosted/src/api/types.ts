@@ -126,7 +126,7 @@ export type RoomDetail = {
 export type ChatSummary = { id: string; name: string };
 export type RoomOperation = {
   id: string;
-  kind: "generate" | "revise" | "submit" | "adopt" | "unadopt" | "export" | "auto" | "undo";
+  kind: "generate" | "revise" | "submit" | "adopt" | "unadopt" | "export" | "auto" | "undo" | "feedback" | "rename";
   status: AiStatus;
   text: string;
   author: string;
@@ -134,6 +134,14 @@ export type RoomOperation = {
   sourceId: string | null;
   baseId: string | null;
   resultId: string | null;
+  aiAssisted?: boolean;
+};
+
+export type VersionFeedback = { id: string; author: string; text: string; createdAt: string };
+export type VersionChange = { baseTitle: string; added: number; removed: number };
+export type RoomContribution = {
+  id: string; versionId: string; title: string; author: string; createdAt: string;
+  aiAssisted: boolean; kind: RoomOperation["kind"]; change: VersionChange | null; text?: string;
 };
 
 export type AutoPhase = "waiting" | "reading" | "thinking" | "writing";
@@ -192,6 +200,20 @@ export type RoomWorkVersion = {
   adopted: boolean;
 };
 
+export type RoomWorkArtifact = {
+  id: string;
+  ownerId: string;
+  scope: { visibility: "room"; roomId: string };
+  runId: string | null;
+  mimeType: string;
+  checksum: string;
+  size: number;
+  createdAt: string;
+  source: "room_run" | "workspace_draft" | "approved_tool" | "member" | "live_edit";
+  publiclyShared: boolean;
+  downloadUrl: string;
+};
+
 export type RoomWork = {
   id: string;
   title: string;
@@ -204,7 +226,15 @@ export type RoomWork = {
   versions?: RoomWorkVersion[];
   autoUndo?: boolean;
   rootId?: string;
+  headId?: string | null;
   staleBase?: boolean;
+  aiAssisted?: boolean;
+  change?: VersionChange | null;
+  feedback?: VersionFeedback[];
+  artifact?: RoomWorkArtifact;
+  parentVersionId?: string | null;
+  baseVersionId?: string | null;
+  changeSummary?: { added: number; removed: number } | null;
 };
 
 export type StageWork = {
@@ -225,7 +255,37 @@ export type StageWork = {
 export type StageSnapshot = {
   works: StageWork[];
   pending: { id: string; title: string; author: string }[];
+  goal?: RoomGoal;
+  tasks?: BuildTask[];
 };
+export type BuildTaskStatus = "open" | "in_progress" | "needs_feedback" | "done" | "cancelled";
+export type MyBuildTask = { id: string; title: string; status: BuildTaskStatus; roomId: string; roomName: string };
+export type BuildTaskAction = "claim" | "release" | "join" | "leave" | "feedback" | "resume" | "complete" | "cancel" | "reopen";
+export type BuildTaskLink =
+  | { kind: "version"; id: string; title: string; author: string; origin: "auto" | "manual"; adopted: boolean;
+      createdAt: string; linkedAt: string; linkedBy: string }
+  | { kind: "run"; id: string; status: RunSnapshot["status"] | null; author: string; linkedAt: string; linkedBy: string };
+export type BuildTask = {
+  id: string;
+  title: string;
+  status: BuildTaskStatus;
+  revision: number;
+  createdBy: { id: string; name: string };
+  assignee: { id: string; name: string } | null;
+  participants: { id: string; name: string }[];
+  base: { versionId: string; rootId: string; title: string } | null;
+  links: BuildTaskLink[];
+  createdAt: string;
+  updatedAt: string;
+};
+export type RoomGoal = {
+  revision: number;
+  text: string;
+  id?: string;
+  editedBy?: { id: string; name: string };
+  editedAt?: string;
+};
+export type RoomGoalSnapshot = { goal: RoomGoal; history: RoomGoal[]; nextBefore: number | null };
 export type LiveWorkEdit = {
   rootId: string;
   baseId: string;
@@ -251,6 +311,10 @@ export type Member = {
 export type SystemEvent =
   | "room.created"
   | "room.renamed"
+  | "room.goal_changed"
+  | "task.created"
+  | "task.changed"
+  | "task.linked"
   | "room.updated"
   | "room.ai_concurrency_changed"
   | "member.joined"
@@ -260,6 +324,10 @@ export type SystemEvent =
   | "work.adopted"
   | "work.unadopted"
   | "work.submitted"
+  | "artifact.created"
+  | "artifact.updated"
+  | "work.renamed"
+  | "work.feedback"
   | "work.exported"
   | "work.auto"
   | "work.auto.undone"
@@ -309,6 +377,7 @@ export type Message = {
     execution?: "harness";
     runStatus?: RunStatus;
     runId?: string;
+    workVersionId?: string;
     executionMetrics?: { path: "harness" | "legacy"; durationMs: number; firstTokenMs?: number; firstTextMs?: number; outputTokens?: number };
     reasoningStarted?: boolean;
     reasoningEffort?: ReasoningEffort;
@@ -375,10 +444,13 @@ export type TaskMemory = { text: string; enabled: boolean; revision: string | nu
 export type RoomProgress = {
   roomId: string;
   revision: number;
+  sharedGoal?: Pick<RoomGoal, "revision" | "text">;
   goals: { id: string; text: string }[];
   tasks: { id: string; sourceId: string; text: string; status: "pending" }[];
   adopted: { rootId: string; versionId: string; title: string }[];
   pendingCandidates: { id: string; rootId: string; title: string }[];
+  contributions?: RoomContribution[];
+  buildTasks?: BuildTask[];
 };
 
 export type RunApproval = {

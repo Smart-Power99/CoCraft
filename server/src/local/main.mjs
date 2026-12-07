@@ -8,7 +8,8 @@ import { generateImage, isStepCount, streamText, tool } from "ai";
 import { z } from "zod";
 import { createStore } from "./store.mjs";
 import { loadSkills } from "../shared/skills.mjs";
-import { assertLegacyExecution, coCraftEnv } from "../shared/env.mjs";
+import { assertLegacyExecution, coCraftEnv, localChatHarnessEnabled } from "../shared/env.mjs";
+import { createLocalChatRuntime } from "./chat-runtime.mjs";
 import { connectLiteLLM, getLiteLLMModels, parseGatewayURL } from "../shared/litellm.mjs";
 import { HttpError, json, readBody, readStaticFile, staticTarget } from "../shared/http.mjs";
 import { projectRoot as root } from "../paths.mjs";
@@ -16,6 +17,7 @@ import { projectRoot as root } from "../paths.mjs";
 assertLegacyExecution();
 process.umask(0o077);
 const env = coCraftEnv();
+const chatHarness = localChatHarnessEnabled(env);
 const webDir = resolve(env.COCRAFT_WEB_DIR ?? join(root,"web/dist"));
 const skills = await loadSkills(env.COCRAFT_SKILLS_DIR ?? join(root,"skills"));
 const catalog = Array.from(skills.values(), ({slug, name, description}) => ({slug, name, description}));
@@ -39,7 +41,9 @@ if (desktop && (!secret || secret.length < 24)) throw Error("桌面启动凭据�
 const support = join(homedir(), "Library", "Application Support");
 const currentData = join(support, "cocraft");
 const previousData = join(support, "we-family");
-const store = createStore(env.COCRAFT_DATA_DIR ?? (existsSync(currentData) || !existsSync(previousData) ? currentData : previousData));
+const store = createStore(env.COCRAFT_DATA_DIR ?? (existsSync(currentData) || !existsSync(previousData) ? currentData : previousData),
+  { chatHarness });
+const chatRuntime = chatHarness ? createLocalChatRuntime(store) : null;
 const busy = new Set();
 const imageTypes = new Set(["image/png","image/jpeg","image/webp"]);
 const imageLimit = 30 * 1024 * 1024;
@@ -94,6 +98,7 @@ async function chat(req,res,body) {
   const input=userMessage.parse(messages.at(-1));
   const text=textOf(input);
   if (!text.trim()) throw new HttpError(400,"消息为空");
+  if (chatRuntime && text.length > 100_000) throw new HttpError(413,"单条消息超过本地运行上限");
   const selected=skill ? skills.get(skill) : undefined;
   const autoSkill=skill===undefined && catalog.length>0;
   if (skill && !selected) throw new HttpError(400,"没有这个技能");
@@ -112,11 +117,17 @@ async function chat(req,res,body) {
       store.saveMessage(id,input,history.length || thread.title!=="新对话" ? undefined : Array.from(text.trim()).slice(0,36).join(""));
       history.push(input);
     }
+    const system = ["你是 CoCraft 的创作助手，帮助用户交流、设计与完成作品。",
+      autoSkill && !chatRuntime && skillPrompt,
+      selected && `本轮选用技能「${selected.name}」。\n${selected.body}`].filter(Boolean).join("\n\n");
+    if (chatRuntime) {
+      await chatRuntime.respond({ res, settings, skills, sessionId: id, inputId: input.id, text,
+        history: history.map(message => ({ role: message.role, parts: [{ type: "text", text: textOf(message) }] })),
+        system, selection: autoSkill ? "auto" : "none", signal: controller.signal });
+      return;
+    }
     const result=streamText({
-      model:provider.chat(settings.chatModel),
-      system:["你是 CoCraft 的创作助手，帮助用户交流、设计与完成作品。",
-        autoSkill && skillPrompt,
-        selected && `本轮选用技能「${selected.name}」。\n${selected.body}`].filter(Boolean).join("\n\n"),
+      model:provider.chat(settings.chatModel), system,
       messages:history.map(m=>({role:m.role,content:textOf(m)})),
       ...(autoSkill ? {
         tools:skillTools,

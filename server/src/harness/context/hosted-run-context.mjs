@@ -17,8 +17,9 @@ const roomRules = [
 
 // Application readers are scoped by the server-authenticated actor. The provider takes no client scope.
 export function createHostedRunContext({ messages, authorize, actorId, room, trigger, settings,
-  artifactRoomId, readContextWorks, readRunFile, readTaskMemory, readContextFacts, readWorkVersion }) {
+  artifactRoomId, readContextWorks, readRunFile, readTaskMemory, readContextFacts, readWorkVersion, structuredRoom }) {
   const publicRoom = !room.private_chat;
+  const roomAction = publicRoom && trigger.purpose;
   const scope = () => {
     const current = authorize(actorId, true);
     if (current.id !== room.id || Boolean(current.private_chat) !== Boolean(room.private_chat)) throw new HarnessError("forbidden");
@@ -26,13 +27,14 @@ export function createHostedRunContext({ messages, authorize, actorId, room, tri
   };
   const source = (kind, ref, read) => readContext(kind, scope, read, ref);
   const workScope = { actorId, sessionId: room.id, visibility: publicRoom ? "room" : "private", roomId: artifactRoomId };
-  const baseId = !publicRoom && trigger.data?.workspaceBaseId;
+  const baseId = roomAction ? trigger.data?.baseId : publicRoom ? trigger.data?.workVersionId : trigger.data?.workspaceBaseId;
   const memory = () => source("memory", { roomId: room.id }, () => readTaskMemory(room.id, actorId)).value;
 
   function task() {
     return source("task", { id: trigger.id }, () => {
       const current = messages.get(room.id, trigger.id);
-      if (!current || current.kind !== "user" || current.purpose || current.seq !== trigger.seq
+      if (!current || current.kind !== "user" || current.purpose !== trigger.purpose || current.seq !== trigger.seq
+        || (roomAction && current.data?.baseId !== baseId)
         || current.text !== trigger.text || current.replyTo !== trigger.replyTo
         || JSON.stringify(current.attachments) !== JSON.stringify(trigger.attachments)) throw new HarnessError("resume_not_ready");
       return current;
@@ -41,6 +43,14 @@ export function createHostedRunContext({ messages, authorize, actorId, room, tri
 
   function freeze() {
     const current = scope();
+    if (roomAction) {
+      const base = baseId && source("artifact", { id: baseId }, () => readWorkVersion(artifactRoomId, actorId, baseId)).value;
+      const previous = roomAction === "notes" && source("discussion", { roomId: room.id },
+        () => messages.latestPurpose(room.id, "notes", "done")).value;
+      return { historyThrough: trigger.seq, roomRevision: current.seq, artifactRoomId,
+        ...(base && { base: { artifactId: base.artifactId, versionId: base.versionId } }),
+        ...(previous && { previousNoteId: previous.id }) };
+    }
     const works = publicRoom ? source("artifact", { roomId: room.id }, () => readContextWorks(workScope)).value : [];
     const note = !publicRoom && readTaskMemory && memory();
     const facts = (publicRoom || baseId) && readContextFacts(workScope);
@@ -57,17 +67,68 @@ export function createHostedRunContext({ messages, authorize, actorId, room, tri
 
   const instructions = saved => saved ?? [
     source("system", { id: publicRoom ? "hosted-room" : "hosted-personal" },
-      () => [publicRoom ? roomRules : "这是 CoCraft 的个人对话，直接回答用户。", rules].join("\n")).value,
+      () => [roomAction === "notes"
+        ? "整理房间聊天笔记，只交付「待办」和「待确认问题」两个 Markdown 小节。保留上一版中仍有效的条目，每条用 [[#消息编号]] 指向原话。"
+        : roomAction ? "按成员明确发起或确认的要求交付完整 Markdown 作品。改版时保留基线格式，只修改指定内容，直接给出成稿。"
+        : structuredRoom ? ["你是 CoCraft AI。直接回应成员。不要声称已发布或采用，也不要把个人意见说成共识。",
+          "只有缺失信息会影响作品结果时才追问。",
+          settings.profile?.capabilities.includes("tools") === false ? null
+            : "只有明确可执行的下一步才调用 suggest_room_operation，等待成员审核。作品改版须引用本轮授权的版本。"
+        ].filter(Boolean).join("\n")
+        : publicRoom ? roomRules : "这是 CoCraft 的个人对话，直接回答用户。", rules].join("\n")).value,
     source("agent", { id: publicRoom ? "hosted-room" : "hosted-personal" },
       () => publicRoom ? settings.roomInstructions : settings.agent?.instructions).value,
   ].filter(Boolean).join("\n\n");
+
+  function buildRoomAction(anchor, system, base, current) {
+    const request = current.text;
+    const systemMessage = { role: "system", parts: [text(system)] };
+    const render = payload => [systemMessage, { role: "user", parts: [text(JSON.stringify(payload))] }];
+    if (roomAction === "notes") {
+      const previous = anchor.previousNoteId && source("discussion", { id: anchor.previousNoteId },
+        () => messages.get(room.id, anchor.previousNoteId)).value;
+      if (anchor.previousNoteId && (previous?.purpose !== "notes" || previous.status !== "done")) {
+        throw new HarnessError("resume_not_ready");
+      }
+      const rows = source("discussion", { roomId: room.id, through: anchor.historyThrough },
+        () => messages.history(room.id, anchor.historyThrough, anchor.roomRevision)).value;
+      const discussion = row => ({ number: row.seq, author: row.kind === "ai" ? "CoCraft AI" : row.author_name, text: clipText(row.text, 1200) });
+      const task = { request, previous: previous?.text };
+      return { modelMessages: render(task), works: [], fingerprint: { ...task, discussion: rows.map(discussion) },
+        assemble(budget) {
+          const { recent, summary, omitted } = compactHistory(rows, budget.inputLimit - estimateMessages(render(task)) - 96,
+            row => estimateText(discussion(row)) + 16, 40);
+          const modelMessages = render({ ...task, discussion: recent.map(discussion),
+            ...(summary.length && { olderDiscussionExcerpts: summary }) });
+          return { modelMessages, snapshot: budget.record(modelMessages, { history: recent.map(({ id, seq }) => ({ id, seq })),
+            summary: summary.map(row => row.id), omitted }) };
+        },
+      };
+    }
+    const original = current.replyTo && source("discussion", { id: current.replyTo },
+      () => messages.get(room.id, current.replyTo)).value;
+    if (current.replyTo && (!original || original.purpose || !["ai", "user"].includes(original.kind))) {
+      throw new HarnessError("resume_not_ready");
+    }
+    const version = base && source("artifact", { id: base.versionId },
+      () => readWorkVersion(artifactRoomId, actorId, base.versionId)).value;
+    if (version && version.artifactId !== base.artifactId) throw new HarnessError("resume_not_ready");
+    const input = { request, source: original?.text, version: version?.text };
+    const modelMessages = render(input);
+    return { modelMessages, works: [], fingerprint: input,
+      assemble(budget) {
+        return { modelMessages, snapshot: budget.record(modelMessages, { history: original ? [{ id: original.id, seq: original.seq }] : [] }) };
+      },
+    };
+  }
 
   function build(anchor, system, base) {
     const current = task();
     if (anchor.historyThrough !== current.seq || anchor.branchHead !== (room.model_chat ? current.id : undefined)
       || anchor.artifactRoomId !== artifactRoomId
       || (baseId || undefined) !== base?.versionId
-      || Boolean(anchor.works) !== publicRoom) throw new HarnessError("resume_not_ready");
+      || Boolean(anchor.works) !== (publicRoom && !roomAction)) throw new HarnessError("resume_not_ready");
+    if (roomAction) return buildRoomAction(anchor, system, base, current);
     const history = source(publicRoom ? "discussion" : "history",
       { roomId: room.id, through: anchor.branchHead ?? anchor.historyThrough }, () => {
         const rows = room.model_chat ? messages.modelHistory(room.id, anchor.branchHead, 160)

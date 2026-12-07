@@ -37,7 +37,7 @@ export const ModelConfiguration = z.strictObject({
 export const AgentDefinition = z.strictObject({
   id: name,
   version: z.int().min(1),
-  kind: z.enum(["chat", "room", "workspace", "image"]),
+  kind: z.enum(["chat", "room", "workspace", "image", "creation"]),
   systemPrompt: z.string().max(100_000),
   model: ModelConfiguration,
   tools: z.array(name).max(256),
@@ -102,7 +102,7 @@ export const RunInput = z.strictObject({
     historyThrough: Counter, roomRevision: Counter.optional(), branchHead: Id.optional(), artifactRoomId: Id.optional(),
     works: z.array(z.strictObject({ id: Id, adopted: z.boolean() })).max(24).optional(),
     vision: z.boolean(), connectionRevision: z.string().regex(/^[0-9a-f]{64}$/),
-    memoryRevision: Id.optional(),
+    memoryRevision: Id.optional(), previousNoteId: Id.optional(),
     roomFacts: z.strictObject({ revision: Counter, goalIds: z.array(Id).max(8), taskIds: z.array(Id).max(8),
       heads: z.array(z.strictObject({ rootId: Id, versionId: Id })).max(12) }).optional(),
   }).optional(),
@@ -136,7 +136,7 @@ export const HarnessErrorData = z.strictObject({
 });
 
 export const Trigger = z.strictObject({
-  kind: z.enum(["chat", "room-mention", "room-auto", "workspace", "image", "schedule", "subagent"]),
+  kind: z.enum(["chat", "room-mention", "room-auto", "workspace", "image", "schedule", "subagent", "room-operation"]),
   messageId: Id.optional(),
 });
 

@@ -302,6 +302,108 @@
   margin: 6px 4px;
 }
 
+.studio-goal,
+.room-goal-editor,
+.room-goal-history {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.studio-goal h3,
+.room-goal-text {
+  margin: 0;
+}
+
+.room-goal-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.studio-goal .room-goal-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  overflow: hidden;
+}
+
+.studio-goal__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1rem;
+}
+
+.studio-goal__actions > button {
+  min-height: 44px;
+}
+
+.room-task-summary,
+.room-task-board,
+.room-task-form,
+.room-task,
+.room-task-link {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.room-task-summary h3,
+.room-task__title,
+.room-task h4 {
+  margin: 0;
+}
+
+.room-task__title {
+  overflow-wrap: anywhere;
+}
+
+.room-task-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.75rem;
+}
+
+.room-task-row .notes-confirmed-item__link {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.room-task-form__check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 44px;
+}
+
+.room-task__facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.25rem 0.75rem;
+  margin: 0;
+}
+
+.room-task__facts dt {
+  color: var(--ll-pencil-text);
+}
+
+.room-task__facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.room-task-link__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+
+.room-task-link__row .field {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
 .studio-stage-activity {
   padding: 8px 12px;
   border: 1px solid var(--warn-line);

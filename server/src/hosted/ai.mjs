@@ -68,7 +68,7 @@ export const postInput = z.object({
   baseVersionId: z.uuid().optional(),
 });
 
-export function createAi({ db, config, rooms, messages, models, events, skills, storage, notifyAuto, readRunFile, readWorkVersion, readContextWorks, readTaskMemory,
+export function createAi({ db, config, rooms, messages, models, events, skills, storage, notifyAuto, readRunFile, readWorkVersion, readContextWorks, readTaskMemory, stageRunArtifact, linkRunArtifact,
   readContextFacts, compareRoomContext, approvalTools, approvalTtlMs, toolsForScope, skillLibrary, agentSettings, agentHooks }) {
   const active = new Map();
   const activeByRoom = new Map();
@@ -132,7 +132,7 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
       return useHarness ? validateModel(settings, "openai-compatible", requirements) : settings;
     }
     const kind = rooms.workbenchRoom(room.id, user.id) ? "workspace" : "chat";
-    const agent = useHarness && !recovery ? agentSettings?.read(user.id, kind) : undefined;
+    const agent = useHarness && !recovery && !requirements.purpose ? agentSettings?.read(user.id, kind) : undefined;
     if (agent?.permissions && ((requirements.vision && !agent.permissions.includes("resources"))
       || (requirements.tools && !agent.permissions.includes("skills") && !agent.permissions.includes("resources")
         && !agent.permissions.includes("integrations") && !agent.permissions.includes("input")))) {
@@ -174,6 +174,8 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
       ...(settings.groupAi && { groupAi: true, ...(isAutomatic && { automatic: true }) }),
       ...(settings.reasoningEffort && { reasoningEffort: settings.reasoningEffort }),
       ...(useHarness && { execution: "harness" }),
+      ...(useHarness && trigger.purpose === "operation" && { artifactOutput: true }),
+      ...(useHarness && config.harnessRoomOperations && settings.groupAi && !trigger.purpose && { structuredRoom: true }),
     };
     const assistant = messages.add(trigger.roomId, {
       kind: "ai", authorId: useHarness ? actorId : trigger.author.id, skill: settings.skill, replyTo: trigger.id, status: "streaming",
@@ -228,9 +230,10 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
   });
   const runtime = config.harnessEnabled
     ? createHostedRuntime({ db, config, rooms, messages, models, events, skills, storage, prompt, legacyCount, readRunFile, readWorkVersion,
-      readContextWorks, readTaskMemory, readContextFacts, approvalTools, approvalTtlMs, toolsForScope, agentHooks }) : null;
-  const useRuntime = (room, trigger) => Boolean(runtime && !trigger.purpose
-    && (room.private_chat || mention.test(trigger.text)));
+      readContextWorks, readTaskMemory, stageRunArtifact, linkRunArtifact, readContextFacts, approvalTools, approvalTtlMs, toolsForScope, agentHooks }) : null;
+  const useRuntime = (room, trigger) => Boolean(runtime && (trigger.purpose
+    ? config.harnessRoomOperations && !room.private_chat && ["operation", "notes"].includes(trigger.purpose)
+    : room.private_chat || mention.test(trigger.text)));
 
   async function generate(job, room, trigger, settings, isAutomatic) {
     const timeout = AbortSignal.timeout(replyTimeout);
@@ -527,16 +530,18 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
     requireWriter(room);
     const trigger = messages.get(room.id, record.replyTo);
     if (trigger?.kind !== "user") fail("not_found");
-    const groupAi = !room.private_chat;
+    const groupAi = !room.private_chat && (!trigger.purpose || trigger.data?.groupAi === true);
     const reservation = db.prepare("SELECT user_id AS userId, day FROM ai_pending_usage WHERE message_id=? AND user_id=?").get(record.id, user.id);
     const settings = restore.action === "finalize" ? { groupAi, skill: record.skill }
       : verifyReply(room, user, record.skill, groupAi, restore.run.agentVersion >= 5 ? undefined : trigger.data?.reasoningEffort, true,
-        { reservation, agentVersion: restore.run.agentVersion, skillRevisions: restore.run.definition.skillRevisions }, true);
+        { reservation, agentVersion: restore.run.agentVersion, skillRevisions: restore.run.definition.skillRevisions }, true,
+        { purpose: trigger.purpose });
     start(room, trigger, record, settings, false, restore);
   }
 
   function projectStored(record, saved) {
     const status = saved?.run?.status;
+    let artifactEvent;
     const final = transaction(db, () => {
       const current = messages.get(record.roomId, record.id);
       if (current?.status !== "streaming") return null;
@@ -548,6 +553,7 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
         FROM agent_events WHERE run_id=? AND type IN ('run.cancelling','run.cancelled')
         AND json_extract(data,'$.payload.cancelledBy') IS NOT NULL ORDER BY seq DESC LIMIT 1`).get(saved.run.id)?.actor;
       const completion = saved?.checkpoint?.execution?.completion;
+      if (status === "COMPLETED") artifactEvent = linkRunArtifact(current, saved.run.id, saved.text);
       const projected = messages.finish(record.roomId, record.id, {
         status: status === "COMPLETED" ? "done" : status === "CANCELLED" ? "stopped" : "failed",
         error: ["COMPLETED", "CANCELLED"].includes(status) ? null : saved?.run?.error
@@ -563,6 +569,7 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
       models.settle(record.id, !["COMPLETED", "CANCELLED"].includes(status));
       return projected;
     });
+    if (artifactEvent) events.message(artifactEvent);
     if (final) events.message(final);
   }
 
@@ -610,16 +617,16 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
   }
 
   return {
-    workspaceDraftBase(draft, actorId) {
-      if (!runtime || draft?.author?.id !== actorId) return undefined;
-      return persistedOutput(db, draft)?.run?.input.baseVersionId;
+    workspaceDraftRun(draft, actorId) {
+      if (draft?.author?.id !== actorId) return undefined;
+      return persistedOutput(db, draft)?.run;
     },
     contextNotice(run) {
       const anchor = run.input.contextAnchor;
       if (!run.input.baseVersionId || !anchor?.roomFacts) return null;
       try {
         return compareRoomContext({ actorId: run.actorId, roomId: anchor.artifactRoomId,
-          sessionId: run.input.scope.sessionId, visibility: "private" }, anchor.roomFacts);
+          sessionId: run.input.scope.sessionId, visibility: run.input.scope.visibility }, anchor.roomFacts);
       } catch (error) {
         if ([403, 404].includes(error.status)) return { accessChanged: true };
         throw error;
@@ -665,9 +672,10 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
           fail("invalid_input", "这次提交编号已被使用");
         }
         const requestParent = edit ? existing.data?.editHead : existing.replyTo;
+        const requestedBase = room.private_chat ? existing.data?.workspaceBaseId : existing.data?.workVersionId;
         if (purpose !== existing.purpose || effort !== existing.data?.reasoningEffort || editMessageId !== existing.data?.editedMessageId ||
           (input.parentId !== undefined && (input.parentId !== requestParent || text !== existing.text)) ||
-          (mentioned && text !== existing.text) ||
+          (mentioned && text !== existing.text) || input.baseVersionId !== requestedBase ||
           (existing.attachments.length !== attachments.length
             || existing.attachments.some((file, i) => file.id !== attachments[i])) ||
           (purpose && (text !== existing.text ||
@@ -684,11 +692,11 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
       const useHarness = useRuntime(room, { text, purpose });
       if ((input.modelId || input.requireTools) && (!useHarness || !room.private_chat)) fail("invalid_input");
       if (input.baseVersionId) {
-        const parent = useHarness && room.private_chat && rooms.workbenchRoom(room.id, user.id);
-        if (!parent) fail("invalid_input", "作品基线只用于该房间的私人工作区。");
+        const parent = useHarness && (room.private_chat ? rooms.workbenchRoom(room.id, user.id) : room.id);
+        if (!parent) fail("invalid_input", "请在房间里明确点名 CoCraft AI，或在该房间的私人工作区引用作品。");
         try { readWorkVersion(parent, user.id, input.baseVersionId); }
         catch (error) {
-          if (error.status === 404) fail("invalid_input", "该作品版本不属于当前工作区。");
+          if (error.status === 404) fail("invalid_input", "该作品版本不属于当前房间。");
           throw error;
         }
       }
@@ -700,7 +708,8 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
         const head = room.model_chat ? messages.modelState(room.id).head : null;
         if (input.parentId !== undefined && input.parentId !== head) fail("branch_changed");
         const settings = askAi ? verifyReply(room, user, skill, groupAi, effort, queue, undefined, useHarness, {
-          selected: input.modelId, vision: attachments.length > 0, tools: input.requireTools || !["auto", "none"].includes(skill) && !groupAi,
+          selected: input.modelId, vision: attachments.length > 0, purpose,
+          tools: input.requireTools || !["auto", "none"].includes(skill) && !groupAi,
         }) : null;
         if (settings && useRuntime(room, { text, purpose })) {
           try { runtime.validateInput(text, settings); }
@@ -715,7 +724,7 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
           db.prepare("UPDATE rooms SET name = ? WHERE id = ?").run(name, room.id);
         }
         const data = { ...(input.modelId && { requestedModel: input.modelId }), ...(input.requireTools && { requireTools: true }),
-          ...(input.baseVersionId && { workspaceBaseId: input.baseVersionId }),
+          ...(input.baseVersionId && { [room.private_chat ? "workspaceBaseId" : "workVersionId"]: input.baseVersionId }),
           ...(edit ? { editedMessageId: edit.id, editedFrom: edit.data?.editedFrom ?? edit.id, editHead: head } : {}),
           ...(effort && { reasoningEffort: effort }), ...(baseId && { baseId }), ...(askAi && groupAi && { groupAi: true }) };
         const message = messages.add(room.id, {
@@ -749,7 +758,9 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
     revokeWriter(roomId, actorId) {
       for (const id of activeByRoom.get(roomId) ?? []) {
         const job = active.get(id);
-        if (job?.checkRoomWriter && job.actorId === actorId) revokeLegacyJob(job);
+        if (job?.actorId !== actorId) continue;
+        if (job.checkRoomWriter) revokeLegacyJob(job);
+        else if (job.harness && job.purpose) job.controller.abort(new HarnessError("forbidden"));
       }
       runtime?.wake();
     },
@@ -790,7 +801,8 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
         const settings = verifyReply(room, user, message.skill ?? "auto",
           (!room.private_chat && !trigger.purpose) || trigger.data?.groupAi === true, trigger.data?.reasoningEffort,
           false, undefined, !isAutomatic && useRuntime(room, trigger), {
-            selected: trigger.data?.requestedModel, vision: trigger.attachments.length > 0, tools: trigger.data?.requireTools,
+            selected: trigger.data?.requestedModel, vision: trigger.attachments.length > 0,
+            tools: trigger.data?.requireTools, purpose: trigger.purpose,
           });
         if (room.model_chat) takePost(`${user.id}:${room.id}`);
         const assistant = reserveReply(trigger, settings, isAutomatic, !isAutomatic && useRuntime(room, trigger), user.id);

@@ -7,10 +7,12 @@ import { PanelResizeHandle } from "./components/PanelResizeHandle";
 import { RoomList } from "./components/RoomList";
 import { useRailCollapsed } from "./lib/railState";
 import { currentPathWithSearch, navigate, useRoute } from "./lib/router";
+import { starterPrompts } from "./lib/starterPrompts";
 import { installViewportSync, useIsDesktop } from "./lib/viewport";
 import { InvitePage } from "./pages/InvitePage";
 import { LoginPage } from "./pages/LoginPage";
 import { RoomPage } from "./pages/RoomPage";
+import { RoomHome } from "./pages/RoomHome";
 import { SettingsPage } from "./pages/SettingsPage";
 import { SetupPage } from "./pages/SetupPage";
 import { AppProvider, useApp } from "./state/AppContext";
@@ -18,7 +20,7 @@ import { AppProvider, useApp } from "./state/AppContext";
 function AppShell() {
   const route = useRoute();
   const isDesktop = useIsDesktop();
-  const { booting, needsSetup, me, liveAnnouncement } = useApp();
+  const { booting, needsSetup, me, liveAnnouncement, managedTools } = useApp();
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const mobileDrawerTriggerRef = useRef<HTMLButtonElement | null>(null);
   const inDesktopShell = Boolean(
@@ -51,9 +53,9 @@ function AppShell() {
     if (!me && route.name !== "login" && route.name !== "invite" && route.name !== "setup") {
       const next =
         route.name === "room"
-          ? `/rooms/${encodeURIComponent(route.roomId)}`
+          ? `/rooms/${encodeURIComponent(route.roomId)}${route.taskId ? `?task=${encodeURIComponent(route.taskId)}` : ""}`
           : route.name === "chat"
-            ? `/chats/${encodeURIComponent(route.roomId)}`
+            ? `/chats/${encodeURIComponent(route.roomId)}${route.starter ? `?starter=${route.starter}` : ""}`
           : route.name === "settings"
             ? currentPathWithSearch()
             : null;
@@ -84,6 +86,18 @@ function AppShell() {
         <p className="loading-line">加载中…</p>
       </main>
     );
+  } else if (managedTools && route.name === "rooms") {
+    content = (
+      <div className="mobile-rooms-page room-home-page">
+        <header className="topbar">
+          <BrandMark />
+          <button type="button" className="icon-btn" aria-label={`打开设置（${me.name}）`} onClick={() => navigate("/settings")}>
+            <Avatar userId={me.id} name={me.name} />
+          </button>
+        </header>
+        <main><RoomHome /></main>
+      </div>
+    );
   } else if (isDesktop) {
     const activeRoomId = route.name === "room" ? route.roomId : null;
     const activeChatId = route.name === "chat" ? route.roomId : null;
@@ -106,9 +120,10 @@ function AppShell() {
 
         <main className="shell-main">
           {route.name === "room" ? (
-            <RoomPage key={route.roomId} roomId={route.roomId} isDesktop studio />
+            <RoomPage key={route.roomId + (route.taskId ?? "")} roomId={route.roomId} taskId={route.taskId} isDesktop studio />
           ) : route.name === "chat" ? (
-            <RoomPage key={route.roomId} roomId={route.roomId} isDesktop modelDialogue />
+            <RoomPage key={route.roomId} roomId={route.roomId} isDesktop modelDialogue
+              initialPrompt={managedTools && route.starter ? starterPrompts[route.starter].prompt : undefined} />
           ) : route.name === "settings" ? (
             <SettingsPage section={route.section} isDesktop />
           ) : (
@@ -123,8 +138,9 @@ function AppShell() {
       content = (
         <>
           <RoomPage
-            key={route.roomId}
+            key={route.roomId + (route.taskId ?? "")}
             roomId={route.roomId}
+            taskId={route.taskId}
             isDesktop={false}
             studio
             onOpenRoomDrawer={openMobileDrawer}
@@ -149,6 +165,7 @@ function AppShell() {
             roomId={route.roomId}
             isDesktop={false}
             modelDialogue
+            initialPrompt={managedTools && route.starter ? starterPrompts[route.starter].prompt : undefined}
             onOpenRoomDrawer={openMobileDrawer}
             roomDrawerOpen={mobileDrawerOpen}
             roomDrawerTriggerRef={mobileDrawerTriggerRef}

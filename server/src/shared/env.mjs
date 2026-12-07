@@ -17,7 +17,13 @@ export function harnessEnabled(env = process.env) {
   throw new Error("HARNESS_ENABLED 只接受 0 或 1");
 }
 
-// Local has not migrated; its existing guard remains explicit.
+// The Hosted flag has never selected a Local execution path.
 export function assertLegacyExecution(env = process.env) {
-  if (harnessEnabled(env)) throw new Error("HARNESS_ENABLED=1 尚不可用；Local 当前请设为 0 使用原执行链路");
+  if (harnessEnabled(env)) throw new Error("HARNESS_ENABLED=1 尚不可用；Local 请保留 0，使用 COCRAFT_HARNESS_LOCAL_CHAT 切换聊天链路");
+}
+
+export function localChatHarnessEnabled(env) {
+  const value = env.COCRAFT_HARNESS_LOCAL_CHAT ?? "0";
+  if (value === "0" || value === "1") return value === "1";
+  throw new Error("COCRAFT_HARNESS_LOCAL_CHAT 只接受 0 或 1");
 }

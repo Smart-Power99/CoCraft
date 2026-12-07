@@ -164,6 +164,13 @@ export async function createRoom(app, owner, name = "测试房间") {
   return `/api/rooms/${result.data.room.id}`;
 }
 
+// Harness 模式的采用是 CAS：像页面一样先读当前共同版本，再携带它采用。
+export async function adopt(app, room, user, versionId, extra = {}) {
+  const work = await app.call(`${room}/works/${versionId}`, "GET", undefined, user.cookie);
+  const expectedHeadVersionId = work.status === 200 ? work.data.headId : null;
+  return app.call(room + "/confirmations", "POST", { messageId: versionId, expectedHeadVersionId, ...extra }, user.cookie);
+}
+
 export async function createInvite(app, room, creator, role = "editor", expiresIn = "7d") {
   const result = await app.call(room + "/invites", "POST", { role, expiresIn }, creator.cookie);
   assert.equal(result.status, 201, JSON.stringify(result.data));

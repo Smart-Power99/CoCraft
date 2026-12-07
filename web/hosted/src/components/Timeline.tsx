@@ -417,6 +417,8 @@ export function Timeline({
             onAction={onAction}
             onOpenImage={handleOpenImage}
           />
+          {msg.data?.workVersionId && onOpenWork && <button type="button" className="btn-link btn-link--compact"
+            onClick={() => onOpenWork(msg.data!.workVersionId!)}>查看引用的作品版本</button>}
           {modelDialogue && msg.author?.id === myUserId && onSelectQuestion && (onEditQuestion || msg.branches) && (
             <QuestionActions message={msg} head={messages.at(-1)?.id ?? null}
               edit={onEditQuestion && (async (...args) => {
