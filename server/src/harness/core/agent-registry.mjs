@@ -7,6 +7,7 @@ const builtins = Object.freeze({
   chat: { id: "hosted-personal", permissions: ["skills", "resources", "input", "integrations"] },
   room: { id: "hosted-room", permissions: ["skills", "resources", "integrations"] },
   workspace: { id: "hosted-workspace", permissions: ["skills", "resources", "input", "integrations"] },
+  creation: { id: "hosted-creation", permissions: [] },
   image: { id: "local-image", permissions: [] },
 });
 

@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
-import { createInvite, createRoom, expectError, hosted, register } from "./hosted-helpers.mjs";
+import { adopt, createInvite, createRoom, expectError, hosted, register } from "./hosted-helpers.mjs";
 import { fakeUpstream } from "./hosted-upstream.mjs";
 
 const runs = "/api/agent/runs";
@@ -20,7 +20,7 @@ test("M3-32～35 Room 工具读取、候选发布、采用 CAS、权限撤销及
   const base = await app.call(`${room}/works`, "POST", { clientId: "room-tool-base", text: "# 展厅基线" }, owner.cookie);
   assert.equal(base.status, 201);
   const baseId = base.data.id;
-  const confirm = messageId => app.call(`${room}/confirmations`, "POST", { messageId }, owner.cookie);
+  const confirm = messageId => adopt(app, room, owner, messageId);
   assert.equal((await confirm(baseId)).status, 204);
   const adopted = async () => (await app.call(room, "GET", undefined, owner.cookie)).data.adoptedVersions?.[0]?.versionId;
   assert.equal(await adopted(), baseId);
@@ -115,7 +115,7 @@ test("G3-C1 采用批准已持久化后主线变化，重启接续也不能落�
     return result.data.id;
   }
   const baseId = await work("room-head-before", "# 当前版本");
-  assert.equal((await app.call(`${room}/confirmations`, "POST", { messageId: baseId }, owner.cookie)).status, 204);
+  assert.equal((await adopt(app, room, owner, baseId)).status, 204);
   const versionId = await work("room-approved-version", "# 待采用版本", baseId);
   const alternateId = await work("room-alternate-version", "# 其他候选", baseId);
   const sent = await app.call(runs, "POST", { sessionId: chat, clientId: "room-stale-approved", text: "采用这条候选", skill: "none" }, owner.cookie);

@@ -15,6 +15,7 @@ import { createInvites } from "./invites.mjs";
 import { createMessages } from "./messages.mjs";
 import { createModels } from "./models.mjs";
 import { createRoomJournal } from "./room-journal.mjs";
+import { createRoomTasks } from "./room-tasks.mjs";
 import { createRooms } from "./rooms.mjs";
 import { createRoomContent } from "./room-content.mjs";
 import { createContextData } from "./context-data.mjs";
@@ -57,6 +58,8 @@ export async function startHosted(config, log = console.log, capabilities = {}) 
     ai = createAi({ db, config, rooms, messages, models, events, skills, storage, notifyAuto: autoSummary.notify,
       readRunFile: files.readForRun, readWorkVersion: (...args) => content.readVersionForMember(...args), approvalTools: capabilities.approvalTools,
       readContextWorks: (...args) => content.readContextWorks(...args),
+      stageRunArtifact: (...args) => content.stageRunArtifact(...args),
+      linkRunArtifact: (...args) => content.linkRunArtifact(...args),
       readContextFacts: (...args) => content.readContextFacts(...args),
       compareRoomContext: (...args) => content.compareContext(...args),
       readTaskMemory: contextData?.memory,
@@ -65,9 +68,12 @@ export async function startHosted(config, log = console.log, capabilities = {}) 
       toolsForScope: scope => [...(scope.visibility === "private" ? mcp?.snapshot(scope) ?? [] : []), ...roomTools(content),
         ...(capabilities.toolsForScope?.(scope) ?? [])] });
     const roomJournal = config.harnessEnabled ? createRoomJournal(db) : null;
-    content = createRoomContent({ db, rooms, messages, events, ai });
+    let roomTasks = null;
+    content = createRoomContent({ db, rooms, messages, events, ai, storage,
+      artifactWrites: config.harnessRoomOperations, tasks: { list: roomId => roomTasks.list(roomId) } });
+    if (config.harnessEnabled) roomTasks = createRoomTasks({ db, rooms, messages, events, works: content });
     await ai.recover();
-    const route = createRoutes({ db, auth, models, skills, skillLibrary, mcp, rooms, invites, messages, events, ai, content, files, config, signal, autoSummary, roomJournal, contextData, agentSettings });
+    const route = createRoutes({ db, auth, models, skills, skillLibrary, mcp, rooms, invites, messages, events, ai, content, files, config, signal, autoSummary, roomJournal, roomTasks, contextData, agentSettings });
     const server = createServer((req, res) => {
       const handling = route(req, res).catch(error => sendError(res, error));
       pending.add(handling);

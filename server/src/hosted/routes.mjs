@@ -21,10 +21,10 @@ const mcpSettings = z.strictObject({ endpoint: z.string().trim().min(1).max(300)
 const mcpRefresh = z.strictObject({ expectedRevision: mcpRevision });
 const skillDelete = z.strictObject({ expectedRevision: z.string().regex(/^[a-f0-9]{64}$/) });
 
-export function createRoutes({ db, auth, models, skills, skillLibrary, mcp, config, signal, rooms, invites, messages, events, ai, content, files, autoSummary, roomJournal, contextData, agentSettings }) {
+export function createRoutes({ db, auth, models, skills, skillLibrary, mcp, config, signal, rooms, invites, messages, events, ai, content, files, autoSummary, roomJournal, roomTasks, contextData, agentSettings }) {
   const routeRuns = createRunRoutes({ db, config, rooms, messages, ai, signal });
   const serveStatic = createStatic(config.webDir);
-  const routeRooms = createRoomRoutes({ db, auth, rooms, invites, messages, events, models, ai, content, files, config, autoSummary, roomJournal });
+  const routeRooms = createRoomRoutes({ db, auth, rooms, invites, messages, events, models, ai, content, files, config, autoSummary, roomJournal, roomTasks });
   const catalog = Array.from(skills.values(), ({ slug, name, description }) => ({ slug, name, description }));
 
   return async function route(req, res) {
@@ -45,6 +45,8 @@ export function createRoutes({ db, auth, models, skills, skillLibrary, mcp, conf
     const body = (schema, limit) => payload(req, schema, limit);
 
     if (path === "/api/health" && method === "GET") return json(res, 200, { ok: true });
+    const publicArtifact = path.match(/^\/api\/shared\/artifacts\/([A-Za-z0-9_-]{43})$/);
+    if (publicArtifact && method === "GET") return content.downloadSharedArtifact(publicArtifact[1], res);
     if (path === "/api/setup") {
       if (method === "GET") return json(res, 200, { needsSetup: auth.needsSetup() });
       if (method === "POST") {
@@ -80,6 +82,9 @@ export function createRoutes({ db, auth, models, skills, skillLibrary, mcp, conf
       await auth.changePassword(identity, input);
       events.closeUserSessions(identity.user.id, identity.idHash);
       return res.writeHead(204).end();
+    }
+    if (path === "/api/me/tasks" && method === "GET" && roomTasks) {
+      return json(res, 200, { tasks: roomTasks.forMember(authenticate().user.id) });
     }
     if (path === "/api/me/model" && method === "PUT") {
       const input = await body(modelInput);

@@ -18,9 +18,12 @@ let browser, ws;
 const report = { checks: [], exceptions: [], screenshots: [] };
 const m3 = process.env.COCRAFT_TEST_M3_UI === "1" && (process.env.HARNESS_ENABLED ?? "1") === "1";
 const m4 = process.env.COCRAFT_TEST_M4_UI === "1" && (process.env.HARNESS_ENABLED ?? "1") === "1";
+const m5 = process.env.COCRAFT_TEST_M5_UI === "1" && (process.env.HARNESS_ENABLED ?? "1") === "1";
+const m5Creation = m5 && process.env.COCRAFT_TEST_M5_CREATION_UI === "1";
 try {
   const upstream = await fakeUpstream(t);
   const app = await hosted(t, { ...upstream.env, HARNESS_ENABLED: process.env.HARNESS_ENABLED ?? "1", COCRAFT_AUTO_DAILY_LIMIT: "0",
+    ...(m5 && { COCRAFT_DEFAULT_VISION: "1" }), ...(m5Creation && { COCRAFT_HARNESS_ROOM_OPERATIONS: "1" }),
     COCRAFT_WEB_DIR: resolve("web/dist-hosted") }, m3 ? resolve("server/test/m3-approval-entry.mjs") : undefined);
   await app.start();
   if (m3) await writeFile(join(app.env.COCRAFT_DATA_DIR, "fixture-resource.json"),
@@ -74,7 +77,7 @@ try {
   };
   const until = async (expression, label) => {
     for (let n = 0; n < 100; n++) { if (await evaluate(`Boolean(${expression})`)) return; await pause(100); }
-    const state = await evaluate('({path:location.pathname,blocks:Array.from(document.querySelectorAll(".ai-block")).map(el=>({state:el.dataset.replyState,text:el.textContent.slice(0,160)}))})');
+    const state = await evaluate(`({path:location.pathname,blocks:Array.from(document.querySelectorAll(".ai-block")).map(el=>({state:el.dataset.replyState,text:el.textContent.slice(0,160)})),dialogs:Array.from(document.querySelectorAll("dialog")).map(el=>({label:el.getAttribute("aria-label"),open:el.open,text:el.textContent.slice(0,240)})),workButtons:Array.from(document.querySelectorAll('button[aria-label^="查看作品版本"]')).map(el=>({label:el.getAttribute("aria-label"),visible:Boolean(el.getClientRects().length)}))})`);
     throw new Error(`UI timeout: ${label}; ${JSON.stringify(state)}`);
   };
   const cookieAt = owner.cookie.indexOf("=");
@@ -291,7 +294,7 @@ try {
       assert.equal(chat.status, 201);
       const version = await app.call(roomPath + "/works", "POST", { clientId: "chrome-offline-adopted", text: "# 展厅恢复验收\n\n断线后双方采用一致。" }, owner.cookie);
       assert.equal(version.status, 201, JSON.stringify(version.data));
-      assert.equal((await app.call(roomPath + "/confirmations", "POST", { messageId: version.data.id }, owner.cookie)).status, 204);
+      assert.equal((await app.call(roomPath + "/confirmations", "POST", { messageId: version.data.id, expectedHeadVersionId: null }, owner.cookie)).status, 204);
       sessionId = ownerSession;
       await until('document.querySelector(".timeline")?.textContent.includes("乙断线期间甲补充的公共消息") && document.querySelector("#studio-stage")?.textContent.includes("断线后双方采用一致。")',
         "connected member sees contribution and adopted stage");
@@ -687,6 +690,342 @@ try {
     assert.ok(await evaluate('document.querySelector("dialog[aria-label=房间进展]").getBoundingClientRect().right <= innerWidth + 1'));
     await screenshot("m4-narrow-room-progress");
     report.checks.push({ label: "M4 authorized Room progress dialog fits 320px" });
+  }
+  if (m5) {
+    const resize = (width, height) => send("Emulation.setDeviceMetricsOverride",
+      { width, height, deviceScaleFactor: 1, mobile: false });
+    const fill = (selector, value) => evaluate(`(() => {
+      const field = document.querySelector(${JSON.stringify(selector)});
+      const prototype = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype
+        : field instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(prototype, "value").set.call(field, ${JSON.stringify(value)});
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      if (field instanceof HTMLSelectElement) field.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
+    await send("Network.setCookie", { name: owner.cookie.slice(0, cookieAt), value: owner.cookie.slice(cookieAt + 1), url: app.address });
+    await resize(1440, 900);
+    await send("Page.navigate", { url: app.address + "/" });
+    await until('document.querySelector(".room-home .room-create > button")', "M5 create room entry");
+    await evaluate('document.querySelector(".room-home .room-create > button").click()');
+    await until('document.querySelector(".room-create__form textarea")', "M5 optional goal");
+    await fill("#new-room-name", "城市导览验收");
+    await fill(".room-create__form textarea", "制作一份能在手机上浏览的城市导览");
+    await click("创建");
+    await until('location.pathname.startsWith("/rooms/") && document.querySelector(".studio-goal .room-goal-text")?.textContent.includes("城市导览")',
+      "M5 goal appears on room entry");
+    const roomPath = "/api" + await evaluate("location.pathname");
+    assert.equal((await app.call(roomPath + "/workbench", "POST", {}, owner.cookie)).status, 200);
+    const work = await app.call(roomPath + "/works", "POST", { clientId: "ui-m5-guide-work", text: "# 导览初版\n\n从老城入口出发。" }, owner.cookie);
+    assert.equal(work.status, 201);
+    assert.equal((await app.call(roomPath + "/confirmations", "POST", { messageId: work.data.id, expectedHeadVersionId: null }, owner.cookie)).status, 204);
+    await until('document.querySelector("#studio-stage")?.textContent.includes("导览初版")', "M5 adopted work in the same room");
+    await screenshot("m5-desktop-room-goal");
+    await click("编辑目标");
+    const goalField = 'dialog[aria-label="共同目标"] textarea';
+    await until(`document.querySelector(${JSON.stringify(goalField)})?.value.includes("城市导览")`, "M5 editor loads saved goal");
+    const longGoal = "保留旧城入口与路线说明。".repeat(29);
+    await fill(goalField, longGoal);
+    const oldGoal = (await app.call(roomPath + "/goal", "GET", undefined, owner.cookie)).data.goal;
+    assert.equal((await app.call(roomPath + "/goal", "PATCH", { text: "补上步行路线", expectedRevision: oldGoal.revision }, owner.cookie)).status, 200);
+    await click("保存目标");
+    await until('document.querySelector("dialog[aria-label=共同目标] [role=alert]")?.textContent.includes("共同目标已更新")',
+      "M5 concurrent save reports conflict in the editor");
+    assert.equal(await evaluate(`document.querySelector(${JSON.stringify(goalField)}).value`), longGoal);
+    await click("看过了，保留我的修改");
+    await click("保存目标");
+    await until('document.querySelector("dialog[aria-label=共同目标] [role=status]")?.textContent === "已保存"', "M5 explicit conflict resolution");
+    await click("关闭");
+    await until('!document.querySelector("dialog[aria-label=共同目标]") && document.querySelector(".studio-goal .room-goal-text")?.textContent.includes("保留旧城入口")',
+      "M5 long goal updates stage");
+
+    const candidate = text => app.call(roomPath + "/works", "POST", { clientId: "ui-m5-" + Buffer.from(text).toString("hex").slice(0, 24),
+      text: "# 导览初版\n\n" + text, baseId: work.data.id }, owner.cookie);
+    const parallel = await candidate("加入夜间路线。");
+    assert.equal((await candidate("加入亲子路线。")).status, 201);
+    await until('document.querySelector("[aria-label=\'看看待采用版本 导览初版\']")', "M5 pending candidate on stage");
+    await evaluate('document.querySelector("[aria-label=\'看看待采用版本 导览初版\']").click()');
+    await until('document.querySelector("dialog[aria-label=作品版本]")?.textContent.includes("亲子路线")', "M5 candidate dialog");
+    assert.equal((await app.call(roomPath + "/confirmations", "POST", { messageId: parallel.data.id, expectedHeadVersionId: work.data.id },
+      owner.cookie)).status, 204);
+    await click("采用版本");
+    await until('document.querySelector("dialog[aria-label=作品版本] [role=alert]")?.textContent.includes("共同版本刚刚更新")',
+      "M5 concurrent adoption reported in dialog");
+    await until('Array.from(document.querySelectorAll("dialog[aria-label=作品版本] button")).some(el => el.textContent === "替换为这个版本")',
+      "M5 dialog offers explicit replacement after head moved");
+    await click("替换为这个版本");
+    await until('document.querySelector("[aria-label=确认替换共同版本]")', "M5 replacement confirmation");
+    await screenshot("m5-desktop-replace-confirm");
+    await click("确认替换");
+    await until('document.querySelector("dialog[aria-label=作品版本] .work-dialog-meta__badge--adopted")', "M5 replaced head adopted");
+    await click("关闭");
+    await until('document.querySelector("#studio-stage")?.textContent.includes("亲子路线")', "M5 stage shows replaced head");
+    report.checks.push({ label: "M5 concurrent adoption keeps the candidate and requires explicit replacement" });
+
+    await resize(320, 720);
+    await until('innerWidth === 320 && document.querySelector(".studio-goal .room-goal-text")?.getClientRects().length', "M5 narrow stage");
+    await pause(150);
+    assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'));
+    await screenshot("m5-narrow-room-goal");
+    await click("编辑目标");
+    await until('document.querySelector("dialog[aria-label=共同目标] summary")', "M5 history available in narrow goal editor");
+    await evaluate('document.querySelector("dialog[aria-label=共同目标] summary").click()');
+    await until('document.querySelector(".room-goal-history")?.textContent.includes("补上步行路线")', "M5 prior revisions visible");
+    assert.ok(await evaluate('document.querySelector("dialog[aria-label=共同目标]").getBoundingClientRect().right <= innerWidth + 1'));
+    await screenshot("m5-narrow-goal-history");
+    report.checks.push({ label: "M5 room creation, goal conflict and saved revision history on desktop and 320px" });
+
+    await click("关闭");
+    await click("新建任务");
+    const taskForm = 'dialog[aria-label="任务"] .room-task-form';
+    await until(`document.querySelector(${JSON.stringify(taskForm)})`, "M5 task form");
+    const taskTitle = "确认导览开放时间";
+    await fill(taskForm + " input[type=text], " + taskForm + " input:not([type])", taskTitle);
+    await click("创建任务");
+    await until(`document.querySelector(".room-task__title")?.textContent === ${JSON.stringify(taskTitle)}`, "M5 task created");
+    await click("我来做");
+    await until('document.querySelector(".room-task .work-dialog-meta")?.textContent.includes("进行中")', "M5 claim task");
+    await click("请大家看看");
+    await until('document.querySelector(".room-task .work-dialog-meta")?.textContent.includes("待反馈")', "M5 task awaits feedback");
+    assert.ok(await evaluate('document.querySelector("dialog[aria-label=任务]").getBoundingClientRect().right <= innerWidth + 1'));
+    await screenshot("m5-narrow-open-task");
+    await click("关闭");
+    await evaluate('document.querySelector("button[aria-label=\'查看作品版本 导览初版\']").click()');
+    await until('document.querySelector("dialog[aria-label=作品版本]")?.textContent.includes("亲子路线")', "M5 continue from adopted version");
+    await click("继续改版");
+    const creationForm = 'dialog[aria-label="发起共创"]';
+    await until(`document.querySelector(${JSON.stringify(creationForm + " select")})?.selectedOptions[0]?.textContent.includes("导览初版")`,
+      "M5 version is preselected");
+    await fill(creationForm + " label:nth-child(2) select", "manual");
+    await fill(creationForm + " textarea", "# 导览初版\n\n亲子路线和夜间开放时间。");
+    await click("贡献到房间");
+    await until('document.querySelector("dialog[aria-label=作品版本]")?.textContent.includes("夜间开放时间。")',
+      "M5 explicit manual publication");
+    await fill('section[aria-label="版本反馈"] textarea', "周末还需要验证一次。");
+    await click("发送反馈");
+    await until('document.querySelector("section[aria-label=版本反馈]")?.textContent.includes("周末还需要验证一次。")',
+      "M5 feedback attached to exact version");
+    const workflowSansOverflow = 'document.documentElement.scrollWidth <= innerWidth && document.querySelector("dialog[aria-label=作品版本]").getBoundingClientRect().right <= innerWidth + 1';
+    assert.ok(await evaluate(workflowSansOverflow));
+    await screenshot("m5-narrow-version-feedback");
+    await click("对比版本");
+    await until('document.querySelector("section[aria-label=\'作品版本对比\'] [role=status]")?.textContent.includes("变更")',
+      "M5 text versions compare");
+    assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'));
+    await click("返回预览");
+    await click("收藏候选");
+    await until('Array.from(document.querySelectorAll("dialog[aria-label=作品版本] button")).some(el => el.textContent.trim() === "取消收藏")',
+      "M5 candidate favorite saved in this account and Room");
+    report.checks.push({ label: "M5 text diff and account-scoped candidate favorite work in the narrow version view" });
+    await click("在聊天里请 AI 看这版");
+    await until('document.querySelector("#studio-chat .composer__notice")?.textContent.includes("请 CoCraft AI 参考")', "M5 selected version in Composer");
+    await fill("#studio-chat .composer__textarea", "核对夜间开放时间");
+    await evaluate(`(async () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 64;
+      canvas.getContext("2d").fillRect(0, 0, 64, 64);
+      const png = await new Promise(resolve => canvas.toBlob(resolve));
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([png], "route.png", { type: "image/png" }));
+      const upload = document.querySelector("#studio-chat input[type=file]");
+      upload.files = transfer.files;
+      upload.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
+    await until('document.querySelector("#studio-chat .composer-thumb:not(.is-busy):not(.is-error)")', "M5 attached image uploaded");
+    await screenshot("m5-narrow-reference-composer");
+    await evaluate('document.querySelector("#studio-chat .composer__send").click()');
+    const review = await upstream.next();
+    assert.match(JSON.stringify(review.body.messages), /亲子路线和夜间开放时间/);
+    assert.match(JSON.stringify(review.body.messages), /data:image\//);
+    if (m5Creation) {
+      assert.ok(review.body.tools.some(tool => tool.function.name === "suggest_room_operation"));
+      review.tools(["suggest_room_operation", { kind: "generate", text: "起草换季开放时段表" }]);
+      const reply = await upstream.next();
+      reply.write("可以另做一份时段表。"); reply.done();
+      await until('document.querySelector("#studio-chat .ai-proposal")?.textContent.includes("起草换季开放时段表")',
+        "M5 structured proposal appears before any work is generated");
+      await screenshot("m5-narrow-structured-room-proposal");
+      const beforeApproval = await app.call(roomPath + "/operations", "GET", undefined, owner.cookie);
+      assert.ok(!beforeApproval.data.operations.some(item => item.text === "起草换季开放时段表"));
+      await click("确认执行");
+      const creation = await upstream.next();
+      assert.match(JSON.stringify(creation.body.messages), /起草换季开放时段表/);
+      creation.write("# 换季开放时段表\n\n早班九点开放。"); creation.done();
+      await until('document.querySelector("#studio-chat .ai-proposal")?.textContent.includes("已由")',
+        "M5 existing proposal card records the member’s approval");
+      const result = await app.call(roomPath + "/operations", "GET", undefined, owner.cookie);
+      assert.ok(result.data.operations.some(item => item.text === "起草换季开放时段表"));
+    } else {
+      review.write("建议补充换季时段。"); review.done();
+    }
+    await until('document.querySelector("#studio-chat")?.textContent.includes("查看引用的作品版本")',
+      "M5 sent chat message links to the exact version");
+    report.checks.push({ label: "M5 Composer uploads a reference image and sends an explicit Room Run using the chosen version" });
+    await resize(1440, 900);
+    await until('document.querySelector(".shell-desktop .studio-goal button")?.getClientRects().length', "M5 desktop stage restored");
+    if (m5Creation) {
+      await until('document.querySelector("#studio-stage")?.textContent.includes("换季开放时段表")',
+        "M5 approved creation arrives as a candidate");
+      assert.ok(await evaluate('document.querySelector(".studio-work__stamp")?.textContent.includes("当前采用")'));
+      await screenshot("m5-desktop-structured-room-candidate");
+      report.checks.push({ label: "M5 structured Room suggestion waits for confirmation and publishes only a candidate" });
+    }
+    await click("房间进展");
+    await until('document.querySelector("dialog[aria-label=房间进展]")?.textContent.includes("周末还需要验证一次。")',
+      "M5 recent activity in room progress");
+    assert.ok(await evaluate(`document.querySelector("dialog[aria-label=房间进展]").textContent.includes(${JSON.stringify(taskTitle)})`));
+    await screenshot("m5-desktop-contributions");
+    await click("关闭");
+    report.checks.push({ label: "M5 task claim and feedback status, fixed-version manual contribution, version feedback and room progress at desktop and 320px" });
+
+    await resize(1440, 900);
+
+    await send("Page.navigate", { url: app.address + "/" });
+    await until('document.querySelector(".room-home a[href*=\'task=\']")', "M5 home lists the member's task");
+    await screenshot("m5-desktop-home");
+    await evaluate('document.querySelector(".room-home a[href*=\'task=\']").click()');
+    await until(`document.querySelector(".room-task__title")?.textContent === ${JSON.stringify(taskTitle)}`, "M5 home deep link opens task");
+    await send("Page.navigate", { url: app.address + "/" });
+    await resize(320, 720);
+    await until('document.querySelector(".mobile-rooms-page .room-home a[href*=\'task=\']")', "M5 mobile home");
+    assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'));
+    await screenshot("m5-narrow-home");
+    await evaluate('document.querySelector(".room-home summary").click()');
+    const joinInvite = await createInvite(app, roomPath, owner);
+    await fill(".room-home details input", joinInvite.path);
+    await click("打开邀请");
+    await until('location.pathname.startsWith("/invite/")', "M5 existing invitation flow opens");
+    report.checks.push({ label: "M5 home shows participating tasks, opens their details and opens a real invitation on desktop and 320px" });
+
+    await send("Page.navigate", { url: app.address + "/" });
+    await until('document.querySelector(".room-home__examples summary")', "M5 home examples");
+    await evaluate('document.querySelector(".room-home__examples summary").click()');
+    await click("一起做网站");
+    await until('document.querySelector(".room-create__form textarea")?.value.includes("活动网站")', "M5 selected room example fills in the goal");
+    assert.equal(await evaluate('document.querySelector("#new-room-name").value'), "一起做网站");
+    await click("取消");
+    const callsBeforeStarter = upstream.requestCount;
+    await click("起草一份文档");
+    await until('document.querySelector(".composer__textarea")?.value.includes("Markdown 活动方案")', "M5 personal starter fills Composer");
+    assert.equal(upstream.requestCount, callsBeforeStarter, "Opening a starter does not submit the prompt");
+    report.checks.push({ label: "M5 a room example pre-fills its goal and a personal starter opens an editable prompt" });
+
+    const viewer = await register(app, await createInvite(app, roomPath, owner, "viewer"), "共同目标访客");
+    const cookieOffset = viewer.cookie.indexOf("=");
+    await send("Network.setCookie", { name: viewer.cookie.slice(0, cookieOffset), value: viewer.cookie.slice(cookieOffset + 1), url: app.address });
+    await send("Page.navigate", { url: app.address + roomPath.slice(4) });
+    await until('Array.from(document.querySelectorAll(".studio-goal button")).some(el => el.textContent === "目标记录")', "M5 viewer goal history");
+    assert.equal(await evaluate('Array.from(document.querySelectorAll(".studio-goal button")).some(el => el.textContent === "编辑目标")'), false);
+    await click("目标记录");
+    await until('document.querySelector("dialog[aria-label=共同目标] .room-goal-text")?.textContent.includes("保留旧城入口")', "M5 viewer can read goal");
+    assert.equal(await evaluate(`Boolean(document.querySelector(${JSON.stringify(goalField)}))`), false);
+    report.checks.push({ label: "M5 invited viewer reads shared goal with no editor affordance" });
+    await evaluate('document.querySelector("dialog[aria-label=共同目标] button[aria-label=关闭]").click()');
+    const sent = await app.call(roomPath + "/messages", "POST", { clientId: "ui-m5-guide-active",
+      text: "@CoCraft AI 核对导览" }, owner.cookie);
+    assert.equal(sent.status, 201, JSON.stringify(sent.data));
+    const running = await upstream.next();
+    await until('document.querySelector(".studio-stage-activity")?.textContent.includes("核对导览")',
+      "M5 publicly active AI request in the stage");
+    running.write("导览可用。"); running.done();
+    await until('!document.querySelector(".studio-stage-activity")?.textContent.includes("核对导览")', "M5 completed request leaves active area");
+    report.checks.push({ label: "M5 stage retains the adopted work and shows only active public AI requests" });
+
+    await send("Network.setCookie", { name: owner.cookie.slice(0, cookieAt), value: owner.cookie.slice(cookieAt + 1), url: app.address });
+    await send("Page.navigate", { url: app.address + roomPath.slice(4) });
+    await until('document.querySelector("#studio-stage")', "M5 owner returns to the shared Room");
+    const unsafeHtml = `# HTML 安全预览\n\n\`\`\`html\n<h1>隔离预览</h1><script>parent.document.body.dataset.pwned = "yes"</script><a href="https://example.invalid">外链</a><img src="https://example.invalid/image.png">\n\`\`\``;
+    const htmlWork = await app.call(roomPath + "/works", "POST", { clientId: "ui-m5-html-preview", text: unsafeHtml }, owner.cookie);
+    assert.equal(htmlWork.status, 201, JSON.stringify(htmlWork.data));
+    assert.equal((await app.call(roomPath + "/confirmations", "POST", { messageId: htmlWork.data.id,
+      expectedHeadVersionId: null }, owner.cookie)).status, 204);
+    await send("Page.navigate", { url: app.address + roomPath.slice(4) });
+    await until(`Array.from(document.querySelectorAll('button[aria-label^="查看作品版本"]')).some(el => el.getAttribute("aria-label").includes("HTML 安全预览"))`,
+      "M5 HTML artifact adopted in the Room");
+    await evaluate(`Array.from(document.querySelectorAll('button[aria-label^="查看作品版本"]')).find(el => el.getAttribute("aria-label").includes("HTML 安全预览")).click()`);
+    await until(`document.querySelector('iframe[title="HTML 页面预览"]')`, "M5 isolated HTML preview renders");
+    const htmlPreview = await evaluate(`({sandbox:document.querySelector('iframe[title="HTML 页面预览"]').getAttribute("sandbox"),source:document.querySelector('iframe[title="HTML 页面预览"]').srcdoc})`);
+    assert.equal(htmlPreview.sandbox, "");
+    assert.doesNotMatch(htmlPreview.source, /<script/i);
+    assert.doesNotMatch(htmlPreview.source, /href="https:/i);
+    assert.match(htmlPreview.source, /default-src 'none'/);
+    assert.match(htmlPreview.source, /img-src data:/);
+    assert.equal(await evaluate('document.body.dataset.pwned ?? ""'), "");
+    assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'));
+    await screenshot("m5-narrow-isolated-html-preview");
+    report.checks.push({ label: "M5 HTML artifact preview strips active code and network links inside a sandboxed frame with restrictive CSP" });
+    await evaluate('Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async text => { window.__copiedArtifact = text; }, readText: async () => window.__copiedArtifact ?? "" } })');
+    await click("复制内容");
+    await until('document.querySelector("dialog[aria-label=作品版本]")?.textContent.includes("已复制作品内容")',
+      "M5 Artifact content copied");
+    assert.equal(await evaluate("navigator.clipboard.readText()"), unsafeHtml);
+    await click("创建公开链接");
+    await until('document.querySelector("dialog[aria-label=作品版本] a[href*=\'/api/shared/artifacts/\']")', "M5 public Artifact link created");
+    const shareUrl = await evaluate('document.querySelector("dialog[aria-label=作品版本] a[href*=\'/api/shared/artifacts/\']").href');
+    const publicRead = await evaluate(`fetch(${JSON.stringify(shareUrl)}, { credentials: "omit" }).then(async response => ({status:response.status, body:await response.text(), disposition:response.headers.get("content-disposition")}))`);
+    assert.equal(publicRead.status, 200);
+    assert.equal(publicRead.body, unsafeHtml);
+    assert.match(publicRead.disposition, /^attachment;/);
+    await click("撤销公开链接");
+    await until('Array.from(document.querySelectorAll("dialog[aria-label=作品版本] button")).some(el => el.textContent.trim() === "创建公开链接")',
+      "M5 public Artifact link revoked");
+    assert.equal(await evaluate(`fetch(${JSON.stringify(shareUrl)}, { credentials: "omit" }).then(response => response.status)`), 404);
+    report.checks.push({ label: "M5 Artifact copy uses the exact source text and anonymous public links can be revoked immediately" });
+    await click("重命名");
+    await fill('dialog[aria-label="作品版本"] input[id^="work-title-"]', "安全网页作品");
+    await click("保存名称");
+    await until('document.querySelector("dialog[aria-label=作品版本]")?.textContent.includes("安全网页作品")', "M5 HTML artifact title renamed at 320px");
+    await click("关闭");
+    await until('document.querySelector("#studio-stage")?.textContent.includes("安全网页作品")', "M5 renamed Artifact title appears on stage");
+    report.checks.push({ label: "M5 rename updates the shared Artifact title from its narrow-screen detail dialog" });
+    const imageVersion = await app.call(roomPath + "/works", "POST", { clientId: "ui-m5-image-compare",
+      baseId: htmlWork.data.id, text: "# 安全网页作品\n\n![封面](https://example.invalid/image.png)" }, owner.cookie);
+    assert.equal(imageVersion.status, 201, JSON.stringify(imageVersion.data));
+    await send("Page.navigate", { url: app.address + roomPath.slice(4) });
+    await until(`Array.from(document.querySelectorAll('button[aria-label^="看看待采用版本"]')).some(el => el.getClientRects().length)`,
+      "M5 image Artifact candidate is available for comparison");
+    await evaluate(`Array.from(document.querySelectorAll('button[aria-label^="看看待采用版本"]')).find(el => el.getClientRects().length).click()`);
+    await until('document.querySelector("dialog[aria-label=作品版本] .work-media button")?.textContent.includes("加载图片")',
+      "M5 image candidate details open");
+    await click("对比版本");
+    await until('document.querySelector("section[aria-label=作品版本对比] section[aria-label=基准版预览]") && document.querySelector("section[aria-label=作品版本对比] section[aria-label=目标版预览]")',
+      "M5 HTML and image previews compare side by side");
+    assert.ok(await evaluate('document.querySelector("section[aria-label=基准版预览] iframe[title=\'HTML 页面预览\']")?.getAttribute("sandbox") === ""'));
+    assert.ok(await evaluate('document.querySelector("section[aria-label=目标版预览]")?.textContent.includes("加载图片")'));
+    assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'));
+    await screenshot("m5-narrow-html-image-version-comparison");
+    report.checks.push({ label: "M5 version comparison shows isolated HTML and an explicitly loaded image side by side" });
+
+    await click("返回预览");
+    await click("关闭");
+    await click("私下修改 安全网页作品");
+    const draftField = 'textarea[aria-label="编辑私人草稿"]';
+    await until(`document.querySelector(${JSON.stringify(draftField)})?.value.includes("隔离预览")`, "R1 opens a private copy of the adopted HTML version");
+    const privateText = "# 私人修改\n\n保存后再贡献的新内容。";
+    await fill(draftField, privateText);
+    await click("保存草稿");
+    await until('document.querySelector(".studio-draft [role=status]")?.textContent === "私人草稿已保存" || Array.from(document.querySelectorAll(".studio-draft button")).some(el => el.textContent === "草稿已保存")',
+      "R1 saves the private draft");
+    const beforeContribution = await app.call(roomPath + "/stage", "GET", undefined, owner.cookie);
+    await send("Page.reload");
+    await until('document.querySelector(".studio-bench-toggle")', "R1 room reloads after saving");
+    if (!await evaluate('document.querySelector(".studio-bench-toggle").getAttribute("aria-expanded") === "true"')) await click("我的工作区");
+    await until('document.querySelector(".studio-draft")?.textContent.includes("保存后再贡献的新内容。")', "R1 restores the saved private draft");
+    assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'));
+    await screenshot("m5-narrow-restored-private-draft");
+    await until('Array.from(document.querySelectorAll(".studio-draft button")).some(el => el.textContent === "贡献到房间" && !el.disabled)',
+      "M5 contribution becomes available after the fixed baseline loads");
+    await click("贡献到房间");
+    await until('document.querySelector(".studio-draft__footer")?.textContent.includes("已分享，等待采用")', "M5 candidate was explicitly contributed");
+    const afterContribution = await app.call(roomPath + "/stage", "GET", undefined, owner.cookie);
+    const knownVersions = new Set(beforeContribution.data.works.map(work => work.id));
+    const candidates = afterContribution.data.works.filter(work => !knownVersions.has(work.id));
+    assert.equal(candidates.length, 1);
+    assert.equal(candidates[0].adopted, false);
+    const contribution = await app.call(roomPath + `/works/${candidates[0].id}`, "GET", undefined, owner.cookie);
+    assert.equal(contribution.data.baseVersionId, htmlWork.data.id);
+    assert.equal(contribution.data.text, privateText);
+    assert.ok(afterContribution.data.works.some(work => work.id === htmlWork.data.id && work.adopted));
+    report.checks.push({ label: "R1 private draft survives reload and M5 contributes it as a candidate on its saved baseline at 320px" });
   }
   assert.deepEqual(report.exceptions, [], "browser runtime exceptions");
   await writeFile(join(output, "report.json"), JSON.stringify(report, null, 2));

@@ -1,8 +1,9 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api } from "../api/client";
 import { isApiError, type ChatSummary, type RoomSummary } from "../api/types";
 import { getAvatarBucket, getRoomInitial } from "../lib/avatar";
 import { navigate } from "../lib/router";
+import { starterPrompts, type StarterPrompt } from "../lib/starterPrompts";
 import { formatRoomListTime } from "../lib/time";
 import { formatErrorMessage, validateRoomName } from "../lib/validation";
 import { useApp } from "../state/AppContext";
@@ -16,7 +17,14 @@ type RoomListProps = {
   onAutoOpenCreateHandled?: () => void;
   onRequestExpandCreate?: () => void;
   onNavigate?: () => void;
+  homeTasks?: ReactNode;
 };
+
+const roomExamples = [
+  { name: "一起做网站", goal: "做一个手机上易读的活动网站，补齐时间、路线和报名方式。" },
+  { name: "共创绘本", goal: "写一个四页的绘本故事，一起决定角色、情节和每页画面。" },
+  { name: "共同制作活动方案", goal: "定下活动流程、预算和分工，整理成一份可以执行的方案。" },
+];
 
 function formatRoomPreview(last: RoomSummary["lastMessage"]): string {
   if (!last) return "还没有消息";
@@ -37,10 +45,12 @@ export function RoomList({
   onAutoOpenCreateHandled,
   onRequestExpandCreate,
   onNavigate,
+  homeTasks,
 }: RoomListProps) {
-  const { rooms, roomsLoading, roomsLoaded, refreshRooms, handleUnauthenticated } = useApp();
+  const { rooms, roomsLoading, roomsLoaded, refreshRooms, handleUnauthenticated, managedTools } = useApp();
   const [creating, setCreating] = useState(false);
   const [roomName, setRoomName] = useState("");
+  const [roomGoal, setRoomGoal] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [chats, setChats] = useState<ChatSummary[]>([]);
@@ -71,14 +81,14 @@ export function RoomList({
     }
   }, [collapsed, creating]);
 
-  async function startChat() {
+  async function startChat(starter?: StarterPrompt) {
     setStartingChat(true);
     setChatError("");
     try {
       const { chat } = await api.createChat();
       setChats((current) => [chat, ...current]);
       onNavigate?.();
-      navigate(`/chats/${encodeURIComponent(chat.id)}`);
+      navigate(`/chats/${encodeURIComponent(chat.id)}${starter ? `?starter=${starter}` : ""}`);
     } catch (error) {
       if (isApiError(error) && error.status === 401) handleUnauthenticated(true);
       else setChatError(formatErrorMessage(error));
@@ -98,8 +108,9 @@ export function RoomList({
 
     setSubmitting(true);
     try {
-      const { room } = await api.createRoom(roomName.trim());
+      const { room } = await api.createRoom(roomName.trim(), managedTools ? roomGoal.trim() || undefined : undefined);
       setRoomName("");
+      setRoomGoal("");
       setCreating(false);
       await refreshRooms();
       onNavigate?.();
@@ -236,6 +247,11 @@ export function RoomList({
               onChange={(e) => setRoomName(e.target.value)}
               autoFocus
             />
+            {managedTools && <label className="field">
+              <span className="field__label">共同目标（可选）</span>
+              <textarea className="input" rows={2} maxLength={500} value={roomGoal}
+                onChange={event => setRoomGoal(event.target.value)} />
+            </label>}
             {createError ? (
               <p className="room-create__err" role="alert">
                 {createError}
@@ -250,6 +266,7 @@ export function RoomList({
                   setCreating(false);
                   setCreateError(null);
                   setRoomName("");
+                  setRoomGoal("");
                 }}
               >
                 取消
@@ -290,6 +307,22 @@ export function RoomList({
         ) : null}
       </div>
 
+      {homeTasks && <details className="room-home__examples">
+        <summary>从示例开始</summary>
+        <div className="room-home__examples-list">
+          {roomExamples.map(example => <button type="button" key={example.name} className="btn btn--secondary btn--compact"
+            disabled={submitting} onClick={() => {
+              setRoomName(example.name);
+              setRoomGoal(example.goal);
+              setCreateError(null);
+              setCreating(true);
+            }}>{example.name}</button>)}
+          {(Object.keys(starterPrompts) as StarterPrompt[]).map(starter => <button type="button" key={starter} className="btn btn--ghost btn--compact"
+            disabled={startingChat} onClick={() => void startChat(starter)}>{starterPrompts[starter].label}</button>)}
+        </div>
+      </details>}
+      {homeTasks}
+      {homeTasks && rooms.length > 0 && <h2>最近的房间</h2>}
       {!roomsLoaded && roomsLoading ? (
         <p className="loading-line">加载中…</p>
       ) : rooms.length === 0 ? (

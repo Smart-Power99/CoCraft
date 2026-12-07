@@ -8,6 +8,7 @@ import type {
   Message,
   RoomAuto,
   RoomWork,
+  RunTask,
   Skill,
   StageSnapshot,
   StageWork,
@@ -37,6 +38,7 @@ import { PanelResizeHandle } from "./PanelResizeHandle";
 import { RoomContent, type RoomSurface } from "./RoomContent";
 import { useApp } from "../state/AppContext";
 import { RoomWorkbench } from "./RoomWorkbench";
+import { TaskSummary } from "./RoomTasks";
 import { WorkPreview } from "./WorkPreview";
 
 type WorkspaceMode = "closed" | "drawer" | "full";
@@ -50,6 +52,8 @@ type RoomStudioProps = {
   isDesktop: boolean;
   connected: boolean;
   canWrite: boolean;
+  isOwner: boolean;
+  activeRuns: (RunTask & { question?: string })[];
   revision: number;
   auto: RoomAuto;
   autoPreview: AutoPreview | null;
@@ -62,6 +66,7 @@ type RoomStudioProps = {
   onSource: (id: string) => void;
   onUnconfirmed?: (id: string) => void;
   onChatVisible: () => void;
+  onReferenceWork: (work: Pick<RoomWork, "id" | "title">) => void;
   onUndoAuto: (versionId: string) => Promise<UndoAutoResult>;
   chat: ReactNode;
 };
@@ -84,6 +89,8 @@ export function RoomStudio({
   isDesktop,
   connected,
   canWrite,
+  isOwner,
+  activeRuns,
   revision,
   auto,
   autoPreview,
@@ -96,6 +103,7 @@ export function RoomStudio({
   onSource,
   onUnconfirmed,
   onChatVisible,
+  onReferenceWork,
   onUndoAuto,
   chat,
 }: RoomStudioProps) {
@@ -175,11 +183,12 @@ export function RoomStudio({
       };
     }
     if (pending.length > 0) {
-      const current = pending.find((w) => w.rootId === selectedRootId) ?? pending[0]!;
+      const roots = pending.filter((work, index) => pending.findIndex(other => other.rootId === work.rootId) === index);
+      const current = roots.find((w) => w.rootId === selectedRootId) ?? roots[0]!;
       return {
         adoptedWorks: adopted,
         pendingWorks: pending,
-        tabWorks: pending,
+        tabWorks: roots,
         activeWork: current,
         sidePendingWorks: pending.filter((w) => w.id !== current.id),
       };
@@ -291,7 +300,7 @@ export function RoomStudio({
     onChatVisible();
   }
 
-  async function edit(work: StageWork, publicly: boolean) {
+  async function edit(work: Pick<StageWork, "id">, publicly: boolean) {
     setEditError("");
     setNotice("");
     if (direct) {
@@ -385,8 +394,21 @@ export function RoomStudio({
         </header>
         {!operationsOpen && showEditingAutoBanner && workspace === "closed" && <AutoEditingBanner />}
         {!operationsOpen && <div className="studio-stage-scroll">
-          {managedTools && <div className="studio-stage-status">
-            <button type="button" className="btn-link" onClick={() => open({ view: "progress" })}>房间进展</button>
+          {managedTools && <div className="studio-stage-status studio-goal">
+            {stage?.goal?.text && <h3>共同目标</h3>}
+            {stage?.goal?.text && <p className="room-goal-text">{stage.goal.text}</p>}
+            <div className="studio-goal__actions">
+              {stage?.goal && (isOwner || stage.goal.revision > 0) &&
+                <button type="button" className="btn-link" onClick={() => open({ view: "goal" })}>
+                  {isOwner ? stage.goal.text ? "编辑目标" : "添加目标" : "目标记录"}
+                </button>}
+              {stage?.tasks && (canWrite || stage.tasks.length > 0) &&
+                <button type="button" className="btn-link" onClick={() => open({ view: "tasks" })}>
+                  {stage.tasks.length ? "全部任务" : "新建任务"}
+                </button>}
+              <button type="button" className="btn-link" onClick={() => open({ view: "progress" })}>房间进展</button>
+            </div>
+            {stage?.tasks && <TaskSummary tasks={stage.tasks} open={open} />}
           </div>}
           {error && <p className="room-create__err studio-stage-status" role="alert">{error}{" "}
             <button type="button" className="btn-link" onClick={() => setRefresh(value => value + 1)}>重试</button>
@@ -395,9 +417,14 @@ export function RoomStudio({
           {editError && <p className="room-create__err studio-stage-status" role="alert">{editError}</p>}
           {notice && <p className="studio-stage-status" role="status">{notice}</p>}
           {stage && <>
-            {!!stage.pending.length && <div className="studio-stage-activity" role="status">
+            {(stage.pending.length > 0 || activeRuns.length > 0) && <div className="studio-stage-activity" role="status">
               {stage.pending.map(operation => <span key={operation.id}><span className="studio-activity-dot" aria-hidden="true" />
                 AI 正在处理「{operation.title}」</span>)}
+              {activeRuns.map(run => <span key={run.runId}><span className="studio-activity-dot" aria-hidden="true" />
+                {run.status === "SUSPENDED" ? "AI 等待继续" : run.status === "QUEUED" || run.status === "CREATED" ? "AI 正在排队"
+                  : run.status === "CANCELLING" ? "AI 正在停止" : "AI 正在回复"}
+                {run.question ? `「${Array.from(run.question).slice(0, 48).join("")}${Array.from(run.question).length > 48 ? "…" : ""}」` : ""}
+              </span>)}
             </div>}
 
             {stage.works.length === 0 ? (
@@ -640,6 +667,8 @@ export function RoomStudio({
           surface={surface}
           open={open}
           onOperationStarted={() => { setRefresh(value => value + 1); setWorkspace("closed"); setMobilePane("stage"); }}
+          onPrivateWork={id => { open(null); void edit({ id }, false); }}
+          onReferenceWork={work => { onReferenceWork(work); openChat(); }}
           onStageRefresh={() => setRefresh(value => value + 1)}
           onUnconfirmed={onUnconfirmed}
           onSource={id => {
@@ -653,6 +682,10 @@ export function RoomStudio({
             return result;
           }}
           canWrite={canWrite}
+          isOwner={isOwner}
+          tasks={stage?.tasks}
+          works={stage?.works ?? []}
+          activeRuns={activeRuns}
           revision={revision}
         />
       </section>

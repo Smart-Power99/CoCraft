@@ -7,7 +7,10 @@ import { fail } from "./http.mjs";
 import { publicRoomMessage } from "./room-view.mjs";
 import { roomAiSettings, roomDetail } from "./rooms.mjs";
 
+const goalText = z.string().trim().max(500);
 const roomInput = z.object({ name: z.string() });
+const roomWithGoal = roomInput.extend({ goal: goalText.optional() });
+const updateGoal = z.strictObject({ text: goalText, expectedRevision: z.int().min(0) });
 const role = z.enum(["editor", "viewer"]);
 const roleInput = z.object({ role });
 const inviteInput = roleInput.extend({ expiresIn: z.enum(["1d", "7d", "30d"]) });
@@ -26,7 +29,7 @@ function queryInteger(value, field, min = 0, max = Number.MAX_SAFE_INTEGER) {
   return number;
 }
 
-export function createRoomRoutes({ db, auth, rooms, invites, messages, events, models, ai, content, files, config, autoSummary, roomJournal }) {
+export function createRoomRoutes({ db, auth, rooms, invites, messages, events, models, ai, content, files, config, autoSummary, roomJournal, roomTasks }) {
   const roomPatchInput = z.object({
     name: z.string().optional(),
     aiConcurrency: z.int().min(1).max(config.roomAiConcurrencyMax).optional(),
@@ -43,9 +46,9 @@ export function createRoomRoutes({ db, auth, rooms, invites, messages, events, m
         return json(res, 200, { rooms: list });
       }
       if (method === "POST") {
-        const { name } = await body(roomInput);
-        const { room, message } = rooms.create(authenticate().user, name);
-        events.message(message);
+        const { name, goal } = await body(config.harnessEnabled ? roomWithGoal : roomInput);
+        const { room, changes } = rooms.create(authenticate().user, name, goal);
+        for (const message of changes) events.message(message);
         return json(res, 201, { room });
       }
     }
@@ -87,6 +90,21 @@ export function createRoomRoutes({ db, auth, rooms, invites, messages, events, m
       !(action === "uploads" && method === "POST" && config.harnessEnabled) &&
       !/^ai\/[^/]+\/(stop|retry|regenerate|select|feedback)$/.test(action)) fail("not_found");
     if (initial.room.private_chat && action === undefined && method !== "GET") fail("not_found");
+    if (sharedJournal && action === "goal") {
+      if (method === "GET") return json(res, 200, readSnapshot(db, () => {
+        access();
+        const before = queryInteger(url.searchParams.get("before") ?? Number.MAX_SAFE_INTEGER, "before", 1);
+        return { goal: rooms.goal(roomId), ...rooms.goalHistory(roomId, before) };
+      }));
+      if (method === "PATCH") {
+        const input = await body(updateGoal);
+        const { user } = access();
+        const saved = rooms.setGoal(roomId, user, input);
+        if (saved.message) events.message(saved.message);
+        return json(res, 200, { goal: saved.goal });
+      }
+    }
+    if (sharedJournal && /^tasks(\/|$)/.test(action ?? "")) return roomTasks.serve(action, { req, res, body, access });
     // A request can pause while reading its body. Mutations call access again
     // immediately before touching room state.
     if (action === "uploads" && method === "POST") {
@@ -256,7 +274,7 @@ export function createRoomRoutes({ db, auth, rooms, invites, messages, events, m
       const input = await body(roleInput);
       const { room, user } = access();
       const changed = rooms.changeRole(room, user, memberId, input.role);
-      if (sharedJournal && role === "viewer" && changed.message) {
+      if (sharedJournal && input.role === "viewer" && changed.message) {
         ai.revokeWriter(roomId, memberId);
         content.liveEdits.revokeWriter(roomId, memberId);
       }

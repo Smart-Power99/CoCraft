@@ -73,6 +73,9 @@ export function createRooms(db, messages) {
   const listMembers = db.prepare(memberInfo + " ORDER BY CASE m.role WHEN 'owner' THEN 0 ELSE 1 END, m.joined_at, m.user_id");
   const insertMember = db.prepare("INSERT INTO members (room_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)");
   const saveSettings = db.prepare("UPDATE rooms SET name = ?, ai_concurrency = ? WHERE id = ?");
+  const goalChanges = db.prepare(`SELECT id,seq,data,created_at FROM messages
+    WHERE room_id=? AND kind='system' AND event='room.goal_changed' AND seq<=?
+    ORDER BY seq DESC LIMIT ?`);
 
   function requireMember(roomId, userId) {
     const room = membership.get(userId, roomId);
@@ -83,6 +86,21 @@ export function createRooms(db, messages) {
 
   function system(roomId, by, event, text, data) {
     return messages.add(roomId, { kind: "system", authorId: by.id, text, event, data });
+  }
+
+  function changedGoal(row) {
+    const { goal: text, by: editedBy } = JSON.parse(row.data);
+    return { id: row.id, revision: row.seq, text, editedBy, editedAt: row.created_at };
+  }
+
+  function goal(roomId, through = Number.MAX_SAFE_INTEGER) {
+    const row = goalChanges.get(roomId, through, 1);
+    return row ? changedGoal(row) : { revision: 0, text: "" };
+  }
+
+  function appendGoal(roomId, user, text) {
+    const by = userRef(user.id, user.nickname);
+    return system(roomId, by, "room.goal_changed", text ? "更新了共同目标" : "清空了共同目标", { by, goal: text });
   }
 
   function member(roomId, userId) {
@@ -130,7 +148,7 @@ export function createRooms(db, messages) {
       });
     },
     members: roomId => listMembers.all(roomId).map(row => ({ ...row })),
-    create(user, value) {
+    create(user, value, initialGoal) {
       const name = roomName(value);
       return transaction(db, () => {
         const id = randomUUID();
@@ -139,8 +157,27 @@ export function createRooms(db, messages) {
           .run(id, name, user.id, time, time);
         insertMember.run(id, user.id, "owner", time);
         const by = userRef(user.id, user.nickname);
-        const message = system(id, by, "room.created", `${by.name} 创建了房间`, { by });
-        return { room: toSummary(oneSummary.get(user.id, id)), message };
+        const changes = [system(id, by, "room.created", `${by.name} 创建了房间`, { by })];
+        if (initialGoal) changes.push(appendGoal(id, user, initialGoal));
+        return { room: toSummary(oneSummary.get(user.id, id)), changes };
+      });
+    },
+    goal,
+    goalHistory(roomId, before = Number.MAX_SAFE_INTEGER) {
+      const history = goalChanges.all(roomId, before - 1, 21).map(changedGoal);
+      const page = history.slice(0, 20);
+      return { history: page, nextBefore: history.length > page.length ? page.at(-1).revision : null };
+    },
+    setGoal(roomId, user, { text, expectedRevision }) {
+      return transaction(db, () => {
+        const room = requireMember(roomId, user.id);
+        if (room.private_chat) fail("not_found");
+        requireOwner(room);
+        const current = goal(roomId);
+        if (current.revision !== expectedRevision) fail("goal_changed", undefined, { current });
+        if (current.text === text) return { goal: current };
+        const message = appendGoal(roomId, user, text);
+        return { message, goal: goal(roomId) };
       });
     },
     update(room, user, input) {

@@ -17,6 +17,7 @@ import { createHostedRunAdapter } from "../harness/events/legacy-adapters.mjs";
 import { executeSkillLoop } from "../harness/models/ai-sdk-adapter.mjs";
 import { LOAD_SKILL_ID, LOAD_SKILL_PERMISSION, READ_SKILL_REFERENCE_ID } from "../harness/skills/options.mjs";
 import { artifactTool, attachmentTool } from "../harness/tools/read-tools.mjs";
+import { roomSuggestionInput, roomSuggestionName } from "../harness/tools/room-tools.mjs";
 import { inputToolId, inputToolPermission } from "../harness/schemas/elicitation.mjs";
 import { imagePart, actionMarker } from "../harness/context/hosted-context.mjs";
 import { createHostedRunContext, hostedContextVersion } from "../harness/context/hosted-run-context.mjs";
@@ -51,7 +52,7 @@ export function persistedOutput(db, message, knownRun) {
 
 /** Hosted application adapter for Run admission and worker execution. */
 export function createHostedRuntime({ db, config, rooms, messages, models, events, skills, storage, prompt, legacyCount, readRunFile, readWorkVersion,
-  readContextWorks, readTaskMemory, readContextFacts, approvalTools = [], approvalTtlMs = 300_000, toolsForScope = () => [], agentHooks }) {
+  readContextWorks, readTaskMemory, readContextFacts, stageRunArtifact, linkRunArtifact, approvalTools = [], approvalTtlMs = 300_000, toolsForScope = () => [], agentHooks }) {
   if (!Number.isSafeInteger(approvalTtlMs) || approvalTtlMs < 1 || approvalTtlMs > 86_400_000
     || approvalTools.some(tool => tool.definition.risk !== "read" || tool.definition.approvalRequired !== true)) {
     throw new HarnessError("invalid_input");
@@ -151,6 +152,8 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
       try { session = rooms.requireMember(run.input.scope.sessionId, run.actorId); }
       catch (error) { if ([401, 403, 404].includes(error.status)) return null; throw error; }
       const scope = toolScope(session, run.actorId);
+      scope.suggestionVersions = [...(run.input.contextAnchor?.works ?? []).map(work => work.id),
+        ...(run.input.baseVersionId ? [run.input.baseVersionId] : [])];
       const tool = (await scopedTools(scope)).find(item =>
         item.definition.id === call.definition?.id && item.definition.version === call.definition?.version);
       if (!tool || !run.definition.tools.includes(tool.definition.id) || !tool.available(scope)) return null;
@@ -215,7 +218,9 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
       function assertLease() {
         if (!ownsLease(db, runId, heldLease)) throw new HarnessError("conflict");
       }
-      const projectMessage = ({ run, projection }) => transaction(db, () => {
+      const projectMessage = ({ run, projection }) => {
+        let artifactEvent;
+        const final = transaction(db, () => {
         authorize(principal.actorId);
         const record = messages.get(room.id, assistant.id);
         if (!record || record.replyTo !== trigger.id || record.author?.id !== principal.actorId) throw new HarnessError("forbidden");
@@ -230,15 +235,19 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
         inspect(data);
         const committedProposal = latest.checkpoint?.execution?.completion?.proposal;
         if (committedProposal) inspect(committedProposal);
-        const final = messages.finish(room.id, assistant.id, {
+        if (run.status === "COMPLETED") artifactEvent = linkRunArtifact(record, runId, output?.body.text ?? "");
+        const projected = messages.finish(room.id, assistant.id, {
           status: { COMPLETED: "done", FAILED: "failed", CANCELLED: "stopped" }[run.status],
           text: output?.body.text ?? "", reasoning: output?.reasoningSummary ?? "",
           error: run.error ? { code: run.error.code, message: run.error.userMessage } : null,
           stoppedBy: projection.cancelledBy, data: { ...data, ...(committedProposal && run.status === "COMPLETED" && { proposal: committedProposal }) },
         });
         models.settle(assistant.id, run.status === "FAILED" || (run.status === "CANCELLED" && !heldLease));
+        return projected;
+        });
+        if (artifactEvent) events.message(artifactEvent);
         return final;
-      });
+      };
       let sentText = 0, sentReasoning = 0;
       const publish = () => {
         const next = publishing.then(async () => {
@@ -290,13 +299,16 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
       try {
         authorize(principal.actorId, true);
         const agentVersion = restore?.run.agentVersion ?? hostedContextVersion;
+        const roomOperation = !room.private_chat && Boolean(trigger.purpose);
+        const structuredRoom = data.structuredRoom === true;
+        const legacyMarker = settings.groupAi && !roomOperation && !structuredRoom;
         const roomSkillContext = settings.groupAi && agentVersion === 3 ? settings.roomSkillContext : undefined;
         const artifactRoomId = room.private_chat ? rooms.workbenchRoom(room.id, principal.actorId) : room.id;
-        const kind = !room.private_chat ? "room" : artifactRoomId ? "workspace" : "chat";
+        const kind = roomOperation ? "creation" : !room.private_chat ? "room" : artifactRoomId ? "workspace" : "chat";
         const grants = new Set(settings.agent?.permissions ?? builtInAgent(kind).permissions);
         const context = agentVersion >= hostedContextVersion && createHostedRunContext({
           authorize, actorId: principal.actorId, room, trigger, messages, settings, artifactRoomId, readContextWorks, readRunFile,
-          readTaskMemory, readContextFacts, readWorkVersion,
+          readTaskMemory, readContextFacts, readWorkVersion, structuredRoom,
         });
         const finalizing = restore?.action === "finalize";
         const connectionRevision = context && !finalizing && createHmac("sha256", config.secret)
@@ -321,9 +333,11 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
             slug, name: skill.name, description: skill.description, body: skill.body,
           }]));
         const hasSkillReferences = skillSelection !== "none" && [...selectedSkills.values()].some(skill => Object.keys(skill.references ?? {}).length);
-        const modelCalls = hasSkillReferences && skillSelection === "auto" ? 3 : 2;
+        const modelCalls = roomOperation ? 1 : hasSkillReferences && skillSelection === "auto" ? 3 : 2;
         const attachmentIds = room.private_chat && (anchor?.vision ?? settings.vision) ? trigger.attachments.map(file => file.id) : [];
         const grantScope = toolScope(room, principal.actorId);
+        const referenceId = restore?.run.input.baseVersionId ?? base?.versionId;
+        if (artifactRoomId) grantScope.suggestionVersions = [...works.map(work => work.id), ...(referenceId ? [referenceId] : [])];
         const candidates = finalizing || !grants.has("integrations") ? [] : await scopedTools(grantScope);
         const scopedApprovalTools = restore ? candidates.filter(tool => restore.run.definition.tools.includes(tool.definition.id)) : candidates;
         const model = (context && restore?.run.definition.model) || { connectionId: settings.groupAi ? "hosted-room" : "hosted-personal", modelId: settings.chatModel,
@@ -340,7 +354,7 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
             ...(room.private_chat && grants.has("input") ? [inputToolId] : []),
             ...(hasSkillReferences ? [READ_SKILL_REFERENCE_ID] : []),
             ...(attachmentIds.length && grants.has("resources") ? [attachmentTool.id] : []),
-            ...(artifactRoomId && grants.has("resources") && (room.private_chat || works.length) ? [artifactTool.id] : []),
+            ...(artifactRoomId && (grants.has("resources") || kind === "creation") && (room.private_chat || works.length) ? [artifactTool.id] : []),
             ...scopedApprovalTools.map(tool => tool.definition.id),
           ], skills: [...selectedSkills.keys()], ...(settings.skillCatalog && {
             skillRevisions: Object.fromEntries([...selectedSkills].map(([slug, skill]) => [slug, skill.revision])),
@@ -348,7 +362,8 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
         const manager = createRunManager({ runs: repo.runs, authorize: permit, readDefinition: async () => definition });
         const scope = room.private_chat ? { sessionId: room.id, visibility: "private" }
           : { sessionId: room.id, roomId: room.id, visibility: "room", roomContextRevision: anchor?.roomRevision ?? assembledRoom.seq };
-        const run = restore?.run ?? await manager.submit({ definition, ...(retryOfRunId && { retryOfRunId }), trigger: { kind: settings.groupAi ? "room-mention" : "chat", messageId: trigger.id },
+        const run = restore?.run ?? await manager.submit({ definition, ...(retryOfRunId && { retryOfRunId }),
+          trigger: { kind: roomOperation ? "room-operation" : settings.groupAi ? "room-mention" : "chat", messageId: trigger.id },
           input: { clientRequestId: assistant.id, scope, ...(anchor && { contextAnchor: anchor }),
             ...(base && { artifactId: base.artifactId, baseVersionId: base.versionId }), message: { text: trigger.text,
             parts: [...(trigger.text ? [{ type: "text", text: trigger.text }] : []),
@@ -361,8 +376,19 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
         } });
         const reader = createCommittedReader({ ...repo, authorize: async identity => { authorize(identity.actorId); } });
         adapter = createHostedRunAdapter({ reader, runId, messageId: assistant.id, projectMessage });
-        const runs = { ...repo.runs, commit: async (...args) => {
-          const saved = await repo.runs.commit(...args);
+        const runs = { ...repo.runs, commit: async (run, version, events, checkpoint, entities) => {
+          if (run.status === "COMPLETED" && assistant.data?.artifactOutput === true) {
+            try {
+              assertLease();
+              await stageRunArtifact(assistant, runId, checkpoint.messages[0].text);
+              assertLease();
+            } catch (error) {
+              if (error.code === "artifact_unavailable") throw new HarnessError("storage_busy");
+              if ([403, 404].includes(error.status)) throw new HarnessError("forbidden");
+              throw error;
+            }
+          }
+          const saved = await repo.runs.commit(run, version, events, checkpoint, entities);
           await publish();
           return saved;
         } };
@@ -382,7 +408,7 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
             if (settings.usage && !db.prepare("SELECT 1 FROM ai_pending_usage WHERE message_id=?").get(assistant.id)) throw new HarnessError("budget_exceeded");
             return { modelCalls, outputTokens: 200_000 };
           },
-          limits: { maxSteps: modelCalls, maxOutputChars: settings.groupAi ? 30_000 : 100_000,
+          limits: { maxSteps: modelCalls, maxOutputChars: settings.groupAi || roomOperation ? 30_000 : 100_000,
             maxOutputTokens: (context ? model.maxOutputTokens : settings.maxOutputTokens) ?? 4096 },
           execute: async function* (current, controls) {
             let outputMarked = false;
@@ -511,7 +537,20 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
                 ...scopedApprovalTools.flatMap(tool => tool.definition.permissions),
               ]),
               restore: restore?.checkpoint, boundary: (phase, loop, update) => controls.boundary(phase, contextVersion, loop, update),
-              onComplete: loop => { completedLoop = loop; },
+              onComplete: loop => {
+                completedLoop = loop;
+                if (!structuredRoom) return;
+                const suggestions = loop.tools.filter(tool => "name" in tool && tool.name === roomSuggestionName
+                  && tool.status === "completed" && !tool.errorCode);
+                if (suggestions.length > 1) throw new HarnessError("model_error");
+                if (suggestions.length) {
+                  const action = roomSuggestionInput.parse(suggestions[0].args);
+                  const baseTitle = action.baseId && (proposedWorks.find(work => work.id === action.baseId)?.title
+                    ?? readWorkVersion(artifactRoomId, principal.actorId, action.baseId).title);
+                  proposal = { ...action, ...(baseTitle && { baseTitle }) };
+                  inspect(proposal);
+                }
+              },
               authorize: async (action, { slug }) => {
                 authorize(principal.actorId, true);
                 const disabledNow = settings.groupAi ? models.roomAgent.get().disabledSkills : JSON.parse(readUser.get(principal.actorId).disabled_skills);
@@ -526,9 +565,9 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
               if (chunk.type === "text-delta") { markOutput(); job.metrics.text(); }
               if (chunk.type === "usage") job.metrics.usage(chunk.usage);
               if (chunk.type === "usage" && chunk.usage.reasoningTokens !== undefined) data.reasoningTokens = chunk.usage.reasoningTokens;
-              if (!settings.groupAi || chunk.type !== "text-delta") {
+              if (!legacyMarker || chunk.type !== "text-delta") {
                 if (chunk.type === "finish") {
-                  if (settings.groupAi && !marked && tail) yield { type: "text-delta", text: tail };
+                  if (legacyMarker && !marked && tail) yield { type: "text-delta", text: tail };
                   if (marked) {
                     try {
                       const parsed = proposalSchema.safeParse(JSON.parse(tail));
@@ -612,6 +651,7 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
           if (heldLease && !ownsLease(db, runId, heldLease)) return;
           data.executionMetrics = job.metrics.finish();
           const saved = persistedOutput(db, current);
+          let artifactEvent;
           const final = transaction(db, () => {
             if (heldLease) assertLease();
             const status = saved?.run?.status;
@@ -619,6 +659,9 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
             const cancelledBy = status === "CANCELLED" && db.prepare(`SELECT json_extract(data,'$.payload.cancelledBy') AS actor
               FROM agent_events WHERE run_id=? AND type IN ('run.cancelling','run.cancelled')
               AND json_extract(data,'$.payload.cancelledBy') IS NOT NULL ORDER BY seq DESC LIMIT 1`).get(saved.run.id)?.actor;
+            const record = messages.get(room.id, assistant.id);
+            if (record.status !== "streaming") return record;
+            if (status === "COMPLETED") artifactEvent = linkRunArtifact(record, saved.run.id, saved.text);
             const result = messages.finish(room.id, assistant.id, { text: saved?.text ?? "", reasoning: saved?.reasoning ?? "",
               status: status === "COMPLETED" ? "done" : status === "CANCELLED" ? "stopped" : "failed",
               stoppedBy: cancelledBy || null,
@@ -627,6 +670,7 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
             models.settle(assistant.id, !["COMPLETED", "CANCELLED"].includes(status));
             return result;
           });
+          if (artifactEvent) events.message(artifactEvent);
           events.message(final);
         }
         console.error(`Hosted Runtime 未完成：${error.code}`);

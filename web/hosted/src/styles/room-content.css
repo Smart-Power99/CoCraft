@@ -40,6 +40,7 @@
 .room-content-form .input { width: 100%; min-width: 0; }
 .room-content-form select { font: inherit; }
 .room-content-form textarea { resize: vertical; }
+.room-progress-list .notes-confirmed-item__meta { display: block; }
 .chat-original { white-space: pre-wrap; }
 
 .room-content-dialog--work.room-content-dialog--comparing {
@@ -166,3 +167,7 @@
 
 .work-favorites-list li > :first-child { min-width: 0; }
 .work-favorites-list li > button { flex: none; }
+
+.work-title-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px 12px; }
+.room-content-dialog .work-title-heading h3 { min-width: 0; overflow-wrap: anywhere; }
+.work-title-form { margin-bottom: 12px; }
