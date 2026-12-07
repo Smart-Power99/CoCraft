@@ -316,7 +316,7 @@ test("个人对话隔离，聊天笔记和作品操作复用身份、权限与�
   assert.equal(revision.operation.sourceId, source.id);
   assert.deepEqual(revision.input, { request: source.text, source: source.text, version: "# 原稿" });
   const workPath = room + "/works/" + revision.operation.resultId;
-  const { versions, author, origin, createdAt, autoUndo, ...work } = (await get(workPath, viewer)).data;
+  const { versions, author, origin, createdAt, autoUndo, headId, staleBase, ...work } = (await get(workPath, viewer)).data;
   assert.deepEqual(work, {
     id: revision.operation.resultId, title: "蓝色封面", text: "# 蓝色封面", baseId: first.resultId, adopted: false,
   });
@@ -330,8 +330,8 @@ test("个人对话隔离，聊天笔记和作品操作复用身份、权限与�
   assert.equal(failed.status, "failed");
   assert.match(failed.error, /HTTP 401/);
   expectError(await post(room + "/confirmations", { messageId: revision.operation.resultId }, viewer), 403, "forbidden");
-  assert.equal((await post(room + "/confirmations", { messageId: first.resultId })).status, 204);
-  assert.equal((await post(room + "/confirmations", { messageId: revision.operation.resultId })).status, 204);
+  assert.equal((await post(room + "/confirmations", { messageId: first.resultId, expectedHeadVersionId: null, clientId: "adopt-generated-root" })).status, 204);
+  assert.equal((await post(room + "/confirmations", { messageId: revision.operation.resultId, expectedHeadVersionId: first.resultId, clientId: "adopt-generated-revision" })).status, 204);
   const adoption = await waitFor(stream, frame => frame.event === "message"
     && frame.data.event === "work.adopted" && frame.data.replyTo === revision.operation.resultId);
   assert.equal(adoption.data.text, "小林 采用了「蓝色封面」");
@@ -400,7 +400,7 @@ test("工作台隔离个人对话，提交后舞台保留采用版和更新提�
   const replay = await post(room + "/works", first);
   assert.equal(replay.status, 200);
   assert.equal(replay.data.id, firstId);
-  assert.equal((await post(room + "/confirmations", { messageId: firstId })).status, 204);
+  assert.equal((await post(room + "/confirmations", { messageId: firstId, expectedHeadVersionId: null, clientId: "adopt-manual-root" })).status, 204);
   const second = await writeDraft("private-update", "# 野餐日程\n\n16:00 草坪集合");
   const proposal = await post(room + "/works", { draftId: second, baseId: firstId, clientId: "publish-next" });
   assert.equal(proposal.status, 201);

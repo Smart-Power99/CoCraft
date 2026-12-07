@@ -6,6 +6,8 @@ import { test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 import { createInvite, createRoom, expectError, hosted, register } from "./hosted-helpers.mjs";
 
+import { fakeUpstream } from "./hosted-upstream.mjs";
+
 const fixture = name => readFile(new URL(`./fixtures/hosted-images/${name}`, import.meta.url));
 
 async function upload(app, room, member, bytes, type = "image/png", extraHeaders = {}) {
@@ -196,4 +198,54 @@ test("后台清理删除过期未发图片的存储对象和记录，保留未�
   expectError(await app.call(old.url, "GET", undefined, owner.cookie), 404, "not_found");
   assert.equal((await app.call(recent.url, "GET", undefined, owner.cookie)).status, 200);
   assert.equal((await app.call(sent.url, "GET", undefined, owner.cookie)).status, 200);
+});
+
+test("候选固定正文和所选配图，房间图片授权与私人附件独立", async t => {
+  const upstream = await fakeUpstream(t);
+  const app = await hosted(t, { ...upstream.env, HARNESS_ENABLED: '1', COCRAFT_DEFAULT_VISION: '1' });
+  await app.start();
+  const owner = await app.setup();
+  const room = await createRoom(app, owner);
+  const peer = await register(app, await createInvite(app, room, owner), '候选读者');
+  const bench = (await app.call(room + '/workbench', 'POST', {}, owner.cookie)).data.chat;
+  const privateRoom = '/api/rooms/' + bench.id;
+  const bytes = await fixture('picture.png');
+  const files = [];
+  for (let i = 0; i < 3; i++) {
+    const uploaded = await upload(app, privateRoom, owner, bytes);
+    assert.equal(uploaded.status, 201, JSON.stringify(uploaded.data));
+    files.push(uploaded.data.file);
+  }
+  const sent = await app.call(privateRoom + '/messages', 'POST', { clientId: 'private-image-message', text: '私人备注',
+    attachments: files.slice(0, 2).map(f => f.id) }, owner.cookie);
+  assert.equal(sent.status, 201, JSON.stringify(sent.data));
+  const reply = await upstream.next(); reply.write('收到。'); reply.done();
+  const publish = body => app.call(room + '/works', 'POST', body, owner.cookie);
+  const snapshot = { clientId: 'share-image-snapshot', text: '候选正文', imageIds: [files[0].id] };
+  const before = (await app.call(room, 'GET', undefined, peer.cookie)).data.rev;
+  const foreign = (await upload(app, room, peer, bytes)).data.file;
+  for (const invalid of [files[2], foreign]) {
+    expectError(await publish({ ...snapshot, imageIds: [files[0].id, invalid.id] }), 400, 'invalid_input');
+  }
+  assert.equal((await app.call(room, 'GET', undefined, peer.cookie)).data.rev, before);
+  const result = await publish(snapshot);
+  assert.equal(result.status, 201);
+  assert.deepEqual((await publish(snapshot)).data, result.data);
+  expectError(await publish({ ...snapshot, imageIds: [files[1].id] }), 400, 'invalid_input');
+  const versionPath = room + '/works/' + result.data.id;
+  const fixed = (await app.call(versionPath, 'GET', undefined, peer.cookie)).data;
+  assert.equal(fixed.attachments.length, 1);
+  const [image] = fixed.attachments;
+  assert.notEqual(image.id, files[0].id);
+  assert.doesNotMatch(JSON.stringify(fixed), /私人备注/);
+  assert.equal((await app.call(room + '/workbench/draft', 'PUT', { text: '之后的编辑', baseId: null, revision: 0 }, owner.cookie)).status, 200);
+  await app.stop(); await app.start();
+  assert.deepEqual((await app.call(versionPath, 'GET', undefined, peer.cookie)).data, fixed);
+  for (const file of files) expectError(await app.call(file.url, 'GET', undefined, peer.cookie), 404, 'not_found');
+  const response = await fetch(app.address + image.url, { headers: { Cookie: peer.cookie } });
+  assert.equal(response.status, 200);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
+  expectError(await app.call(image.url), 401, 'unauthenticated');
+  await app.call(`${room}/members/${peer.data.me.id}`, 'DELETE', {}, owner.cookie);
+  expectError(await app.call(image.url, 'GET', undefined, peer.cookie, { 'If-None-Match': response.headers.get('etag') }), 403, 'not_member');
 });

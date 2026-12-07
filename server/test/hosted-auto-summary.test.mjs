@@ -257,10 +257,11 @@ test("AI 总结推送阶段和稳定的流式预览，先落版本与时间线�
 
   const undo = user => call(app, room, user, "/auto/undo", "POST", { versionId: version.id });
   expectError(await undo(viewer), 403, "forbidden");
-  assert.equal((await undo(editor)).status, 204);
+  expectError(await undo(editor), 403, "forbidden");
+  assert.equal((await undo(owner)).status, 204);
   const undone = (await through(stream, frame => frame.data?.event === "work.auto.undone")).at(-1).data;
   assert.equal(undone.replyTo, version.id);
-  assert.equal(undone.text, "阿周 撤回了 AI 总结的「上海行程」");
+  assert.equal(undone.text, `${owner.data.me.name} 撤回了 AI 总结的「上海行程」`);
   assert.equal((await call(app, room, viewer, "/works/" + version.id)).data.adopted, false);
   const stale = await undo(owner);
   expectError(stale, 409, "conflict");
@@ -275,8 +276,8 @@ test("总结期间采用了人工新版，补丁在人工版上重应用并可�
     assert.equal(result.status, 201, JSON.stringify(result.data));
     return result.data.id;
   };
-  const adopt = async messageId => {
-    assert.equal((await call(app, room, owner, "/confirmations", "POST", { messageId })).status, 204);
+  const adopt = async (messageId, expectedHead = null, replaceStale = false) => {
+    assert.equal((await call(app, room, owner, "/confirmations", "POST", { messageId, expectedHeadVersionId: expectedHead, replaceStale, clientId: `adopt-${messageId}` })).status, 204);
   };
   assert.equal((await call(app, room, owner, "/workbench", "POST", {})).status, 200);
   const baseId = await publish("base-work", "# 原稿\n\n地点在上海\n\n集合待定\n\n原来的预算\n\n带身份证");
@@ -289,7 +290,7 @@ test("总结期间采用了人工新版，补丁在人工版上重应用并可�
   assert.equal(base.title, "原稿");
   const manualText = "# 人工行程\n\n地点在苏州\n\n集合待定\n\n预算每人九百元\n\n带身份证\n\n自备水";
   const manualId = await publish("manual-work", manualText, baseId);
-  await adopt(manualId);
+  await adopt(manualId, baseId);
   request.tools(["submit", { title: "AI 行程", summary: "补充出行安排", ops: [
     { op: "replace", id: place.id, text: "带公交卡" },
     { op: "replace", id: time.id, text: "早上 9 点集合" },
@@ -313,11 +314,11 @@ test("总结期间采用了人工新版，补丁在人工版上重应用并可�
   assert.equal(version.text, manualText.replace("集合待定", "早上 9 点集合") + "\n\n带公交卡");
 
   const otherId = await publish("later-work", "# 人工行程\n\n改到下午集合", versionId);
-  await adopt(otherId);
+  await adopt(otherId, versionId);
   const undo = () => call(app, room, owner, "/auto/undo", "POST", { versionId });
   expectError(await undo(), 409, "conflict");
   assert.equal((await call(app, room, owner, "/works/" + otherId)).data.adopted, true);
-  await adopt(versionId);
+  await adopt(versionId, otherId, true);
   assert.equal((await undo()).status, 204);
   assert.equal((await call(app, room, owner, "/works/" + versionId)).data.adopted, false);
   assert.equal((await call(app, room, owner, "/works/" + manualId)).data.adopted, true);

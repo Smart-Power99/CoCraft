@@ -54,7 +54,7 @@ test("M0-26 非空Hosted副本升级、业务/图片/Harness备份恢复与禁�
   const originalWork = await app.call(room + "/works", "POST", { clientId: "recovery-work", text: "# 恢复作品\n\n共同成果" }, owner.cookie);
   assert.equal(originalWork.status, 201);
   const versionId = originalWork.data.id;
-  assert.equal((await adopt(app, room, owner, versionId)).status, 204);
+  assert.equal((await app.call(room + "/confirmations", "POST", { messageId: versionId, expectedHeadVersionId: null, clientId: "recovery-adopt-root" }, owner.cookie)).status, 204);
   const bytes = await readFile(new URL("./fixtures/hosted-images/picture.png", import.meta.url));
   const upload = await fetch(app.address + room + "/uploads", { method: "POST", body: bytes,
     headers: { Origin: app.address, Cookie: owner.cookie, "Content-Type": "image/png" }, signal: AbortSignal.timeout(5000) });

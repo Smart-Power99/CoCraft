@@ -1181,6 +1181,7 @@ export function useRoom(roomId: string) {
       attachments: PendingAttachment[] = [],
       handoffOnPreconditionError = false,
       baseVersionId?: string,
+      quotedVersionId?: string,
     ): Promise<SendResult> => {
       const targetRoomId = roomId;
       const attachmentIds = attachments.map((item) => item.id);
@@ -1194,6 +1195,7 @@ export function useRoom(roomId: string) {
           reasoningEffort,
           parentId,
           baseVersionId,
+          quotedVersionId,
         };
         const res = runApiRef.current && (roomRef.current?.privateChat ||
           aiMention.test(text))
@@ -1302,6 +1304,7 @@ export function useRoom(roomId: string) {
       reasoningEffort?: ReasoningEffort,
       attachments: PendingAttachment[] = [],
       baseVersionId?: string,
+      quotedVersionId?: string,
     ): Promise<SendResult> => {
       const clientId = generateClientId();
       const parentId = modelBranchRef.current === undefined ? undefined : messages.at(-1)?.id ?? null;
@@ -1317,11 +1320,12 @@ export function useRoom(roomId: string) {
         reasoningEffort,
         parentId,
         baseVersionId,
+        quotedVersionId,
         createdAt: new Date().toISOString(),
         state: "sending",
       };
       setPendingMessages((prev) => [...prev, pending]);
-      return submitMessageWithClientId(clientId, text, askAi, skill, reasoningEffort, parentId, attachments, false, baseVersionId);
+      return submitMessageWithClientId(clientId, text, askAi, skill, reasoningEffort, parentId, attachments, false, baseVersionId, quotedVersionId);
     },
     [messages, submitMessageWithClientId],
   );
@@ -1343,6 +1347,7 @@ export function useRoom(roomId: string) {
         target.attachments,
         false,
         target.baseVersionId,
+        target.quotedVersionId,
       );
     },
     [pendingMessages, submitMessageWithClientId],

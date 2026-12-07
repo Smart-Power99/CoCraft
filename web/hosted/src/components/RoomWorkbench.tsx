@@ -5,6 +5,7 @@ import { generateClientId } from "../lib/id";
 import { formatErrorMessage } from "../lib/validation";
 import { useRoom } from "../state/useRoom";
 import { useApp } from "../state/AppContext";
+import { Dialog } from "./RoomDialog";
 import { Composer } from "./Composer";
 import { WorkPreview } from "./WorkPreview";
 import { Timeline } from "./Timeline";
@@ -94,6 +95,7 @@ function WorkbenchThread({ initialDraft, chatId, roomId, me, skills, isDesktop, 
   const nearBottom = useRef(true);
   const [replyError, setReplyError] = useState("");
   const [baseId, setBaseId] = useState(initialDraft ? initialDraft.baseId ?? "" : seed?.id ?? "");
+  const [comparisonId, setComparisonId] = useState(baseId);
   const [base, setBase] = useState<RoomWork | null>(initialDraft ? null : seed);
   const [baseError, setBaseError] = useState("");
   const [compare, setCompare] = useState(isDesktop && Boolean(initialDraft?.baseId || seed));
@@ -104,6 +106,7 @@ function WorkbenchThread({ initialDraft, chatId, roomId, me, skills, isDesktop, 
   const [saved, setSaved] = useState(initialDraft);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
+  const [share, setShare] = useState<{ text: string; baseId?: string; draftId?: string; imageIds: string[] } | null>(null);
   const [sourceDraftId, setSourceDraftId] = useState<string>();
   const [publishing, setPublishing] = useState(false);
   const [published, setPublished] = useState("");
@@ -127,7 +130,7 @@ function WorkbenchThread({ initialDraft, chatId, roomId, me, skills, isDesktop, 
     }
   }
   const selectedBase = base?.id === baseId ? base : null;
-  const currentPublished = published === JSON.stringify([baseId || undefined, text]);
+  const currentPublished = published === JSON.stringify([baseId || undefined, text.trim()]);
   const contextRunId = chat.activeRuns.at(-1)?.runId ?? draft?.data?.runId;
   const adopted = base?.rootId && works.find(work => work.rootId === base.rootId && work.adopted);
   const staleBase = base?.id === baseId && (base.staleBase || (base.adopted && adopted && adopted.id !== baseId));
@@ -146,9 +149,9 @@ function WorkbenchThread({ initialDraft, chatId, roomId, me, skills, isDesktop, 
     if (!seed || seenSeed.current === seed) return;
     setMobilePane("draft");
     seenSeed.current = seed;
-    if (manualText !== undefined && manualText !== seed.text) setPendingSeed(seed);
+    if (text && (text !== seed.text || baseId !== seed.id)) setPendingSeed(seed);
     else loadSeed(seed);
-  }, [seed, manualText]);
+  }, [seed, text, baseId]);
 
   useEffect(() => {
     if (!baseId) return;
@@ -165,6 +168,7 @@ function WorkbenchThread({ initialDraft, chatId, roomId, me, skills, isDesktop, 
     setSourceDraftId(undefined);
     setBase(work);
     setBaseId(work.id);
+    setComparisonId(work.id);
     setEditing(true);
     setCompare(isDesktop);
     setMobilePane("draft");
@@ -172,19 +176,32 @@ function WorkbenchThread({ initialDraft, chatId, roomId, me, skills, isDesktop, 
     setPublishError("");
   }
 
+  function startBlank() {
+    if (text && !window.confirm("从空白开始？当前草稿将在下次保存时被替换。")) return;
+    setManualText("");
+    setSourceDraftId(undefined);
+    setBaseId("");
+    setBase(null);
+    setComparisonId("");
+    setCompare(false);
+    setPendingSeed(null);
+    setEditing(true);
+    setSaveError("");
+    setPublishError("");
+    setPublished("");
+    request.current = null;
+  }
+
   async function publish() {
-    if (!text.trim() || !canWrite || publishing || (baseId && !selectedBase)) return;
-    const target = baseId || undefined;
-    const draftId = manualText === undefined ? draft?.id : sourceDraftId;
-    const key = JSON.stringify([target, text]);
-    if (published === key) return;
+    if (!share || !canWrite || publishing) return;
+    const key = JSON.stringify(share);
     request.current = request.current?.key === key ? request.current : { key, clientId: generateClientId() };
     setPublishing(true);
     setPublishError("");
     try {
-      await api.submitWorkbenchDraft(roomId, { text, clientId: request.current.clientId,
-        ...(draftId && { draftId }), ...(target ? { baseId: target } : {}) });
-      setPublished(key);
+      await api.submitWorkbenchDraft(roomId, { ...share, clientId: request.current.clientId });
+      setPublished(JSON.stringify([share.baseId, share.text]));
+      setShare(null);
       onPublished();
     } catch (cause) {
       setPublishError(formatErrorMessage(cause));
@@ -258,6 +275,8 @@ function WorkbenchThread({ initialDraft, chatId, roomId, me, skills, isDesktop, 
       <div className="studio-draft__head">
         {isDesktop && <h3>我的草稿</h3>}
         <div className="studio-draft-actions">
+          {(text || baseId) && <button type="button" className="btn-link btn-link--compact"
+            disabled={saving || publishing} onClick={startBlank}>从空白开始</button>}
           {draft && manualText !== undefined && <button type="button" className="btn btn--secondary btn--compact"
             onClick={() => {
               if (manualText !== draft.text && !window.confirm("用最新 Agent 回复替换当前草稿？")) return;
@@ -272,8 +291,11 @@ function WorkbenchThread({ initialDraft, chatId, roomId, me, skills, isDesktop, 
             disabled={saving || isSaved || (!text && !saved)} onClick={() => void save()}>
             {saving ? "保存中…" : isSaved ? "草稿已保存" : "保存草稿"}</button>}
           {canWrite && <button type="button" className="btn btn--primary btn--compact"
-            disabled={publishing || !text.trim() || currentPublished || Boolean(baseId && !selectedBase)}
-            onClick={() => void publish()}>{publishing ? "分享中…" : managedTools ? "贡献到房间" : "分享为候选"}</button>}
+            disabled={publishing || !text.trim() || Boolean(baseId && !selectedBase)}
+            onClick={() => {
+              setPublishError("");
+              setShare({ text: text.trim(), baseId: baseId || undefined, draftId: manualText === undefined ? draft?.id : sourceDraftId, imageIds: [] });
+            }}>分享为候选</button>}
         </div>
       </div>
       {(staleBase || contextNotice) && <p className="status-banner status-banner--warn" role="status">
@@ -289,18 +311,21 @@ function WorkbenchThread({ initialDraft, chatId, roomId, me, skills, isDesktop, 
         }}>载入副本</button>
       </div>}
       {compare && <div className="studio-version-tools">
-        <select className="input" aria-label="选择对照版本" value={baseId} disabled={publishing}
-          onChange={event => { setBaseId(event.target.value); setPublishError(""); }}>
+        <select className="input" aria-label="选择对照版本" value={comparisonId}
+          onChange={event => setComparisonId(event.target.value)}>
           <option value="">选择作品版本</option>
           {baseId && !works.some(work => work.id === baseId) && <option value={baseId}>{base?.title ?? "已选版本"}</option>}
           {works.map(work => <option key={work.id} value={work.id}>{work.title} · {work.adopted ? "已采用" : "待采用"}</option>)}
+          {comparisonId && comparisonId !== baseId && !works.some(work => work.id === comparisonId) &&
+            <option value={comparisonId}>已选对照版本</option>}
         </select>
       </div>}
-      <div className={`studio-draft__sheets${compare && baseId ? " is-comparing" : ""}`}>
-        {compare && baseId && <div className="studio-draft__sheet">
+      <div className={`studio-draft__sheets${compare && comparisonId ? " is-comparing" : ""}`}>
+        {compare && comparisonId && <div className="studio-draft__sheet">
           <h4>房间版本</h4>
-          {baseError ? <p className="room-create__err" role="alert">{baseError}</p> :
-            selectedBase ? <WorkPreview text={selectedBase.text} /> : <p role="status">读取版本…</p>}
+          {comparisonId !== baseId ? <ComparisonPreview key={comparisonId} roomId={roomId} id={comparisonId} /> :
+            baseError ? <p className="room-create__err" role="alert">{baseError}</p> :
+            base?.id === baseId ? <WorkPreview text={base.text} /> : <p role="status">读取版本…</p>}
         </div>}
         <div className={`studio-draft__sheet${editing ? " is-editing" : ""}`}>
           {editing ? <textarea aria-label="编辑私人草稿" className="input studio-work-editor"
@@ -315,10 +340,41 @@ function WorkbenchThread({ initialDraft, chatId, roomId, me, skills, isDesktop, 
       </div>
       <span className="sr-only" role="status">{isSaved ? "私人草稿已保存" : ""}</span>
       {saveError && <p className="room-create__err" role="alert">{saveError}</p>}
-      {(publishError || currentPublished) && <div className="studio-draft__footer">
-        {publishError ? <p className="room-create__err" role="alert">{publishError}</p> :
-          <p role="status">已分享，等待采用</p>}
+      {currentPublished && <div className="studio-draft__footer">
+        <p role="status">已分享，等待采用</p>
       </div>}
+      {share && <Dialog title="分享候选" onClose={() => { if (!publishing) { setShare(null); setPublishError(""); } }}>
+        <p>房间成员将看到以下正文和勾选的图片。请检查网页源码、链接和图片里的私人信息。</p>
+        <pre className="candidate-source">{share.text}</pre>
+        {chat.messages.some(message => message.attachments.length) && <fieldset className="candidate-images" disabled={publishing}>
+          <legend>随候选分享的图片（最多 9 张）</legend>
+          {chat.messages.flatMap(message => message.attachments).map((file, index) => <label key={file.id}>
+            <input type="checkbox" checked={share.imageIds.includes(file.id)} aria-label={`分享配图 ${index + 1}`}
+              disabled={!share.imageIds.includes(file.id) && share.imageIds.length >= 9}
+              onChange={event => setShare({ ...share, imageIds: event.target.checked ? [...share.imageIds, file.id] : share.imageIds.filter(id => id !== file.id) })} />
+            <img loading="lazy" src={file.url} alt={`配图 ${index + 1}`} />
+          </label>)}
+        </fieldset>}
+        {publishError && <p role="alert" className="room-create__err">{publishError}</p>}
+        <div className="room-content-dialog__actions">
+          <button type="button" className="btn btn--secondary btn--compact" disabled={publishing} onClick={() => { setShare(null); setPublishError(""); }}>返回编辑</button>
+          <button type="button" className="btn btn--primary btn--compact" disabled={publishing} onClick={() => void publish()}>{publishing ? "分享中…" : "确认分享"}</button>
+        </div>
+      </Dialog>}
     </section>
   </div></>;
+}
+
+function ComparisonPreview({ roomId, id }: { roomId: string; id: string }) {
+  const [work, setWork] = useState<RoomWork>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    api.getWork(roomId, id, controller.signal)
+      .then(result => { if (!controller.signal.aborted) setWork(result); })
+      .catch(cause => { if (!controller.signal.aborted) setError(formatErrorMessage(cause)); });
+    return () => controller.abort();
+  }, [roomId, id]);
+  if (error) return <p className="room-create__err" role="alert">{error}</p>;
+  return work ? <WorkPreview text={work.text} /> : <p role="status">读取版本…</p>;
 }

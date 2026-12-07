@@ -76,8 +76,10 @@ test("取消采用只移除当前采用版，旧采用版不恢复且导出只�
   const chat = await call("/messages", "POST", { clientId: "keep-note", text: "九点集合" });
   assert.equal(chat.status, 201);
   const noteId = chat.data.message.id;
-  for (const messageId of [noteId, firstId, nextId]) {
-    assert.equal((await call("/confirmations", "POST", { messageId })).status, 204);
+  for (const [messageId, expectedHead] of [[noteId, undefined], [firstId, null], [nextId, firstId]]) {
+    assert.equal((await call("/confirmations", "POST", { messageId,
+      ...(expectedHead !== undefined && { expectedHeadVersionId: expectedHead, clientId: `adopt-${messageId}` }),
+    })).status, 204);
   }
 
   const { rev } = (await call()).data;
@@ -154,11 +156,11 @@ test("舞台返回采用版全文与元数据，并保留同根的最新待采�
   const firstId = await publish("stage-first", text);
   await publish("stage-middle", "# 旧提案\n\n旧方案", firstId);
   const newestId = await publish("stage-newest", "# 更新提案\n\n新方案", firstId);
-  const adopt = async (messageId, user) => {
-    assert.equal((await call("/confirmations", "POST", { messageId }, user)).status, 204);
+  const adopt = async (messageId, expectedHead) => {
+    assert.equal((await call("/confirmations", "POST", { messageId, expectedHeadVersionId: expectedHead, clientId: `adopt-${messageId}` })).status, 204);
   };
 
-  await adopt(firstId, editor);
+  await adopt(firstId, null);
   const { confirmed: [confirmation] } = (await call("/notes")).data;
   const result = await call("/stage");
   assert.equal(result.status, 200);
@@ -176,7 +178,7 @@ test("舞台返回采用版全文与元数据，并保留同根的最新待采�
   assert.equal(first.author, "房主");
   assert.equal(first.origin, "manual");
   assert.equal(first.adopted, true);
-  assert.equal(confirmation.confirmedBy, "阿王");
+  assert.equal(confirmation.confirmedBy, "房主");
   assert.equal(first.adoptedBy, confirmation.confirmedBy);
   assert.equal(first.adoptedAt, confirmation.confirmedAt);
   assert.equal(first.versionCount, 3);
@@ -184,7 +186,7 @@ test("舞台返回采用版全文与元数据，并保留同根的最新待采�
     id: newestId, rootId: firstId, title: "更新提案", author: "房主", origin: "manual", adopted: false,
     preview: "新方案", createdAt: new Date(newest.createdAt).toISOString(), adoptedAt: null, adoptedBy: null, versionCount: 3,
   });
-  await adopt(newestId, owner);
+  await adopt(newestId, firstId);
   assert.deepEqual((await call("/stage")).data.works.map(item => [item.id, item.adopted]), [[newestId, true]]);
 });
 
@@ -237,11 +239,11 @@ test("作品详情包含同根各分支，且只有当前采用的 AI 总结版�
     return result.data;
   };
   assert.equal((await readWork(auto.id)).autoUndo, false);
-  assert.equal((await call("/confirmations", "POST", { messageId: auto.id })).status, 204);
+  assert.equal((await call("/confirmations", "POST", { messageId: auto.id, expectedHeadVersionId: null, replaceStale: true, clientId: "adopt-fixture-auto" })).status, 204);
   const autoDetails = await readWork(auto.id);
   assert.deepEqual(autoDetails, {
     id: auto.id, title: "野餐", text: auto.text, baseId: root.id, origin: "auto", author: "CoCraft AI",
-    createdAt: auto.createdAt, adopted: true, autoUndo: true,
+    createdAt: auto.createdAt, adopted: true, autoUndo: true, headId: auto.id,
     versions: [
       { id: auto.id, createdAt: auto.createdAt, origin: "auto", author: "CoCraft AI", adopted: true },
       { id: manual.id, createdAt: manual.createdAt, origin: "manual", author: "房主", adopted: false },
@@ -257,10 +259,56 @@ test("作品详情包含同根各分支，且只有当前采用的 AI 总结版�
   assert.equal(current.adoptedBy, "房主");
   assert.equal(current.versionCount, 3);
 
-  assert.equal((await call("/confirmations", "POST", { messageId: manual.id })).status, 204);
+  assert.equal((await call("/confirmations", "POST", { messageId: manual.id, expectedHeadVersionId: auto.id, replaceStale: true, clientId: "adopt-fixture-manual" })).status, 204);
   assert.equal((await readWork(auto.id)).autoUndo, false);
   const manualDetails = await readWork(manual.id);
   assert.equal(manualDetails.adopted, true);
   assert.equal(manualDetails.autoUndo, false);
   assert.deepEqual(manualDetails.versions.map(version => version.adopted), [false, true, false]);
+});
+
+test("候选列表保留历史采用、并行待审和固定版本；房主审阅，提交者撤回", async t => {
+  const { app, owner, room, call } = await contentRoom(t);
+  const editor = await register(app, await createInvite(app, room, owner), "提交者");
+  const viewer = await register(app, await createInvite(app, room, owner, "viewer"), "读者");
+  const other = await createRoom(app, owner, "其他房间");
+  assert.deepEqual((await call("/candidates")).data, { candidates: [], nextBefore: null });
+  await call("/workbench", "POST", {}, editor);
+  const publish = async (clientId, baseId) => {
+    const result = await call("/works", "POST", { clientId, baseId, text: "# " + clientId }, editor);
+    assert.equal(result.status, 201);
+    return result.data.id;
+  };
+  const head = await publish("old-head");
+  const next = await publish("next-head", head);
+  const a = await publish("proposal-a", head);
+  const b = await publish("proposal-b", head);
+  const pending = await publish("proposal-c", head);
+  const adopt = (id, expectedHead, replaceStale = false) => call("/confirmations", "POST", {
+    messageId: id, expectedHeadVersionId: expectedHead, replaceStale, clientId: `adopt-${id}`,
+  });
+  assert.equal((await adopt(head, null)).status, 204);
+  assert.equal((await adopt(next, head)).status, 204);
+  const decide = (id, status, actor) => call(`/candidates/${id}`, "PATCH", { status }, actor);
+  expectError(await decide(a, "withdrawn", owner), 403, "forbidden");
+  expectError(await decide(b, "declined", editor), 403, "forbidden");
+  expectError(await decide(b, "declined", viewer), 403, "forbidden");
+  expectError(await app.call(other + '/candidates/' + a, 'PATCH', { status: 'declined' }, owner.cookie), 404, 'not_found');
+  expectError(await decide(next, "declined", owner), 409, "conflict");
+  assert.equal((await decide(a, "withdrawn", editor)).status, 204);
+  assert.equal((await decide(a, "withdrawn", editor)).status, 204);
+  assert.equal((await decide(b, "declined", owner)).status, 204);
+  expectError(await decide(a, "declined", owner), 409, "conflict");
+  for (const id of [a, b]) expectError(await adopt(id, next, true), 409, "conflict");
+  await app.stop(); await app.start();
+  const { candidates } = (await call('/candidates', 'GET', undefined, viewer)).data;
+  assert.deepEqual(candidates.map(row => [row.id, row.status]), [[pending,'pending'],[b,'declined'],[a,'withdrawn'],[next,'adopted'],[head,'adopted']]);
+  assert.ok(candidates.every(row => !row.canWithdraw && !row.canDecline));
+  assert.equal((await call('/works/' + a)).data.text, '# proposal-a');
+  assert.equal((await call('/works/' + head)).data.adopted, false);
+  await decide(pending, 'withdrawn', editor);
+  assert.deepEqual((await call('/stage')).data.works.map(row => row.id), [next]);
+  const race = await publish('race-candidate', next);
+  const attempts = await Promise.all([decide(race, 'withdrawn', editor), adopt(race, next)]);
+  assert.deepEqual(attempts.map(r => r.status).sort(), [204,409]);
 });

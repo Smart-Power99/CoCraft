@@ -1,6 +1,8 @@
+import { candidateLabels } from "../api/types";
+import { CandidateList } from "./CandidateList";
 import { downloadBlob } from "../lib/download";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Dialog } from "./RoomDialog";
 import { api } from "../api/client";
 import { isApiError, type BuildTask, type RoomNotes, type RoomOperation, type RoomProgress, type RoomWork, type RunTask, type StageWork } from "../api/types";
 import { generateClientId } from "../lib/id";
@@ -15,7 +17,7 @@ import { RoomGoalEditor } from "./RoomGoalEditor";
 import { TaskBoard, TaskDetail, TaskLinkPicker, taskStatusLabels } from "./RoomTasks";
 
 export type RoomSurface =
-  | { view: "notes" | "favorites" | "progress" | "goal" | "tasks" }
+  | { view: "notes" | "favorites" | "progress" | "goal" | "tasks" | "candidates" }
   | { view: "source" | "work" | "task"; id: string }
   | { view: "start"; text: string; sourceId?: string; baseId?: string; baseTitle?: string }
   | null;
@@ -33,23 +35,6 @@ const operationLabels: Record<RoomOperation["kind"], string> = {
   rename: "重命名",
 };
 const statusLabels = { streaming: "进行中", done: "已完成", stopped: "已停止", failed: "失败" };
-
-function Dialog({ title, className = "", onClose, children }: { title: string; className?: string; onClose: () => void; children: ReactNode }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => { ref.current?.showModal(); }, []);
-  return createPortal(<dialog className={`room-content-dialog${className ? ` ${className}` : ""}`} aria-label={title} ref={ref}
-    onClick={event => { if (event.target === ref.current) onClose(); }}
-    onCancel={event => {
-      event.preventDefault();
-      onClose();
-    }}>
-    <header className="room-content-dialog__head">
-      <h2>{title}</h2>
-      <button type="button" aria-label="关闭" className="icon-btn" onClick={onClose}>×</button>
-    </header>
-    <div className="room-content-dialog__body">{children}</div>
-  </dialog>, document.body);
-}
 
 export function RoomContent({ roomId, memberId, operationsOpen, surface, open, onOperationStarted, onPrivateWork, onReferenceWork, onSource, onUndoAuto, onStageRefresh, onUnconfirmed, canWrite, isOwner, revision,
   tasks, works, activeRuns }:{
@@ -79,6 +64,7 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
   const [publicShareUrl, setPublicShareUrl] = useState<string>();
   const { ids: favorites, setFavorite } = useWorkFavorites(roomId, memberId);
   const [refresh, setRefresh] = useState(0);
+  const adoptionRequest = useRef<{ versionId: string; head: string | null; clientId: string } | null>(null);
   const noteRequest = useRef<string | undefined>(undefined);
   const view = surface?.view;
   const id = surface && "id" in surface ? surface.id : undefined;
@@ -133,6 +119,34 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
     finally { setBusy(false); }
   }
 
+  async function adopt(version: RoomWork, replaceStale = false) {
+    const { id, headId } = version;
+    let request = adoptionRequest.current;
+    if (request?.versionId !== id || request.head !== headId) {
+      request = { versionId: id, head: headId, clientId: generateClientId() };
+      adoptionRequest.current = request;
+    }
+    setNotice("");
+    setBusy(true);
+    try {
+      await api.adoptWork(roomId, id, headId, request.clientId, replaceStale);
+      adoptionRequest.current = null;
+      setConfirmReplace(false);
+      onStageRefresh?.();
+      setRefresh(value => value + 1);
+    } catch (cause) {
+      setNotice(isApiError(cause) && cause.code === "head_changed"
+        ? "共同版本刚刚更新。请查看当前采用版本后再决定。"
+        : formatErrorMessage(cause, "采用结果未确认，请重试。"));
+      if (isApiError(cause) && cause.status === 409) {
+        setConfirmReplace(false);
+        setRefresh(value => value + 1);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const error = readError ? <p className="room-create__err" role="alert">{readError}{" "}
     <button type="button" className="btn-link btn-link--compact" onClick={() => setRefresh(value => value + 1)}>重试</button>
   </p> : null;
@@ -143,23 +157,6 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
   const comparing = compareOpen && versions.length > 1;
   const isFavorite = Boolean(workNow && favorites.includes(workNow.id));
 
-  function adopt(target: RoomWork, replaceStale?: true) {
-    return run(async () => {
-      try {
-        await api.confirm(roomId, target.id, target.headId === undefined ? undefined
-          : { expectedHeadVersionId: target.headId, replaceStale });
-      } catch (cause) {
-        // 共同版本在别处更新时重新读取，候选保持原样，用户核对后再决定。
-        if (isApiError(cause) && (cause.code === "head_changed" || cause.code === "stale_base")) {
-          setConfirmReplace(false);
-          setRefresh(value => value + 1);
-        }
-        throw cause;
-      }
-      setConfirmReplace(false);
-      onStageRefresh?.();
-    });
-  }
 
   return <>
     {operationsOpen && <section className="chat-operations" aria-label="操作记录">
@@ -191,6 +188,10 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
         </div>
       </li>)}</ol>}
     </section>}
+
+    {view === "candidates" && <Dialog title="房间候选" onClose={close}>
+      <CandidateList roomId={roomId} revision={revision} onOpen={id => switchSurface({ view: "work", id })} />
+    </Dialog>}
 
     {surface?.view === "start" && <Dialog key="start" title={tasks ? "发起共创" : "发起操作"} onClose={close}>
       <OperationForm roomId={roomId} initial={surface} operations={operations ?? []}
@@ -266,7 +267,7 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
                 ? switchSurface({ view: "work", id: item.id }) : onSource(item.id)}>{item.text}</button>
               {metaParts.length > 0 && <span className="notes-confirmed-item__meta">{metaParts.join(" · ")}</span>}
             </div>
-            {canWrite && <button type="button" className="notes-confirmed-item__cancel" disabled={busy}
+            {(item.work ? isOwner : canWrite) && <button type="button" className="notes-confirmed-item__cancel" disabled={busy}
               aria-label={`取消确认 ${Array.from(item.text).slice(0, 20).join("")}`}
               onClick={() => void run(async () => {
                 await api.unconfirm(roomId, item.id);
@@ -334,7 +335,7 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
         {workNow.staleBase && <p className="status-banner status-banner--warn" role="status">采用版本已更新，这个候选沿用原基线。</p>}
         <div className="work-dialog-meta">
           <span className={`work-dialog-meta__badge ${workNow.adopted ? "work-dialog-meta__badge--adopted" : "work-dialog-meta__badge--pending"}`}>
-            {workNow.adopted ? "当前采用" : "待采用"}
+            {workNow.adopted ? "当前采用" : candidateLabels[workNow.candidateStatus ?? "pending"]}
           </span>
           {(workNow.origin === "auto" || workNow.author === "CoCraft AI") ? (
             <span className="work-dialog-meta__badge work-dialog-meta__badge--auto">AI 总结</span>
@@ -385,6 +386,8 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
         {comparing
           ? <WorkVersionComparison key={workNow.id} roomId={roomId} work={workNow} versions={versions} />
           : <WorkPreview text={stripLeadingTitle(workNow.text, workNow.title)} />}
+        {!comparing && workNow.attachments?.map((file, index) => <img key={file.id} className="candidate-image"
+          src={file.url} alt={`候选配图 ${index + 1}`} width={file.width} height={file.height} />)}
         {!comparing && confirmUndoAuto && workNow.autoUndo && (
           <div className="work-dialog-undo-confirm" role="region" aria-label="确认撤回 AI 总结">
             <p>撤回这次 AI 总结？方案会恢复到上一版，这一版会保留在历史里。</p>
@@ -441,9 +444,11 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
         {!comparing && workNow.feedback && <WorkFeedback key={workNow.id} roomId={roomId} work={workNow} canWrite={canWrite}
           onSaved={() => setRefresh(value => value + 1)} />}
         {!comparing && <div className="room-content-dialog__actions">
+          {workNow.staleBase && workNow.headId && <button type="button" className="btn btn--ghost btn--compact"
+            onClick={() => switchSurface({ view: "work", id: workNow.headId! })}>查看当前采用版本</button>}
           {workNow.baseId && <button type="button" className="btn btn--ghost btn--compact"
             onClick={() => switchSurface({ view: "work", id: workNow.baseId! })}>查看基于版本</button>}
-          {canWrite && workNow.autoUndo && onUndoAuto && !confirmUndoAuto && (
+          {isOwner && workNow.autoUndo && onUndoAuto && !confirmUndoAuto && (
             <button
               type="button"
               className="btn btn--danger-outline btn--compact"
@@ -487,10 +492,12 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
               setNotice("已复制作品内容");
             })}>复制内容</button>
           {canWrite && <button type="button" className="btn btn--secondary btn--compact"
+            onClick={() => { close(); onPrivateWork(workNow.id); }}>私下修改此版</button>}
+          {canWrite && <button type="button" className="btn btn--secondary btn--compact"
             onClick={() => switchSurface({ view: "start", text: "", baseId: workNow.id, baseTitle: workNow.title })}>继续改版</button>}
           {canWrite && tasks && <button type="button" className="btn btn--secondary btn--compact"
             onClick={() => { close(); onReferenceWork({ id: workNow.id, title: workNow.title }); }}>在聊天里请 AI 看这版</button>}
-          {canWrite && (workNow.adopted ? (
+          {isOwner && workNow.candidateStatus !== "declined" && workNow.candidateStatus !== "withdrawn" && (workNow.adopted ? (
             <button type="button" className="btn btn--danger-outline btn--compact" disabled={busy}
               onClick={() => void run(async () => {
                 await api.unconfirm(roomId, workNow.id);

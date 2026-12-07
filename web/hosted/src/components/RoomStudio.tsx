@@ -386,6 +386,7 @@ export function RoomStudio({
             )}
           </div>
           <div className="studio-stage-actions">
+            <button type="button" onClick={() => open({ view: "candidates" })}>候选列表</button>
             <button type="button" onClick={() => open({ view: "favorites" })}>我的收藏</button>
             <button type="button" onClick={() => open({ view: "notes" })}>聊天笔记</button>
             <button type="button" aria-pressed={operationsOpen}

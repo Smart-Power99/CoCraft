@@ -168,6 +168,22 @@
 .work-favorites-list li > :first-child { min-width: 0; }
 .work-favorites-list li > button { flex: none; }
 
+.candidate-source { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 36dvh; overflow: auto; }
+.candidate-images { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; min-width: 0; border: 1px solid var(--line); }
+.candidate-images label { display: inline-flex; align-items: center; gap: 4px; }
+.candidate-images img { width: 64px; height: 64px; object-fit: contain; }
+.candidate-image { display: block; max-width: 100%; height: auto; margin-block: 8px; }
+
+.candidate-card, .candidate-reference, .candidate-quote span { overflow-wrap: anywhere; }
+.candidate-reference { text-align: start; max-width: 100%; }
+.candidate-quote { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 6px 12px; }
+.candidate-quote button { flex: none; }
+.room-content-dialog .candidate-list { list-style: none; padding: 0; }
+.candidate-list li { display: grid; gap: 6px; padding-block: 10px; border-bottom: 1px solid var(--line); }
+.candidate-list__heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 12px; }
+.candidate-list__heading .btn-link { justify-self: start; }
+.candidate-list__meta { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
+.candidate-list__meta, .candidate-list__heading span { font-size: 13px; }
 .work-title-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px 12px; }
 .room-content-dialog .work-title-heading h3 { min-width: 0; overflow-wrap: anywhere; }
 .work-title-form { margin-bottom: 12px; }

@@ -1,3 +1,4 @@
+import { candidateLabels } from "../api/types";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api/client";
 import type { RoomWork } from "../api/types";
@@ -89,7 +90,7 @@ export function FavoriteVersions({ roomId, ids, onOpen, onRemove }: {
               {version ? <>
                 <button type="button" className="btn-link" onClick={() => onOpen(id)}>{version.title}</button>
                 <span className="work-favorites-meta">
-                  {[versionLabel, version.adopted ? "当前采用" : "待采用", version.author, formatConfirmTime(version.createdAt)]
+                  {[versionLabel, version.adopted ? "当前采用" : candidateLabels[version.candidateStatus ?? "pending"], version.author, formatConfirmTime(version.createdAt)]
                     .filter(Boolean).join(" · ")}
                 </span>
               </> : <span>无法读取此版本</span>}

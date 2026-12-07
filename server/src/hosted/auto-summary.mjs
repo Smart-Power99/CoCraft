@@ -4,7 +4,7 @@ import { applyPatch, autoSummaryMarker, runPatchEditor } from "./auto-patch-edit
 import { now, transaction } from "./db.mjs";
 import { fail } from "./http.mjs";
 import { quotaClock } from "./models.mjs";
-import { requireOwner, requireWriter } from "./rooms.mjs";
+import { requireOwner } from "./rooms.mjs";
 
 const previewInterval = 150;
 const attemptTimeout = 75_000;
@@ -390,7 +390,7 @@ export function createAutoSummary({ db, config, messages, models, events }) {
       return state;
     },
     undo(room, user, versionId) {
-      requireWriter(room);
+      requireOwner(room);
       const timeline = transaction(db, () => {
         const rootId = confirmation.get(room.id, versionId)?.rootId;
         const entry = autoEvent.get(room.id, versionId);

@@ -1,3 +1,4 @@
+import type { VersionReference } from "../api/types";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { api } from "../api/client";
 import type { Message, RoomWork } from "../api/types";
@@ -93,6 +94,7 @@ export function RoomPage({
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelTab, setPanelTab] = useState<"members" | "invites">("members");
   const [retryNotice, setRetryNotice] = useState<string | null>(null);
+  const [quotedVersion, setQuotedVersion] = useState<VersionReference>();
   const [surface, setSurface] = useState<RoomSurface>(taskId ? { view: "task", id: taskId } : null);
   const [workReference, setWorkReference] = useState<Pick<RoomWork, "id" | "title">>();
   const [confirmationStatus, setConfirmationStatus] = useState("");
@@ -185,10 +187,6 @@ export function RoomPage({
   }
 
   async function messageAction(message: Message, action: MessageActionKind) {
-    if (action === "work") {
-      if (message.replyTo) setSurface({ view: "work", id: message.replyTo });
-      return;
-    }
     if (action === "start") {
       setSurface({ view: "start", sourceId: message.id, text: message.text });
       return;
@@ -327,6 +325,7 @@ export function RoomPage({
         freshConfirmed={freshConfirmed}
         auto={privateChat ? undefined : auto}
         failedAutoMessageIds={privateChat ? undefined : failedAutoMessageIds}
+        onDiscussWork={privateChat ? undefined : setQuotedVersion}
         onOpenWork={privateChat ? undefined : (workId) => setSurface({ view: "work", id: workId })}
         onUndoAuto={privateChat ? undefined : undoAutoVersion}
         peelingConfirmed={peelingConfirmed}
@@ -349,9 +348,12 @@ export function RoomPage({
         workReference={workReference && { title: workReference.title, onRemove: () => setWorkReference(undefined) }}
         stoppingIds={stoppingIds}
         onStopAi={stopAi}
+        quotedVersion={quotedVersion}
+        onClearQuote={() => setQuotedVersion(undefined)}
         onSend={async (text, askAi, skill, effort, attachments) => {
-          const result = await sendMessage(text, askAi, skill, effort, attachments, workReference?.id);
+          const result = await sendMessage(text, askAi, skill, effort, attachments, workReference?.id, quotedVersion?.id);
           if (result.ok || result.networkError) {
+            if (quotedVersion) setQuotedVersion(current => current === quotedVersion ? undefined : current);
             if (workReference) setWorkReference(value => value === workReference ? undefined : value);
             if (initialPrompt && window.location.pathname === `/chats/${encodeURIComponent(roomId)}`) {
               navigate(window.location.pathname, { replace: true });

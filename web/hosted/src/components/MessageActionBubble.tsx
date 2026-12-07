@@ -15,7 +15,7 @@ import { formatConfirmTime } from "../lib/time";
 import { Stamp } from "../looseleaf/Stamp";
 import type { ConfirmationMeta } from "../looseleaf/useConfirmations";
 
-export type MessageActionKind = "start" | "confirm" | "unconfirm" | "work";
+export type MessageActionKind = "start" | "confirm" | "unconfirm";
 
 type MessageActionBubbleProps = {
   message: Message;

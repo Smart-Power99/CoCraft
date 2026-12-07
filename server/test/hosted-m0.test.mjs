@@ -60,7 +60,7 @@ test("M0 双人切片：私人草稿隔离、公开回复、同基线候选、�
   const initial = await call("/works", "POST", { clientId: "m0-shared-base", text: "# 博物馆\n\n共同基线" });
   assert.equal(initial.status, 201);
   const baseId = initial.data.id;
-  assert.equal((await call("/confirmations", "POST", { messageId: baseId })).status, 204);
+  assert.equal((await call("/confirmations", "POST", { messageId: baseId, expectedHeadVersionId: null, clientId: "m0-adopt-root" })).status, 204);
 
   // 两人都以同一旧版为基线发起任务，第二个任务不等待第一个完成。
   const submissions = await Promise.all([owner, editor].map((actor, index) => call("/operations", "POST", {
@@ -107,7 +107,7 @@ test("M0 双人切片：私人草稿隔离、公开回复、同基线候选、�
     assert.equal(version.versions.length, 3);
   }
   const adopted = expectedIds.find(item => item.name === "建造者乙").id;
-  assert.equal((await call("/confirmations", "POST", { messageId: adopted }, editor)).status, 204);
+  assert.equal((await call("/confirmations", "POST", { messageId: adopted, expectedHeadVersionId: baseId, clientId: "m0-adopt-editor-candidate" }, owner)).status, 204);
   assert.doesNotMatch(JSON.stringify((await call("")).data), /PRIVATE-M0-ISOLATED/);
 
   await Promise.all([...streams, privateStream].map(stream => stream.close()));

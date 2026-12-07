@@ -66,8 +66,11 @@ export function UserMessageRow({
   const attachmentStrip = hasAttachments ? (
     <MessageAttachments attachments={attachments} seed={message.id} isSelf={isSelf} onOpenImage={onOpenImage} />
   ) : null;
-  const textBubble = hasText || !hasAttachments ? (
+  const quote = message.data?.quotedVersion;
+  const textBubble = hasText || quote || !hasAttachments ? (
     <div className={`bubble ${isSelf ? "bubble--self" : "bubble--other"}${stampClasses}${stampFresh ? " ll-stamp-recoil" : ""}`}>
+      {quote && onOpenWork && <button type="button" className="btn-link btn-link--compact candidate-reference"
+        onClick={() => onOpenWork(quote.id)}>引用《{quote.title}》</button>}
       {askTag ? <span className="ask-tag">{askTag}</span> : null}
       <div className="bubble__text">{message.text}</div>
     </div>

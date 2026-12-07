@@ -21,7 +21,7 @@ test("M5-50～54. 两人并行贡献 Markdown，按版本反馈、采用，离�
     assert.equal(response.status, 200);
     return response.data;
   };
-  const adopt = (user, id, head) => call(user, "/confirmations", { messageId: id, expectedHeadVersionId: head });
+  const adopt = (user, id, head) => call(user, "/confirmations", { messageId: id, expectedHeadVersionId: head, clientId: `adopt-${id}` });
   const baseText = "# 老城地图\n\n从东门出发";
   const base = await contribute(owner, "cobuild-initial", baseText);
   assert.equal(base.status, 201, JSON.stringify(base.data));

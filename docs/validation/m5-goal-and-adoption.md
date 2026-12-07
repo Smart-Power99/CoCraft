@@ -8,6 +8,8 @@
 | M5-46 | 目标以 `room.goal_changed` 系统事件追加到房间消息，事件 seq 即 revision，记录编辑人与时间；读取可按 `before` 分页翻历史。只有房主可改，保存须携带 `expectedRevision`，过期返回 `goal_changed` 和当前目标，编辑框保留草稿并要求显式“看过了，保留我的修改”。进展摘要和 Room 上下文携带目标 revision；运行中的工作区 Run 仍使用接纳时的目标，只报告 `contextNotice.goalChanged`。 |
 | M5-56 | Harness 模式采用作品必须携带 `expectedHeadVersionId`（无共同版本时为 `null`）。事务内校验角色和 head：head 已变返回 `head_changed`，附最新 head 与仍保留的候选；候选基线不是当前 head 返回 `stale_base`，须显式 `replaceStale` 才能替换。采用旧版本写新的 `work.adopted` 记录并带 `previousAdoptedId`，历史版本不改写。重复采用当前 head 幂等。 |
 
+后续与 Room R2-06 集成后，作品采用在 Hosted 新旧入口均校验共同版本和提交编号，权限与重试规则见[当前采用契约](r2-adoption.md)。
+
 ## 证据
 
 - `node --test server/test/hosted-m5-room-goal.test.mjs server/test/hosted-m5-adoption.test.mjs`：真实 HTTP/SSE、隔离 SQLite、模拟网关。覆盖可选目标、只读成员越权、私聊 404、并发保存只成功一个、SSE 事件不泄露目标正文、重启后历史与分页、清空目标、Run 固定原目标；双人并发采用同一 head 只成功一个、失败方候选完整、只读成员拒绝、基线落后须显式替换、采用旧版的记录链。

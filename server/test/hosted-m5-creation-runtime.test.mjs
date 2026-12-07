@@ -32,7 +32,7 @@ test("M5-04/06/07 Hosted 显式创作和结构化建议走各自 Agent；授权�
   const submitChat = (clientId, text) => post("/api/agent/runs", { sessionId: roomId, clientId, text });
   const base = await post(room + "/works", { direct: true, clientId: "studio-base", text: "# 路线\n\n从南门出发" });
   assert.equal(base.status, 201);
-  assert.equal((await post(room + "/confirmations", { messageId: base.data.id, expectedHeadVersionId: null })).status, 204);
+  assert.equal((await post(room + "/confirmations", { messageId: base.data.id, expectedHeadVersionId: null, clientId: "m5-create-adopt" })).status, 204);
 
   const freeText = await submitChat("studio-prose", "@CoCraft AI 分享一个建议");
   assert.equal(freeText.status, 202);

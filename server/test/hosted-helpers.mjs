@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -168,7 +169,7 @@ export async function createRoom(app, owner, name = "测试房间") {
 export async function adopt(app, room, user, versionId, extra = {}) {
   const work = await app.call(`${room}/works/${versionId}`, "GET", undefined, user.cookie);
   const expectedHeadVersionId = work.status === 200 ? work.data.headId : null;
-  return app.call(room + "/confirmations", "POST", { messageId: versionId, expectedHeadVersionId, ...extra }, user.cookie);
+  return app.call(room + "/confirmations", "POST", { messageId: versionId, expectedHeadVersionId, clientId: randomUUID(), ...extra }, user.cookie);
 }
 
 export async function createInvite(app, room, creator, role = "editor", expiresIn = "7d") {
