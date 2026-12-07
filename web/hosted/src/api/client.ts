@@ -1,5 +1,6 @@
 import {
   ApiError,
+  type ImageRequest, type ImageConfiguration,
   type AgentSettings,
   type TaskMemory,
   type ChatBranch,
@@ -59,6 +60,7 @@ type MessageInput = {
   parentId?: string | null;
   baseVersionId?: string;
   quotedVersionId?: string;
+  image?: ImageRequest;
 };
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -229,6 +231,15 @@ function mcpPath(roomId?: string, id?: string, refresh = false) {
 }
 
 export const api = {
+  imageConfiguration(signal?: AbortSignal): Promise<{ image: ImageConfiguration | null }> {
+    return request("/api/image-config", { signal });
+  },
+  imageRuns(sessionId: string, signal?: AbortSignal): Promise<{ runs: RunSnapshot[] }> {
+    return request(`/api/agent/runs?sessionId=${encodeURIComponent(sessionId)}`, { signal });
+  },
+  publishImage(id: string, input: { roomId: string; clientId: string; baseId: string | null }): Promise<{ id: string }> {
+    return request(`/api/image-assets/${encodeURIComponent(id)}/publish`, { method: "POST", body: input });
+  },
   getHealth(): Promise<{ ok: boolean }> {
     return request("/api/health");
   },

@@ -1,3 +1,5 @@
+import { failedToolResult } from "../harness/tools/results.mjs";
+import { executeDirectImage } from "../harness/tools/direct-image.mjs";
 import { createHmac } from "node:crypto";
 import { Checkpoint, Step, ToolCall } from "../harness/schemas/contracts.mjs";
 import { canonicalJson } from "../harness/schemas/canonical-json.mjs";
@@ -51,7 +53,7 @@ export function persistedOutput(db, message, knownRun) {
 }
 
 /** Hosted application adapter for Run admission and worker execution. */
-export function createHostedRuntime({ db, config, rooms, messages, models, events, skills, storage, prompt, legacyCount, readRunFile, readWorkVersion,
+export function createHostedRuntime({ db, config, imageCreation, rooms, messages, models, events, skills, storage, prompt, legacyCount, readRunFile, readWorkVersion,
   readContextWorks, readTaskMemory, readContextFacts, stageRunArtifact, linkRunArtifact, approvalTools = [], approvalTtlMs = 300_000, toolsForScope = () => [], agentHooks }) {
   if (!Number.isSafeInteger(approvalTtlMs) || approvalTtlMs < 1 || approvalTtlMs > 86_400_000
     || approvalTools.some(tool => tool.definition.risk !== "read" || tool.definition.approvalRequired !== true)) {
@@ -142,6 +144,32 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
     failUnclaimed,
     orphanCandidates() { return abandoned.all(); },
     settleBoundRun,
+    async reconcileImage(run) {
+      if (!imageCreation || !config.harnessRoomOperations || run.suspension?.reason !== "external") return;
+      const job = imageCreation.jobsForRun(run.id, run.actorId).find(job => job.tool_call_id === run.suspension.toolCallId);
+      if (job && db.prepare("SELECT 1 FROM agent_events WHERE run_id=? AND type='run.cancelling'").get(run.id)) {
+        imageCreation.cancel(run.id, run.actorId);
+        job.cancel_requested = 1;
+      }
+      const callRow = !job && db.prepare("SELECT data FROM agent_tool_calls WHERE run_id=? AND id=?").get(run.id, run.suspension.toolCallId);
+      const call = callRow && ToolCall.parse(JSON.parse(callRow.data));
+      if (!job && !["cocraft.generate_image", "cocraft.edit_image"].includes(call?.definition?.id)) return;
+      try {
+        // This adapter durably reserves before sending HTTP. No ledger row proves it never purchased.
+        const result = job ? await imageCreation.poll(job) : failedToolResult("failed", new HarnessError("external_failed"));
+        if (!result) return;
+        const repo = createSQLiteRepositories(db, { authorize: request => {
+          if (request.runId !== run.id) return false;
+          try { requireWriter(rooms.requireMember(run.input.scope.sessionId, run.actorId)); return true; }
+          catch { return false; }
+        } });
+        await repo.external.resolve({ runId: run.id, toolCallId: job?.tool_call_id ?? call.id, result,
+          cancelled: Boolean(job?.cancel_requested || !job && db.prepare("SELECT 1 FROM agent_events WHERE run_id=? AND type='run.cancelling'").get(run.id)),
+          payload: content => toolPayloads.encrypt(JSON.stringify({ runId: run.id, id: job?.tool_call_id ?? call.id, content })) });
+      } catch (error) {
+        if (!["conflict", "resume_not_ready"].includes(error.code)) console.error("Hosted 图片结果仍待核实");
+      }
+    },
     advanceApproval(run) {
       const repo = createSQLiteRepositories(db, { authorize: access => access.runId === run.id && access.actorId === run.actorId });
       return repo.approvals.advance({ runId: run.id });
@@ -299,14 +327,15 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
       try {
         authorize(principal.actorId, true);
         const agentVersion = restore?.run.agentVersion ?? hostedContextVersion;
+        const directImage = trigger.data?.imageRequest;
         const roomOperation = !room.private_chat && Boolean(trigger.purpose);
         const structuredRoom = data.structuredRoom === true;
         const legacyMarker = settings.groupAi && !roomOperation && !structuredRoom;
         const roomSkillContext = settings.groupAi && agentVersion === 3 ? settings.roomSkillContext : undefined;
         const artifactRoomId = room.private_chat ? rooms.workbenchRoom(room.id, principal.actorId) : room.id;
-        const kind = roomOperation ? "creation" : !room.private_chat ? "room" : artifactRoomId ? "workspace" : "chat";
+        const kind = directImage ? "image" : roomOperation ? "creation" : !room.private_chat ? "room" : artifactRoomId ? "workspace" : "chat";
         const grants = new Set(settings.agent?.permissions ?? builtInAgent(kind).permissions);
-        const context = agentVersion >= hostedContextVersion && createHostedRunContext({
+        const context = !directImage && agentVersion >= hostedContextVersion && createHostedRunContext({
           authorize, actorId: principal.actorId, room, trigger, messages, settings, artifactRoomId, readContextWorks, readRunFile,
           readTaskMemory, readContextFacts, readWorkVersion, structuredRoom,
         });
@@ -314,10 +343,12 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
         const connectionRevision = context && !finalizing && createHmac("sha256", config.secret)
           .update(JSON.stringify([settings.baseURL, settings.apiKey, Boolean(settings.usage), Boolean(settings.groupAi)])).digest("hex");
         const frozen = context && !restore ? transaction(db, context.freeze) : null;
-        const { base, ...references } = frozen ?? {};
+        const { base: frozenBase, ...references } = frozen ?? {};
+        const base = frozenBase ?? (directImage && trigger.data?.workspaceBaseId
+          ? readWorkVersion(artifactRoomId, principal.actorId, trigger.data.workspaceBaseId) : undefined);
         const anchor = context ? restore ? restore.run.input.contextAnchor
           : { ...references, connectionRevision, vision: Boolean(settings.vision) } : undefined;
-        const { request, works = [] } = finalizing ? { request: { system: restore.run.definition.systemPrompt } }
+        const { request, works = [] } = directImage ? { request: { system: "按用户明确参数生成图片，不调用文本模型规划。" } } : finalizing ? { request: { system: restore.run.definition.systemPrompt } }
           : context ? { request: { system: context.instructions(restore?.run.definition.systemPrompt) }, works: anchor?.works ?? [] }
           : await prompt(authorize(principal.actorId, true), trigger, { ...settings, options: {},
             ...(settings.groupAi && agentVersion >= 3 && { instructions: settings.roomInstructions }),
@@ -349,7 +380,8 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
           model.maxOutputTokens = await abortable(hooks.outputLimit("beforeRun", { actorId: principal.actorId, kind,
             modelId: model.modelId }, model.maxOutputTokens ?? 4096), AbortSignal.any([job.controller.signal, AbortSignal.timeout(5000)]));
         }
-        const definition = restore?.run.definition ?? defineAgent(kind, { instructions: request.system, model,
+        const definition = restore?.run.definition ?? (directImage ? defineAgent("image", { instructions: request.system,
+          model: { connectionId: "hosted-image", modelId: config.image.modelId, profile: settings.profile }, tools: [directImage.referenceIds.length ? "cocraft.edit_image" : "cocraft.generate_image"], skills: [] }) : defineAgent(kind, { instructions: request.system, model,
           tools: model.profile?.capabilities.includes("tools") === false ? [] : [...(hasSkills ? [LOAD_SKILL_ID] : []),
             ...(room.private_chat && grants.has("input") ? [inputToolId] : []),
             ...(hasSkillReferences ? [READ_SKILL_REFERENCE_ID] : []),
@@ -358,7 +390,7 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
             ...scopedApprovalTools.map(tool => tool.definition.id),
           ], skills: [...selectedSkills.keys()], ...(settings.skillCatalog && {
             skillRevisions: Object.fromEntries([...selectedSkills].map(([slug, skill]) => [slug, skill.revision])),
-          }), configRevision: settings.agent?.revision ?? settings.roomRevision });
+          }), configRevision: settings.agent?.revision ?? settings.roomRevision }));
         const manager = createRunManager({ runs: repo.runs, authorize: permit, readDefinition: async () => definition });
         const scope = room.private_chat ? { sessionId: room.id, visibility: "private" }
           : { sessionId: room.id, roomId: room.id, visibility: "room", roomContextRevision: anchor?.roomRevision ?? assembledRoom.seq };
@@ -411,6 +443,13 @@ export function createHostedRuntime({ db, config, rooms, messages, models, event
           limits: { maxSteps: modelCalls, maxOutputChars: settings.groupAi || roomOperation ? 30_000 : 100_000,
             maxOutputTokens: (context ? model.maxOutputTokens : settings.maxOutputTokens) ?? 4096 },
           execute: async function* (current, controls) {
+            if (directImage) {
+              yield* executeDirectImage({ run: current, controls, service: imageCreation, args: directImage,
+                scope: grantScope, restore: restore?.checkpoint, complete: loop => { completedLoop = loop; },
+                authorize: async () => { authorize(principal.actorId, true); } });
+              models.markOutput(assistant.id);
+              return;
+            }
             let outputMarked = false;
             const markOutput = () => {
               job.metrics.token();

@@ -1083,3 +1083,37 @@ textarea.studio-work-editor {
 .studio-bench-body[data-mobile-pane="draft"] > .studio-agent-thread {
   display: none;
 }
+
+
+.studio-image {
+  flex: none;
+  min-inline-size: 0;
+  border-block-end: 1px solid var(--border);
+}
+.studio-image > summary {
+  padding: .75rem 1rem;
+  cursor: pointer;
+}
+.studio-image__body {
+  display: grid;
+  gap: 1rem;
+  padding: 0 1rem 1rem;
+}
+.studio-image__parameters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .75rem;
+}
+.studio-image__parameters > label { flex: 1; min-inline-size: 6rem; }
+.studio-image input[type="file"] { inline-size: 100%; min-inline-size: 0; font: inherit; }
+.studio-image__references { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
+.studio-image__references li { display: flex; align-items: center; gap: .75rem; }
+.studio-image__references img { object-fit: contain; }
+.studio-image__result { min-inline-size: 0; overflow-wrap: anywhere; }
+.studio-image__result figure { margin: 0; display: grid; gap: .75rem; }
+.studio-image__result figure > img { max-inline-size: 100%; block-size: auto; object-fit: contain; }
+.studio-image .room-content-dialog__actions { flex-wrap: wrap; }
+.studio-image .input { min-inline-size: 0; }
+.studio-image[open] { flex: 1; min-block-size: 0; overflow: auto; overscroll-behavior: contain; }
+.studio-image[open] ~ .timeline-shell,
+.studio-image[open] ~ .composer-wrap { display: none; }

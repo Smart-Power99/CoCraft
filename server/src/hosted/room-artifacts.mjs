@@ -50,13 +50,13 @@ export function createRoomArtifacts(db, storage) {
     (version_id, room_id, owner_id, run_id, storage_key, mime_type, checksum, size, created_at, source, change_summary)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
 
-  function describe({ roomId, ownerId, requestId, text, source, runId = null, changeSummary }) {
-    const bytes = Buffer.from(text, "utf8");
+  function describe({ roomId, ownerId, requestId, text, bytes: binary, mimeType: contentType = mimeType, source, runId = null, changeSummary }) {
+    const bytes = binary ?? Buffer.from(text, "utf8");
     const checksum = digest(bytes);
     // A repeated write to this key can only supply identical bytes.
     const attempt = digest(JSON.stringify([ownerId, requestId, source]));
-    const storageKey = `artifacts/${roomId}/${attempt}/${checksum}.md`;
-    return { roomId, ownerId, runId, storageKey, checksum, size: bytes.length, source, changeSummary };
+    const storageKey = `artifacts/${roomId}/${attempt}/${checksum}.${contentType.startsWith("image/") ? contentType.split("/")[1] : "md"}`;
+    return { roomId, ownerId, runId, storageKey, checksum, size: bytes.length, source, changeSummary, mimeType: contentType };
   }
 
   return {
@@ -82,7 +82,7 @@ export function createRoomArtifacts(db, storage) {
     describe,
     async store(input) {
       const artifact = describe(input);
-      try { await storage.put(artifact.storageKey, Buffer.from(input.text, "utf8"), mimeType); }
+      try { await storage.put(artifact.storageKey, input.bytes ?? Buffer.from(input.text, "utf8"), artifact.mimeType); }
       catch { throw unavailable(); }
       return artifact;
     },
@@ -90,7 +90,7 @@ export function createRoomArtifacts(db, storage) {
       const { roomId, ownerId, runId, storageKey, checksum, size, source, changeSummary } = artifact;
       const version = db.prepare("SELECT created_at AS createdAt FROM messages WHERE room_id=? AND id=?").get(roomId, versionId);
       if (!version) throw new Error("作品版本不存在");
-      insert.run(versionId, roomId, ownerId, runId, storageKey, mimeType, checksum, size, version.createdAt, source,
+      insert.run(versionId, roomId, ownerId, runId, storageKey, artifact.mimeType ?? mimeType, checksum, size, version.createdAt, source,
         changeSummary ? JSON.stringify(changeSummary) : null);
     },
     async download(res, artifact, access) {
@@ -117,7 +117,7 @@ export function createRoomArtifacts(db, storage) {
       }
       access();
       res.writeHead(200, { "Content-Type": artifact.mimeType, "Content-Length": bytes.length,
-        "Content-Disposition": `attachment; filename="cocraft-${artifact.id}.md"`, "Content-Security-Policy": "sandbox" });
+        "Content-Disposition": `attachment; filename="cocraft-${artifact.id}.${artifact.mimeType.startsWith("image/") ? artifact.mimeType.split("/")[1] : "md"}"`, "Content-Security-Policy": "sandbox" });
       res.end(bytes);
     },
   };

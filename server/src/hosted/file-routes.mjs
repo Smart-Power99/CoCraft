@@ -66,7 +66,12 @@ export function createFileRoutes({ db, config, storage, rooms, signal }) {
 
   async function cleanup() {
     // Mark first so a concurrent send cannot attach a file being deleted.
-    expire.run(new Date(Date.now() - unsentLifetime).toISOString());
+    const cutoff = new Date(Date.now() - unsentLifetime).toISOString();
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='image_jobs'").get()) {
+      db.prepare(`UPDATE files SET state='deleting' WHERE message_id IS NULL AND state<>'deleting' AND created_at<?
+        AND NOT EXISTS (SELECT 1 FROM image_jobs j,json_each(j.result,'$.referenceIds') ref WHERE ref.value=files.id)`)
+        .run(cutoff);
+    } else expire.run(cutoff);
     let failed = false;
     for (const file of expired.all()) {
       if (signal.aborted) return;

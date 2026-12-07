@@ -199,6 +199,10 @@ WantedBy=multi-user.target
 
 满足任一调度条件即可开始。一次模型重试属于同一批次，批次次数独立于个人共享 AI 额度。以上变量同样兼容 `WE_FAMILY_` 前缀。
 
+## 图片创作配置
+
+图片默认关闭。确认默认网关支持指定模型、尺寸、数量和编辑能力后，才配置 `.env.example` 中的 `COCRAFT_IMAGE_*` 并在开发副本启用 Room 操作开关。异步 job 是可选的自定义网关扩展，不能直接假定 LiteLLM 支持。备份和回退、资源 ACL、模拟证据及真实授权缺口见[图片创作验收](validation/m5-image-creation.md)。
+
 ## 本地前后端联调
 
 Harness默认关闭。开发副本可显式设置`HARNESS_ENABLED=1`，Hosted标准/开发入口会增加独立Harness表，并将个人普通对话及房间明确`@CoCraft AI`接入新Runtime；Local仍拒绝1。启用前备份SQLite、files/对象集合及原服务密钥，先验证副本。设回0重启保留已提交前缀，不重执行同号请求；不删表或修改user_version。真实模型及G1尚未验收，本批未部署生产。[接入范围与差异](architecture/hosted-runtime.md) · [备份与回退](runbooks/m0-backup-and-rollback.md)

@@ -5,9 +5,9 @@ import { HarnessError } from "../core/errors.mjs";
 import { recoveryAction } from "../core/recovery.mjs";
 import { authorizeRun, persistenceGuard } from "../core/persistence-policy.mjs";
 import { assertEntityStatusTransition, assertRunStatusTransition, transitionRun, transitionStep, transitionToolCall } from "../core/state-machine.mjs";
-import { failedToolResult, toolResultForStorage } from "../tools/results.mjs";
+import { failedToolResult, toolResultForStorage, toolResultForModel } from "../tools/results.mjs";
 import { HarnessEvent } from "../events/contracts.mjs";
-import { Checkpoint, Counter, Run, Step, ToolCall } from "../schemas/contracts.mjs";
+import { Checkpoint, Counter, Run, Step, ToolCall, ToolResult } from "../schemas/contracts.mjs";
 import { Approval } from "../schemas/approval.mjs";
 import { ElicitationRequest, inputToolId, matchesElicitation } from "../schemas/elicitation.mjs";
 import { canonicalJson } from "../schemas/canonical-json.mjs";
@@ -252,6 +252,7 @@ export function createSQLiteRepositories(db, { authorize, secrets = [], lease } 
               || (batch.length <= 3 && event?.type === "run.suspended" && batch[0].payload.disposition === "verify-effect"
                 && event.payload.suspension.reason === "external" && event.payload.suspension.toolCallId));
           const abandoned = entities.abandonedTools ?? [];
+          const externalContinuation = entities.externalContinuation;
           const approvalContinuation = entities.approvalContinuation;
           const inputContinuation = entities.inputContinuation;
           const continuation = approvalContinuation ?? inputContinuation;
@@ -283,7 +284,7 @@ export function createSQLiteRepositories(db, { authorize, secrets = [], lease } 
             // The control plane can request cancellation. An expired worker cannot acknowledge it.
             const cancelIntent = event.type === "run.cancelling" || (event.type === "run.cancelled"
               && ["CREATED", "QUEUED", "SUSPENDED"].includes(previous.status));
-            if (claimed?.attempt > 0 && !cancelIntent && !approvalDecision && !continuation && !ownsLease(db, previous.id, held)) {
+            if (claimed?.attempt > 0 && !cancelIntent && !approvalDecision && !continuation && !externalContinuation && !ownsLease(db, previous.id, held)) {
               throw new HarnessError("conflict");
             }
             if (held?.settlement && !abandonment) throw new HarnessError("invalid_transition");
@@ -296,6 +297,19 @@ export function createSQLiteRepositories(db, { authorize, secrets = [], lease } 
                 if (!recoveryAction(prior) || prior.lastEventSeq !== previous.lastEventSeq) throw new HarnessError("resume_not_ready");
                 requireEqual(checkpoint, { ...prior, version: prior.version + 1, createdAt: checkpoint.createdAt });
               }
+            }
+            if (externalContinuation) {
+              const wait = previous.suspension;
+              const call = wait?.reason === "external" && decode(ToolCall, entityStatements.toolCall.get.get(previous.id, externalContinuation));
+              if (!call || wait.toolCallId !== call.id || !["UNKNOWN", "COMPLETED", "FAILED"].includes(call.status)
+                || entities.approval || continuation || entities.abandonedTools
+                || !["tool.completed", "tool.failed", "step.failed", "step.cancelled", "run.resumed", "run.failed", "run.cancelled"].includes(event.type)
+                || entities.toolCall && entities.toolCall.record.id !== call.id
+                || entities.step && entities.step.record.id !== call.stepId) throw new HarnessError("resume_not_ready");
+              if (event.type === "run.resumed" && (call.status !== "COMPLETED" || !checkpoint?.execution
+                || checkpoint.execution.loop.requiresLiveProtocol || !checkpoint.execution.loop.tools.some(tool => tool.id === call.id
+                  && tool.status === "completed" && tool.resultRef === call.resultRef))) throw new HarnessError("resume_not_ready");
+              if (event.type === "run.cancelled" && !["COMPLETED", "FAILED"].includes(call.status)) throw new HarnessError("resume_not_ready");
             }
             if (previous.version !== expectedVersion) throw new HarnessError("conflict");
             if (final.has(previous.status)) {
@@ -417,6 +431,11 @@ export function createSQLiteRepositories(db, { authorize, secrets = [], lease } 
                 || !checkpoint.pendingToolCallIds.includes(wait.toolCallId)) throw new HarnessError("resume_not_ready");
             }
             if (previous.status === "SUSPENDED" && previous.suspension.reason === "external" && previous.suspension.toolCallId
+              && proposed.status === "CANCELLED") {
+              const effect = decode(ToolCall, entityStatements.toolCall.get.get(run.id, previous.suspension.toolCallId));
+              if (externalContinuation !== effect?.id || !["COMPLETED", "FAILED"].includes(effect?.status)) throw new HarnessError("resume_not_ready");
+            }
+            if (previous.status === "SUSPENDED" && previous.suspension.reason === "external" && previous.suspension.toolCallId
               && proposed.status === "QUEUED") {
               const effect = decode(ToolCall, entityStatements.toolCall.get.get(run.id, previous.suspension.toolCallId));
               if (effect?.status !== "COMPLETED") throw new HarnessError("resume_not_ready");
@@ -425,7 +444,7 @@ export function createSQLiteRepositories(db, { authorize, secrets = [], lease } 
             if (event.type === "run.queued") {
               db.prepare("INSERT INTO agent_run_queue(run_id,queued_at) VALUES (?,?)").run(run.id, run.updatedAt);
             }
-            if (continuation) {
+            if (continuation || externalContinuation && ["run.resumed", "run.failed", "run.cancelled"].includes(event.type)) {
               db.prepare(`UPDATE agent_run_queue SET lease_owner=NULL, lease_until=NULL, fencing_token=fencing_token+1,
                 queued_at=? WHERE run_id=?`).run(run.updatedAt, run.id);
             }
@@ -575,6 +594,65 @@ export function createSQLiteRepositories(db, { authorize, secrets = [], lease } 
               { ...checkpoint, phase: "executing-tools", execution: { ...saved.execution, resumedAt: now } }, { approvalContinuation: approval.id });
           } catch (error) { if (error.code !== "conflict" || index === 7) throw error; }
         }
+      },
+    },
+    external: {
+      async resolve({ runId, toolCallId, result, cancelled = false, payload }) {
+        let run = await repositories.runs.get({ runId });
+        if (run?.suspension?.reason !== "external" || run.suspension.toolCallId !== toolCallId) return run;
+        let call = await repositories.toolCalls.get({ runId, toolCallId });
+        if (!call || !["UNKNOWN", "COMPLETED", "FAILED"].includes(call.status)) throw new HarnessError("resume_not_ready");
+        const saved = await repositories.checkpoints.get({ runId, version: run.suspension.checkpointVersion });
+        if (!saved?.execution || saved.execution.loop.requiresLiveProtocol) throw new HarnessError("resume_not_ready");
+        const event = (current, type, data, time) => ({ schemaVersion: 1, id: randomUUID(), runId,
+          actorId: current.actorId, scope: current.input.scope, traceId: current.traceId,
+          timestamp: time, seq: current.lastEventSeq + 1, type, payload: data,
+          ...(type.startsWith("step.") && { stepId: data.stepId }) });
+        result = parse(ToolResult, result);
+        const success = result.status === "completed";
+        if (["COMPLETED", "FAILED"].includes(call.status) && (success !== (call.status === "COMPLETED")
+          || call.resultRef !== createHash("sha256").update(JSON.stringify(toolResultForModel(result).value)).digest("hex"))) throw new HarnessError("conflict");
+        if (call.status === "UNKNOWN") {
+          const time = new Date().toISOString(), outcome = success ? "COMPLETED" : "FAILED";
+          const record = transitionToolCall(call, { type: "resolve", expectedVersion: call.version, outcome },
+            { now: time, outcome: { entityId: call.id, runId, outcome, evidenceId: randomUUID() } });
+          record.result = toolResultForStorage(result);
+          record.resultRef = createHash("sha256").update(JSON.stringify(toolResultForModel(result).value)).digest("hex");
+          run = await repositories.runs.commit({ ...run, version: run.version + 1, updatedAt: time }, run.version,
+            event(run, success ? "tool.completed" : "tool.failed", { toolCallId, status: outcome }, time),
+            { ...saved, version: (await repositories.checkpoints.get({ runId })).version + 1,
+              lastEventSeq: run.lastEventSeq, createdAt: time, execution: { ...saved.execution, loop: { ...saved.execution.loop,
+                tools: saved.execution.loop.tools.map(tool => tool.id === call.id ? { ...tool, status: "completed", resultRef: record.resultRef,
+                  ...(!success && { errorCode: result.error.code }) } : tool) } } },
+            { externalContinuation: toolCallId, toolCall: { record, expectedVersion: call.version },
+              ...(success && payload && { toolPayload: payload(result.modelContent) }) });
+          call = record;
+        }
+        if (!success || cancelled) {
+          const step = decode(Step, entityStatements.step.get.get(runId, call.stepId));
+          if (step?.status === "RUNNING") {
+            const time = new Date().toISOString();
+            const record = transitionStep(step, { type: cancelled ? "cancelled" : "fail", expectedVersion: step.version },
+              { now: time, ...(cancelled && { cancellation: { entityId: step.id, runId, confirmationId: randomUUID() } }) });
+            run = await repositories.runs.commit({ ...run, version: run.version + 1, updatedAt: time }, run.version,
+              event(run, cancelled ? "step.cancelled" : "step.failed", { stepId: step.id }, time), undefined,
+              { externalContinuation: toolCallId, step: { record, expectedVersion: step.version } });
+          }
+        }
+        const time = new Date().toISOString(), latest = await repositories.checkpoints.get({ runId });
+        const checkpoint = { ...latest, version: latest.version + 1, createdAt: time, lastEventSeq: run.lastEventSeq };
+        const evidence = { reason: "external", runId, suspensionId: run.suspension.id, jobId: run.suspension.jobId,
+          toolCallId, outcome: success ? "completed" : "failed" };
+        const next = transitionRun(run, { type: cancelled ? "cancel" : "resume", expectedVersion: run.version,
+          ...(!cancelled && { checkpointVersion: saved.version }) }, { now: time, checkpoint: saved, evidence });
+        if (success && !cancelled) {
+          checkpoint.phase = "executing-tools";
+          checkpoint.execution = { ...saved.execution, resumedAt: time, loop: { ...saved.execution.loop,
+            tools: saved.execution.loop.tools.map(tool => tool.id === call.id ? { ...tool, status: "completed", resultRef: call.resultRef } : tool) } };
+        }
+        return repositories.runs.commit(next, run.version,
+          event(run, next.status === "QUEUED" ? "run.resumed" : next.status === "CANCELLED" ? "run.cancelled" : "run.failed",
+            { status: next.status, ...(next.error && { error: next.error }) }, time), checkpoint, { externalContinuation: toolCallId });
       },
     },
     inputs: {
