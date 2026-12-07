@@ -1,10 +1,10 @@
-import { candidateLabels, isApiError } from "../api/types";
+import { candidateLabels } from "../api/types";
 import { CandidateList } from "./CandidateList";
 import { downloadBlob } from "../lib/download";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Dialog } from "./RoomDialog";
 import { api } from "../api/client";
-import type { RoomNotes, RoomOperation, RoomProgress, RoomWork } from "../api/types";
+import { isApiError, type BuildTask, type RoomNotes, type RoomOperation, type RoomProgress, type RoomWork, type RunTask, type StageWork } from "../api/types";
 import { generateClientId } from "../lib/id";
 import { stripLeadingTitle } from "../lib/markdownBlocks";
 import { formatConfirmTime, formatDividerTime } from "../lib/time";
@@ -13,11 +13,13 @@ import type { UndoAutoResult } from "../state/useRoom";
 import { ResultText, WorkPreview } from "./WorkPreview";
 import { FavoriteVersions, useWorkFavorites } from "./WorkFavorites";
 import { WorkVersionComparison } from "./WorkVersionComparison";
+import { RoomGoalEditor } from "./RoomGoalEditor";
+import { TaskBoard, TaskDetail, TaskLinkPicker, taskStatusLabels } from "./RoomTasks";
 
 export type RoomSurface =
-  | { view: "notes" | "favorites" | "progress" | "candidates" }
-  | { view: "source" | "work"; id: string }
-  | { view: "start"; text: string; sourceId?: string; baseId?: string }
+  | { view: "notes" | "favorites" | "progress" | "goal" | "tasks" | "candidates" }
+  | { view: "source" | "work" | "task"; id: string }
+  | { view: "start"; text: string; sourceId?: string; baseId?: string; baseTitle?: string }
   | null;
 
 const operationLabels: Record<RoomOperation["kind"], string> = {
@@ -29,27 +31,37 @@ const operationLabels: Record<RoomOperation["kind"], string> = {
   auto: "AI 总结",
   undo: "撤回 AI 总结",
   export: "导出",
+  feedback: "反馈",
+  rename: "重命名",
 };
 const statusLabels = { streaming: "进行中", done: "已完成", stopped: "已停止", failed: "失败" };
 
-export function RoomContent({ roomId, memberId, operationsOpen, surface, open, onOperationStarted, onSource, onUndoAuto, onStageRefresh, onPrivateEdit, onUnconfirmed, canWrite, canAdopt, revision }:{
+export function RoomContent({ roomId, memberId, operationsOpen, surface, open, onOperationStarted, onPrivateWork, onReferenceWork, onSource, onUndoAuto, onStageRefresh, onUnconfirmed, canWrite, isOwner, revision,
+  tasks, works, activeRuns }:{
   roomId: string; memberId: string; operationsOpen: boolean; surface: RoomSurface; open: (surface: RoomSurface) => void;
   onOperationStarted: () => void; onSource: (id: string) => void;
+  onPrivateWork: (id: string) => void;
+  onReferenceWork: (work: Pick<RoomWork, "id" | "title">) => void;
   onUndoAuto?: (versionId: string) => Promise<UndoAutoResult>;
-  onPrivateEdit: (work: RoomWork) => void;
   onStageRefresh?: () => void; onUnconfirmed?: (id: string) => void;
-  canWrite: boolean; canAdopt: boolean; revision: number;
+  canWrite: boolean; isOwner: boolean; revision: number;
+  tasks?: BuildTask[]; works: StageWork[]; activeRuns: (RunTask & { question?: string })[];
 }) {
   const [operations, setOperations] = useState<RoomOperation[]>();
   const [notes, setNotes] = useState<RoomNotes>();
   const [progress, setProgress] = useState<RoomProgress>();
   const [work, setWork] = useState<RoomWork>();
   const [source, setSource] = useState<string>();
+  const [directTask, setDirectTask] = useState<BuildTask>();
   const [readError, setReadError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmUndoAuto, setConfirmUndoAuto] = useState(false);
+  const [confirmReplace, setConfirmReplace] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
+  const [renamingWork, setRenamingWork] = useState(false);
+  const [renameTitle, setRenameTitle] = useState("");
+  const [publicShareUrl, setPublicShareUrl] = useState<string>();
   const { ids: favorites, setFavorite } = useWorkFavorites(roomId, memberId);
   const [refresh, setRefresh] = useState(0);
   const adoptionRequest = useRef<{ versionId: string; head: string | null; clientId: string } | null>(null);
@@ -57,6 +69,8 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
   const view = surface?.view;
   const id = surface && "id" in surface ? surface.id : undefined;
   const readsOperations = operationsOpen || view === "start";
+  const listedTask = view === "task" && tasks?.find(task => task.id === id);
+  const readTask = view === "task" && Boolean(tasks) && !listedTask;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -72,14 +86,22 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
     if (view === "progress") read(api.getRoomProgress(roomId, signal), setProgress);
     if (view === "work" && id) read(api.getWork(roomId, id, signal), setWork);
     if (view === "source" && id) read(api.getSource(roomId, id, signal), item => setSource(item.text));
+    if (readTask && id) read(api.getTask(roomId, id, signal), data => setDirectTask(data.task));
     return () => controller.abort();
-  }, [roomId, readsOperations, view, id, revision, refresh]);
+  }, [roomId, readsOperations, readTask, view, id, revision, refresh]);
+
+  useEffect(() => {
+    if (work && work.id === id) setRenameTitle(work.title);
+  }, [id, work?.id, work?.title]);
 
   function switchSurface(next: RoomSurface) {
     setNotice("");
+    setRenamingWork(false);
     setSource(undefined);
     setConfirmUndoAuto(false);
+    setConfirmReplace(false);
     setCompareOpen(false);
+    setPublicShareUrl(undefined);
     open(next);
   }
 
@@ -97,28 +119,29 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
     finally { setBusy(false); }
   }
 
-  async function adopt(version: RoomWork) {
-    const { id, currentHead, staleBase } = version;
-    if (staleBase && !window.confirm(currentHead
-      ? "这个候选基于旧版本。确定替换当前采用版本？"
-      : "这个候选基于历史版本。确定将它设为当前采用版本？")) return;
+  async function adopt(version: RoomWork, replaceStale = false) {
+    const { id, headId } = version;
     let request = adoptionRequest.current;
-    if (request?.versionId !== id || request.head !== currentHead) {
-      request = { versionId: id, head: currentHead, clientId: generateClientId() };
+    if (request?.versionId !== id || request.head !== headId) {
+      request = { versionId: id, head: headId, clientId: generateClientId() };
       adoptionRequest.current = request;
     }
     setNotice("");
     setBusy(true);
     try {
-      await api.adoptWork(roomId, id, currentHead, request.clientId, Boolean(staleBase));
+      await api.adoptWork(roomId, id, headId, request.clientId, replaceStale);
       adoptionRequest.current = null;
+      setConfirmReplace(false);
       onStageRefresh?.();
       setRefresh(value => value + 1);
     } catch (cause) {
       setNotice(isApiError(cause) && cause.code === "head_changed"
         ? "共同版本刚刚更新。请查看当前采用版本后再决定。"
         : formatErrorMessage(cause, "采用结果未确认，请重试。"));
-      if (isApiError(cause) && cause.status === 409) setRefresh(value => value + 1);
+      if (isApiError(cause) && cause.status === 409) {
+        setConfirmReplace(false);
+        setRefresh(value => value + 1);
+      }
     } finally {
       setBusy(false);
     }
@@ -133,6 +156,7 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
   const versions = workNow?.versions ?? [];
   const comparing = compareOpen && versions.length > 1;
   const isFavorite = Boolean(workNow && favorites.includes(workNow.id));
+
 
   return <>
     {operationsOpen && <section className="chat-operations" aria-label="操作记录">
@@ -150,6 +174,7 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
         data-kind={item.kind} data-status={item.status}>
         <div className="chat-operations__meta">
           <strong>{operationLabels[item.kind] ?? item.kind}</strong><span>{item.author}</span>
+          {item.aiAssisted && item.kind !== "auto" && <span>AI 协助</span>}
           <span role="status" className={`op-status op-status--${item.status}`}>
             <span className="op-status__dot" aria-hidden="true" />{statusLabels[item.status] ?? item.status}
           </span>
@@ -168,18 +193,39 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
       <CandidateList roomId={roomId} revision={revision} onOpen={id => switchSurface({ view: "work", id })} />
     </Dialog>}
 
-    {surface?.view === "start" && <Dialog key="start" title="发起操作" onClose={close}>
-      <OperationForm roomId={roomId} initial={surface} operations={operations ?? []} onStarted={() => {
-        setRefresh(value => value + 1);close();onOperationStarted();
-      }} />
+    {surface?.view === "start" && <Dialog key="start" title={tasks ? "发起共创" : "发起操作"} onClose={close}>
+      <OperationForm roomId={roomId} initial={surface} operations={operations ?? []}
+        works={works} contributionsEnabled={Boolean(tasks)} onPrivateWork={onPrivateWork} onStarted={versionId => {
+          setRefresh(value => value + 1);
+          switchSurface(versionId ? { view: "work", id: versionId } : null);
+          onOperationStarted();
+        }} />
       {error}
+    </Dialog>}
+
+    {view === "goal" && <Dialog key={roomId} title="共同目标" onClose={close}>
+      <RoomGoalEditor roomId={roomId} canEdit={isOwner} onSaved={() => onStageRefresh?.()} />
+    </Dialog>}
+
+    {view === "tasks" && tasks && <Dialog key="tasks" title="任务" onClose={close}>
+      <TaskBoard roomId={roomId} tasks={tasks} works={works} canWrite={canWrite} open={switchSurface}
+        onChanged={() => onStageRefresh?.()} />
+    </Dialog>}
+
+    {view === "task" && tasks && <Dialog key="task" title="任务" onClose={close}>
+      {error ?? (listedTask || directTask?.id === id
+        ? <TaskDetail key={id} roomId={roomId} task={listedTask || directTask} meId={memberId} isOwner={isOwner}
+            canWrite={canWrite} activeRuns={activeRuns} open={switchSurface}
+            onChanged={() => { setRefresh(value => value + 1); onStageRefresh?.(); }} />
+        : <p className="loading-line" role="status">读取任务…</p>)}
     </Dialog>}
 
     {view === "progress" && <Dialog key="progress" title="房间进展" onClose={close}>
       {error}
       {progress?.roomId !== roomId ? !error && <p className="loading-line" role="status">读取进展…</p> :
         <div>
-          {progress.goals.length > 0 && <section><h3>共享目标</h3><ul className="notes-confirmed-list">{progress.goals.map(goal =>
+          {progress.sharedGoal && <section><h3>共同目标</h3><p className="room-goal-text">{progress.sharedGoal.text}</p></section>}
+          {progress.goals.length > 0 && <section><h3>已确认事项</h3><ul className="notes-confirmed-list">{progress.goals.map(goal =>
             <li key={goal.id}><button type="button" className="btn-link notes-confirmed-item__link" onClick={() => onSource(goal.id)}>{goal.text}</button></li>)}</ul></section>}
           {progress.adopted.length > 0 && <section><h3>已采用</h3><ul className="notes-confirmed-list">{progress.adopted.map(work =>
             <li key={work.versionId}><button type="button" className="btn-link notes-confirmed-item__link"
@@ -189,7 +235,20 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
           {progress.pendingCandidates.length > 0 && <section><h3>待采用</h3><ul className="notes-confirmed-list">{progress.pendingCandidates.map(work =>
             <li key={work.id}><button type="button" className="btn-link notes-confirmed-item__link"
               onClick={() => switchSurface({ view: "work", id: work.id })}>{work.title}</button></li>)}</ul></section>}
-          {!progress.goals.length && !progress.adopted.length && !progress.tasks.length && !progress.pendingCandidates.length &&
+          {Boolean(progress.buildTasks?.length) && <section className="room-progress-list"><h3>开放任务</h3><ul className="notes-confirmed-list">
+            {progress.buildTasks?.map(task => <li key={task.id}><button type="button" className="btn-link notes-confirmed-item__link"
+              onClick={() => switchSurface({ view: "task", id: task.id })}>{task.title}</button>
+              <span className="notes-confirmed-item__meta">{taskStatusLabels[task.status]}</span></li>)}</ul></section>}
+          {Boolean(progress.contributions?.length) && <section className="room-progress-list"><h3>最近贡献</h3><ol className="notes-confirmed-list">
+            {progress.contributions?.map(item => <li key={item.id}>
+              <button type="button" className="btn-link notes-confirmed-item__link"
+                onClick={() => switchSurface({ view: "work", id: item.versionId })}>{item.author} · {operationLabels[item.kind]} · {item.title}</button>
+              <span className="notes-confirmed-item__meta">{formatConfirmTime(item.createdAt)}{item.aiAssisted && " · AI 协助"}</span>
+              {item.change && <span className="notes-confirmed-item__meta">基于 {item.change.baseTitle} · 新增 {item.change.added} 行 · 删除 {item.change.removed} 行</span>}
+              {item.text && <p className="room-goal-text">{item.text}</p>}
+            </li>)}</ol></section>}
+          {!progress.sharedGoal && !progress.goals.length && !progress.adopted.length && !progress.tasks.length && !progress.pendingCandidates.length &&
+            !progress.buildTasks?.length && !progress.contributions?.length &&
             <p className="empty-list-copy">暂无已确认的进展。</p>}
         </div>}
     </Dialog>}
@@ -208,7 +267,7 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
                 ? switchSurface({ view: "work", id: item.id }) : onSource(item.id)}>{item.text}</button>
               {metaParts.length > 0 && <span className="notes-confirmed-item__meta">{metaParts.join(" · ")}</span>}
             </div>
-            {(item.work ? canAdopt : canWrite) && <button type="button" className="notes-confirmed-item__cancel" disabled={busy}
+            {(item.work ? isOwner : canWrite) && <button type="button" className="notes-confirmed-item__cancel" disabled={busy}
               aria-label={`取消确认 ${Array.from(item.text).slice(0, 20).join("")}`}
               onClick={() => void run(async () => {
                 await api.unconfirm(roomId, item.id);
@@ -246,20 +305,47 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
       {error}{actionError}
       {!workNow && !error && <p className="loading-line">读取作品…</p>}
       {workNow && <>
-        <h3>{workNow.title}</h3>
-        {workNow.staleBase && <p className="status-banner status-banner--warn" role="status">这个候选基于较早的版本。</p>}
+        <div className="work-title-heading">
+          <h3>{workNow.title}</h3>
+          {canWrite && <button type="button" className="btn-link btn-link--compact" disabled={busy}
+            onClick={() => { setRenameTitle(workNow.title); setRenamingWork(value => !value); }}>
+            {renamingWork ? "取消重命名" : "重命名"}
+          </button>}
+        </div>
+        {renamingWork && <form className="room-content-form work-title-form" onSubmit={event => {
+          event.preventDefault();
+          void run(async () => {
+            await api.renameWork(roomId, workNow.id, { clientId: generateClientId(), title: renameTitle.trim() });
+            setRenamingWork(false);
+            onStageRefresh?.();
+          });
+        }}>
+          <label htmlFor={`work-title-${workNow.id}`}>作品名称
+            <input className="input" id={`work-title-${workNow.id}`} value={renameTitle} maxLength={80} required
+              onChange={event => setRenameTitle(event.target.value)} />
+          </label>
+          <div className="room-content-dialog__actions">
+            <button type="button" className="btn btn--secondary btn--compact" disabled={busy}
+              onClick={() => { setRenameTitle(workNow.title); setRenamingWork(false); }}>取消</button>
+            <button type="submit" className="btn btn--primary btn--compact" disabled={busy || !renameTitle.trim()}>
+              {busy ? "保存中…" : "保存名称"}
+            </button>
+          </div>
+        </form>}
+        {workNow.staleBase && <p className="status-banner status-banner--warn" role="status">采用版本已更新，这个候选沿用原基线。</p>}
         <div className="work-dialog-meta">
           <span className={`work-dialog-meta__badge ${workNow.adopted ? "work-dialog-meta__badge--adopted" : "work-dialog-meta__badge--pending"}`}>
             {workNow.adopted ? "当前采用" : candidateLabels[workNow.candidateStatus ?? "pending"]}
           </span>
           {(workNow.origin === "auto" || workNow.author === "CoCraft AI") ? (
             <span className="work-dialog-meta__badge work-dialog-meta__badge--auto">AI 总结</span>
-          ) : null}
+          ) : workNow.aiAssisted && <span className="work-dialog-meta__badge work-dialog-meta__badge--auto">AI 协助</span>}
           {workNow.author ? <span>{workNow.author}</span> : null}
           {workNow.createdAt ? <span className="ll-num">{formatDividerTime(workNow.createdAt)}</span> : null}
           {(!workNow.adopted || isFavorite) && <button type="button" className="btn-link btn-link--compact"
             onClick={() => saveFavorite(workNow.id, !isFavorite)}>{isFavorite ? "取消收藏" : "收藏候选"}</button>}
         </div>
+        {workNow.change && <p className="notes-confirmed-item__meta">基于 {workNow.change.baseTitle} · 新增 {workNow.change.added} 行 · 删除 {workNow.change.removed} 行</p>}
         {versions.length > 0 && (
           <section className="work-versions" aria-label="版本历史">
             <div className="work-versions__head">
@@ -340,12 +426,29 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
             </div>
           </div>
         )}
+        {!comparing && confirmReplace && workNow.staleBase && !workNow.adopted && (
+          <div className="work-dialog-undo-confirm" role="region" aria-label="确认替换共同版本">
+            <p>这个候选基于较早的版本。采用后会替换当前共同版本，当前版本仍保留在历史里。</p>
+            <div className="work-dialog-undo-confirm__actions">
+              {workNow.headId && <button type="button" className="btn btn--ghost btn--compact"
+                onClick={() => switchSurface({ view: "work", id: workNow.headId! })}>查看当前版本</button>}
+              <button type="button" className="btn btn--secondary btn--compact" disabled={busy}
+                onClick={() => setConfirmReplace(false)}>取消</button>
+              <button type="button" className="btn btn--primary btn--compact" disabled={busy}
+                onClick={() => void adopt(workNow, true)}>{busy ? "处理中…" : "确认替换"}</button>
+            </div>
+          </div>
+        )}
+        {!comparing && canWrite && tasks && <TaskLinkPicker key={workNow.id} roomId={roomId} tasks={tasks}
+          versionId={workNow.id} onChanged={() => onStageRefresh?.()} />}
+        {!comparing && workNow.feedback && <WorkFeedback key={workNow.id} roomId={roomId} work={workNow} canWrite={canWrite}
+          onSaved={() => setRefresh(value => value + 1)} />}
         {!comparing && <div className="room-content-dialog__actions">
-          {workNow.staleBase && workNow.currentHead && <button type="button" className="btn btn--ghost btn--compact"
-            onClick={() => switchSurface({ view: "work", id: workNow.currentHead! })}>查看当前采用版本</button>}
+          {workNow.staleBase && workNow.headId && <button type="button" className="btn btn--ghost btn--compact"
+            onClick={() => switchSurface({ view: "work", id: workNow.headId! })}>查看当前采用版本</button>}
           {workNow.baseId && <button type="button" className="btn btn--ghost btn--compact"
             onClick={() => switchSurface({ view: "work", id: workNow.baseId! })}>查看基于版本</button>}
-          {canAdopt && workNow.autoUndo && onUndoAuto && !confirmUndoAuto && (
+          {isOwner && workNow.autoUndo && onUndoAuto && !confirmUndoAuto && (
             <button
               type="button"
               className="btn btn--danger-outline btn--compact"
@@ -358,19 +461,54 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
               撤回
             </button>
           )}
+          {workNow.artifact && <button type="button" className="btn btn--secondary btn--compact" disabled={busy}
+            onClick={() => void run(async () => {
+              const file = await api.downloadWork(roomId, workNow.id);
+              const url = URL.createObjectURL(file);
+              const anchor = document.createElement("a");
+              anchor.href = url;
+              anchor.download = `cocraft-${workNow.id}.md`;
+              anchor.click();
+              window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+            })}>下载作品</button>}
+          {canWrite && workNow.artifact && <button type="button" className="btn btn--secondary btn--compact" disabled={busy}
+            onClick={() => void run(async () => {
+              const result = await api.shareWork(roomId, workNow.id);
+              const url = new URL(result.url, window.location.href).href;
+              setPublicShareUrl(url);
+              await navigator.clipboard.writeText(url);
+              setNotice("公开链接已复制，之前的链接已失效");
+            })}>{workNow.artifact.publiclyShared ? "生成新公开链接" : "创建公开链接"}</button>}
+          {canWrite && workNow.artifact?.publiclyShared && <button type="button" className="btn btn--danger-outline btn--compact" disabled={busy}
+            onClick={() => void run(async () => {
+              await api.revokeWorkShare(roomId, workNow.id);
+              setPublicShareUrl(undefined);
+              setNotice("公开链接已撤销");
+            })}>撤销公开链接</button>}
+          {publicShareUrl && <a href={publicShareUrl} target="_blank" rel="noreferrer">打开公开链接</a>}
+          <button type="button" className="btn btn--ghost btn--compact" disabled={busy}
+            onClick={() => void run(async () => {
+              await navigator.clipboard.writeText(workNow.text);
+              setNotice("已复制作品内容");
+            })}>复制内容</button>
           {canWrite && <button type="button" className="btn btn--secondary btn--compact"
-            onClick={() => { close(); onPrivateEdit(workNow); }}>私下修改此版</button>}
+            onClick={() => { close(); onPrivateWork(workNow.id); }}>私下修改此版</button>}
           {canWrite && <button type="button" className="btn btn--secondary btn--compact"
-            onClick={() => switchSurface({ view: "start", text: "", baseId: workNow.id })}>继续改版</button>}
-          {canAdopt && workNow.candidateStatus !== "declined" && workNow.candidateStatus !== "withdrawn" && (workNow.adopted ? (
+            onClick={() => switchSurface({ view: "start", text: "", baseId: workNow.id, baseTitle: workNow.title })}>继续改版</button>}
+          {canWrite && tasks && <button type="button" className="btn btn--secondary btn--compact"
+            onClick={() => { close(); onReferenceWork({ id: workNow.id, title: workNow.title }); }}>在聊天里请 AI 看这版</button>}
+          {isOwner && workNow.candidateStatus !== "declined" && workNow.candidateStatus !== "withdrawn" && (workNow.adopted ? (
             <button type="button" className="btn btn--danger-outline btn--compact" disabled={busy}
               onClick={() => void run(async () => {
                 await api.unconfirm(roomId, workNow.id);
                 onStageRefresh?.();
               })}>取消采用</button>
+          ) : workNow.staleBase ? (
+            !confirmReplace && <button type="button" className="btn btn--primary btn--compact" disabled={busy}
+              onClick={() => { setNotice(""); setConfirmReplace(true); }}>替换为这个版本</button>
           ) : (
             <button type="button" className="btn btn--primary btn--compact" disabled={busy}
-              onClick={() => void adopt(workNow)}>{workNow.staleBase ? "仍然采用" : "采用版本"}</button>
+              onClick={() => void adopt(workNow)}>采用版本</button>
           ))}
         </div>}
       </>}
@@ -382,17 +520,56 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
   </>;
 }
 
-function OperationForm({ roomId, initial, operations, onStarted }:{
-  roomId: string; initial: Extract<RoomSurface, { view: "start" }>; operations: RoomOperation[]; onStarted: () => void;
+function WorkFeedback({ roomId, work, canWrite, onSaved }: {
+  roomId: string; work: RoomWork; canWrite: boolean; onSaved: () => void;
+}) {
+  const [text, setText] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const requestId = useRef<string | undefined>(undefined);
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (busy || !text.trim()) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api.leaveVersionFeedback(roomId, work.id, { clientId: requestId.current ??= generateClientId(), text });
+      requestId.current = undefined;
+      setText("");
+      onSaved();
+    } catch (cause) { setError(formatErrorMessage(cause)); }
+    finally { setBusy(false); }
+  }
+  return <section className="room-task-form" aria-label="版本反馈">
+    <h4>版本反馈</h4>
+    {work.feedback?.length ? <ul className="notes-confirmed-list">{work.feedback.map(item => <li key={item.id}>
+      <span className="notes-confirmed-item__meta">{item.author} · {formatConfirmTime(item.createdAt)}</span>
+      <p className="room-goal-text">{item.text}</p>
+    </li>)}</ul> : <p className="empty-list-copy">还没有反馈。</p>}
+    {canWrite && <form className="room-content-form" onSubmit={submit}>
+      <label>给这个版本留言<textarea className="input" rows={2} maxLength={1500} required value={text} disabled={busy}
+        onChange={event => { setText(event.target.value); requestId.current = undefined; }} /></label>
+      {error && <p role="alert" className="room-create__err">{error}</p>}
+      <div className="room-content-dialog__actions"><button type="submit" className="btn btn--secondary btn--compact"
+        disabled={busy || !text.trim()}>发送反馈</button></div>
+    </form>}
+  </section>;
+}
+
+function OperationForm({ roomId, initial, operations, works, contributionsEnabled, onPrivateWork, onStarted }:{
+  roomId: string; initial: Extract<RoomSurface, { view: "start" }>; operations: RoomOperation[];
+  works: StageWork[]; contributionsEnabled: boolean; onPrivateWork: (id: string) => void; onStarted: (versionId?: string) => void;
 }) {
   const [text, setText] = useState(initial.text);
   const [base, setBase] = useState(initial.baseId ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [manual, setManual] = useState(false);
   const requestId = useRef<string | undefined>(undefined);
-  const versions = [...new Map(operations.filter(item => item.resultId && ["generate", "revise", "submit", "auto"].includes(item.kind))
-    .map(item => [item.resultId!, item.text])).entries()];
-  if (initial.baseId && !versions.some(([id]) => id === initial.baseId)) versions.push([initial.baseId, "当前作品版本"]);
+  const versions = new Map(operations.filter(item => item.resultId && ["generate", "revise", "submit", "auto"].includes(item.kind))
+    .map(item => [item.resultId!, item.text]));
+  for (const work of works) versions.set(work.id, work.title + (work.adopted ? "（当前采用）" : "（候选）"));
+  if (initial.baseId && !versions.has(initial.baseId)) versions.set(initial.baseId, initial.baseTitle ?? "已选作品版本");
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -400,26 +577,38 @@ function OperationForm({ roomId, initial, operations, onStarted }:{
     setBusy(true);
     setError("");
     try {
-      await api.startOperation(roomId, {
-        clientId: requestId.current ??= generateClientId(), text, sourceId: initial.sourceId, baseId: base || undefined,
-      });
-      onStarted();
+      const input = { clientId: requestId.current ??= generateClientId(), text, baseId: base || undefined };
+      if (manual) {
+        const version = await api.contributeVersion(roomId, input);
+        onStarted(version.id);
+      } else {
+        await api.startOperation(roomId, { ...input, sourceId: initial.sourceId });
+        onStarted();
+      }
     } catch (error) { setError(formatErrorMessage(error)); }
     finally { setBusy(false); }
   }
 
   return <form className="room-content-form" onSubmit={submit}>
-    <label>要做什么<textarea autoFocus className="input" rows={4} maxLength={4000} required disabled={busy} value={text}
-      onChange={event => { requestId.current = undefined;setText(event.target.value); }} /></label>
-    <label>基于作品<select className="input" disabled={busy} value={base}
+    <label>作品版本<select className="input" disabled={busy} value={base}
       onChange={event => { requestId.current = undefined;setBase(event.target.value); }}>
       <option value="">新建作品</option>
-      {versions.map(([id, label]) => <option key={id} value={id}>{Array.from(label).slice(0, 50).join("")}</option>)}
+      {[...versions].map(([id, label]) => <option key={id} value={id}>{Array.from(label).slice(0, 50).join("")}</option>)}
     </select></label>
+    {contributionsEnabled && <label>贡献方式<select className="input" value={manual ? "manual" : "ai"} disabled={busy}
+      onChange={event => { requestId.current = undefined; setManual(event.target.value === "manual"); }}>
+      <option value="ai">请 CoCraft AI 起草</option>
+      <option value="manual">填写我的作品内容</option>
+    </select></label>}
+    <label>{manual ? "作品内容" : "要做什么"}<textarea autoFocus className="input" rows={4}
+      maxLength={manual ? 30_000 : 4000} required disabled={busy} value={text}
+      onChange={event => { requestId.current = undefined;setText(event.target.value); }} /></label>
     {error && <p role="alert" className="room-create__err">{error}</p>}
     <div className="room-content-dialog__actions">
+      {contributionsEnabled && base && <button type="button" className="btn btn--secondary btn--compact" disabled={busy}
+        onClick={() => onPrivateWork(base)}>私下试做</button>}
       <button type="submit" className="btn btn--primary btn--compact" disabled={busy || !text.trim()}>
-        {busy ? "正在提交…" : base ? "发起改版" : "发起生成"}
+        {busy ? "正在提交…" : manual ? "贡献到房间" : base ? "发起改版" : "发起生成"}
       </button>
     </div>
   </form>;

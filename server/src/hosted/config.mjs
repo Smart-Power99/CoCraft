@@ -24,6 +24,7 @@ const environment = common.extend({
   PORT: integer(4318, 0, 65535),
   COCRAFT_WEB_DIR: directory("web/dist-hosted"),
   COCRAFT_SKILLS_DIR: directory("skills"),
+  COCRAFT_HARNESS_ROOM_OPERATIONS: flag(false),
   COCRAFT_SECRET: z.string().refine(value => Array.from(value).length >= 32),
   COCRAFT_ORIGINS: z.string().default(""),
   COCRAFT_TRUST_PROXY: flag(false),
@@ -133,11 +134,15 @@ function storageConfig(driver, env) {
 export function readConfig(env = process.env) {
   const harness = harnessEnabled(env);
   const vars = parseEnv(environment, coCraftEnv(env));
+  if (vars.COCRAFT_HARNESS_ROOM_OPERATIONS && !harness) {
+    throw new Error("COCRAFT_HARNESS_ROOM_OPERATIONS=1 需要 HARNESS_ENABLED=1");
+  }
   const timeZone = vars.COCRAFT_TIMEZONE;
   try { new Intl.DateTimeFormat("en", { timeZone }); }
   catch { throw new Error("COCRAFT_TIMEZONE 需要有效的时区，例如 Asia/Shanghai"); }
   return {
     harnessEnabled: harness,
+    harnessRoomOperations: vars.COCRAFT_HARNESS_ROOM_OPERATIONS,
     host: vars.HOST,
     port: vars.PORT,
     dataDir: resolve(vars.COCRAFT_DATA_DIR),

@@ -1,7 +1,7 @@
 import type { VersionReference } from "../api/types";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { api } from "../api/client";
-import type { Message } from "../api/types";
+import type { Message, RoomWork } from "../api/types";
 import { Composer } from "../components/Composer";
 import type { MessageActionKind } from "../components/MessageActionBubble";
 import type { ModelReplyAction } from "../components/ModelReplyControls";
@@ -24,6 +24,8 @@ type RoomPageProps = {
   onOpenRoomDrawer?: () => void;
   roomDrawerOpen?: boolean;
   roomDrawerTriggerRef?: RefObject<HTMLButtonElement | null>;
+  taskId?: string;
+  initialPrompt?: string;
 };
 
 export function RoomPage({
@@ -34,6 +36,8 @@ export function RoomPage({
   onOpenRoomDrawer,
   roomDrawerOpen = false,
   roomDrawerTriggerRef,
+  taskId,
+  initialPrompt,
 }: RoomPageProps) {
   const {
     me,
@@ -91,7 +95,8 @@ export function RoomPage({
   const [panelTab, setPanelTab] = useState<"members" | "invites">("members");
   const [retryNotice, setRetryNotice] = useState<string | null>(null);
   const [quotedVersion, setQuotedVersion] = useState<VersionReference>();
-  const [surface, setSurface] = useState<RoomSurface>(null);
+  const [surface, setSurface] = useState<RoomSurface>(taskId ? { view: "task", id: taskId } : null);
+  const [workReference, setWorkReference] = useState<Pick<RoomWork, "id" | "title">>();
   const [confirmationStatus, setConfirmationStatus] = useState("");
   const [confirmationError, setConfirmationError] = useState("");
 
@@ -335,17 +340,25 @@ export function RoomPage({
         roomId={room.id}
         privateChat={privateChat}
         modelDialogue={modelDialogue}
+        initialText={initialPrompt}
         streamingAiMessages={streamingAiMessages}
         aiConcurrency={room.aiConcurrency}
         runApi={runApi}
         activeRuns={activeRuns}
+        workReference={workReference && { title: workReference.title, onRemove: () => setWorkReference(undefined) }}
         stoppingIds={stoppingIds}
         onStopAi={stopAi}
         quotedVersion={quotedVersion}
         onClearQuote={() => setQuotedVersion(undefined)}
         onSend={async (text, askAi, skill, effort, attachments) => {
-          const result = await sendMessage(text, askAi, skill, effort, attachments, undefined, quotedVersion?.id);
-          if (result.ok || result.networkError) setQuotedVersion(current => current === quotedVersion ? undefined : current);
+          const result = await sendMessage(text, askAi, skill, effort, attachments, workReference?.id, quotedVersion?.id);
+          if (result.ok || result.networkError) {
+            if (quotedVersion) setQuotedVersion(current => current === quotedVersion ? undefined : current);
+            if (workReference) setWorkReference(value => value === workReference ? undefined : value);
+            if (initialPrompt && window.location.pathname === `/chats/${encodeURIComponent(roomId)}`) {
+              navigate(window.location.pathname, { replace: true });
+            }
+          }
           return result;
         }}
         onFocusInput={handleFocusInput}
@@ -460,11 +473,12 @@ export function RoomPage({
         <div className="room-desktop-split">
           <div className="room-center">
             {studioRoom ? <RoomStudio roomId={room.id} roomName={room.name} liveEdits={liveEdits} me={me} skills={skills} isDesktop={isDesktop}
-              connected={connectionStatus !== "reconnecting"} canWrite={role !== "viewer"} canAdopt={role === "owner"} revision={contentRevision}
+              connected={connectionStatus !== "reconnecting"} canWrite={role !== "viewer"} revision={contentRevision}
+              isOwner={role === "owner"} activeRuns={activeRuns}
               auto={auto} autoPreview={autoPreview} autoNoChangeNotice={autoNoChangeNotice} autoFailedNotice={autoFailedNotice}
               lastAutoDone={lastAutoDone} messages={messages}
               surface={surface} open={setSurface} onSource={openSource} onUnconfirmed={id => { markUnconfirmed(id); }} onChatVisible={handleFocusInput}
-              onUndoAuto={undoAutoVersion} chat={chat} />
+              onReferenceWork={setWorkReference} onUndoAuto={undoAutoVersion} chat={chat} />
               : chat}
           </div>
 

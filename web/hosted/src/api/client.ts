@@ -11,8 +11,13 @@ import {
   type Me,
   type Member,
   type Message,
+  type MyBuildTask,
   type ReasoningEffort,
   type RoomDetail,
+  type RoomGoal,
+  type BuildTask,
+  type BuildTaskAction,
+  type RoomGoalSnapshot,
   type RoomAuto,
   type RoomAgentConfig,
   type RoomSnapshotResponse,
@@ -335,8 +340,8 @@ export const api = {
     return request("/api/rooms");
   },
 
-  createRoom(name: string): Promise<{ room: RoomSummary }> {
-    return request("/api/rooms", { method: "POST", body: { name } });
+  createRoom(name: string, goal?: string): Promise<{ room: RoomSummary }> {
+    return request("/api/rooms", { method: "POST", body: { name, goal } });
   },
 
   getRoom(id: string, signal?: AbortSignal): Promise<RoomSnapshotResponse> {
@@ -357,6 +362,37 @@ export const api = {
 
   getStage(id: string, signal: AbortSignal): Promise<StageSnapshot> {
     return request(`/api/rooms/${encodeURIComponent(id)}/stage`, { signal });
+  },
+
+  getRoomGoal(id: string, signal?: AbortSignal, before?: number): Promise<RoomGoalSnapshot> {
+    const query = before === undefined ? "" : `?before=${before}`;
+    return request(`/api/rooms/${encodeURIComponent(id)}/goal${query}`, { signal });
+  },
+
+  saveRoomGoal(id: string, text: string, expectedRevision: number): Promise<{ goal: RoomGoal }> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/goal`, { method: "PATCH", body: { text, expectedRevision } });
+  },
+
+  createTask(id: string, input: { clientId: string; title: string; baseVersionId?: string; claim?: boolean }): Promise<{ task: BuildTask }> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/tasks`, { method: "POST", body: input });
+  },
+
+  getMyTasks(signal: AbortSignal): Promise<{ tasks: MyBuildTask[] }> {
+    return request("/api/me/tasks", { signal });
+  },
+
+  getTask(id: string, taskId: string, signal: AbortSignal): Promise<{ task: BuildTask }> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}`, { signal });
+  },
+
+  taskCommand(id: string, task: Pick<BuildTask, "id" | "revision">, action: BuildTaskAction): Promise<{ task: BuildTask }> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/tasks/${encodeURIComponent(task.id)}/commands`,
+      { method: "POST", body: { action, expectedRevision: task.revision } });
+  },
+
+  linkTask(id: string, task: Pick<BuildTask, "id" | "revision">, kind: "version" | "run", targetId: string): Promise<{ task: BuildTask }> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/tasks/${encodeURIComponent(task.id)}/links`,
+      { method: "POST", body: { kind, id: targetId, expectedRevision: task.revision } });
   },
 
   setAuto(id: string, enabled: boolean): Promise<RoomAuto> {
@@ -395,6 +431,15 @@ export const api = {
 
   submitWorkbenchDraft(id: string, body: { clientId: string; draftId?: string; text?: string; baseId?: string; imageIds?: string[] }): Promise<{ id: string }> {
     return request(`/api/rooms/${encodeURIComponent(id)}/works`, { method: "POST", body });
+  },
+
+  contributeVersion(id: string, body: { clientId: string; text: string; baseId?: string }): Promise<{ id: string }> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/works`, { method: "POST", body: { ...body, direct: true } });
+  },
+
+  leaveVersionFeedback(id: string, versionId: string, body: { clientId: string; text: string }): Promise<{ id: string }> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/works/${encodeURIComponent(versionId)}/feedback`,
+      { method: "POST", body });
   },
 
   startLiveEdit(id: string, body: { id: string; baseId: string }): Promise<LiveWorkSession> {
@@ -443,13 +488,37 @@ export const api = {
     return request(`/api/rooms/${encodeURIComponent(id)}/works/${encodeURIComponent(messageId)}`, { signal });
   },
 
+  renameWork(id: string, versionId: string, input: { clientId: string; title: string }): Promise<{ title: string; duplicate: boolean }> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/works/${encodeURIComponent(versionId)}`, { method: "PATCH", body: input });
+  },
+
+  shareWork(id: string, versionId: string): Promise<{ url: string }> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/works/${encodeURIComponent(versionId)}/share`, { method: "POST" });
+  },
+
+  revokeWorkShare(id: string, versionId: string): Promise<void> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/works/${encodeURIComponent(versionId)}/share`, { method: "DELETE" });
+  },
+
+  async downloadWork(id: string, versionId: string): Promise<Blob> {
+    const response = await fetch(`/api/rooms/${encodeURIComponent(id)}/works/${encodeURIComponent(versionId)}/download`, {
+      credentials: "same-origin",
+    });
+    if (!response.ok) {
+      let payload: unknown;
+      try { payload = await response.json(); } catch { payload = null; }
+      throw parseErrorPayload(response.status, payload);
+    }
+    return response.blob();
+  },
+
   confirm(id: string, messageId: string): Promise<void> {
     return request(`/api/rooms/${encodeURIComponent(id)}/confirmations`, { method: "POST", body: { messageId } });
   },
 
-  adoptWork(id: string, messageId: string, expectedHead: string | null, clientId: string, replaceStale: boolean): Promise<void> {
+  adoptWork(id: string, messageId: string, expectedHeadVersionId: string | null, clientId: string, replaceStale: boolean): Promise<void> {
     return request(`/api/rooms/${encodeURIComponent(id)}/confirmations`, {
-      method: "POST", body: { messageId, expectedHead, clientId, replaceStale },
+      method: "POST", body: { messageId, expectedHeadVersionId, clientId, replaceStale },
     });
   },
 

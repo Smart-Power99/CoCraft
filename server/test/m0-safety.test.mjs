@@ -150,7 +150,7 @@ test("M0 Hosted 在线快照恢复到新目录，原会话、成员和采用版�
   }, owner.cookie);
   assert.equal(publication.status, 201);
   const version = publication.data.id;
-  assert.equal((await original.call(room + "/confirmations", "POST", { messageId: version, expectedHead: null, clientId: "backup-adopt-root" }, owner.cookie)).status, 204);
+  assert.equal((await original.call(room + "/confirmations", "POST", { messageId: version, expectedHeadVersionId: null, clientId: "backup-adopt-root" }, owner.cookie)).status, 204);
   const backupFile = join(dirname(original.database), "restore-point.sqlite");
   await backupDatabase(original.database, backupFile);
   const recovered = await hosted(t);

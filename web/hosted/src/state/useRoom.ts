@@ -638,7 +638,13 @@ export function useRoom(roomId: string) {
           msg.event === "work.auto.undone" ||
           msg.event === "work.adopted" ||
           msg.event === "work.unadopted" ||
-          msg.event === "work.submitted"
+          msg.event === "room.goal_changed" ||
+          msg.event === "task.created" ||
+          msg.event === "task.changed" ||
+          msg.event === "task.linked" ||
+          msg.event === "work.submitted" ||
+          msg.event === "artifact.created" ||
+          msg.event === "artifact.updated"
         ) {
           setContentRevision((revision) => Math.max(revision + 1, msg.rev));
           if (msg.event === "work.auto") {

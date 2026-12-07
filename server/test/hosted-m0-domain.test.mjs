@@ -60,7 +60,7 @@ test("M0-28/29/G0-5 真实房间和私人工作区可绑定并持久化Run，创
   const { app, owner, editor, roomId, call, publish } = await fixture(t);
   const artifactId = await publish("binding-artifact", "# 共享作品\n\n共同基线");
   const baseVersionId = await publish("binding-version", "# 共享作品\n\n第二版", artifactId);
-  assert.equal((await call("/confirmations", "POST", { messageId: artifactId, expectedHead: null, clientId: "adopt-binding-root" })).status, 204);
+  assert.equal((await call("/confirmations", "POST", { messageId: artifactId, expectedHeadVersionId: null, clientId: "adopt-binding-root" })).status, 204);
   const sessionId = (await call("/workbench")).data.chat.id;
   const editorSession = (await call("/workbench", "GET", undefined, editor)).data.chat.id;
   assert.notEqual(sessionId, editorSession);
@@ -113,12 +113,12 @@ test("R2-06 两个房主会话同基线采用只有一项成功，候选和归�
   const root = await publish("conflict-root", "# 根作品\n\n原始版本");
   const candidates = [await publish("conflict-owner", "# 候选甲\n\n甲的版本", root),
     await publish("conflict-editor", "# 候选乙\n\n乙的版本", root, editor)];
-  assert.equal((await call("/confirmations", "POST", { messageId: root, expectedHead: null, clientId: "adopt-conflict-root" })).status, 204);
+  assert.equal((await call("/confirmations", "POST", { messageId: root, expectedHeadVersionId: null, clientId: "adopt-conflict-root" })).status, 204);
   const snapshots = await Promise.all([owner, editor].map(actor => call("/stage", "GET", undefined, actor)));
   for (const snapshot of snapshots) assert.equal(snapshot.data.works.find(work => work.adopted).id, root);
   const login = await app.call("/api/session", "POST", { nickname: owner.data.me.name, password });
   assert.equal(login.status, 200);
-  const inputs = candidates.map(messageId => ({ messageId, expectedHead: root, clientId: `adopt-${messageId}` }));
+  const inputs = candidates.map(messageId => ({ messageId, expectedHeadVersionId: root, clientId: `adopt-${messageId}` }));
   expectError(await call("/confirmations", "POST", inputs[1], editor), 403, "forbidden");
   expectError(await call("/confirmations", "POST", { messageId: candidates[0] }), 400, "invalid_input");
   const results = await Promise.all(inputs.map((input, i) => call("/confirmations", "POST", input, [owner, login][i])));
@@ -147,14 +147,14 @@ test("R2-06 两个房主会话同基线采用只有一项成功，候选和归�
   expectError(await app.call(otherRoom + "/works/" + root, "GET", undefined, owner.cookie), 404, "not_found");
   const winner = inputs.find(input => input.messageId === rows.head[0].message_id);
   const loser = inputs.find(input => input !== winner);
-  expectError(await call("/confirmations", "POST", { ...loser, expectedHead: winner.messageId }), 409, "stale_base");
+  expectError(await call("/confirmations", "POST", { ...loser, expectedHeadVersionId: winner.messageId }), 409, "stale_base");
   expectError(await call("/confirmations", "POST", { ...winner, messageId: loser.messageId }), 400, "invalid_input");
   assert.equal((await call("/confirmations", "POST", winner)).status, 204);
   assert.equal((await call()).data.rev, beforeDenied, "同一提交重试不产生重复记录");
   expectError(await call("/confirmations/" + winner.messageId, "DELETE", undefined, editor), 403, "forbidden");
-  assert.equal((await call("/confirmations", "POST", { ...loser, expectedHead: winner.messageId, replaceStale: true })).status, 204);
+  assert.equal((await call("/confirmations", "POST", { ...loser, expectedHeadVersionId: winner.messageId, replaceStale: true })).status, 204);
   assert.equal((await call("/confirmations", "POST", winner)).status, 204);
-  assert.equal((await call("/works/" + loser.messageId)).data.currentHead, loser.messageId);
+  assert.equal((await call("/works/" + loser.messageId)).data.headId, loser.messageId);
 });
 
 test("M0-30 断线与重新加入按独立公共游标补读，私有草稿不广播，移除断流且旧贡献保留", { timeout: 20_000 }, async t => {
@@ -164,7 +164,7 @@ test("M0-30 断线与重新加入按独立公共游标补读，私有草稿不�
   const disconnected = await app.events(`${room}/events?after=${cursor}`, editor.cookie);
   await disconnected.close();
   const version = await publish("rejoin-candidate", "# 展厅\n\n乙的贡献", root, editor);
-  assert.equal((await call("/confirmations", "POST", { messageId: version, expectedHead: null, replaceStale: true, clientId: "adopt-rejoin-candidate" })).status, 204);
+  assert.equal((await call("/confirmations", "POST", { messageId: version, expectedHeadVersionId: null, replaceStale: true, clientId: "adopt-rejoin-candidate" })).status, 204);
   const target = (await call()).data.rev;
   const expected = app.withDatabase(db => db.prepare("SELECT id,rev FROM messages WHERE room_id=? AND rev>? ORDER BY rev").all(roomId, cursor));
   // Header wins over the intentionally newer query cursor, as in browser reconnection.

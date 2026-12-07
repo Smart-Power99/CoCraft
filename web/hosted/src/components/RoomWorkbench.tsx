@@ -107,6 +107,7 @@ function WorkbenchThread({ initialDraft, chatId, roomId, me, skills, isDesktop, 
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [share, setShare] = useState<{ text: string; baseId?: string; draftId?: string; imageIds: string[] } | null>(null);
+  const [sourceDraftId, setSourceDraftId] = useState<string>();
   const [publishing, setPublishing] = useState(false);
   const [published, setPublished] = useState("");
   const [publishError, setPublishError] = useState("");
@@ -128,6 +129,7 @@ function WorkbenchThread({ initialDraft, chatId, roomId, me, skills, isDesktop, 
       setSaving(false);
     }
   }
+  const selectedBase = base?.id === baseId ? base : null;
   const currentPublished = published === JSON.stringify([baseId || undefined, text.trim()]);
   const contextRunId = chat.activeRuns.at(-1)?.runId ?? draft?.data?.runId;
   const adopted = base?.rootId && works.find(work => work.rootId === base.rootId && work.adopted);
@@ -163,6 +165,7 @@ function WorkbenchThread({ initialDraft, chatId, roomId, me, skills, isDesktop, 
 
   function loadSeed(work: RoomWork) {
     setManualText(work.text);
+    setSourceDraftId(undefined);
     setBase(work);
     setBaseId(work.id);
     setComparisonId(work.id);
@@ -176,6 +179,7 @@ function WorkbenchThread({ initialDraft, chatId, roomId, me, skills, isDesktop, 
   function startBlank() {
     if (text && !window.confirm("从空白开始？当前草稿将在下次保存时被替换。")) return;
     setManualText("");
+    setSourceDraftId(undefined);
     setBaseId("");
     setBase(null);
     setComparisonId("");
@@ -240,8 +244,9 @@ function WorkbenchThread({ initialDraft, chatId, roomId, me, skills, isDesktop, 
           const error = await chat.retryAi(id);
           if (error) setReplyError(formatErrorMessage(error));
         }} />
-      <Composer me={me} role="owner" skills={visibleSkills} isDesktop={isDesktop} roomId={chatId} privateChat
+      <Composer me={me} role="owner" skills={visibleSkills} isDesktop={isDesktop} roomId={chat.runApi ? chatId : roomId} privateChat
         placeholder="和 Agent 创作…" streamingAiMessages={chat.streamingAiMessages}
+        workReference={chat.runApi && selectedBase ? { title: selectedBase.title } : undefined}
         runApi={chat.runApi} activeRuns={chat.activeRuns}
         stoppingIds={chat.stoppingIds} onStopAi={chat.stopAi}
         onSend={(text, askAi, skill, effort, attachments) => chat.sendMessage(text, askAi, skill, effort, attachments,
@@ -275,6 +280,7 @@ function WorkbenchThread({ initialDraft, chatId, roomId, me, skills, isDesktop, 
           {draft && manualText !== undefined && <button type="button" className="btn btn--secondary btn--compact"
             onClick={() => {
               if (manualText !== draft.text && !window.confirm("用最新 Agent 回复替换当前草稿？")) return;
+              setSourceDraftId(draft.id);
               setManualText(undefined);
             }}>用 Agent 回复</button>}
           <button type="button" className="btn btn--secondary btn--compact" aria-pressed={editing}
@@ -285,10 +291,10 @@ function WorkbenchThread({ initialDraft, chatId, roomId, me, skills, isDesktop, 
             disabled={saving || isSaved || (!text && !saved)} onClick={() => void save()}>
             {saving ? "保存中…" : isSaved ? "草稿已保存" : "保存草稿"}</button>}
           {canWrite && <button type="button" className="btn btn--primary btn--compact"
-            disabled={publishing || !text.trim()}
+            disabled={publishing || !text.trim() || Boolean(baseId && !selectedBase)}
             onClick={() => {
               setPublishError("");
-              setShare({ text: text.trim(), baseId: baseId || undefined, draftId: manualText === undefined ? draft?.id : undefined, imageIds: [] });
+              setShare({ text: text.trim(), baseId: baseId || undefined, draftId: manualText === undefined ? draft?.id : sourceDraftId, imageIds: [] });
             }}>分享为候选</button>}
         </div>
       </div>
@@ -324,7 +330,11 @@ function WorkbenchThread({ initialDraft, chatId, roomId, me, skills, isDesktop, 
         <div className={`studio-draft__sheet${editing ? " is-editing" : ""}`}>
           {editing ? <textarea aria-label="编辑私人草稿" className="input studio-work-editor"
             placeholder="输入内容、媒体链接或 HTML 代码块…" value={text} maxLength={30_000}
-            onChange={event => { setManualText(event.target.value); setPublishError(""); }} /> :
+            onChange={event => {
+              if (manualText === undefined) setSourceDraftId(draft?.id);
+              setManualText(event.target.value);
+              setPublishError("");
+            }} /> :
             text ? <WorkPreview text={text} /> : <p className="studio-empty-copy">草稿会显示在这里。</p>}
         </div>
       </div>

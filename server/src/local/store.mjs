@@ -3,8 +3,9 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { defaultGateway } from "../shared/litellm.mjs";
+import { migrateHarness } from "../harness/persistence/migrations.mjs";
 
-export function createStore(directory) {
+export function createStore(directory, { chatHarness = false } = {}) {
   mkdirSync(directory, {recursive: true, mode: 0o700});
   const db = new DatabaseSync(join(directory, "workspace.sqlite"));
   db.exec(`
@@ -25,6 +26,7 @@ export function createStore(directory) {
     );
     CREATE INDEX IF NOT EXISTS images_by_thread ON images(threadId);
   `);
+  if (chatHarness) migrateHarness(db);
   function transaction(fn) {
     db.exec("BEGIN IMMEDIATE");
     try { const value = fn(); db.exec("COMMIT"); return value; }
@@ -37,6 +39,7 @@ export function createStore(directory) {
       .all(row.id).map(({referenceId})=>referenceId),
   });
   return {
+    ...(chatHarness && { harnessDatabase: db }),
     close: () => db.close(),
     getSettings() {
       const row = db.prepare("SELECT value FROM settings WHERE id=1").get();
@@ -50,6 +53,7 @@ export function createStore(directory) {
     },
     listThreads: () => db.prepare("SELECT * FROM threads ORDER BY updatedAt DESC,rowid DESC").all(),
     thread: id => db.prepare("SELECT * FROM threads WHERE id=?").get(id),
+    message: (threadId, id) => db.prepare("SELECT 1 FROM messages WHERE threadId=? AND id=?").get(threadId, id),
     messages: id => db.prepare("SELECT value FROM messages WHERE threadId=? ORDER BY rowid").all(id).map(row=>JSON.parse(row.value)),
     images: id => db.prepare("SELECT id,prompt,mediaType,createdAt FROM images WHERE threadId=? ORDER BY rowid").all(id).map(imageDto),
     saveMessage(threadId, msg, firstTitle) {

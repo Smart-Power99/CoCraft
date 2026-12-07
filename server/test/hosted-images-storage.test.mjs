@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { readConfig } from "../src/hosted/config.mjs";
 import { signS3Request } from "../src/hosted/s3.mjs";
 import { createStorage, StorageStartupError } from "../src/hosted/storage.mjs";
-import { hosted, testSecret } from "./hosted-helpers.mjs";
+import { createRoom, hosted, testSecret } from "./hosted-helpers.mjs";
 
 const key = "rooms/room-123/file-456";
 const bytes = Buffer.from("GIF89a");
@@ -106,6 +106,27 @@ test("S3 使用路径式签名请求检查桶、读写和删除，启动错误�
   await assert.rejects(storage.get(specialKey), { code: "not_found" });
   const path = "/cocraft/rooms/room-123/file-456%24%E7%85%A7%E7%89%87";
   assert.deepEqual(requests, [["HEAD", "/cocraft"], ["PUT", path], ["GET", path], ["DELETE", path], ["GET", path]]);
+
+  const artifactsApp = await hosted(t, {
+    HARNESS_ENABLED: "1", COCRAFT_HARNESS_ROOM_OPERATIONS: "1", COCRAFT_AUTO_DAILY_LIMIT: "0",
+    COCRAFT_STORAGE: "s3", COCRAFT_S3_ENDPOINT: config.storage.endpoint, COCRAFT_S3_BUCKET: "cocraft",
+    COCRAFT_S3_ACCESS_KEY: accessKey, COCRAFT_S3_SECRET_KEY: secretKey,
+  });
+  await artifactsApp.start();
+  const owner = await artifactsApp.setup();
+  const room = await createRoom(artifactsApp, owner);
+  const markdown = "# S3 路线";
+  const published = await artifactsApp.call(room + "/works", "POST",
+    { direct: true, clientId: "s3-artifact", text: markdown }, owner.cookie);
+  assert.equal(published.status, 201);
+  const { data: { artifact } } = await artifactsApp.call(`${room}/works/${published.data.id}`, "GET", undefined, owner.cookie);
+  const objectPath = requests.at(-1)[1];
+  assert.match(objectPath, /^\/cocraft\/artifacts\//);
+  assert.equal(objects.get(objectPath).type, artifact.mimeType);
+  assert.equal(objects.get(objectPath).body.toString(), markdown);
+  assert.equal((await artifactsApp.call(artifact.downloadUrl, "GET", undefined, owner.cookie)).data, markdown);
+  assert.deepEqual(requests.slice(-2), [["PUT", objectPath], ["GET", objectPath]]);
+  await artifactsApp.stop();
 
   headStatus = 403;
   await assert.rejects(createStorage(config), error => {

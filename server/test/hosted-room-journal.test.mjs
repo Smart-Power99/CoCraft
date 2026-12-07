@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { dirname } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { bounded, createInvite, createRoom, expectError, hosted, register } from "./hosted-helpers.mjs";
+import { adopt, bounded, createInvite, createRoom, expectError, hosted, register } from "./hosted-helpers.mjs";
 import { fakeUpstream } from "./hosted-upstream.mjs";
 
 async function fixture(t, harness = "1") {
@@ -76,10 +76,10 @@ test("M2-23～26 并行公开 Run、两会话断线期间的贡献与采用、�
   assert.equal(contribution.status, 201);
   const published = await post(owner, room + "/works", { clientId: "first-journal-version", text: "# 共享快照\n\n最初采用版" });
   assert.equal(published.status, 201, JSON.stringify(published.data));
-  assert.equal((await post(owner, room + "/confirmations", { messageId: published.data.id, expectedHead: null, clientId: "adopt-first-journal" })).status, 204);
+  assert.equal((await post(owner, room + "/confirmations", { messageId: published.data.id, expectedHeadVersionId: null, clientId: "adopt-first-journal" })).status, 204);
   const revised = await post(owner, room + "/works", { clientId: "next-journal-version", text: "# 共享快照\n\n最终采用版", baseId: published.data.id });
   assert.equal(revised.status, 201);
-  assert.equal((await post(owner, room + "/confirmations", { messageId: revised.data.id, expectedHead: published.data.id, clientId: "adopt-next-journal" })).status, 204);
+  assert.equal((await post(owner, room + "/confirmations", { messageId: revised.data.id, expectedHeadVersionId: published.data.id, clientId: "adopt-next-journal" })).status, 204);
   assert.equal((await get(viewer, room + "/works/" + revised.data.id)).baseId, published.data.id);
   firstCall.chunk({ reasoning_content: "PRIVATE_RAW_REASONING" });
   secondCall.chunk({ reasoning_content: "PRIVATE_RAW_REASONING" });
@@ -202,14 +202,14 @@ test("M2-25 撤权后关闭公开流并阻止在途写入，观众保留读取�
 });
 
 test("M2-25 Hosted 1 的兼容作品生成在编辑降为旁听后停止，固定源版本仍可授权读取", { timeout: 15_000 }, async t => {
-  const { upstream, owner, editor, room, post, get, subscribe } = await fixture(t);
+  const { app, upstream, owner, editor, room, post, get, subscribe } = await fixture(t);
   assert.equal((await post(owner, room + "/workbench", {})).status, 200);
   const base = await post(owner, room + "/works", { clientId: "legacy-base-version", text: "# 原始固定版\n\n固定内容" });
   assert.equal(base.status, 201);
   const latest = await post(owner, room + "/works", { clientId: "legacy-adopted-later",
     text: "# 更新采用版\n\n另一版内容", baseId: base.data.id });
   assert.equal(latest.status, 201);
-  await post(owner, room + "/confirmations", { messageId: latest.data.id, expectedHead: null, replaceStale: true, clientId: "adopt-later-legacy" });
+  await post(owner, room + "/confirmations", { messageId: latest.data.id, expectedHeadVersionId: null, replaceStale: true, clientId: "adopt-later-legacy" });
   const editId = "revoked-live-edit";
   assert.equal((await post(editor, room + "/live-edits", { id: editId, baseId: latest.data.id })).status, 200);
   const rev = await post(editor, room + "/operations", { clientId: "legacy-start-revise", text: "从固定版修改", baseId: base.data.id });

@@ -78,7 +78,7 @@ test("取消采用只移除当前采用版，旧采用版不恢复且导出只�
   const noteId = chat.data.message.id;
   for (const [messageId, expectedHead] of [[noteId, undefined], [firstId, null], [nextId, firstId]]) {
     assert.equal((await call("/confirmations", "POST", { messageId,
-      ...(expectedHead !== undefined && { expectedHead, clientId: `adopt-${messageId}` }),
+      ...(expectedHead !== undefined && { expectedHeadVersionId: expectedHead, clientId: `adopt-${messageId}` }),
     })).status, 204);
   }
 
@@ -157,7 +157,7 @@ test("舞台返回采用版全文与元数据，并保留同根的最新待采�
   await publish("stage-middle", "# 旧提案\n\n旧方案", firstId);
   const newestId = await publish("stage-newest", "# 更新提案\n\n新方案", firstId);
   const adopt = async (messageId, expectedHead) => {
-    assert.equal((await call("/confirmations", "POST", { messageId, expectedHead, clientId: `adopt-${messageId}` })).status, 204);
+    assert.equal((await call("/confirmations", "POST", { messageId, expectedHeadVersionId: expectedHead, clientId: `adopt-${messageId}` })).status, 204);
   };
 
   await adopt(firstId, null);
@@ -239,11 +239,11 @@ test("作品详情包含同根各分支，且只有当前采用的 AI 总结版�
     return result.data;
   };
   assert.equal((await readWork(auto.id)).autoUndo, false);
-  assert.equal((await call("/confirmations", "POST", { messageId: auto.id, expectedHead: null, replaceStale: true, clientId: "adopt-fixture-auto" })).status, 204);
+  assert.equal((await call("/confirmations", "POST", { messageId: auto.id, expectedHeadVersionId: null, replaceStale: true, clientId: "adopt-fixture-auto" })).status, 204);
   const autoDetails = await readWork(auto.id);
   assert.deepEqual(autoDetails, {
     id: auto.id, title: "野餐", text: auto.text, baseId: root.id, origin: "auto", author: "CoCraft AI",
-    createdAt: auto.createdAt, adopted: true, autoUndo: true, currentHead: auto.id,
+    createdAt: auto.createdAt, adopted: true, autoUndo: true, headId: auto.id,
     versions: [
       { id: auto.id, createdAt: auto.createdAt, origin: "auto", author: "CoCraft AI", adopted: true },
       { id: manual.id, createdAt: manual.createdAt, origin: "manual", author: "房主", adopted: false },
@@ -259,7 +259,7 @@ test("作品详情包含同根各分支，且只有当前采用的 AI 总结版�
   assert.equal(current.adoptedBy, "房主");
   assert.equal(current.versionCount, 3);
 
-  assert.equal((await call("/confirmations", "POST", { messageId: manual.id, expectedHead: auto.id, replaceStale: true, clientId: "adopt-fixture-manual" })).status, 204);
+  assert.equal((await call("/confirmations", "POST", { messageId: manual.id, expectedHeadVersionId: auto.id, replaceStale: true, clientId: "adopt-fixture-manual" })).status, 204);
   assert.equal((await readWork(auto.id)).autoUndo, false);
   const manualDetails = await readWork(manual.id);
   assert.equal(manualDetails.adopted, true);
@@ -285,7 +285,7 @@ test("候选列表保留历史采用、并行待审和固定版本；房主审�
   const b = await publish("proposal-b", head);
   const pending = await publish("proposal-c", head);
   const adopt = (id, expectedHead, replaceStale = false) => call("/confirmations", "POST", {
-    messageId: id, expectedHead, replaceStale, clientId: `adopt-${id}`,
+    messageId: id, expectedHeadVersionId: expectedHead, replaceStale, clientId: `adopt-${id}`,
   });
   assert.equal((await adopt(head, null)).status, 204);
   assert.equal((await adopt(next, head)).status, 204);

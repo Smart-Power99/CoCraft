@@ -277,7 +277,7 @@ test("总结期间采用了人工新版，补丁在人工版上重应用并可�
     return result.data.id;
   };
   const adopt = async (messageId, expectedHead = null, replaceStale = false) => {
-    assert.equal((await call(app, room, owner, "/confirmations", "POST", { messageId, expectedHead, replaceStale, clientId: `adopt-${messageId}` })).status, 204);
+    assert.equal((await call(app, room, owner, "/confirmations", "POST", { messageId, expectedHeadVersionId: expectedHead, replaceStale, clientId: `adopt-${messageId}` })).status, 204);
   };
   assert.equal((await call(app, room, owner, "/workbench", "POST", {})).status, 200);
   const baseId = await publish("base-work", "# 原稿\n\n地点在上海\n\n集合待定\n\n原来的预算\n\n带身份证");

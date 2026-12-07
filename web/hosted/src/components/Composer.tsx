@@ -64,6 +64,8 @@ type ComposerProps = {
   placeholder?: string;
   quotedVersion?: VersionReference;
   onClearQuote?: () => void;
+  initialText?: string;
+  workReference?: { title: string; onRemove?: () => void };
   streamingAiMessages: Message[];
   aiConcurrency?: number;
   runApi?: boolean;
@@ -95,6 +97,8 @@ export function Composer({
   placeholder,
   quotedVersion,
   onClearQuote,
+  initialText = "",
+  workReference,
   streamingAiMessages,
   aiConcurrency,
   runApi = false,
@@ -105,7 +109,7 @@ export function Composer({
   onFocusInput,
 }: ComposerProps) {
   const inputId = useId();
-  const [text, setText] = useState("");
+  const [text, setText] = useState(initialText);
   const [submitError, setSubmitError] = useState<{ text: string; settings: boolean }>();
   const [dismissMention, setDismissMention] = useState(false);
   const [showSkills, setShowSkills] = useState(false);
@@ -125,7 +129,7 @@ export function Composer({
 
   roomIdRef.current = roomId;
   roleRef.current = role;
-  const canAttach = !modelDialogue && (!privateChat || runApi);
+  const canAttach = !modelDialogue || runApi;
 
   const updateAttachment = useCallback(
     (localId: string, updater: (item: ComposerAttachment) => ComposerAttachment) => {
@@ -351,9 +355,11 @@ export function Composer({
   };
 
   const trimmed = text.trim();
-  const length = Array.from(trimmed).length;
   const mentioned = !privateChat && mention.test(trimmed);
-  const askAi = privateChat || mentioned;
+  const automaticMention = !privateChat && Boolean(workReference) && !mentioned;
+  const requestText = automaticMention && trimmed ? `@CoCraft AI ${trimmed}` : trimmed;
+  const length = Array.from(requestText).length;
+  const askAi = privateChat || mentioned || automaticMention;
   const candidate = partialMention.exec(text)?.[2]?.toLowerCase().replace(/[ \t]+/g, " ");
   const suggestMention = !privateChat && !mentioned && !dismissMention
     && candidate !== undefined && "cocraft ai".startsWith(candidate);
@@ -383,7 +389,7 @@ export function Composer({
   const hasUploading = draftAttachments.some(item => item.status === "preparing" || item.status === "uploading");
   const firstUploadError = draftAttachments.find(item => item.status === "error") ?? null;
   const allAttachmentsReady = draftAttachments.every(item => item.status === "uploaded" && item.uploaded !== null);
-  const canSend = (length > 0 || (canAttach && hasAttachments)) && length <= MAX_LENGTH && !precheck
+  const canSend = (length > 0 || (!automaticMention && canAttach && hasAttachments)) && length <= MAX_LENGTH && !precheck
     && !(privateChat && activeStreamingCount > 0 && !runApi) && (!canAttach || allAttachmentsReady)
     && (!mentioned || Boolean(trimmed.replace(mention, "$1").trim()));
   const showVisionHint = askAi && hasAttachments && !me.model.vision && !precheck;
@@ -419,7 +425,7 @@ export function Composer({
     sendingRef.current = true;
     let result: SendResult;
     try {
-      result = await onSend(trimmed, askAi, privateChat ? skill : null, effort, sendingAttachments);
+      result = await onSend(requestText, askAi, privateChat ? skill : null, effort, sendingAttachments);
     } finally {
       sendingRef.current = false;
     }
@@ -428,7 +434,7 @@ export function Composer({
         for (const att of result.restoreDraft.attachments) revokeBlobUrl(att.previewUrl);
         return;
       }
-      setText(draft => draft || result.restoreDraft.text);
+      setText(draft => draft || (automaticMention ? trimmed : result.restoreDraft.text));
       if (result.restoreDraft.attachments.length > 0) {
         const restored: ComposerAttachment[] = result.restoreDraft.attachments.map(att => ({
           localId: generateClientId(), file: null, previewUrl: att.previewUrl ?? att.url,
@@ -663,6 +669,12 @@ export function Composer({
               </div>
             ) : null}
             {!modelDialogue && <>{tools}{skillPicker}</>}
+            {workReference && <div className="composer__notice">
+              <span className="room-goal-text">{privateChat ? "基于" : "请 CoCraft AI 参考"}「{workReference.title}」</span>
+              {workReference.onRemove && <button type="button" className="btn-link btn-link--compact"
+                onClick={workReference.onRemove}>移除引用</button>}
+            </div>}
+            {!privateChat && workReference && imagePickButton}
             {attachmentStrip}
             {suggestMention && <div className="composer__mention">
               <button type="button" className="btn btn--secondary btn--compact"

@@ -12,7 +12,7 @@ import { createProjection, replayEvents } from "../src/harness/events/reducer.mj
 import { migrateHarness } from "../src/harness/persistence/migrations.mjs";
 import { createSQLiteRepositories } from "../src/harness/persistence/sqlite.mjs";
 import { backupDatabase } from "../src/shared/sqlite-backup.mjs";
-import { bounded, createRoom, hosted } from "./hosted-helpers.mjs";
+import { adopt, bounded, createRoom, hosted } from "./hosted-helpers.mjs";
 import { changeTime, connect, eventFor, newRun } from "./harness-storage-fixtures.mjs";
 
 test("M0-26 事务中途强杀测试进程，重开库仅有已提交前缀，检查完整性后可安全重试", { timeout: 12_000 }, async t => {
@@ -54,7 +54,7 @@ test("M0-26 非空Hosted副本升级、业务/图片/Harness备份恢复与禁�
   const originalWork = await app.call(room + "/works", "POST", { clientId: "recovery-work", text: "# 恢复作品\n\n共同成果" }, owner.cookie);
   assert.equal(originalWork.status, 201);
   const versionId = originalWork.data.id;
-  assert.equal((await app.call(room + "/confirmations", "POST", { messageId: versionId, expectedHead: null, clientId: "recovery-adopt-root" }, owner.cookie)).status, 204);
+  assert.equal((await app.call(room + "/confirmations", "POST", { messageId: versionId, expectedHeadVersionId: null, clientId: "recovery-adopt-root" }, owner.cookie)).status, 204);
   const bytes = await readFile(new URL("./fixtures/hosted-images/picture.png", import.meta.url));
   const upload = await fetch(app.address + room + "/uploads", { method: "POST", body: bytes,
     headers: { Origin: app.address, Cookie: owner.cookie, "Content-Type": "image/png" }, signal: AbortSignal.timeout(5000) });

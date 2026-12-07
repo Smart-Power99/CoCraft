@@ -18,7 +18,9 @@ export function publicRoomMessage(message) {
     ...(message.auto && { auto: pick(message.auto, ["sourceMessages", "previousAdoptedId", "workId", "undone"]) }),
     data: data ? {
       ...pick(data, ["execution", "runId", "runStatus", "guardrail", "automatic", "groupAi",
-        "name", "aiConcurrency", "role", "sourceMessages", "previousAdoptedId", "title", "summary"]),
+        "name", "aiConcurrency", "role", "sourceMessages", "previousAdoptedId", "title", "summary",
+        "taskId", "taskAction", "taskStatus", "linkKind", "versionId", "workVersionId",
+        "artifactId", "sourceMessageId", "runId"]),
       // Diagnostics stay internal. The compatibility metrics DTO already selects timing and count only.
       ...(data.executionMetrics && { executionMetrics: pick(data.executionMetrics,
         ["path", "durationMs", "firstTokenMs", "firstTextMs", "outputTokens"]) }),

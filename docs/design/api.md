@@ -274,7 +274,7 @@ system 消息的 `data` 字段：
 | `GET /api/rooms/:id/notes` | — | `RoomNotes`。已确认记录的 `confirmedBy` 为操作者昵称，`confirmedAt` 为 ISO 时间。已采用作品以标题列出 |
 | `POST /api/rooms/:id/notes` | `{ clientId }` | 202 `{}`，更新聊天笔记。重复提交返回 200 |
 | `POST /api/rooms/:id/confirmations` | `{ messageId }` | 204。确认成员消息，房主和编辑可操作 |
-| `POST /api/rooms/:id/confirmations` | `{ messageId, expectedHead, clientId, replaceStale? }` | 204。房主采用已完成的作品版本。`expectedHead` 是读取作品时看到的 `currentHead`，无采用版时传 `null`。共同版本已变更返回 409 `head_changed`。候选基于旧版本时，经确认后传 `replaceStale: true`。相同请求可用同一 `clientId` 重试 |
+| `POST /api/rooms/:id/confirmations` | `{ messageId, expectedHeadVersionId, clientId, replaceStale? }` | 204。房主采用已完成的作品版本。`expectedHeadVersionId` 是读取作品时看到的 `headId`，无采用版时传 `null`。共同版本已变更返回 409 `head_changed`。候选基于旧版本时，经确认后传 `replaceStale: true`。相同请求可用同一 `clientId` 重试 |
 | `DELETE /api/rooms/:id/confirmations/:messageId` | `{}` | 204。房主和编辑可取消消息确认，房主可取消作品采用。记录已不存在时也返回 204 |
 | `GET /api/rooms/:id/operations` | — | `{ operations: RoomOperation[] }`，最近 100 条，按创建顺序从新到旧排列 |
 | `GET /api/rooms/:id/stage` | — | `StageSnapshot`。采用版提供完整 `text`、采用人昵称和采用时间，作品卡片最多 12 张 |

@@ -7,11 +7,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
+import { DatabaseSync } from "node:sqlite";
 
 const token = "isolated-desktop-test-credential";
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+c0xcAAAAASUVORK5CYII=", "base64");
 
-test("桌面服务接纳 HTTP 请求、按需加载技能、持久化回复与图像", {timeout:15_000}, async t => {
+for (const chatHarness of ["0", "1"]) test(`桌面服务 HTTP、技能、回复与图像（本地聊天开关 ${chatHarness}）`, {timeout:15_000}, async t => {
   const dir = await mkdtemp(join(tmpdir(), "cocraft-test-"));
   t.after(() => rm(dir,{recursive:true,force:true}));
   await mkdir(join(dir,"skills/compose"),{recursive:true});
@@ -19,6 +20,7 @@ test("桌面服务接纳 HTTP 请求、按需加载技能、持久化回复与�
   await writeFile(join(dir,"index.html"),"<title>cocraft</title>");
   const received=[];
   let upstreamDisconnected;
+  let stopRequests = 0;
   const disconnected=new Promise(resolve=>{ upstreamDisconnected=resolve; });
   const upstream = createServer(async (req,res) => {
     if (req.url==="/v1/models") {
@@ -54,13 +56,15 @@ test("桌面服务接纳 HTTP 请求、按需加载技能、持久化回复与�
     assert.equal(req.url,"/v1/chat/completions");
     res.writeHead(200,{"Content-Type":"text/event-stream"});
     const last=body.messages.at(-1);
-    if (last.content==="等待停止") {
+    const lastText = typeof last.content === "string" ? last.content
+      : last.content?.filter(part => part.type === "text").map(part => part.text).join("");
+    if (lastText==="等待停止" && ++stopRequests === 1) {
       res.once("close",upstreamDisconnected);
       const delta={role:"assistant",content:"尚未结束"};
       res.write("data: "+JSON.stringify({id:"chatcmpl-test",created:1,model:"chat",choices:[{index:0,delta,finish_reason:null}]})+"\n\n");
       return;
     }
-    if (last.content==="比较活动方案" && body.tools?.length) {
+    if (body.tools?.length && body.messages.some(message => message.role === "user" && message.content === "比较活动方案")) {
       assert.doesNotMatch(JSON.stringify(body.messages),/保留成员的原话/);
       const delta={role:"assistant",tool_calls:[{index:0,id:"call-skill",type:"function",
         function:{name:"load_skill",arguments:'{"slug":"compose"}'}}]};
@@ -86,9 +90,9 @@ test("桌面服务接纳 HTTP 请求、按需加载技能、持久化回复与�
     subprocess=undefined;
   };
   t.after(shutdown);
-  async function start() {
+  async function start(flag = chatHarness) {
     subprocess=spawn(process.execPath, [new URL("../src/index.mjs",import.meta.url).pathname], {
-      stdio:["pipe","pipe","pipe"], env:{...process.env,HARNESS_ENABLED:"0",PORT:"0",COCRAFT_TOKEN:token,
+      stdio:["pipe","pipe","pipe"], env:{...process.env,HARNESS_ENABLED:"0",COCRAFT_HARNESS_LOCAL_CHAT:flag,PORT:"0",COCRAFT_TOKEN:token,
         COCRAFT_DESKTOP:"1",COCRAFT_SKILLS_DIR:join(dir,"skills"),COCRAFT_WEB_DIR:dir,COCRAFT_DATA_DIR:join(dir,"data")},
     });
     exit=once(subprocess,"exit");
@@ -155,15 +159,18 @@ test("桌面服务接纳 HTTP 请求、按需加载技能、持久化回复与�
   assert.equal((await call(`/api/threads/${other.id}/images`,"POST",{...edit,referenceIds:[reference.id]})).status,201);
   const automatic=await call("/api/chat","POST",{id:other.id,messages:[{role:"user",id:"auto-1",parts:[{type:"text",text:"比较活动方案"}]}]});
   const automaticStream=await automatic.text();
-  assert.match(automaticStream,/load_skill/);
+  if (chatHarness === "1") assert.doesNotMatch(automaticStream,/load_skill|保留成员的原话/);
+  else assert.match(automaticStream,/load_skill/);
   assert.match(automaticStream,/完成/);
   const toolResult=received.at(-1).messages.find(message=>message.role==="tool");
+  assert.ok(toolResult, JSON.stringify(received.at(-1)));
   assert.match(JSON.stringify(toolResult),/保留成员的原话/);
   const daily=await call("/api/chat","POST",{id:other.id,skill:null,messages:[{role:"user",id:"daily-1",parts:[{type:"text",text:"早上好"}]}]});
   assert.match(await daily.text(),/完成/);
   assert.equal(received.at(-1).tools,undefined);
   assert.doesNotMatch(JSON.stringify(received.at(-1).messages),/保留成员的原话/);
-  const stopped=await call("/api/chat","POST",{id:other.id,skill:null,messages:[{role:"user",id:"stop-1",parts:[{type:"text",text:"等待停止"}]}]});
+  const stopInput = {id:other.id,skill:null,messages:[{role:"user",id:"stop-1",parts:[{type:"text",text:"等待停止"}]}]};
+  const stopped=await call("/api/chat","POST",stopInput);
   const reader=stopped.body.getReader();
   let partial="";
   while (!partial.includes("尚未结束")) {
@@ -185,8 +192,27 @@ test("桌面服务接纳 HTTP 请求、按需加载技能、持久化回复与�
   const afterStop=await (await call(`/api/threads/${other.id}`)).json();
   assert.equal(afterStop.messages.at(-1).role,"user");
   assert.equal(afterStop.messages.at(-1).id,"stop-1");
+  if (chatHarness === "1") {
+    assert.equal(stopRequests, 1);
+    const explicitRetry = await call("/api/chat","POST",stopInput);
+    assert.match(await explicitRetry.text(),/共同完成/);
+    assert.equal(stopRequests, 2);
+    assert.equal((await (await call(`/api/threads/${other.id}`)).json()).messages.filter(message => message.id === "stop-1").length, 1);
+  }
   assert.equal((await stat(join(dir,"data/workspace.sqlite"))).mode & 0o077,0);
   await call("/api/settings","PUT",{...config,chatModel:"broken"});
   const failed=await call("/api/chat","POST",{id,messages:[{role:"user",id:"m2",parts:[{type:"text",text:"继续"}]}]});
-  assert.match(await failed.text(),/HTTP 401/);
+  assert.match(await failed.text(),chatHarness === "1" ? /认证|凭据|身份验证/ : /HTTP 401/);
+  if (chatHarness === "1") {
+    const db = new DatabaseSync(join(dir,"data/workspace.sqlite"));
+    try {
+      const runs = db.prepare("SELECT status,data FROM agent_runs ORDER BY rowid").all();
+      assert.deepEqual(runs.map(row => row.status), ["COMPLETED", "COMPLETED", "COMPLETED", "CANCELLED", "COMPLETED", "FAILED"]);
+      assert.equal(JSON.parse(runs[4].data).retryOfRunId, JSON.parse(runs[3].data).id);
+      assert.equal(JSON.parse(runs.at(-1).data).error.code, "model_authentication");
+      assert.doesNotMatch(JSON.stringify(runs), /local-test-key/);
+    } finally { db.close(); }
+    await shutdown(); await start("0");
+    assert.equal((await (await call(`/api/threads/${id}`)).json()).messages[1].parts[0].text, "共同完成。");
+  }
 });

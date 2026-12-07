@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
-import { createInvite, createRoom, expectError, hosted, register } from "./hosted-helpers.mjs";
+import { adopt, createInvite, createRoom, expectError, hosted, register } from "./hosted-helpers.mjs";
 import { fakeUpstream } from "./hosted-upstream.mjs";
 import { createMessages } from "../src/hosted/messages.mjs";
 import { builtInAgent, defineAgent } from "../src/harness/core/agent-registry.mjs";
@@ -56,7 +56,7 @@ test("M4-01～04 公共上下文只读授权来源，强杀后复用固定 Room 
   assert.equal(baseline.status, 201);
   assert.equal(foreign.status, 201);
   const confirm = (id, ...heads) => app.call(room + "/confirmations", "POST", {
-    messageId: id, ...(heads.length ? { expectedHead: heads[0], clientId: `adopt-${id}` } : {}),
+    messageId: id, ...(heads.length ? { expectedHeadVersionId: heads[0], clientId: `adopt-${id}` } : {}),
   }, owner.cookie);
   assert.equal((await confirm(baseline.data.id, null)).status, 204);
   const old = await post(app, room + "/messages", owner, "m4-history-01", "PUBLIC_HISTORY");
@@ -129,7 +129,7 @@ test("G4-C1 新成员可按权限核对 Room 事实，私人工作区保持原�
   assert.equal((await app.call(room + "/workbench", "POST", {}, owner.cookie)).status, 200);
   const goal = (await post(app, room + "/messages", owner, "m4-room-goal", "共享目标：保留城市展厅入口")).data.message;
   const confirm = (id, ...heads) => app.call(room + "/confirmations", "POST", {
-    messageId: id, ...(heads.length ? { expectedHead: heads[0], clientId: `adopt-${id}` } : {}),
+    messageId: id, ...(heads.length ? { expectedHeadVersionId: heads[0], clientId: `adopt-${id}` } : {}),
   }, owner.cookie);
   assert.equal((await confirm(goal.id)).status, 204);
   const firstWork = (await post(app, room + "/works", owner, "m4-room-adopted", "# 原版展厅")).data;
