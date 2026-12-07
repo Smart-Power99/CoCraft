@@ -7,10 +7,12 @@ import { ModelSettings } from "./ModelSettings";
 import { SkillSettings } from "./SkillSettings";
 import { SkillPackages } from "./SkillPackages";
 import { McpSettings } from "./McpSettings";
+import { PersonalAgentSettings } from "./PersonalAgentSettings";
 
 const sections = [
   { id: "models", name: "模型管理" },
   { id: "room-agent", name: "CoCraft AI", admin: true },
+  { id: "agents", name: "个人 Agent", managed: true },
   { id: "skills", name: "技能管理" },
   { id: "mcp", name: "MCP 连接", managed: true },
   { id: "account", name: "账号安全" },
@@ -71,6 +73,9 @@ export function SettingsPage({ isDesktop }: { isDesktop: boolean }) {
           </section>
           {managedTools && <section id="settings-mcp" className="settings-content" aria-label="MCP 连接" hidden={section !== "mcp"}>
             {section === "mcp" && <McpSettings />}
+          </section>}
+          {managedTools && section === "agents" && <section id="settings-agents" className="settings-content" aria-label="个人 Agent">
+            <PersonalAgentSettings model={me.model} />
           </section>}
           <section id="settings-account" className="settings-content" aria-label="账号安全" hidden={section !== "account"}>
             <AccountSettings />

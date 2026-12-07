@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
-import type { Me, RoomWork, Skill, StageWork } from "../api/types";
+import type { Me, RoomWork, RunSnapshot, Skill, StageWork } from "../api/types";
 import { generateClientId } from "../lib/id";
 import { formatErrorMessage } from "../lib/validation";
 import { useRoom } from "../state/useRoom";
@@ -8,6 +8,7 @@ import { useApp } from "../state/AppContext";
 import { Composer } from "./Composer";
 import { WorkPreview } from "./WorkPreview";
 import { Timeline } from "./Timeline";
+import { TaskMemoryControl } from "./TaskMemoryControl";
 
 type WorkbenchProps = {
   roomId: string;
@@ -17,6 +18,7 @@ type WorkbenchProps = {
   canWrite: boolean;
   works: StageWork[];
   seed: RoomWork | null;
+  revision: number;
   onPublished: () => void;
 };
 
@@ -65,7 +67,7 @@ export function RoomWorkbench(props: WorkbenchProps) {
   </>;
 }
 
-function WorkbenchThread({ chatId, roomId, me, skills, isDesktop, canWrite, works, seed, onPublished }: WorkbenchProps & { chatId: string }) {
+function WorkbenchThread({ chatId, roomId, me, skills, isDesktop, canWrite, works, seed, revision, onPublished }: WorkbenchProps & { chatId: string }) {
   const chat = useRoom(chatId);
   const { managedTools } = useApp();
   const [roomSkills, setRoomSkills] = useState<Skill[]>([]);
@@ -93,6 +95,7 @@ function WorkbenchThread({ chatId, roomId, me, skills, isDesktop, canWrite, work
   const [publishing, setPublishing] = useState(false);
   const [published, setPublished] = useState("");
   const [publishError, setPublishError] = useState("");
+  const [contextNotice, setContextNotice] = useState<RunSnapshot["contextNotice"]>();
   const request = useRef<{ key: string; clientId: string } | null>(null);
   const seenSeed = useRef(seed);
   const draft = chat.messages.slice().reverse()
@@ -102,6 +105,19 @@ function WorkbenchThread({ chatId, roomId, me, skills, isDesktop, canWrite, work
   const newVersionKey = JSON.stringify([undefined, text]);
   const updateVersionKey = JSON.stringify([baseId, text]);
   const currentPublished = published === newVersionKey || published === updateVersionKey;
+  const contextRunId = chat.activeRuns.at(-1)?.runId ?? draft?.data?.runId;
+  const adopted = base?.rootId && works.find(work => work.rootId === base.rootId && work.adopted);
+  const staleBase = base?.id === baseId && (base.staleBase || (base.adopted && adopted && adopted.id !== baseId));
+
+  useEffect(() => {
+    setContextNotice(undefined);
+    if (!contextRunId || !chat.runApi) return;
+    const controller = new AbortController();
+    api.getRun(contextRunId, controller.signal).then(({ run }) => {
+      if (!controller.signal.aborted) setContextNotice(run.contextNotice);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [contextRunId, chat.runApi, revision]);
 
   useEffect(() => {
     if (!seed || seenSeed.current === seed) return;
@@ -139,7 +155,8 @@ function WorkbenchThread({ chatId, roomId, me, skills, isDesktop, canWrite, work
     setPublishing(true);
     setPublishError("");
     try {
-      await api.submitWorkbenchDraft(roomId, { text, clientId: request.current.clientId, ...(target ? { baseId: target } : {}) });
+      await api.submitWorkbenchDraft(roomId, { text, clientId: request.current.clientId,
+        ...(manualText === undefined && draft && { draftId: draft.id }), ...(target ? { baseId: target } : {}) });
       setPublished(key);
       onPublished();
     } catch (cause) {
@@ -157,6 +174,7 @@ function WorkbenchThread({ chatId, roomId, me, skills, isDesktop, canWrite, work
 
   return <div className="studio-bench-body has-draft">
     <div className="studio-agent-thread">
+      {chat.runApi && <TaskMemoryControl sessionId={chatId} />}
       {chat.connectionStatus === "reconnecting" && <p className="status-banner status-banner--warn" role="status">个人对话正在重连…</p>}
       {replyError && <p className="status-banner status-banner--warn" role="alert">{replyError}</p>}
       {chat.stopError && <p className="status-banner status-banner--warn" role="alert">{chat.stopError}</p>}
@@ -168,7 +186,8 @@ function WorkbenchThread({ chatId, roomId, me, skills, isDesktop, canWrite, work
         onRetryPending={id => void chat.retryPendingMessage(id)}
         onStopAi={chat.stopAi}
         onSend={async text => {
-          const result = await chat.sendMessage(text, true, me.skillPreferences.defaultSkill);
+          const result = await chat.sendMessage(text, true, me.skillPreferences.defaultSkill, undefined, [],
+            chat.runApi ? baseId || undefined : undefined);
           if (!result.ok) throw new Error(result.networkError ? "发送未确认，请在原消息重试。" : result.error.message);
         }}
         onRetryAi={async id => {
@@ -179,7 +198,9 @@ function WorkbenchThread({ chatId, roomId, me, skills, isDesktop, canWrite, work
       <Composer me={me} role="owner" skills={visibleSkills} isDesktop={isDesktop} roomId={roomId} privateChat
         placeholder="和 Agent 创作…" streamingAiMessages={chat.streamingAiMessages}
         runApi={chat.runApi} activeRuns={chat.activeRuns}
-        stoppingIds={chat.stoppingIds} onStopAi={chat.stopAi} onSend={chat.sendMessage}
+        stoppingIds={chat.stoppingIds} onStopAi={chat.stopAi}
+        onSend={(text, askAi, skill, effort, attachments) => chat.sendMessage(text, askAi, skill, effort, attachments,
+          chat.runApi ? baseId || undefined : undefined)}
         onFocusInput={() => {
           if (nearBottom.current) scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
         }} />
@@ -218,6 +239,11 @@ function WorkbenchThread({ chatId, roomId, me, skills, isDesktop, canWrite, work
             onClick={() => void publish()}>{publishing ? "保存中…" : "发布版本"}</button>}
         </div>
       </div>
+      {(staleBase || contextNotice) && <p className="status-banner status-banner--warn" role="status">
+        {contextNotice?.accessChanged ? "已失去房间版本访问权限。" :
+          contextNotice?.goalChanged && contextNotice?.versionChanged ? "共享目标和采用版本已更新，草稿仍沿用原基线。" :
+          contextNotice?.goalChanged ? "共享目标已更新，草稿仍沿用原基线。" : "采用版本已更新，草稿仍沿用原基线。"}
+      </p>}
       {pendingSeed && <div className="studio-draft__head">
         <span>带入「{pendingSeed.title}」的版本</span>
         <button type="button" className="btn btn--secondary btn--compact" onClick={() => {

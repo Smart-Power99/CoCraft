@@ -17,6 +17,8 @@ import { createModels } from "./models.mjs";
 import { createRoomJournal } from "./room-journal.mjs";
 import { createRooms } from "./rooms.mjs";
 import { createRoomContent } from "./room-content.mjs";
+import { createContextData } from "./context-data.mjs";
+import { createAgentSettings } from "./agent-settings.mjs";
 import { createHostedMcp } from "./mcp.mjs";
 import { createSkillLibrary } from "./skill-library.mjs";
 import { createRoutes } from "./routes.mjs";
@@ -44,6 +46,8 @@ export async function startHosted(config, log = console.log, capabilities = {}) 
     const messages = createMessages(db);
     const rooms = createRooms(db, messages);
     if (config.harnessEnabled) migrateHarness(db);
+    const contextData = config.harnessEnabled ? createContextData(db, rooms) : null;
+    const agentSettings = config.harnessEnabled ? createAgentSettings(db) : null;
     const skillLibrary = config.harnessEnabled ? createSkillLibrary(db, rooms, skills) : null;
     mcp = config.harnessEnabled ? createHostedMcp({ db, config, rooms, signal, network: capabilities.mcpNetwork }) : null;
     files = createFileRoutes({ db, config, storage, rooms, signal });
@@ -52,13 +56,18 @@ export async function startHosted(config, log = console.log, capabilities = {}) 
     autoSummary = createAutoSummary({ db, config, messages, models, events });
     ai = createAi({ db, config, rooms, messages, models, events, skills, storage, notifyAuto: autoSummary.notify,
       readRunFile: files.readForRun, readWorkVersion: (...args) => content.readVersionForMember(...args), approvalTools: capabilities.approvalTools,
+      readContextWorks: (...args) => content.readContextWorks(...args),
+      readContextFacts: (...args) => content.readContextFacts(...args),
+      compareRoomContext: (...args) => content.compareContext(...args),
+      readTaskMemory: contextData?.memory,
+      agentSettings, agentHooks: capabilities.agentHooks,
       approvalTtlMs: capabilities.approvalTtlMs, skillLibrary,
       toolsForScope: scope => [...(scope.visibility === "private" ? mcp?.snapshot(scope) ?? [] : []), ...roomTools(content),
         ...(capabilities.toolsForScope?.(scope) ?? [])] });
     const roomJournal = config.harnessEnabled ? createRoomJournal(db) : null;
     content = createRoomContent({ db, rooms, messages, events, ai });
     await ai.recover();
-    const route = createRoutes({ db, auth, models, skills, skillLibrary, mcp, rooms, invites, messages, events, ai, content, files, config, signal, autoSummary, roomJournal });
+    const route = createRoutes({ db, auth, models, skills, skillLibrary, mcp, rooms, invites, messages, events, ai, content, files, config, signal, autoSummary, roomJournal, contextData, agentSettings });
     const server = createServer((req, res) => {
       const handling = route(req, res).catch(error => sendError(res, error));
       pending.add(handling);

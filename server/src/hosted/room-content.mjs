@@ -139,6 +139,11 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
     LEFT JOIN room_confirmations c ON c.room_id=m.room_id AND c.message_id=m.id
     ORDER BY version.seq DESC`);
   const publishedResult = db.prepare("SELECT id FROM messages WHERE room_id=? AND reply_to=? AND purpose='operation' AND kind='ai'");
+  const candidates = db.prepare(`${versionTree}
+    SELECT tree.id,tree.rootId FROM tree JOIN links ON links.id=tree.id
+    LEFT JOIN room_confirmations c ON c.room_id=$roomId AND c.work_root=tree.rootId
+    WHERE tree.id IS NOT c.message_id AND links.baseId IS c.message_id
+    ORDER BY tree.seq DESC LIMIT 12`);
 
   function discussion(roomId, id) {
     const item = messages.get(roomId, id);
@@ -167,13 +172,16 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
     return root.id;
   }
 
-  function workDetails(roomId, id) {
+  function workDetails(roomId, id, includeContext) {
     const version = work(roomId, id);
     const rootId = workRootId(roomId, id);
     const versions = workVersions.all({ roomId, rootId }).map(({ id, createdAt, origin, author, adopted }) => ({
       id, createdAt, ...workAttribution(origin, author), adopted: Boolean(adopted),
     }));
-    return { ...version, versions, autoUndo: version.origin === "auto" && version.adopted };
+    const result = { ...version, versions, autoUndo: version.origin === "auto" && version.adopted };
+    if (!includeContext) return result;
+    const currentHead = adoptedHead.get(roomId, rootId)?.versionId ?? null;
+    return { ...result, rootId, ...(id !== currentHead && version.baseId !== currentHead && { staleBase: true }) };
   }
 
   function stage(roomId) {
@@ -230,11 +238,14 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
   }
 
   function publishDraft(room, user, input) {
-    const { clientId, draftId, baseId } = input;
+    const { clientId, draftId } = input;
     const chat = rooms.getWorkbench(room.id, user.id);
     if (!chat) fail("not_found", "请先打开你的工作区");
     const draft = draftId && messages.get(chat.id, draftId);
     if (draftId && (draft?.kind !== "ai" || draft.status !== "done")) fail("not_found", "没有找到可以提交的个人草稿");
+    const fixedBase = ai.workspaceDraftBase(draft, user.id);
+    if (fixedBase && input.baseId && input.baseId !== fixedBase) fail("stale_base", "草稿的基线已固定，请从新版本接续后发布。");
+    const baseId = fixedBase ?? input.baseId;
     const text = input.text ?? draft.text;
     if (text.length > 30_000) fail("invalid_input", "草稿过长，请缩短内容再发布");
     const fallbackTitle = baseId ? work(room.id, baseId).title : "个人草稿";
@@ -301,6 +312,13 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
     const { method } = req;
     const roomId = initial.room.id;
     if (action === "stage" && method === "GET") return json(res, 200, stage(roomId));
+    if (publicView && action === "progress" && method === "GET") return json(res, 200, transaction(db, () => {
+      const { user } = access();
+      const scope = { roomId, sessionId: roomId, actorId: user.id, visibility: "room" };
+      const facts = progress(scope);
+      return { ...facts, pendingCandidates: candidates.all({ roomId, rootId: null })
+        .map(({ id, rootId }) => ({ id, rootId, title: work(roomId, id).title })) };
+    }));
     if (action === "works" && method === "POST") {
       const input = await body(draftInput, workBodyLimit);
       const { room, user } = access();
@@ -417,7 +435,7 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
     }
     const item = /^(works|source)\/([^/]+)$/.exec(action ?? "");
     if (item && method === "GET") {
-      if (item[1] === "works") return json(res, 200, workDetails(roomId, item[2]));
+      if (item[1] === "works") return json(res, 200, workDetails(roomId, item[2], publicView));
       const message = discussion(roomId, item[2]);
       return json(res, 200, publicView ? publicRoomMessage(message) : message);
     }
@@ -430,11 +448,32 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
     }
     const room = rooms.requireMember(scope.roomId, scope.actorId);
     if (room.private_chat) fail("forbidden");
+    if (scope.visibility === "room" && scope.sessionId !== room.id) fail("forbidden");
     if (write) {
       requireWriter(room);
       if (write === "adopt" && room.role !== "owner") fail("forbidden");
     }
     return room;
+  }
+
+  function progress(scope, pins) {
+    const room = scopedRoom(scope);
+    if (scope.visibility === "private" && rooms.workbenchRoom(scope.sessionId, scope.actorId) !== room.id) fail("forbidden");
+    const revision = pins?.revision ?? room.seq;
+    const goalIds = pins?.goalIds ?? confirmed.all(room.id).filter(row => !row.workRoot).slice(0, 8).map(row => row.id);
+    const taskIds = pins?.taskIds ?? operations.all(room.id).filter(row => row.status === "streaming").slice(0, 8).map(row => row.id);
+    const heads = pins?.heads ?? adopted.all(room.id).slice(0, 12);
+    return {
+      roomId: room.id, revision,
+      goals: goalIds.map(id => ({ id, text: shorten(discussion(room.id, id).text, 500) })),
+      tasks: taskIds.map(id => {
+        const result = messages.get(room.id, id);
+        const request = result?.purpose === "operation" && result.kind === "ai" && messages.get(room.id, result.replyTo);
+        if (!request || request.kind !== "user") fail("not_found");
+        return { id, sourceId: request.id, text: shorten(request.text, 300), status: "pending" };
+      }),
+      adopted: heads.map(({ rootId, versionId }) => ({ rootId, versionId, title: work(room.id, versionId).title })),
+    };
   }
 
   function target(scope, action, args) {
@@ -457,8 +496,23 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
   }
 
   return { serve, liveEdits, adoptedVersions: roomId => adopted.all(roomId),
+    readContextFacts: progress,
+    compareContext(scope, anchor) {
+      const current = progress(scope);
+      const goalChanged = JSON.stringify(current.goals.map(goal => goal.id)) !== JSON.stringify(anchor.goalIds);
+      const heads = current.adopted.map(({ rootId, versionId }) => ({ rootId, versionId }));
+      const versionChanged = JSON.stringify(heads) !== JSON.stringify(anchor.heads);
+      return goalChanged || versionChanged ? { goalChanged, versionChanged } : null;
+    },
+    readContextWorks(scope, pins) {
+      const room = scopedRoom(scope);
+      const versions = pins ?? stageVersions.all({ roomId: room.id, rootId: null })
+        .map(row => ({ id: row.id, adopted: Boolean(row.adopted) }));
+      return versions.map(({ id, adopted }) => ({ id, adopted, title: work(room.id, id).title,
+        artifactId: workRootId(room.id, id) }));
+    },
     readVersionForMember(roomId, actorId, versionId) {
-      rooms.requireMember(roomId, actorId);
+      if (rooms.requireMember(roomId, actorId).private_chat) fail("forbidden");
       const { title, text } = work(roomId, versionId);
       return { artifactId: workRootId(roomId, versionId), versionId, title, text };
     },

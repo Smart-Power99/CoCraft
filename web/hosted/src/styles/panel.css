@@ -881,6 +881,11 @@ html[data-keyboard="open"] .viewer-bar {
   gap: 14px;
 }
 
+.settings-agent__controls {
+  border: 0;
+  padding: 0;
+}
+
 .settings-agent__section {
   min-inline-size: 0;
   margin: 0;

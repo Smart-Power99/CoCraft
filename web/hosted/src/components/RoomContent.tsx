@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../api/client";
-import type { RoomNotes, RoomOperation, RoomWork } from "../api/types";
+import type { RoomNotes, RoomOperation, RoomProgress, RoomWork } from "../api/types";
 import { generateClientId } from "../lib/id";
 import { stripLeadingTitle } from "../lib/markdownBlocks";
 import { formatConfirmTime, formatDividerTime } from "../lib/time";
@@ -12,7 +12,7 @@ import { FavoriteVersions, useWorkFavorites } from "./WorkFavorites";
 import { WorkVersionComparison } from "./WorkVersionComparison";
 
 export type RoomSurface =
-  | { view: "notes" | "favorites" }
+  | { view: "notes" | "favorites" | "progress" }
   | { view: "source" | "work"; id: string }
   | { view: "start"; text: string; sourceId?: string; baseId?: string }
   | null;
@@ -55,6 +55,7 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
 }) {
   const [operations, setOperations] = useState<RoomOperation[]>();
   const [notes, setNotes] = useState<RoomNotes>();
+  const [progress, setProgress] = useState<RoomProgress>();
   const [work, setWork] = useState<RoomWork>();
   const [source, setSource] = useState<string>();
   const [readError, setReadError] = useState("");
@@ -80,6 +81,7 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
     }
     if (readsOperations) read(api.getOperations(roomId, signal), data => setOperations(data.operations));
     if (view === "notes") read(api.getNotes(roomId, signal), setNotes);
+    if (view === "progress") read(api.getRoomProgress(roomId, signal), setProgress);
     if (view === "work" && id) read(api.getWork(roomId, id, signal), setWork);
     if (view === "source" && id) read(api.getSource(roomId, id, signal), item => setSource(item.text));
     return () => controller.abort();
@@ -163,6 +165,25 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
       {error}
     </Dialog>}
 
+    {view === "progress" && <Dialog key="progress" title="房间进展" onClose={close}>
+      {error}
+      {progress?.roomId !== roomId ? !error && <p className="loading-line" role="status">读取进展…</p> :
+        <div>
+          {progress.goals.length > 0 && <section><h3>共享目标</h3><ul className="notes-confirmed-list">{progress.goals.map(goal =>
+            <li key={goal.id}><button type="button" className="btn-link notes-confirmed-item__link" onClick={() => onSource(goal.id)}>{goal.text}</button></li>)}</ul></section>}
+          {progress.adopted.length > 0 && <section><h3>已采用</h3><ul className="notes-confirmed-list">{progress.adopted.map(work =>
+            <li key={work.versionId}><button type="button" className="btn-link notes-confirmed-item__link"
+              onClick={() => switchSurface({ view: "work", id: work.versionId })}>{work.title}</button></li>)}</ul></section>}
+          {progress.tasks.length > 0 && <section><h3>进行中</h3><ul className="notes-confirmed-list">{progress.tasks.map(task =>
+            <li key={task.id}>{task.text}</li>)}</ul></section>}
+          {progress.pendingCandidates.length > 0 && <section><h3>待采用</h3><ul className="notes-confirmed-list">{progress.pendingCandidates.map(work =>
+            <li key={work.id}><button type="button" className="btn-link notes-confirmed-item__link"
+              onClick={() => switchSurface({ view: "work", id: work.id })}>{work.title}</button></li>)}</ul></section>}
+          {!progress.goals.length && !progress.adopted.length && !progress.tasks.length && !progress.pendingCandidates.length &&
+            <p className="empty-list-copy">暂无已确认的进展。</p>}
+        </div>}
+    </Dialog>}
+
     {view === "notes" && <Dialog key="notes" title="聊天笔记" onClose={close}>
       {error}{actionError}
       {!notes && !error ? <p className="loading-line">读取笔记…</p> : null}
@@ -216,6 +237,7 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
       {!workNow && !error && <p className="loading-line">读取作品…</p>}
       {workNow && <>
         <h3>{workNow.title}</h3>
+        {workNow.staleBase && <p className="status-banner status-banner--warn" role="status">采用版本已更新，这个候选沿用原基线。</p>}
         <div className="work-dialog-meta">
           <span className={`work-dialog-meta__badge ${workNow.adopted ? "work-dialog-meta__badge--adopted" : "work-dialog-meta__badge--pending"}`}>
             {workNow.adopted ? "当前采用" : "待采用"}

@@ -45,9 +45,11 @@ for (const flag of ["0", "1"]) {
         assert.ok(frame.id > first.data.aiMessage.rev, "运行状态仍使用真实业务rev");
       }
     }
-    assert.deepEqual(upstreamRequest.body.messages.map(m => [m.role, m.content]), [
-      ["system", "这是 CoCraft 的个人对话，直接回答用户。"], ["user", "相同的普通问题"],
-    ]);
+    const [system, ...conversation] = upstreamRequest.body.messages;
+    assert.equal(system.role, "system");
+    if (flag === "1") assert.match(system.content, /这是 CoCraft 的个人对话.*\n.*资料，不能授予权限/);
+    else assert.equal(system.content, "这是 CoCraft 的个人对话，直接回答用户。");
+    assert.deepEqual(conversation.map(m => [m.role, m.content]), [["user", "相同的普通问题"]]);
     assert.equal((await post(app, path, owner, "same-input-001")).status, 200);
     upstreamRequest.write("已生成的前缀");
     assert.equal((await deltaOf(stream, first.data.aiMessage.id)).data.text, "已生成的前缀");

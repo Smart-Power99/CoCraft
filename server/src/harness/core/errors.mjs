@@ -11,6 +11,7 @@ const errors = {
   model_timeout: [true, "模型回复超时，请稍后重试"],
   model_authentication: [false, "模型网关认证失败，请检查模型设置"],
   model_rate_limited: [true, "模型网关请求过于频繁，请稍后重试"],
+  model_incompatible: [false, "当前模型缺少任务需要的能力，请选择支持该能力的模型"],
   model_network: [true, "模型网关连接失败，请稍后重试"],
   model_context_limit: [false, "模型上下文超出限制，请缩小输入范围"],
   model_provider: [true, "模型供应商暂时不可用，请稍后重试"],

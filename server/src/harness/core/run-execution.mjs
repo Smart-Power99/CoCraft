@@ -36,7 +36,8 @@ function safeError(error) {
 /** @typedef {Pick<import('../schemas/approval.mjs').ApprovalValue, 'toolCallId'|'resource'|'expiresAt'>} ApprovalRequest */
 /** @typedef {{type: 'request', id: string, toolName: string, definition: NonNullable<ToolCallValue['definition']>,
  * args: ToolCallValue['arguments'], externalEffect?: boolean} | {type: 'start', id: string} |
- * {type: 'complete'|'fail'|'deny', id: string, resultRef: string, result: import('../tools/results.mjs').ToolResultValue}} ToolUpdate */
+ * {type: 'complete'|'fail'|'deny', id: string, resultRef: string, result: import('../tools/results.mjs').ToolResultValue,
+ *  retainedPayload?: string}} ToolUpdate */
 
 const toolEvents = { start: "tool.started", complete: "tool.completed", fail: "tool.failed", deny: "tool.denied",
   cancel: "tool.cancelled", cancelled: "tool.cancelled", unknown: "tool.unknown" };
@@ -120,9 +121,9 @@ export function createRunExecution({ runs, checkpoints, toolCalls, authorize, re
       ...(type === "cancelled" && { cancellation: { entityId: previous.id, runId: previous.runId, confirmationId: crypto.randomUUID() } }),
     });
   }
-  async function writeTool(run, event, record, previous, snapshot) {
+  async function writeTool(run, event, record, previous, snapshot, retainedPayload) {
     return write(run, event, { toolCallId: record.id, status: record.status },
-      { toolCall: { record, expectedVersion: previous?.version ?? null } }, snapshot);
+      { toolCall: { record, expectedVersion: previous?.version ?? null }, ...(retainedPayload && { toolPayload: retainedPayload }) }, snapshot);
   }
   return {
     wake(runId) { active.get(runId)?.checkCancellation?.(); },
@@ -259,7 +260,8 @@ export function createRunExecution({ runs, checkpoints, toolCalls, authorize, re
                   record.resultRef = toolUpdate.resultRef;
                   record.result = toolResultForStorage(toolUpdate.result);
                 }
-                await writeTool(current, toolEvents[toolUpdate.type], record, previous, saved);
+                await writeTool(current, toolEvents[toolUpdate.type], record, previous, saved,
+                  toolUpdate.type === "complete" ? toolUpdate.retainedPayload : undefined);
               }
             } else {
               await write(current, "checkpoint.saved", { version: saved.version, lastEventSeq: current.lastEventSeq + 1 }, undefined, saved);

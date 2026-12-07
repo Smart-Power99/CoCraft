@@ -79,6 +79,9 @@ type RoomAgentBehavior = {
   temperature: number | null;
   maxOutputTokens: number | null;
   disabledSkills: string[];
+  vision?: boolean;
+  tools?: boolean;
+  contextWindow?: number | null;
 };
 
 export type RoomAgentConfig = RoomAgentBehavior & {
@@ -200,6 +203,8 @@ export type RoomWork = {
   createdAt?: string;
   versions?: RoomWorkVersion[];
   autoUndo?: boolean;
+  rootId?: string;
+  staleBase?: boolean;
 };
 
 export type StageWork = {
@@ -355,6 +360,25 @@ export type RunSnapshot = {
   approvalId?: string;
   inputRequestId?: string;
   waitReason?: "approval" | "input" | "external" | "retry" | "budget";
+  contextNotice?: { goalChanged?: boolean; versionChanged?: boolean; accessChanged?: boolean };
+};
+
+export type AgentPermission = "skills" | "resources" | "input" | "integrations";
+export type AgentSettings = {
+  instructions: string;
+  modelId: string | null;
+  maxOutputTokens: number | null;
+  permissions?: AgentPermission[];
+  revision: string | null;
+};
+export type TaskMemory = { text: string; enabled: boolean; revision: string | null };
+export type RoomProgress = {
+  roomId: string;
+  revision: number;
+  goals: { id: string; text: string }[];
+  tasks: { id: string; sourceId: string; text: string; status: "pending" }[];
+  adopted: { rootId: string; versionId: string; title: string }[];
+  pendingCandidates: { id: string; rootId: string; title: string }[];
 };
 
 export type RunApproval = {
@@ -423,6 +447,7 @@ export type PendingMessage = {
   skill: string | null;
   reasoningEffort?: ReasoningEffort;
   parentId?: string | null;
+  baseVersionId?: string;
   createdAt: string;
   state: "sending" | "failed";
 };

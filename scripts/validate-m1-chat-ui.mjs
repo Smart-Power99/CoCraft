@@ -17,6 +17,7 @@ const t = { after: callback => cleanup.push(callback) };
 let browser, ws;
 const report = { checks: [], exceptions: [], screenshots: [] };
 const m3 = process.env.COCRAFT_TEST_M3_UI === "1" && (process.env.HARNESS_ENABLED ?? "1") === "1";
+const m4 = process.env.COCRAFT_TEST_M4_UI === "1" && (process.env.HARNESS_ENABLED ?? "1") === "1";
 try {
   const upstream = await fakeUpstream(t);
   const app = await hosted(t, { ...upstream.env, HARNESS_ENABLED: process.env.HARNESS_ENABLED ?? "1", COCRAFT_AUTO_DAILY_LIMIT: "0",
@@ -609,6 +610,85 @@ try {
       await screenshot("m3-desktop-mcp-settings");
       report.checks.push({ label: "M3 MCP settings reports rejection of an unapproved path and fits desktop and 320px" });
     }
+  }
+  if (m4) {
+    const changeViewport = (width, height) => send("Emulation.setDeviceMetricsOverride",
+      { width, height, deviceScaleFactor: 1, mobile: false });
+    const setTextarea = (selector, value) => evaluate(`(() => {
+      const field = document.querySelector(${JSON.stringify(selector)});
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(field, ${JSON.stringify(value)});
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+    await send("Network.setCookie", { name: owner.cookie.slice(0, cookieAt), value: owner.cookie.slice(cookieAt + 1), url: app.address });
+    await changeViewport(320, 720);
+    await send("Page.navigate", { url: app.address + "/settings" });
+    await until('document.querySelector("[aria-controls=settings-agents]")', "M4 Agent settings nav");
+    await click("个人 Agent");
+    await until('document.querySelector("#settings-agents textarea")', "M4 Agent settings form");
+    await setTextarea("#settings-agents textarea", "测试范围内按固定指令回答");
+    await click("保存");
+    await until('document.querySelector("#settings-agents [role=status]")?.textContent === "已保存"', "M4 settings persisted");
+    const fit = 'document.documentElement.scrollWidth <= innerWidth && document.body.scrollWidth <= innerWidth';
+    await until(fit, "M4 Agent 320px");
+    await screenshot("m4-narrow-agent-settings");
+    await changeViewport(1440, 900);
+    await until(`innerWidth === 1440 && (${fit})`, "M4 Agent desktop");
+    await pause(150);
+    await click("个人 Agent");
+    await until('document.querySelector("#settings-agents textarea")?.value.includes("测试范围内按固定指令回答")',
+      "M4 Agent settings persisted across desktop remount");
+    await screenshot("m4-desktop-agent-settings");
+    report.checks.push({ label: "M4 Agent settings save and fit desktop and 320px" });
+
+    await click("CoCraft AI");
+    await until('document.querySelector("#settings-room-agent details summary")', "M4 Room Agent advanced settings");
+    await evaluate('document.querySelector("#settings-room-agent details summary").click()');
+    await until('document.querySelector("#agent-context-window").getClientRects().length', "M4 Room capability controls");
+    await changeViewport(320, 720);
+    await until(`innerWidth === 320 && (${fit})`, "M4 Room Agent settings 320px");
+    await pause(150);
+    await click("CoCraft AI");
+    await until('document.querySelector("#settings-room-agent details summary").getClientRects().length', "M4 Room settings after resize");
+    await evaluate(`(() => {
+      const summary = document.querySelector("#settings-room-agent details summary");
+      if (!summary.parentElement.open) summary.click();
+    })()`);
+    const roomWindow = 'document.querySelector("#agent-context-window")';
+    await until(`${roomWindow}.getClientRects().length && ${roomWindow}.getBoundingClientRect().right <= innerWidth`,
+      "M4 Room context window remains visible and inside viewport");
+    await screenshot("m4-narrow-room-agent-settings");
+    report.checks.push({ label: "M4 Room Agent context window and capability settings fit 320px" });
+
+    await send("Page.navigate", { url: app.address + `/chats/${chat.id}` });
+    const taskMemory = 'Array.from(document.querySelectorAll("summary")).find(el => el.textContent === "任务记忆")';
+    await until(taskMemory, "M4 task memory control");
+    await evaluate(`${taskMemory}.click()`);
+    await until('document.querySelector("details[open] textarea")', "M4 task memory loads");
+    await setTextarea("details[open] textarea", "固定原目标。".repeat(100));
+    await evaluate('document.querySelector("details[open] input[type=checkbox]").click()');
+    await click("保存");
+    await until('document.querySelector("details[open] [role=status]")?.textContent === "已保存"', "M4 task memory saved");
+    await changeViewport(320, 720);
+    await until(`innerWidth === 320 && (${fit})`, "M4 long task memory 320px");
+    await until(taskMemory, "M4 task memory narrow viewport");
+    await evaluate(`(() => { const summary = ${taskMemory}; if (!summary.parentElement.open) summary.click(); })()`);
+    await until('document.querySelector("details[open] textarea")?.value.includes("固定原目标")' +
+      ' && Array.from(document.querySelectorAll("details[open] button")).some(button => button.textContent === "清空" && !button.disabled)',
+      "M4 long memory loads after viewport change");
+    await screenshot("m4-narrow-task-memory");
+    await click("清空");
+    await until('document.querySelector("details[open] [role=status]")?.textContent === "已清空"', "M4 task memory cleared");
+    report.checks.push({ label: "M4 task memory save and clear, long text fits 320px" });
+
+    await send("Page.navigate", { url: app.address + `/rooms/${shared.id}` });
+    await until('Array.from(document.querySelectorAll("button")).some(el => el.getClientRects().length && el.textContent === "房间进展")',
+      "M4 Room progress action");
+    await click("房间进展");
+    await until('document.querySelector("dialog[aria-label=房间进展]") && !document.querySelector("dialog[aria-label=房间进展] .loading-line")',
+      "M4 Room progress loads");
+    assert.ok(await evaluate('document.querySelector("dialog[aria-label=房间进展]").getBoundingClientRect().right <= innerWidth + 1'));
+    await screenshot("m4-narrow-room-progress");
+    report.checks.push({ label: "M4 authorized Room progress dialog fits 320px" });
   }
   assert.deepEqual(report.exceptions, [], "browser runtime exceptions");
   await writeFile(join(output, "report.json"), JSON.stringify(report, null, 2));

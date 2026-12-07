@@ -1,5 +1,7 @@
 import {
   ApiError,
+  type AgentSettings,
+  type TaskMemory,
   type ChatBranch,
   type ChatSummary,
   type FileRef,
@@ -19,6 +21,7 @@ import {
   type RunSnapshot,
   type RoomSummary,
   type RoomNotes,
+  type RoomProgress,
   type RoomOperation,
   type RoomWork,
   type LiveWorkSession,
@@ -47,6 +50,7 @@ type MessageInput = {
   skill?: string;
   reasoningEffort?: ReasoningEffort;
   parentId?: string | null;
+  baseVersionId?: string;
 };
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -257,6 +261,27 @@ export const api = {
     return request("/api/me/model/check", { method: "POST", body: payload });
   },
 
+  getAgentSettings(kind: "chat" | "workspace", signal: AbortSignal): Promise<AgentSettings> {
+    return request(`/api/me/agents/${kind}`, { signal });
+  },
+
+  saveAgentSettings(kind: "chat" | "workspace", { revision, ...settings }: AgentSettings): Promise<AgentSettings> {
+    return request(`/api/me/agents/${kind}`, { method: "PUT", body: { ...settings, expectedRevision: revision } });
+  },
+
+  getTaskMemory(sessionId: string, signal: AbortSignal): Promise<TaskMemory> {
+    return request(`/api/rooms/${encodeURIComponent(sessionId)}/context/memory`, { signal });
+  },
+
+  saveTaskMemory(sessionId: string, { revision, ...memory }: TaskMemory): Promise<TaskMemory> {
+    return request(`/api/rooms/${encodeURIComponent(sessionId)}/context/memory`,
+      { method: "PUT", body: { ...memory, expectedRevision: revision } });
+  },
+
+  clearTaskMemory(sessionId: string): Promise<void> {
+    return request(`/api/rooms/${encodeURIComponent(sessionId)}/context/memory`, { method: "DELETE" });
+  },
+
   getRoomAgent(signal: AbortSignal): Promise<RoomAgentConfig> {
     return request("/api/admin/room-agent", { signal });
   },
@@ -385,6 +410,10 @@ export const api = {
 
   getNotes(id: string, signal: AbortSignal): Promise<RoomNotes> {
     return request(`/api/rooms/${encodeURIComponent(id)}/notes`, { signal });
+  },
+
+  getRoomProgress(id: string, signal: AbortSignal): Promise<RoomProgress> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/progress`, { signal });
   },
 
   updateNotes(id: string, clientId: string) {

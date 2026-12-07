@@ -8,6 +8,7 @@ import type { RoomSurface } from "../components/RoomContent";
 import { RoomStudio } from "../components/RoomStudio";
 import { RoomPanel } from "../components/RoomPanel";
 import { Timeline } from "../components/Timeline";
+import { TaskMemoryControl } from "../components/TaskMemoryControl";
 import { navigate } from "../lib/router";
 import { formatErrorMessage } from "../lib/validation";
 import { useConfirmations } from "../looseleaf/useConfirmations";
@@ -231,6 +232,7 @@ export function RoomPage({
     : "";
 
   const chat = room && role ? <div className={modelDialogue ? "room-chat-layer model-dialogue" : "room-chat-layer"}>
+      {privateChat && runApi && <TaskMemoryControl key={room.id} sessionId={room.id} />}
       {stopError && <p className="status-banner status-banner--warn" role="alert">{stopError}</p>}
       {connectionStatus === "reconnecting" ? (
         <div className="status-banner status-banner--warn" role="status">

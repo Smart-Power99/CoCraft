@@ -59,13 +59,24 @@ export function createMessages(db) {
   const byClientId = db.prepare(`${selectMessage} WHERE m.room_id = ? AND m.author_id = ? AND m.client_id = ?`);
   const history = db.prepare(`SELECT m.id, m.seq, m.kind, m.text, m.attachments, u.nickname AS author_name
     FROM messages m LEFT JOIN users u ON u.id = m.author_id
-    WHERE m.room_id = ? AND m.seq <= ? AND m.purpose IS NULL
+    WHERE m.room_id = ? AND m.seq <= ? AND m.rev <= ? AND m.purpose IS NULL
       AND (m.kind = 'user' OR (m.kind = 'ai' AND m.status IN ('done', 'stopped')))
-    ORDER BY m.seq DESC LIMIT 40`);
+    ORDER BY m.seq DESC LIMIT ?`);
   const modelHistory = db.prepare(`${lineage}
-    SELECT m.id, m.kind, m.text, m.attachments FROM lineage l JOIN messages m ON m.id = l.id
+    SELECT m.id, m.seq, m.kind, m.text, m.attachments FROM lineage l JOIN messages m ON m.id = l.id
     WHERE m.kind = 'user' OR (m.kind = 'ai' AND m.status IN ('done', 'stopped'))
-    ORDER BY m.seq DESC LIMIT 24`);
+    ORDER BY m.seq DESC LIMIT ?3`);
+  const hasConstraints = `(instr(m.text,'必须')>0 OR instr(m.text,'禁止')>0 OR instr(m.text,'不得')>0
+    OR instr(m.text,'约束')>0 OR instr(m.text,'待办')>0 OR instr(m.text,'决定')>0
+    OR lower(m.text) LIKE '%must %' OR lower(m.text) LIKE '%never %' OR lower(m.text) LIKE '%todo%')`;
+  const earlierHistory = db.prepare(`SELECT m.id,m.seq,m.kind,m.text,'[]' AS attachments,u.nickname AS author_name
+    FROM messages m LEFT JOIN users u ON u.id=m.author_id
+    WHERE m.room_id=? AND m.rev<=? AND m.seq<? AND m.purpose IS NULL AND m.kind='user' AND ${hasConstraints}
+    ORDER BY m.seq LIMIT 24`);
+  const earlierModelHistory = db.prepare(`${lineage}
+    SELECT m.id,m.seq,m.kind,m.text,'[]' AS attachments FROM lineage l JOIN messages m ON m.id=l.id
+    WHERE m.seq<?3 AND m.kind='user' AND ${hasConstraints}
+    ORDER BY m.seq LIMIT 24`);
   const modelPage = db.prepare(`${lineage}
     ${selectMessage} JOIN lineage l ON l.id = m.id WHERE m.seq < ?3 ORDER BY m.seq DESC LIMIT ?4`);
   const modelTip = db.prepare(`WITH RECURSIVE descendants(id, seq) AS (
@@ -107,8 +118,12 @@ export function createMessages(db) {
       if (!count) return "";
       return count === 1 ? "[图片]" : `[${count} 张图片]`;
     },
-    history: (roomId, throughSeq) => history.all(roomId, throughSeq).map(withAttachments),
-    modelHistory: (roomId, throughId) => modelHistory.all({ 1: roomId, 2: throughId }).map(withAttachments),
+    history: (roomId, throughSeq, throughRevision = Number.MAX_SAFE_INTEGER, limit = 40) =>
+      history.all(roomId, throughSeq, throughRevision, limit).map(withAttachments),
+    modelHistory: (roomId, throughId, limit = 24) => modelHistory.all({ 1: roomId, 2: throughId, 3: limit }).map(withAttachments),
+    earlierConstraints: (roomId, before, revision = Number.MAX_SAFE_INTEGER, head) =>
+      (head ? earlierModelHistory.all({ 1: roomId, 2: head, 3: before }) : earlierHistory.all(roomId, revision, before))
+        .reverse().map(withAttachments),
     modelState: roomId => modelState.get(roomId),
     extendModel: (roomId, id) => extendModel.run(id, roomId),
     selectModel: (roomId, id) => Boolean(selectModel.run(id, roomId, id).changes),

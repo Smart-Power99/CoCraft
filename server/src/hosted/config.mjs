@@ -7,6 +7,14 @@ const integer = (fallback, min = 0, max = Number.MAX_SAFE_INTEGER) => z
   .string().regex(/^\d+$/).transform(Number).pipe(z.int().min(min).max(max)).default(fallback);
 const flag = fallback => z.enum(["0", "1"]).transform(value => value === "1").default(fallback);
 const directory = fallback => z.string().trim().min(1).default(fallback);
+const alternateModels = z.string().max(8192).default("[]").transform((value, ctx) => {
+  try { return JSON.parse(value); }
+  catch { ctx.addIssue({ code: "custom", message: "必须是 JSON 数组" }); return z.NEVER; }
+}).pipe(z.array(z.strictObject({
+  chatModel: z.string().trim().min(1).max(180),
+  tools: z.boolean().default(false), vision: z.boolean().default(false), structured: z.boolean().default(false),
+  contextWindow: z.int().min(1024).max(2_000_000).optional(), reasoningEfforts: reasoningEfforts.default([]),
+})).max(8).refine(values => new Set(values.map(model => model.chatModel)).size === values.length));
 
 const common = z.object({
   COCRAFT_DATA_DIR: directory("./data"),
@@ -26,6 +34,9 @@ const environment = common.extend({
   COCRAFT_DEFAULT_REASONING_EFFORTS: z.string().transform(value => value.split(",").map(level => level.trim()).filter(Boolean))
     .pipe(reasoningEfforts).default([]),
   COCRAFT_DEFAULT_VISION: flag(false),
+  COCRAFT_DEFAULT_TOOLS: flag(true),
+  COCRAFT_DEFAULT_CONTEXT_WINDOW: integer(undefined, 1024, 2_000_000).optional(),
+  COCRAFT_DEFAULT_ALTERNATE_MODELS: alternateModels,
   COCRAFT_DAILY_LIMIT: integer(30),
   COCRAFT_DAILY_TOTAL_LIMIT: integer(0),
   COCRAFT_ALLOW_USER_GATEWAY: flag(true),
@@ -97,8 +108,12 @@ function defaultGateway(env) {
   }
   const apiKey = env.COCRAFT_DEFAULT_GATEWAY_KEY;
   const chatModel = env.COCRAFT_DEFAULT_CHAT_MODEL;
+  if (env.COCRAFT_DEFAULT_ALTERNATE_MODELS.some(item => item.chatModel === chatModel)) {
+    throw new Error("COCRAFT_DEFAULT_ALTERNATE_MODELS 不能重复配置默认模型");
+  }
   return baseURL && apiKey && chatModel
-    ? { baseURL, apiKey, chatModel, reasoningEfforts: [...new Set(env.COCRAFT_DEFAULT_REASONING_EFFORTS)], vision: env.COCRAFT_DEFAULT_VISION }
+    ? { baseURL, apiKey, chatModel, reasoningEfforts: [...new Set(env.COCRAFT_DEFAULT_REASONING_EFFORTS)], vision: env.COCRAFT_DEFAULT_VISION,
+      tools: env.COCRAFT_DEFAULT_TOOLS, contextWindow: env.COCRAFT_DEFAULT_CONTEXT_WINDOW }
     : null;
 }
 
@@ -136,6 +151,7 @@ export function readConfig(env = process.env) {
     dailyLimit: vars.COCRAFT_DAILY_LIMIT,
     dailyTotalLimit: vars.COCRAFT_DAILY_TOTAL_LIMIT,
     userGatewayAllowed: vars.COCRAFT_ALLOW_USER_GATEWAY,
+    alternateModels: vars.COCRAFT_DEFAULT_ALTERNATE_MODELS,
     mcpAllowlist: vars.COCRAFT_MCP_ALLOWLIST,
     roomMaxMembers: vars.COCRAFT_ROOM_MAX_MEMBERS,
     aiConcurrency: vars.COCRAFT_AI_CONCURRENCY,

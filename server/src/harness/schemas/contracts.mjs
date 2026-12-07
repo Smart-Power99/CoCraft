@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { reasoningEffort } from "../../shared/model-options.mjs";
 import { ElicitationResponse } from "./elicitation.mjs";
+import { ModelProfile } from "../models/profile.mjs";
 
 export const Id = z.uuid();
 export const Counter = z.int().min(0);
@@ -30,6 +31,7 @@ export const ModelConfiguration = z.strictObject({
   temperature: z.number().min(0).max(2).optional(),
   maxOutputTokens: z.int().min(1).optional(),
   reasoningEffort: reasoningEffort.optional(),
+  profile: ModelProfile.optional(),
 });
 
 export const AgentDefinition = z.strictObject({
@@ -41,6 +43,7 @@ export const AgentDefinition = z.strictObject({
   tools: z.array(name).max(256),
   skills: z.array(name).max(256),
   skillRevisions: z.record(name, z.string().regex(/^[0-9a-f]{64}$/)).optional(),
+  configRevision: Id.optional(),
 });
 
 export const MessagePart = z.discriminatedUnion("type", [
@@ -95,6 +98,14 @@ export const RunInput = z.strictObject({
   taskId: Id.optional(),
   artifactId: Id.optional(),
   baseVersionId: Id.optional(),
+  contextAnchor: z.strictObject({
+    historyThrough: Counter, roomRevision: Counter.optional(), branchHead: Id.optional(), artifactRoomId: Id.optional(),
+    works: z.array(z.strictObject({ id: Id, adopted: z.boolean() })).max(24).optional(),
+    vision: z.boolean(), connectionRevision: z.string().regex(/^[0-9a-f]{64}$/),
+    memoryRevision: Id.optional(),
+    roomFacts: z.strictObject({ revision: Counter, goalIds: z.array(Id).max(8), taskIds: z.array(Id).max(8),
+      heads: z.array(z.strictObject({ rootId: Id, versionId: Id })).max(12) }).optional(),
+  }).optional(),
 }).superRefine((input, ctx) => {
   if (input.baseVersionId && !input.artifactId) {
     ctx.addIssue({ code: "custom", path: ["baseVersionId"], message: "版本基线需要作品引用" });
@@ -115,7 +126,7 @@ export const Usage = z.strictObject({
 });
 
 export const HarnessErrorData = z.strictObject({
-  code: z.enum(["invalid_input", "forbidden", "not_found", "conflict", "cancelled", "interrupted", "model_error", "model_timeout", "model_authentication", "model_rate_limited", "internal_error",
+  code: z.enum(["invalid_input", "forbidden", "not_found", "conflict", "cancelled", "interrupted", "model_error", "model_timeout", "model_authentication", "model_rate_limited", "model_incompatible", "internal_error",
     "model_network", "model_context_limit", "model_provider", "model_content_filtered", "model_output_limit", "model_step_limit", "run_timeout",
     "invalid_transition", "resume_not_ready", "approval_expired", "approval_denied", "budget_exceeded", "external_failed", "cancellation_failed", "storage_busy",
     "event_gap", "event_conflict", "sensitive_data", "tool_error", "tool_timeout", "tool_invalid_output", "tool_result_unknown", "tool_output_limit"]),
@@ -208,6 +219,12 @@ export const ToolCall = z.strictObject({
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 export const maxToolCalls = 64;
+export const ContextSnapshot = z.strictObject({
+  window: Counter, inputTokens: Counter, outputTokens: Counter, toolTokens: Counter, protocolTokens: Counter,
+  attachmentTokens: Counter, warning: z.boolean(),
+  history: z.array(z.strictObject({ id: Id, seq: Counter })).max(160), files: z.array(Id).max(12),
+  compaction: z.strictObject({ version: z.literal(1), method: z.literal("extractive"), omitted: Counter, sources: z.array(Id).max(24) }).optional(),
+});
 const loopTool = z.strictObject({ id: Id, batch: z.literal(1).optional(),
   status: z.enum(["pending", "executing", "completed"]), resultRef: digest.optional(),
   errorCode: HarnessErrorData.shape.code.optional() });
@@ -216,6 +233,7 @@ export const LoopProgress = z.strictObject({
   responseRef: Id.optional(),
   requiresLiveProtocol: z.literal(true).optional(),
   usage: z.array(Usage).max(3),
+  context: z.array(ContextSnapshot).max(3).optional(),
   outputChars: z.int().min(0).max(100_000),
   tools: z.array(z.union([
     loopTool.extend({ slug: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/) }),

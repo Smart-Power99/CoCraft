@@ -42,7 +42,7 @@ test("M2-04 单槽按用户公平调度，满队拒绝且私有会话FIFO沿已�
   first.write("前一轮已提交的回答"); first.done();
   await waitRun(app, firstId, owner);
   const guest = await upstream.next();
-  assert.match(JSON.stringify(guest.input), /另一位用户的任务/);
+  assert.match(JSON.stringify(guest.body.messages), /另一位用户的任务/);
   guest.write("公共回答"); guest.done();
   await waitRun(app, guestId, editor);
   const second = await upstream.next();
@@ -79,8 +79,8 @@ test("M2-04/05 房间和用户额度分开限制，持久取消释放执行槽�
   await bounded(first.closed, "取消未唤醒Worker关闭模型流");
   assert.equal((await waitRun(app, firstId, owner)).status, "CANCELLED");
   const more = [await upstream.next(), await upstream.next()];
-  assert.ok(more.some(call => JSON.stringify(call.input).includes("同房等待")));
-  assert.ok(more.some(call => JSON.stringify(call.input).includes("同人等待")));
+  assert.ok(more.some(call => JSON.stringify(call.body.messages).includes("同房等待")));
+  assert.ok(more.some(call => JSON.stringify(call.body.messages).includes("同人等待")));
   for (const call of [second, ...more]) { call.write("完成"); call.done(); }
   await Promise.all([waitRun(app, secondId, owner), waitRun(app, thirdId, owner), waitRun(app, guestId, editor)]);
   assert.equal(upstream.requestCount, 4);

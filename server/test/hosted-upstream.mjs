@@ -4,7 +4,7 @@ import { bounded } from "./hosted-helpers.mjs";
 
 const upstreamKey = "fixture-default-gateway-key";
 
-export async function fakeUpstream(t) {
+export async function fakeUpstream(t, { cost } = {}) {
   const received = [];
   let requestCount = 0;
   let resolveNext;
@@ -22,7 +22,8 @@ export async function fakeUpstream(t) {
     const input = system?.startsWith("你是 CoCraft AI。") ? JSON.parse(prompt.split("\n\n附图来自")[0]) : null;
     const closed = once(res, "close");
     const begin = () => {
-      if (!res.headersSent) res.writeHead(200, { "Content-Type": "text/event-stream" });
+      if (!res.headersSent) res.writeHead(200, { "Content-Type": "text/event-stream",
+        ...(cost !== undefined && { "x-litellm-response-cost": cost }) });
     };
     const chunk = (delta, finishReason = null) => {
       begin();

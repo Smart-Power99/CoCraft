@@ -1,6 +1,6 @@
 import { transaction } from "../../shared/sqlite-transaction.mjs";
 
-export const harnessVersion = 4;
+export const harnessVersion = 5;
 
 const schema = `
   CREATE TABLE agent_runs (
@@ -133,6 +133,13 @@ export function migrateHarness(db) {
       ) STRICT;
       CREATE INDEX agent_mcp_servers_scope ON agent_mcp_servers(actor_id,workspace_id);`);
       db.prepare("INSERT INTO harness_migrations VALUES (4,?)").run(new Date().toISOString());
+    }
+    if (version < 5) {
+      db.exec(`CREATE TABLE agent_tool_payloads (
+        tool_call_id TEXT PRIMARY KEY REFERENCES agent_tool_calls(id) ON DELETE CASCADE,
+        ciphertext TEXT NOT NULL
+      ) STRICT;`);
+      db.prepare("INSERT INTO harness_migrations VALUES (5,?)").run(new Date().toISOString());
     }
     return harnessVersion;
   });

@@ -22,6 +22,7 @@ const errors = {
   ai_busy: [409, "CoCraft AI 正在处理上一项请求，请稍后再试"],
   ai_capacity: [503, "全站 CoCraft AI 任务已满，请稍后再试"],
   model_not_configured: [422, "请先填写个人网关地址和对话模型"],
+  model_incompatible: [422, "当前模型缺少任务需要的能力，请选择支持该能力的模型"],
   default_model_unavailable: [422, "管理员还没有配置默认模型"],
   room_ai_unavailable: [422, "管理员尚未配置 CoCraft AI"],
   quota_exceeded: [429, "今天的共享 AI 额度已用完"],
