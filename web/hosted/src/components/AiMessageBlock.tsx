@@ -363,7 +363,7 @@ export function AiMessageBlock({
                 </button>
               ) : null}
               {privateChat && isFailed && canRetry && recovery.settings && (
-                <button type="button" className="btn-link" onClick={() => navigate("/settings")}>去设置</button>
+                <button type="button" className="btn-link" onClick={() => navigate("/settings?section=models")}>去设置</button>
               )}
             </div>
             {!isStreaming && hasText ? (

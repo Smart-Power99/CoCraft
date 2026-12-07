@@ -1371,42 +1371,23 @@ textarea.studio-work-editor:focus {
   font-weight: 700;
 }
 
-.settings-nav {
-  position: relative;
-  border: 0;
-  margin-bottom: 18px;
-}
-
-.settings-nav::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -2.5px;
-  height: 5px;
-  pointer-events: none;
-  background-color: var(--ll-pencil-mark);
-  opacity: 0.9;
-  -webkit-mask: url("../looseleaf/materials/edge/edge-h-2.svg") center / 96px 5px repeat-x;
-  mask: url("../looseleaf/materials/edge/edge-h-2.svg") center / 96px 5px repeat-x;
-}
-
-.settings-nav button {
-  color: var(--ll-ink-soft);
-  font-weight: 700;
-  border-bottom: 3px solid transparent;
-}
-
-.settings-nav button:hover {
-  background-color: var(--ll-hi-select);
-  border-radius: 3px 8px 4px 9px / 8px 3px 9px 4px;
-}
-
-.settings-nav button[aria-current] {
-  color: var(--ll-ink);
-  font-weight: 700;
-  border-bottom-color: var(--ll-ink);
-}
+/* 设置沿用纸色与墨色，让行边界和控件承担层级。 */
+.settings-book { background: var(--ll-paper); }
+.settings-book .settings-inner { max-width: 680px; }
+.settings-book .settings-scroll { padding: clamp(20px, 4vw, 48px) clamp(16px, 4vw, 40px); }
+.settings-book-head { display: grid; justify-items: start; gap: 12px; margin-bottom: 24px; }
+.settings-book-head .settings-heading { margin: 0; }
+.settings-directory { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
+.settings-directory h2 { margin: 0 0 4px; font-size: 14px; color: var(--ll-pencil-text); }
+.settings-directory button { display: flex; align-items: center; gap: 12px; min-height: 48px; width: 100%; padding: 8px 4px; color: var(--ll-ink); background: transparent; border: 0; border-bottom: 1px solid var(--ll-paper-shade); text-align: start; }
+.settings-directory button:hover { background: var(--ll-slip); }
+.settings-directory button small { margin-inline-start: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ll-pencil-text); }
+.settings-directory button > span:first-child { flex-shrink: 0; }
+.settings-directory button > span:last-child { color: var(--ll-pencil-text); }
+.settings-book .settings-card { background: transparent; box-shadow: none; padding: 16px 0; border-top: 1px solid var(--ll-paper-shade); }
+.settings-book .settings-card::before, .settings-book .settings-card::after { content: none; }
+.settings-disclosure > summary { cursor: pointer; font-weight: 600; padding-block: 4px; }
+.settings-disclosure[open] > summary { margin-bottom: 16px; }
 
 .settings-content:not([hidden]) {
   gap: 16px;

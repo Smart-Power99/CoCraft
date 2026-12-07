@@ -50,7 +50,7 @@ export function PersonalAgentSettings({ model }: { model: Me["model"] }) {
 
   return <form className="settings-card settings-agent" onSubmit={event => { event.preventDefault(); void save(); }}>
     <div className="field">
-      <label className="field__label" htmlFor="personal-agent-kind">Agent</label>
+      <label className="field__label" htmlFor="personal-agent-kind">使用场景</label>
       <select className="input" id="personal-agent-kind" value={kind} disabled={busy}
         onChange={event => setKind(event.target.value === "workspace" ? "workspace" : "chat")}>
         <option value="chat">个人对话</option>
@@ -59,7 +59,7 @@ export function PersonalAgentSettings({ model }: { model: Me["model"] }) {
     </div>
     {draft ? <fieldset className="settings-agent__section settings-agent__controls" disabled={busy}>
       <label className="field">
-        <span className="field__label">指令</span>
+        <span className="field__label">助手指令</span>
         <textarea className="input" rows={4} maxLength={4000} value={draft.instructions}
           onChange={event => setDraft({ ...draft, instructions: event.target.value })} />
       </label>
@@ -71,21 +71,24 @@ export function PersonalAgentSettings({ model }: { model: Me["model"] }) {
           {models.map(id => <option key={id} value={id}>{id}</option>)}
         </select>
       </label>}
-      <label className="field">
-        <span className="field__label">输出 Token 上限</span>
-        <input className="input" type="number" min={64} max={4096} placeholder="默认"
-          value={draft.maxOutputTokens ?? ""} onChange={event => setDraft({
-            ...draft, maxOutputTokens: event.target.value ? event.target.valueAsNumber : null,
-          })} />
-      </label>
-      <div className="field" role="group" aria-label="允许运行的能力">
-        {available.map(permission => <label key={permission}>
-          <input type="checkbox" checked={permissions.includes(permission)} onChange={event => {
-            const next = event.target.checked ? [...permissions, permission] : permissions.filter(value => value !== permission);
-            setDraft({ ...draft, permissions: next });
-          }} /> {permissionLabels[permission]}
-        </label>)}
-      </div>
+      <details className="settings-connection">
+        <summary>权限与输出限制</summary>
+        <label className="field">
+          <span className="field__label">输出 Token 上限</span>
+          <input className="input" type="number" min={64} max={4096} placeholder="默认"
+            value={draft.maxOutputTokens ?? ""} onChange={event => setDraft({
+              ...draft, maxOutputTokens: event.target.value ? event.target.valueAsNumber : null,
+            })} />
+        </label>
+        <div className="field" role="group" aria-label="允许运行的能力">
+          {available.map(permission => <label key={permission}>
+            <input type="checkbox" checked={permissions.includes(permission)} onChange={event => {
+              const next = event.target.checked ? [...permissions, permission] : permissions.filter(value => value !== permission);
+              setDraft({ ...draft, permissions: next });
+            }} /> {permissionLabels[permission]}
+          </label>)}
+        </div>
+      </details>
       <button className="btn btn--primary">保存</button>
     </fieldset> : !failed ? <p role="status">正在读取…</p>
       : <button type="button" className="btn btn--secondary" onClick={() => retry(count => count + 1)}>重试</button>}

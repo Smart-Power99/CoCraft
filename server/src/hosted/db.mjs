@@ -206,6 +206,11 @@ export function openDatabase(directory) {
           CHECK (typeof(ai_concurrency) = 'integer' AND ai_concurrency >= 1);`);
         db.exec("PRAGMA user_version = 10;");
       }
+      db.exec(`CREATE TABLE IF NOT EXISTS room_workbench_drafts (
+        chat_id TEXT PRIMARY KEY REFERENCES room_workbenches(chat_id) ON DELETE CASCADE,
+        base_id TEXT REFERENCES messages(id), text TEXT NOT NULL,
+        revision INTEGER NOT NULL CHECK (revision > 0)
+      )`);
     });
     return db;
   } catch (error) {

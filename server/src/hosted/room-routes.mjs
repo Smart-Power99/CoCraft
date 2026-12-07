@@ -13,6 +13,7 @@ const roleInput = z.object({ role });
 const inviteInput = roleInput.extend({ expiresIn: z.enum(["1d", "7d", "30d"]) });
 const readInput = z.object({ seq: z.int().min(0) });
 const emptyInput = z.object({});
+const privateDraftInput = z.strictObject({ text: z.string().max(30_000), baseId: z.uuid().nullable(), revision: z.int().nonnegative() });
 const feedbackInput = z.object({ vote: z.enum(["up", "down"]).nullable() });
 const autoInput = z.object({ enabled: z.boolean() });
 const undoAutoInput = z.object({ versionId: z.uuid() });
@@ -206,12 +207,22 @@ export function createRoomRoutes({ db, auth, rooms, invites, messages, events, m
         sharedJournal ? { publicView: true, authorize } : {});
     }
     if (action === "workbench") {
-      if (method === "GET") return json(res, 200, { chat: rooms.getWorkbench(roomId, initial.user.id) });
-      if (method === "POST") {
-        await body(emptyInput);
-        const { user } = access();
-        return json(res, 200, { chat: rooms.openWorkbench(roomId, user) });
+      if (method === "GET" || method === "POST") {
+        let chat;
+        if (method === "GET") chat = rooms.getWorkbench(roomId, initial.user.id);
+        else {
+          await body(emptyInput);
+          chat = rooms.openWorkbench(roomId, access().user);
+        }
+        const draft = chat && rooms.getWorkbenchDraft(chat.id);
+        return json(res, 200, { chat, ...(draft && { draft }) });
       }
+    }
+    if (action === "workbench/draft" && method === "PUT") {
+      const input = await body(privateDraftInput, 192 * 1024);
+      const { user } = access();
+      if (input.baseId) content.readVersionForMember(roomId, user.id, input.baseId);
+      return json(res, 200, rooms.saveWorkbenchDraft(roomId, user.id, input));
     }
     const reply = action?.match(/^ai\/([^/]+)\/(stop|retry|regenerate|select)$/);
     if (reply && method === "POST") {

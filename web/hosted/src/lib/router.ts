@@ -7,7 +7,7 @@ export type Route =
   | { name: "rooms" }
   | { name: "room"; roomId: string }
   | { name: "chat"; roomId: string }
-  | { name: "settings" };
+  | { name: "settings"; section: string | null };
 
 const listeners = new Set<() => void>();
 
@@ -24,7 +24,7 @@ export function parseLocation(pathname = window.location.pathname, search = wind
     const params = new URLSearchParams(search);
     return { name: "login", next: sanitizeNextPath(params.get("next")) };
   }
-  if (pathname === "/settings") return { name: "settings" };
+  if (pathname === "/settings") return { name: "settings", section: new URLSearchParams(search).get("section") };
 
   const inviteMatch = pathname.match(/^\/invite\/([^/]+)\/?$/);
   if (inviteMatch && inviteMatch[1]) {
@@ -45,13 +45,13 @@ export function currentPathWithSearch(): string {
   return window.location.pathname + window.location.search;
 }
 
-export function navigate(to: string, options?: { replace?: boolean }): void {
+export function navigate(to: string, options?: { replace?: boolean; fromSettingsIndex?: boolean }): void {
   const current = currentPathWithSearch();
   if (current === to) return;
   if (options?.replace) {
     window.history.replaceState(null, "", to);
   } else {
-    window.history.pushState(null, "", to);
+    window.history.pushState(options?.fromSettingsIndex ? { fromSettingsIndex: true } : null, "", to);
   }
   for (const listener of listeners) {
     listener();

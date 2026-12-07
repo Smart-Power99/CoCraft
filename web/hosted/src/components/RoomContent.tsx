@@ -1,3 +1,4 @@
+import { downloadBlob } from "../lib/download";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../api/client";
@@ -109,15 +110,6 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
     finally { setBusy(false); }
   }
 
-  function download(text: string) {
-    const url = URL.createObjectURL(new Blob([text], { type: "text/markdown;charset=utf-8" }));
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = "房间确认事项.md";
-    anchor.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-
   const error = readError ? <p className="room-create__err" role="alert">{readError}{" "}
     <button type="button" className="btn-link btn-link--compact" onClick={() => setRefresh(value => value + 1)}>重试</button>
   </p> : null;
@@ -132,7 +124,7 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
     {operationsOpen && <section className="chat-operations" aria-label="操作记录">
       <div className="chat-operations__toolbar">
         <button type="button" className="btn btn--secondary btn--compact" disabled={busy && !surface}
-          onClick={() => void run(async () => { const result = await api.exportConfirmed(roomId); download(result.content); })}>导出确认事项</button>
+          onClick={() => void run(async () => { const result = await api.exportConfirmed(roomId); downloadBlob(new Blob([result.content], { type: "text/markdown;charset=utf-8" }), "房间确认事项.md"); })}>导出确认事项</button>
         {canWrite && <button type="button" className="btn btn--primary btn--compact"
           onClick={() => switchSurface({ view: "start", text: "" })}>发起操作</button>}
       </div>

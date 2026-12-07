@@ -571,8 +571,8 @@ try {
       report.checks.push({ label: "M3 structured form survives refresh, supports keyboard movement, and submits typed fields" });
 
       await send("Page.navigate", { url: app.address + "/settings" });
-      await until('document.querySelector("[aria-controls=settings-mcp]")', "Hosted 1 settings tabs");
-      await click("技能管理");
+      await until('document.querySelector("#choose-mcp")', "Hosted 1 settings tabs");
+      await click("技能");
       await until('document.querySelector("#settings-skills input[type=file]")', "skill package form");
       const skillFile = join(output, "m3-browser-SKILL.md");
       await writeFile(skillFile, "---\nname: browser-skill\ndescription: 用于验收的文档技能\nmetadata:\n  display-name: 浏览器技能\n  version: '1.0'\n---\n只总结已验证的验收结果。\n");
@@ -596,7 +596,7 @@ try {
         "managed skill uninstalled");
       report.checks.push({ label: "M3 skill settings imports a local document, disables, enables and uninstalls it at 320px" });
 
-      await click("MCP 连接");
+      await click("全部设置"); await until('document.querySelector("#choose-mcp")', "settings directory"); await click("外部工具连接");
       await until('document.querySelector("#settings-mcp input[name=endpoint]")', "MCP settings form");
       const enterEndpoint = 'document.querySelector("#settings-mcp input[name=endpoint]").value = "https://localhost/mcp"';
       await evaluate(enterEndpoint);
@@ -622,8 +622,8 @@ try {
     await send("Network.setCookie", { name: owner.cookie.slice(0, cookieAt), value: owner.cookie.slice(cookieAt + 1), url: app.address });
     await changeViewport(320, 720);
     await send("Page.navigate", { url: app.address + "/settings" });
-    await until('document.querySelector("[aria-controls=settings-agents]")', "M4 Agent settings nav");
-    await click("个人 Agent");
+    await until('document.querySelector("#choose-agents")', "M4 Agent settings nav");
+    await click("个人助手");
     await until('document.querySelector("#settings-agents textarea")', "M4 Agent settings form");
     await setTextarea("#settings-agents textarea", "测试范围内按固定指令回答");
     await click("保存");
@@ -634,20 +634,18 @@ try {
     await changeViewport(1440, 900);
     await until(`innerWidth === 1440 && (${fit})`, "M4 Agent desktop");
     await pause(150);
-    await click("个人 Agent");
     await until('document.querySelector("#settings-agents textarea")?.value.includes("测试范围内按固定指令回答")',
       "M4 Agent settings persisted across desktop remount");
     await screenshot("m4-desktop-agent-settings");
     report.checks.push({ label: "M4 Agent settings save and fit desktop and 320px" });
 
-    await click("CoCraft AI");
+    await click("全部设置"); await until('document.querySelector("#choose-room-agent")', "settings directory"); await click("房间 AI");
     await until('document.querySelector("#settings-room-agent details summary")', "M4 Room Agent advanced settings");
     await evaluate('document.querySelector("#settings-room-agent details summary").click()');
     await until('document.querySelector("#agent-context-window").getClientRects().length', "M4 Room capability controls");
     await changeViewport(320, 720);
     await until(`innerWidth === 320 && (${fit})`, "M4 Room Agent settings 320px");
     await pause(150);
-    await click("CoCraft AI");
     await until('document.querySelector("#settings-room-agent details summary").getClientRects().length', "M4 Room settings after resize");
     await evaluate(`(() => {
       const summary = document.querySelector("#settings-room-agent details summary");

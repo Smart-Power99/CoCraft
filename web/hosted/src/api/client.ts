@@ -24,6 +24,7 @@ import {
   type RoomProgress,
   type RoomOperation,
   type RoomWork,
+  type PrivateDraft,
   type LiveWorkSession,
   type StageSnapshot,
   type Skill,
@@ -370,12 +371,16 @@ export const api = {
     });
   },
 
-  getWorkbench(id: string, signal: AbortSignal): Promise<{ chat: { id: string } | null }> {
+  getWorkbench(id: string, signal: AbortSignal): Promise<{ chat: { id: string } | null; draft?: PrivateDraft }> {
     return request(`/api/rooms/${encodeURIComponent(id)}/workbench`, { signal });
   },
 
-  openWorkbench(id: string): Promise<{ chat: { id: string } }> {
-    return request(`/api/rooms/${encodeURIComponent(id)}/workbench`, { method: "POST" });
+  openWorkbench(id: string, signal?: AbortSignal): Promise<{ chat: { id: string }; draft?: PrivateDraft }> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/workbench`, { method: "POST", signal });
+  },
+
+  savePrivateDraft(id: string, body: PrivateDraft): Promise<PrivateDraft> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/workbench/draft`, { method: "PUT", body });
   },
 
   submitWorkbenchDraft(id: string, body: { clientId: string; draftId?: string; text?: string; baseId?: string }): Promise<{ id: string }> {

@@ -973,3 +973,11 @@ textarea.studio-work-editor {
     padding: 0 6px;
   }
 }
+
+.studio-bench-body[data-mobile-pane] {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.studio-bench-body[data-mobile-pane="chat"] > .studio-draft,
+.studio-bench-body[data-mobile-pane="draft"] > .studio-agent-thread {
+  display: none;
+}

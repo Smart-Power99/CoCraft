@@ -64,6 +64,9 @@ export function createRooms(db, messages) {
     AND NOT EXISTS (SELECT 1 FROM room_workbenches WHERE chat_id = rooms.id) ORDER BY updated_at DESC, rowid DESC`);
   const findWorkbench = db.prepare("SELECT chat_id AS id FROM room_workbenches WHERE room_id = ? AND user_id = ?");
   const workbenchParent = db.prepare("SELECT room_id AS roomId FROM room_workbenches WHERE chat_id = ? AND user_id = ?");
+  const readDraft = db.prepare("SELECT text, base_id AS baseId, revision FROM room_workbench_drafts WHERE chat_id = ?");
+  const writeDraft = db.prepare(`INSERT INTO room_workbench_drafts(chat_id, text, base_id, revision) VALUES (?, ?, ?, 1)
+    ON CONFLICT(chat_id) DO UPDATE SET text = excluded.text, base_id = excluded.base_id, revision = revision + 1`);
   const linkWorkbench = db.prepare("INSERT INTO room_workbenches VALUES (?, ?, ?)");
   const insertChat = db.prepare("INSERT INTO rooms (id, name, owner_id, created_at, updated_at, private_chat) VALUES (?,?,?,?,?,1)");
   const getMember = db.prepare(memberInfo + " AND m.user_id = ?");
@@ -103,6 +106,19 @@ export function createRooms(db, messages) {
     chats: userId => chats.all(userId),
     createChat: user => transaction(db, () => createChat(user)),
     getWorkbench: (roomId, userId) => findWorkbench.get(roomId, userId) ?? null,
+    getWorkbenchDraft: chatId => readDraft.get(chatId),
+    saveWorkbenchDraft(roomId, userId, { text, baseId, revision }) {
+      return transaction(db, () => {
+        requireMember(roomId, userId);
+        const chat = findWorkbench.get(roomId, userId);
+        if (!chat) fail("not_found", "请先打开个人工作区");
+        const saved = readDraft.get(chat.id);
+        if (saved?.text === text && saved.baseId === baseId) return saved;
+        if ((saved?.revision ?? 0) !== revision) fail("conflict", "另一个页面已保存新版。请先复制当前修改，再刷新查看新版。");
+        writeDraft.run(chat.id, text, baseId);
+        return readDraft.get(chat.id);
+      });
+    },
     workbenchRoom: (chatId, userId) => workbenchParent.get(chatId, userId)?.roomId,
     openWorkbench(roomId, user) {
       return transaction(db, () => {

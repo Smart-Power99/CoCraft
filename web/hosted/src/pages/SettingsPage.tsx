@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { navigate } from "../lib/router";
 import { useApp } from "../state/AppContext";
 import { AccountSettings } from "./AccountSettings";
@@ -10,78 +10,58 @@ import { McpSettings } from "./McpSettings";
 import { PersonalAgentSettings } from "./PersonalAgentSettings";
 
 const sections = [
-  { id: "models", name: "模型管理" },
-  { id: "room-agent", name: "CoCraft AI", admin: true },
-  { id: "agents", name: "个人 Agent", managed: true },
-  { id: "skills", name: "技能管理" },
-  { id: "mcp", name: "MCP 连接", managed: true },
-  { id: "account", name: "账号安全" },
-] as const;
+  { id: "account", name: "账号与安全", group: "个人" },
+  { id: "models", name: "对话模型", group: "个人" },
+  { id: "agents", name: "个人助手", group: "个人", managed: true },
+  { id: "skills", name: "技能", group: "工具" },
+  { id: "mcp", name: "外部工具连接", group: "工具", managed: true },
+  { id: "room-agent", name: "房间 AI", group: "管理员", admin: true },
+];
 
-export function SettingsPage({ isDesktop }: { isDesktop: boolean }) {
-  const [section, setSection] = useState<(typeof sections)[number]["id"]>("models");
+export function SettingsPage({ section, isDesktop }: { section: string | null; isDesktop: boolean }) {
   const { me, managedTools } = useApp();
+  const allowed = sections.filter(s => (!s.admin || me?.isAdmin) && (!s.managed || managedTools));
+  const active = allowed.find(s => s.id === section);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const scroll = useRef<HTMLDivElement>(null);
+  const previous = useRef<string | undefined>(undefined);
+  const [visited, setVisited] = useState<string[]>([]);
+  useEffect(() => {
+    const last = previous.current;
+    previous.current = active?.id;
+    if (active) setVisited(ids => ids.includes(active.id) ? ids : [...ids, active.id]);
+    if (scroll.current) scroll.current.scrollTop = 0;
+    const trigger = !active && last ? document.getElementById(`choose-${last}`) : null;
+    (trigger ?? heading.current)?.focus({ preventScroll: true });
+  }, [active]);
   if (!me) return null;
-  const visibleSections = sections.filter(item => (!("admin" in item) || me.isAdmin) && (!("managed" in item) || managedTools));
 
-  return (
-    <div className="settings-page">
-      {!isDesktop ? (
-        <header className="topbar topbar--room">
-          <div className="topbar__left">
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="返回房间列表"
-              onClick={() => navigate("/")}
-            >
-              <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                <path
-                  d="M12.5 4.5L7 10l5.5 5.5"
-                  stroke="currentColor"
-                  strokeWidth="1.75"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </button>
-            <h1 className="topbar__title">设置</h1>
-          </div>
-        </header>
-      ) : null}
-
-      <div className="settings-scroll">
-        <div className="settings-inner">
-          {isDesktop && <h1 className="settings-heading">设置</h1>}
-          <nav className="settings-nav" aria-label="设置分类">
-            {visibleSections.map(item => (
-              <button key={item.id} type="button" aria-current={section === item.id ? "page" : undefined}
-                aria-controls={`settings-${item.id}`} onClick={() => setSection(item.id)}>
-                {item.name}
-              </button>
-            ))}
-          </nav>
-          <section id="settings-models" className="settings-content" aria-label="模型管理" hidden={section !== "models"}>
-            <ModelSettings model={me.model} />
-          </section>
-          {me.isAdmin && <section id="settings-room-agent" className="settings-content" aria-label="CoCraft AI" hidden={section !== "room-agent"}>
-            <RoomAgentSettings />
-          </section>}
-          <section id="settings-skills" className="settings-content" aria-label="技能管理" hidden={section !== "skills"}>
-            <SkillSettings preferences={me.skillPreferences} />
-            {managedTools && section === "skills" && <SkillPackages />}
-          </section>
-          {managedTools && <section id="settings-mcp" className="settings-content" aria-label="MCP 连接" hidden={section !== "mcp"}>
-            {section === "mcp" && <McpSettings />}
-          </section>}
-          {managedTools && section === "agents" && <section id="settings-agents" className="settings-content" aria-label="个人 Agent">
-            <PersonalAgentSettings model={me.model} />
-          </section>}
-          <section id="settings-account" className="settings-content" aria-label="账号安全" hidden={section !== "account"}>
-            <AccountSettings />
-          </section>
-        </div>
-      </div>
-    </div>
-  );
+  return <div className="settings-page settings-book">
+    <div ref={scroll} className="settings-scroll"><div className="settings-inner">
+      <header className="settings-book-head">
+        {active ? <button type="button" className="btn-link" onClick={() => {
+          if (history.state?.fromSettingsIndex) history.back();
+          else navigate("/settings", { replace: true });
+        }} aria-label="全部设置">‹ 全部设置</button> : !isDesktop && <button type="button" className="btn-link" onClick={() => navigate("/")}>‹ 房间列表</button>}
+        <h1 ref={heading} tabIndex={-1} className="settings-heading">{active?.name ?? "设置"}</h1>
+      </header>
+      {!active && <nav className="settings-directory" aria-label="设置分类">
+        {[...new Set(allowed.map(s => s.group))].map(group => <section key={group}>
+          <h2>{group}</h2>{allowed.filter(s => s.group === group).map(s => <button key={s.id} id={`choose-${s.id}`} type="button" aria-label={s.name}
+            onClick={() => navigate(`/settings?section=${s.id}`, { fromSettingsIndex: true })}>
+            <span>{s.name}</span><small>{s.id === "account" ? me.name : s.id === "models" ? (me.model.source === "own" ? me.model.own?.chatModel : me.model.defaultAvailable ? "平台模型" : "待配置") : s.id === "mcp" ? "MCP" : ""}</small>
+            <span aria-hidden="true">›</span>
+          </button>)}
+        </section>)}
+      </nav>}
+      {allowed.filter(s => s === active || visited.includes(s.id)).map(s => <section key={s.id} id={`settings-${s.id}`} className="settings-content" aria-label={s.name} hidden={s !== active}>
+        {s.id === "account" && <AccountSettings />}
+        {s.id === "models" && <ModelSettings model={me.model} />}
+        {s.id === "room-agent" && <RoomAgentSettings />}
+        {s.id === "agents" && <PersonalAgentSettings model={me.model} />}
+        {s.id === "skills" && <><SkillSettings preferences={me.skillPreferences} />{managedTools && <SkillPackages />}</>}
+        {s.id === "mcp" && <McpSettings />}
+      </section>)}
+    </div></div>
+  </div>;
 }

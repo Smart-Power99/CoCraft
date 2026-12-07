@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
-import type { Me, RoomWork, RunSnapshot, Skill, StageWork } from "../api/types";
+import type { Me, PrivateDraft, RoomWork, RunSnapshot, Skill, StageWork } from "../api/types";
 import { generateClientId } from "../lib/id";
 import { formatErrorMessage } from "../lib/validation";
 import { useRoom } from "../state/useRoom";
@@ -24,6 +24,8 @@ type WorkbenchProps = {
 
 export function RoomWorkbench(props: WorkbenchProps) {
   const { roomId } = props;
+  const seedId = props.seed?.id;
+  const [initialDraft, setInitialDraft] = useState<PrivateDraft>();
   const [chatId, setChatId] = useState<string | null>();
   const [error, setError] = useState("");
   const [opening, setOpening] = useState(false);
@@ -32,17 +34,23 @@ export function RoomWorkbench(props: WorkbenchProps) {
   useEffect(() => {
     const controller = new AbortController();
     setError("");
-    api.getWorkbench(roomId, controller.signal)
-      .then(({ chat }) => { if (!controller.signal.aborted) setChatId(chat?.id ?? null); })
+    const read = seedId ? api.openWorkbench(roomId, controller.signal) : api.getWorkbench(roomId, controller.signal);
+    read
+      .then(({ chat, draft }) => {
+        if (controller.signal.aborted) return;
+        setInitialDraft(draft);
+        setChatId(chat?.id ?? null);
+      })
       .catch(cause => { if (!controller.signal.aborted) setError(formatErrorMessage(cause)); });
     return () => controller.abort();
-  }, [roomId, readAttempt]);
+  }, [roomId, readAttempt, seedId]);
 
   async function open() {
     setOpening(true);
     setError("");
     try {
-      const { chat } = await api.openWorkbench(roomId);
+      const { chat, draft } = await api.openWorkbench(roomId);
+      setInitialDraft(draft);
       setChatId(chat.id);
     } catch (cause) {
       setError(formatErrorMessage(cause));
@@ -52,22 +60,22 @@ export function RoomWorkbench(props: WorkbenchProps) {
   }
 
   return <>
-    {chatId ? <WorkbenchThread {...props} chatId={chatId} /> : (
+    {chatId ? <WorkbenchThread key={chatId} {...props} initialDraft={initialDraft} chatId={chatId} /> : (
       <div className="studio-bench-empty">
-        {chatId === null && <>
+        {chatId === null && !seedId && <>
           <p>和 Agent 一起创作，或从房间作品带入一份副本。</p>
           <button type="button" className="btn btn--primary btn--compact" disabled={opening}
             onClick={() => void open()}>{opening ? "正在打开…" : "开始创作"}</button>
         </>}
-        {chatId === undefined && !error && <p className="loading-line">读取工作区…</p>}
-        {error && <p className="room-create__err" role="alert">{error} {chatId === undefined &&
+        {!chatId && (chatId === undefined || seedId) && !error && <p className="loading-line">读取工作区…</p>}
+        {error && <p className="room-create__err" role="alert">{error} {(chatId === undefined || seedId) &&
           <button type="button" className="btn-link" onClick={() => setReadAttempt(count => count + 1)}>重试</button>}</p>}
       </div>
     )}
   </>;
 }
 
-function WorkbenchThread({ chatId, roomId, me, skills, isDesktop, canWrite, works, seed, revision, onPublished }: WorkbenchProps & { chatId: string }) {
+function WorkbenchThread({ initialDraft, chatId, roomId, me, skills, isDesktop, canWrite, works, seed, revision, onPublished }: WorkbenchProps & { chatId: string; initialDraft?: PrivateDraft }) {
   const chat = useRoom(chatId);
   const { managedTools } = useApp();
   const [roomSkills, setRoomSkills] = useState<Skill[]>([]);
@@ -85,13 +93,17 @@ function WorkbenchThread({ chatId, roomId, me, skills, isDesktop, canWrite, work
   const scrollRef = useRef<HTMLDivElement>(null);
   const nearBottom = useRef(true);
   const [replyError, setReplyError] = useState("");
-  const [baseId, setBaseId] = useState(seed?.id ?? "");
-  const [base, setBase] = useState<RoomWork | null>(seed);
+  const [baseId, setBaseId] = useState(initialDraft ? initialDraft.baseId ?? "" : seed?.id ?? "");
+  const [base, setBase] = useState<RoomWork | null>(initialDraft ? null : seed);
   const [baseError, setBaseError] = useState("");
-  const [compare, setCompare] = useState(Boolean(seed));
+  const [compare, setCompare] = useState(isDesktop && Boolean(initialDraft?.baseId || seed));
+  const [mobilePane, setMobilePane] = useState<"chat" | "draft">(initialDraft || seed ? "draft" : "chat");
   const [editing, setEditing] = useState(Boolean(seed));
-  const [manualText, setManualText] = useState<string | undefined>(seed?.text);
-  const [pendingSeed, setPendingSeed] = useState<RoomWork | null>(null);
+  const [manualText, setManualText] = useState<string | undefined>(initialDraft?.text ?? seed?.text);
+  const [pendingSeed, setPendingSeed] = useState<RoomWork | null>(initialDraft && seed && initialDraft.baseId !== seed.id ? seed : null);
+  const [saved, setSaved] = useState(initialDraft);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
   const [publishing, setPublishing] = useState(false);
   const [published, setPublished] = useState("");
   const [publishError, setPublishError] = useState("");
@@ -101,10 +113,20 @@ function WorkbenchThread({ chatId, roomId, me, skills, isDesktop, canWrite, work
   const draft = chat.messages.slice().reverse()
     .find(message => message.kind === "ai" && message.status === "done" && message.text.trim());
   const text = manualText ?? draft?.text ?? "";
-  const comparison = compare && base?.id === baseId ? base : null;
-  const newVersionKey = JSON.stringify([undefined, text]);
-  const updateVersionKey = JSON.stringify([baseId, text]);
-  const currentPublished = published === newVersionKey || published === updateVersionKey;
+  const isSaved = Boolean(saved && saved.text === text && saved.baseId === (baseId || null));
+  async function save() {
+    setSaving(true);
+    setSaveError("");
+    try {
+      setSaved(await api.savePrivateDraft(roomId, { text, baseId: baseId || null, revision: saved?.revision ?? 0 }));
+    } catch (cause) {
+      setSaveError(formatErrorMessage(cause));
+    } finally {
+      setSaving(false);
+    }
+  }
+  const comparison = base?.id === baseId ? base : null;
+  const currentPublished = published === JSON.stringify([baseId || undefined, text]);
   const contextRunId = chat.activeRuns.at(-1)?.runId ?? draft?.data?.runId;
   const adopted = base?.rootId && works.find(work => work.rootId === base.rootId && work.adopted);
   const staleBase = base?.id === baseId && (base.staleBase || (base.adopted && adopted && adopted.id !== baseId));
@@ -121,34 +143,36 @@ function WorkbenchThread({ chatId, roomId, me, skills, isDesktop, canWrite, work
 
   useEffect(() => {
     if (!seed || seenSeed.current === seed) return;
+    setMobilePane("draft");
     seenSeed.current = seed;
     if (manualText !== undefined && manualText !== seed.text) setPendingSeed(seed);
     else loadSeed(seed);
   }, [seed, manualText]);
 
   useEffect(() => {
-    if (!compare || !baseId) return;
+    if (!baseId) return;
     const controller = new AbortController();
     setBaseError("");
     api.getWork(roomId, baseId, controller.signal)
       .then(work => { if (!controller.signal.aborted) setBase(work); })
       .catch(cause => { if (!controller.signal.aborted) setBaseError(formatErrorMessage(cause)); });
     return () => controller.abort();
-  }, [roomId, baseId, compare]);
+  }, [roomId, baseId]);
 
   function loadSeed(work: RoomWork) {
     setManualText(work.text);
     setBase(work);
     setBaseId(work.id);
     setEditing(true);
-    setCompare(true);
+    setCompare(isDesktop);
+    setMobilePane("draft");
     setPendingSeed(null);
     setPublishError("");
   }
 
-  async function publish(update = false) {
-    if (!text.trim() || !canWrite || publishing || (update && !comparison)) return;
-    const target = update ? baseId : undefined;
+  async function publish() {
+    if (!text.trim() || !canWrite || publishing) return;
+    const target = baseId || undefined;
     const key = JSON.stringify([target, text]);
     if (published === key) return;
     request.current = request.current?.key === key ? request.current : { key, clientId: generateClientId() };
@@ -172,7 +196,12 @@ function WorkbenchThread({ chatId, roomId, me, skills, isDesktop, canWrite, work
     <button type="button" className="btn btn--secondary btn--compact" onClick={() => void chat.reload()}>重试</button>
   </div>;
 
-  return <div className="studio-bench-body has-draft">
+  return <>
+    {!isDesktop && <nav className="studio-tabs" aria-label="私人工作区分区">
+      <button type="button" aria-current={mobilePane === "chat" ? "page" : undefined} onClick={() => setMobilePane("chat")}>与 AI 对话</button>
+      <button type="button" aria-current={mobilePane === "draft" ? "page" : undefined} onClick={() => setMobilePane("draft")}>我的草稿</button>
+    </nav>}
+    <div className="studio-bench-body has-draft" data-mobile-pane={isDesktop ? undefined : mobilePane}>
     <div className="studio-agent-thread">
       {chat.runApi && <TaskMemoryControl sessionId={chatId} />}
       {chat.connectionStatus === "reconnecting" && <p className="status-banner status-banner--warn" role="status">个人对话正在重连…</p>}
@@ -223,7 +252,7 @@ function WorkbenchThread({ chatId, roomId, me, skills, isDesktop, canWrite, work
       }}
     >
       <div className="studio-draft__head">
-        <h3>我的草稿</h3>
+        {isDesktop && <h3>我的草稿</h3>}
         <div className="studio-draft-actions">
           {draft && manualText !== undefined && <button type="button" className="btn btn--secondary btn--compact"
             onClick={() => {
@@ -233,10 +262,13 @@ function WorkbenchThread({ chatId, roomId, me, skills, isDesktop, canWrite, work
           <button type="button" className="btn btn--secondary btn--compact" aria-pressed={editing}
             onClick={() => setEditing(value => !value)}>{editing ? "预览" : "编辑内容"}</button>
           {(works.length > 0 || baseId) && <button type="button" className="btn btn--secondary btn--compact"
-            aria-expanded={compare} onClick={() => setCompare(value => !value)}>{canWrite ? "更新版本" : "对照版本"}</button>}
+            aria-expanded={compare} onClick={() => setCompare(value => !value)}>对照版本</button>}
+          {(editing || text || saved) && <button type="button" className="btn btn--secondary btn--compact"
+            disabled={saving || isSaved || (!text && !saved)} onClick={() => void save()}>
+            {saving ? "保存中…" : isSaved ? "草稿已保存" : "保存草稿"}</button>}
           {canWrite && <button type="button" className="btn btn--primary btn--compact"
-            disabled={publishing || !text.trim() || published === newVersionKey}
-            onClick={() => void publish()}>{publishing ? "保存中…" : "发布版本"}</button>}
+            disabled={publishing || !text.trim() || currentPublished}
+            onClick={() => void publish()}>{publishing ? "分享中…" : "分享为候选"}</button>}
         </div>
       </div>
       {(staleBase || contextNotice) && <p className="status-banner status-banner--warn" role="status">
@@ -258,9 +290,6 @@ function WorkbenchThread({ chatId, roomId, me, skills, isDesktop, canWrite, work
           {baseId && !works.some(work => work.id === baseId) && <option value={baseId}>{base?.title ?? "已选版本"}</option>}
           {works.map(work => <option key={work.id} value={work.id}>{work.title} · {work.adopted ? "已采用" : "待采用"}</option>)}
         </select>
-        {canWrite && <button type="button" className="btn btn--primary btn--compact"
-          disabled={publishing || !text.trim() || !comparison || published === updateVersionKey}
-          onClick={() => void publish(true)}>确认更新</button>}
       </div>}
       <div className={`studio-draft__sheets${compare && baseId ? " is-comparing" : ""}`}>
         {compare && baseId && <div className="studio-draft__sheet">
@@ -275,10 +304,12 @@ function WorkbenchThread({ chatId, roomId, me, skills, isDesktop, canWrite, work
             text ? <WorkPreview text={text} /> : <p className="studio-empty-copy">草稿会显示在这里。</p>}
         </div>
       </div>
+      <span className="sr-only" role="status">{isSaved ? "私人草稿已保存" : ""}</span>
+      {saveError && <p className="room-create__err" role="alert">{saveError}</p>}
       {(publishError || currentPublished) && <div className="studio-draft__footer">
         {publishError ? <p className="room-create__err" role="alert">{publishError}</p> :
-          <p role="status">已发布，等待采用</p>}
+          <p role="status">已分享，等待采用</p>}
       </div>}
     </section>
-  </div>;
+  </div></>;
 }

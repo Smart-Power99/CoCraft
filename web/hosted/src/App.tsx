@@ -6,7 +6,7 @@ import { MobileRoomDrawer } from "./components/MobileRoomDrawer";
 import { PanelResizeHandle } from "./components/PanelResizeHandle";
 import { RoomList } from "./components/RoomList";
 import { useRailCollapsed } from "./lib/railState";
-import { navigate, useRoute } from "./lib/router";
+import { currentPathWithSearch, navigate, useRoute } from "./lib/router";
 import { installViewportSync, useIsDesktop } from "./lib/viewport";
 import { InvitePage } from "./pages/InvitePage";
 import { LoginPage } from "./pages/LoginPage";
@@ -55,7 +55,7 @@ function AppShell() {
           : route.name === "chat"
             ? `/chats/${encodeURIComponent(route.roomId)}`
           : route.name === "settings"
-            ? "/settings"
+            ? currentPathWithSearch()
             : null;
       const target = next ? `/login?next=${encodeURIComponent(next)}` : "/login";
       navigate(target, { replace: true });
@@ -110,7 +110,7 @@ function AppShell() {
           ) : route.name === "chat" ? (
             <RoomPage key={route.roomId} roomId={route.roomId} isDesktop modelDialogue />
           ) : route.name === "settings" ? (
-            <SettingsPage isDesktop />
+            <SettingsPage section={route.section} isDesktop />
           ) : (
             <div className="shell-empty">选一个房间，或新建一个</div>
           )}
@@ -164,7 +164,7 @@ function AppShell() {
         </>
       );
     } else if (route.name === "settings") {
-      content = <SettingsPage isDesktop={false} />;
+      content = <SettingsPage section={route.section} isDesktop={false} />;
     } else {
       content = (
         <div className="mobile-rooms-page">

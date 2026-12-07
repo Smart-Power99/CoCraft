@@ -134,11 +134,8 @@ export function ModelSettings({ model }: { model: Me["model"] }) {
       </section>
 
       {model.userGatewayAllowed && (
-        <section className="settings-card" aria-labelledby="settings-models-title">
-          <div className="settings-section-head">
-            <h2 id="settings-models-title" className="settings-card__title">模型列表</h2>
-            {models.length > 0 && <span className="field__hint">{models.length} 个</span>}
-          </div>
+        <details className="settings-card settings-disclosure">
+          <summary>{model.own ? "编辑个人网关" : "连接个人网关"}</summary>
           <div className="settings-management">
             {models.length ? (
               <ul className="settings-list">
@@ -156,10 +153,8 @@ export function ModelSettings({ model }: { model: Me["model"] }) {
                   </li>
                 ))}
               </ul>
-            ) : <p className="settings-empty">添加一个模型 ID，或从网关读取模型。</p>}
+            ) : null}
 
-            <details className="settings-connection" open={model.own ? undefined : true}>
-              <summary>连接设置</summary>
               <div className="form-stack settings-connection-fields">
                 {window.location.protocol === "http:" && <p className="alert alert--warn">当前页面使用 HTTP，网关密钥会通过网络明文传输。</p>}
                 <div className="field">
@@ -167,7 +162,7 @@ export function ModelSettings({ model }: { model: Me["model"] }) {
                   <input id="set-gw-url" className="input input--mono" type="url" maxLength={2048}
                     placeholder="https://gateway.example.com/v1" value={baseURL} disabled={busy}
                     onChange={event => { setBaseURL(event.target.value); setEffortDraft(undefined); setCatalog([]); setFeedback(null); }} />
-                  <p className="field__hint">使用 HTTPS 公网地址</p>
+                  <p className="field__hint">填写服务商提供的 HTTPS 地址</p>
                 </div>
                 <div className="field">
                   <label className="field__label" htmlFor="set-gw-key">API 密钥</label>
@@ -188,7 +183,6 @@ export function ModelSettings({ model }: { model: Me["model"] }) {
                   )}
                 </div>
               </div>
-            </details>
 
             <form className="field" onSubmit={addModel}>
               <label className="field__label" htmlFor="set-gw-model">添加模型 ID</label>
@@ -236,11 +230,11 @@ export function ModelSettings({ model }: { model: Me["model"] }) {
                 onClick={() => void persist({
                   source: "own", baseURL: baseURL.trim(), apiKey: keyChange,
                   models, chatModel, reasoningEfforts: editedEfforts, activate: model.source === "own" || !model.defaultAvailable,
-                }, "save")}>{pending === "save" ? "保存中…" : "保存更改"}</button>
+                }, "save")}>{pending === "save" ? "保存中…" : model.source === "own" || !model.defaultAvailable ? "保存并使用" : "保存网关"}</button>
               {changed && <span className="field__hint">有未保存的更改</span>}
             </div>
           </div>
-        </section>
+        </details>
       )}
       {feedback && <div className={`alert ${feedback.error ? "alert--danger" : "alert--ok"}`}
         role={feedback.error ? "alert" : "status"}>{feedback.text}</div>}

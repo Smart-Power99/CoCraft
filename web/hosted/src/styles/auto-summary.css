@@ -192,26 +192,6 @@
   font-weight: 700;
 }
 
-.stage-sheet__versions-btn {
-  display: inline-flex;
-  align-items: center;
-  min-height: 28px;
-  padding: 0 7px;
-  border: 1px dashed var(--ll-pencil-mark);
-  border-radius: 4px;
-  background: transparent;
-  color: var(--ll-ink-soft);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.stage-sheet__versions-btn:hover {
-  background: var(--ll-hi-select);
-  border-style: solid;
-  border-color: var(--ll-ink);
-  color: var(--ll-ink);
-}
-
 .stage-sheet__actions {
   display: flex;
   align-items: center;

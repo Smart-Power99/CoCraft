@@ -662,7 +662,7 @@ export function Composer({
                   : "当前默认模型不支持看图，AI 只会看到文字和图片数量。"}
               </span>
               {me.model.source === "own" || userGatewayAllowed ? (
-                <button type="button" className="btn-link btn-link--compact" onClick={() => navigate("/settings")}>去设置</button>
+                <button type="button" className="btn-link btn-link--compact" onClick={() => navigate("/settings?section=models")}>去设置</button>
               ) : null}
             </div>}
             {attachmentNotice && <div className="composer__notice composer__notice--warn" role="status">
@@ -671,13 +671,13 @@ export function Composer({
             {precheck && <div className="composer__notice composer__notice--warn" role="status">
               <span>{precheck}</span>
               {privateChat && userGatewayAllowed && activeStreamingCount === 0 && (
-                <button type="button" className="btn-link btn-link--compact" onClick={() => navigate("/settings")}>去设置</button>
+                <button type="button" className="btn-link btn-link--compact" onClick={() => navigate("/settings?section=models")}>去设置</button>
               )}
             </div>}
             {submitError && <div className="composer__notice composer__notice--danger" role="alert">
               <span>{submitError.text}</span>
               {submitError.settings && (
-                <button type="button" className="btn-link btn-link--compact" onClick={() => navigate("/settings")}>去设置</button>
+                <button type="button" className="btn-link btn-link--compact" onClick={() => navigate("/settings?section=models")}>去设置</button>
               )}
             </div>}
 

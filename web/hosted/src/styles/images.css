@@ -516,6 +516,9 @@
   justify-content: center;
 }
 
+.lightbox-foot { gap: 8px; flex-wrap: wrap; color: #fbf8f1; }
+
+.lightbox-download,
 .lightbox-wechat-hint {
   padding: 4px 12px;
   border-radius: 4px;

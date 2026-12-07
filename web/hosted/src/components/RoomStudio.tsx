@@ -307,7 +307,7 @@ export function RoomStudio({
         setPrivateBase(await api.getWork(roomId, work.id, new AbortController().signal));
       }
       setMobilePane("stage");
-      setWorkspace("drawer");
+      setWorkspace(isDesktop ? "drawer" : "full");
       requestAnimationFrame(() => workspaceTrigger.current?.focus());
     } catch (cause) {
       setEditError(formatErrorMessage(cause));
@@ -506,15 +506,6 @@ export function RoomStudio({
                             {formatWorkTime(activeWork) ? ` · ${formatWorkTime(activeWork)}` : ""}
                           </span>
                         )}
-                        {activeWork.versionCount && activeWork.versionCount > 0 ? (
-                          <button
-                            type="button"
-                            className="stage-sheet__versions-btn ll-num"
-                            onClick={() => open({ view: "work", id: activeWork.id })}
-                          >
-                            共 {activeWork.versionCount} 版
-                          </button>
-                        ) : null}
                       </div>
 
                       <div className="stage-sheet__actions">
@@ -524,7 +515,7 @@ export function RoomStudio({
                           aria-label={`查看作品版本 ${activeWork.title}`}
                           onClick={() => open({ view: "work", id: activeWork.id })}
                         >
-                          查看版本
+                          查看版本{activeWork.versionCount ? `（${activeWork.versionCount}）` : ""}
                         </button>
                         {canWrite && (
                           <>
@@ -685,7 +676,7 @@ export function RoomStudio({
             <h2 id="studio-bench-title">
               <button ref={workspaceTrigger} type="button" className="studio-bench-toggle"
                 aria-controls="studio-bench-content" aria-expanded={workspace !== "closed"}
-                onClick={() => workspace === "closed" ? setWorkspace("drawer") : collapseWorkspace()}>
+                onClick={() => workspace === "closed" ? setWorkspace(isDesktop ? "drawer" : "full") : collapseWorkspace()}>
                 <span className="studio-bench-chevron" aria-hidden="true" />
                 {direct && workspace !== "closed" ? "直接编辑" : "我的工作区"}
               </button>

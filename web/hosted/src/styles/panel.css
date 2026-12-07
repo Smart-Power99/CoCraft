@@ -650,33 +650,9 @@ html[data-keyboard="open"] .viewer-bar {
   font-weight: 650;
 }
 
-.settings-nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-bottom: 20px;
-  border-bottom: 1px solid var(--line-strong);
-}
 
-.settings-nav button {
-  min-height: 44px;
-  padding: 0 14px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--ink-2);
-  white-space: nowrap;
-}
 
-.settings-nav button:hover {
-  background: var(--hover);
-}
 
-.settings-nav button[aria-current] {
-  border-color: var(--pine);
-  color: var(--pine);
-  font-weight: 650;
-}
 
 .settings-content:not([hidden]) {
   display: grid;
@@ -851,10 +827,6 @@ html[data-keyboard="open"] .viewer-bar {
     padding: 14px;
   }
 
-  .settings-nav button {
-    flex: 1 1 0;
-    padding-inline: 6px;
-  }
 
   .settings-skill-default {
     flex-wrap: wrap;
@@ -913,11 +885,7 @@ html[data-keyboard="open"] .viewer-bar {
 }
 
 @media (max-width: 460px) {
-  .settings-nav button {
-    flex: 1 1 0;
-    padding-inline: 4px;
-    font-size: 14px;
-  }
+
 }
 
 .settings-tool-form,

@@ -135,10 +135,8 @@ export function AccountSettings() {
         </form>
       </section>
 
-      <section className="settings-card" aria-labelledby="sec-password">
-        <h2 id="sec-password" className="settings-card__title">
-          密码
-        </h2>
+      <details className="settings-card settings-disclosure">
+        <summary>修改密码</summary>
         <form className="form-stack" onSubmit={handleSavePassword} noValidate>
           <div className="field">
             <label className="field__label" htmlFor="set-cur-pass">
@@ -198,12 +196,9 @@ export function AccountSettings() {
             </button>
           </div>
         </form>
-      </section>
+      </details>
 
-      <section className="settings-card" aria-labelledby="sec-account">
-        <h2 id="sec-account" className="settings-card__title">
-          账号
-        </h2>
+      <div className="settings-card">
         <button
           type="button"
           className="btn btn--danger-outline"
@@ -212,7 +207,7 @@ export function AccountSettings() {
         >
           {loggingOut ? "正在退出…" : "退出登录"}
         </button>
-      </section>
+      </div>
     </>
   );
 }

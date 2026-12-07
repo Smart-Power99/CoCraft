@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createInvite, createRoom, expectError, hosted, register } from './hosted-helpers.mjs';
+
+test('私人草稿按房间与成员保存，重开恢复，旧修订不能覆盖，撤权后拒绝访问', async t => {
+  const app = await hosted(t, { HARNESS_ENABLED: '1' });
+  await app.start();
+  const owner = await app.setup();
+  const room = await createRoom(app, owner);
+  const other = await createRoom(app, owner);
+  const editor = await register(app, await createInvite(app, room, owner), '草稿成员');
+  const call = (path, method, data, actor = owner) => app.call(path, method, data, actor.cookie);
+  const get = (actor, parent = room) => call(parent + '/workbench', 'GET', undefined, actor);
+  const put = (actor, draft, parent = room) => call(parent + '/workbench/draft', 'PUT', draft, actor);
+  for (const actor of [owner, editor]) await call(room + '/workbench', 'POST', {}, actor);
+  await call(other + '/workbench', 'POST', {});
+  const baseId = (await call(room + '/works', 'POST', { clientId: 'draft-base-work', text: '# 共享底稿' })).data.id;
+  const input = { text: '我'.repeat(30_000), baseId, revision: 0 };
+  const initialRoom = (await call(room, 'GET')).data;
+  const saved = await put(editor, input);
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.data, { ...input, revision: 1 });
+  assert.deepEqual((await put(editor, input)).data, saved.data);
+  assert.equal((await get(owner)).data.draft, undefined);
+  assert.deepEqual((await call(room, 'GET')).data, initialRoom);
+  expectError(await put(owner, input, other), 404, 'not_found');
+  expectError(await put(owner, { ...input, userId: editor.data.me.id }), 400, 'invalid_input');
+  const changes = await Promise.all(['甲', '乙'].map(text => put(editor, { ...input, revision: 1, text })));
+  assert.deepEqual(changes.map(c => c.status).sort(), [200, 409]);
+  const current = changes.find(c => c.status === 200).data;
+  await app.stop(); await app.start();
+  assert.deepEqual((await get(editor)).data.draft, current);
+  await call(`${room}/members/${editor.data.me.id}`, 'DELETE', {});
+  expectError(await get(editor), 403, 'not_member');
+  expectError(await put(editor, current), 403, 'not_member');
+});

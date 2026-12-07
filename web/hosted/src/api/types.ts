@@ -540,3 +540,5 @@ export function normalizeAutoDone(raw: unknown): AutoDoneEvent | null {
     summary: typeof obj.summary === "string" && obj.summary ? obj.summary : null,
   };
 }
+
+export type PrivateDraft = { revision: number; baseId: string | null; text: string };

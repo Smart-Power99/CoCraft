@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type TouchEvent } from "react";
 import { createPortal } from "react-dom";
+import { downloadBlob } from "../lib/download";
 import { isWeChatBrowser } from "../lib/image";
 import type { AttachmentLike } from "./MessageAttachments";
 
@@ -12,6 +13,39 @@ type ImageLightboxProps = {
 
 function getPreviewUrl(att: AttachmentLike): string | undefined {
   return "previewUrl" in att ? att.previewUrl : undefined;
+}
+
+function DownloadImage({ file }: { file: AttachmentLike }) {
+  const request = useRef<AbortController | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => () => request.current?.abort(), []);
+
+  async function download() {
+    const controller = new AbortController();
+    request.current = controller;
+    setError("");
+    setBusy(true);
+    try {
+      const response = await fetch(`/api/files/${encodeURIComponent(file.id)}`, {
+        signal: controller.signal, cache: "no-store", redirect: "error",
+      });
+      if (!response.ok || response.headers.get("content-type") !== file.mediaType) {
+        throw new Error([401, 403].includes(response.status) ? "当前账号无权下载这张图片。" : "图片下载失败，请重试。");
+      }
+      const blob = await response.blob();
+      if (!controller.signal.aborted) downloadBlob(blob, `CoCraft-${file.id}.${file.mediaType.slice(6)}`);
+    } catch (cause) {
+      if (!controller.signal.aborted) setError(cause instanceof TypeError ? "图片下载失败，请检查网络后重试。" : cause instanceof Error ? cause.message : "图片下载失败，请重试。");
+    } finally {
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+
+  return <>
+    <button type="button" className="lightbox-download" disabled={busy} onClick={() => void download()}>{busy ? "下载中…" : "下载图片"}</button>
+    {error && <span role="alert">{error}</span>}
+  </>;
 }
 
 export function ImageLightbox({
@@ -227,7 +261,8 @@ export function ImageLightbox({
           if (e.target === e.currentTarget) onClose();
         }}
       >
-        {isWeChat ? <span className="lightbox-wechat-hint">长按图片保存</span> : null}
+        {isWeChat ? <span className="lightbox-wechat-hint">长按图片保存</span> :
+          current.url === `/api/files/${current.id}` && <DownloadImage key={current.id} file={current} />}
       </div>
     </div>,
     document.body,
