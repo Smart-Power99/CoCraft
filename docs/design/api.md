@@ -255,7 +255,7 @@ system 消息的 `data` 字段：
 | `POST /api/rooms/:id/ai/:messageId/stop` | `{}` | 202 `{}`，最终结果通过 SSE 推送 |
 | `POST /api/rooms/:id/ai/:messageId/retry` | `{}` | 201 `{ aiMessage }` |
 | `PUT /api/rooms/:id/auto` | `{ enabled: boolean }` | 200 `RoomAuto`。仅房主可以操作，同时广播 `auto` |
-| `POST /api/rooms/:id/auto/undo` | `{ versionId }` | 204。房主和编辑可撤回仍处于采用状态的自动版本，恢复上一采用版。当前采用版已变化时返回 409 `conflict` |
+| `POST /api/rooms/:id/auto/undo` | `{ versionId }` | 204。房主可撤回仍处于采用状态的自动版本，恢复上一采用版。当前采用版已变化时返回 409 `conflict` |
 
 主动停止时，`status` 为 `stopped`，已生成的正文和思考都会保留。如果停止时仍处于思考阶段，`text` 为空，`reasoningMs` 为 `null`。模型正常结束但始终没有正文时，`status` 为 `failed`，错误码为 `empty_reply`，思考内容保留。
 
@@ -273,8 +273,9 @@ system 消息的 `data` 字段：
 | --- | --- | --- |
 | `GET /api/rooms/:id/notes` | — | `RoomNotes`。已确认记录的 `confirmedBy` 为操作者昵称，`confirmedAt` 为 ISO 时间。已采用作品以标题列出 |
 | `POST /api/rooms/:id/notes` | `{ clientId }` | 202 `{}`，更新聊天笔记。重复提交返回 200 |
-| `POST /api/rooms/:id/confirmations` | `{ messageId }` | 204。确认成员消息或采用已完成的作品版本，仅房主和编辑可操作 |
-| `DELETE /api/rooms/:id/confirmations/:messageId` | `{}` | 204。取消确认或采用，仅房主和编辑可操作。记录已不存在时也返回 204 |
+| `POST /api/rooms/:id/confirmations` | `{ messageId }` | 204。确认成员消息，房主和编辑可操作 |
+| `POST /api/rooms/:id/confirmations` | `{ messageId, expectedHead, clientId, replaceStale? }` | 204。房主采用已完成的作品版本。`expectedHead` 是读取作品时看到的 `currentHead`，无采用版时传 `null`。共同版本已变更返回 409 `head_changed`。候选基于旧版本时，经确认后传 `replaceStale: true`。相同请求可用同一 `clientId` 重试 |
+| `DELETE /api/rooms/:id/confirmations/:messageId` | `{}` | 204。房主和编辑可取消消息确认，房主可取消作品采用。记录已不存在时也返回 204 |
 | `GET /api/rooms/:id/operations` | — | `{ operations: RoomOperation[] }`，最近 100 条，按创建顺序从新到旧排列 |
 | `GET /api/rooms/:id/stage` | — | `StageSnapshot`。采用版提供完整 `text`、采用人昵称和采用时间，作品卡片最多 12 张 |
 | `GET /api/rooms/:id/works/:versionId` | — | `RoomWork`，包含全文、版本历史和当前版本的撤回状态 |

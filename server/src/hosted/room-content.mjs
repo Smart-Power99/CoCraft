@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { json } from "../shared/http.mjs";
 import { now, transaction } from "./db.mjs";
@@ -5,7 +6,7 @@ import { fail } from "./http.mjs";
 import { createLiveEdits } from "./live-edits.mjs";
 import { rateLimit } from "./limits.mjs";
 import { publicRoomMessage } from "./room-view.mjs";
-import { requireWriter } from "./rooms.mjs";
+import { requireOwner, requireWriter } from "./rooms.mjs";
 import { tokenHash } from "./secrets.mjs";
 import { sameApprovalResource } from "../harness/tools/approval-access.mjs";
 
@@ -15,10 +16,16 @@ const submit = z.object({
   sourceId: z.uuid().optional(), baseId: z.uuid().optional(),
 });
 const confirm = z.object({ messageId: z.uuid() });
+const adoptionInput = confirm.extend({
+  clientId,
+  expectedHead: z.uuid().nullable(),
+  replaceStale: z.boolean().optional(),
+}).strict();
 const empty = z.object({});
 const workBodyLimit = 192 * 1024;
 const workText = z.string().trim().min(1).max(30_000);
-const draftInput = z.object({ clientId, draftId: z.uuid().optional(), text: workText.optional(), baseId: z.uuid().optional() })
+const draftInput = z.object({ clientId, draftId: z.uuid().optional(), text: workText.optional(), baseId: z.uuid().optional(),
+  imageIds: z.array(z.uuid()).max(9).refine(ids => new Set(ids).size === ids.length).optional() })
   .refine(value => value.draftId || value.text);
 const liveStart = z.object({ id: clientId, baseId: z.uuid() });
 const liveUpdate = z.object({ text: z.string().max(30_000), cursor: z.int().min(0).max(30_000), revision: z.int().min(1) });
@@ -115,10 +122,29 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
     UNION ALL
     SELECT child.id, child.seq, parent.rootId FROM tree parent JOIN links child ON child.baseId=parent.id
   )`;
+  // The original submission is the proposal. A replaced head keeps its adoption
+  // history; explicitly cancelling adoption makes that proposal reviewable again.
+  const submissionStatus = `CASE
+    WHEN c.message_id=s.reply_to THEN 'adopted'
+    WHEN json_extract(s.data,'$.decision') IS NOT NULL THEN json_extract(s.data,'$.decision')
+    WHEN (SELECT e.event FROM messages e WHERE e.room_id=s.room_id AND e.reply_to=s.reply_to
+      AND e.event IN ('work.adopted','work.unadopted') ORDER BY e.seq DESC LIMIT 1)='work.adopted' THEN 'adopted'
+    ELSE 'pending' END`;
+  const submissionRows = `SELECT s.reply_to AS id, s.id AS announcementId, s.seq, s.author_id AS authorId,
+    u.nickname AS author, s.created_at AS createdAt, t.text AS title, ${submissionStatus} AS status
+    FROM messages s JOIN messages v ON v.id=s.reply_to AND v.room_id=s.room_id
+    JOIN messages t ON t.id=v.reply_to JOIN users u ON u.id=s.author_id
+    LEFT JOIN room_confirmations c ON c.room_id=s.room_id AND c.message_id=s.reply_to
+    WHERE s.room_id=$roomId AND s.event='work.submitted'`;
+  const submission = db.prepare(`${submissionRows} AND s.reply_to=$id`);
+  const submissionPage = db.prepare(`${submissionRows} AND s.seq<$before ORDER BY s.seq DESC LIMIT 41`);
+  const closedVersion = `EXISTS (SELECT 1 FROM messages s LEFT JOIN room_confirmations c
+    ON c.room_id=s.room_id AND c.message_id=s.reply_to
+    WHERE s.room_id=$roomId AND s.event='work.submitted' AND s.reply_to=tree.id AND (${submissionStatus})!='pending')`;
   const stageVersions = db.prepare(`${versionTree}, ranked AS (
     SELECT tree.*, c.message_id IS NOT NULL AS adopted, c.created_at AS adoptedAt, c.confirmed_by,
       count(*) OVER (PARTITION BY tree.rootId) AS versionCount,
-      max(tree.seq) OVER (PARTITION BY tree.rootId) AS latestSeq
+      max(CASE WHEN c.message_id IS NOT NULL OR NOT ${closedVersion} THEN tree.seq END) OVER (PARTITION BY tree.rootId) AS latestSeq
     FROM tree LEFT JOIN room_confirmations c ON c.room_id=$roomId AND c.message_id=tree.id
   ), cards AS (
     SELECT * FROM ranked WHERE adopted OR seq=latestSeq ORDER BY adopted DESC, seq DESC LIMIT 12
@@ -142,7 +168,7 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
   const candidates = db.prepare(`${versionTree}
     SELECT tree.id,tree.rootId FROM tree JOIN links ON links.id=tree.id
     LEFT JOIN room_confirmations c ON c.room_id=$roomId AND c.work_root=tree.rootId
-    WHERE tree.id IS NOT c.message_id AND links.baseId IS c.message_id
+    WHERE tree.id IS NOT c.message_id AND links.baseId IS c.message_id AND NOT ${closedVersion}
     ORDER BY tree.seq DESC LIMIT 12`);
 
   function discussion(roomId, id) {
@@ -161,6 +187,7 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
     const baseId = trigger.data?.baseId ?? null;
     return {
       id, title: workTitle(result.text, trigger.text), text: result.text, baseId,
+      ...(result.attachments.length && { attachments: result.attachments }),
       ...workAttribution(trigger.data?.origin, result.author?.name ?? trigger.author?.name ?? ""),
       createdAt: result.createdAt, adopted: Boolean(hasConfirmation.get(roomId, id)),
     };
@@ -178,10 +205,11 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
     const versions = workVersions.all({ roomId, rootId }).map(({ id, createdAt, origin, author, adopted }) => ({
       id, createdAt, ...workAttribution(origin, author), adopted: Boolean(adopted),
     }));
-    const result = { ...version, versions, autoUndo: version.origin === "auto" && version.adopted };
-    if (!includeContext) return result;
+    const candidate = submission.get({ roomId, id });
+    const result = { ...version, versions, ...(candidate && { candidateStatus: candidate.status }), autoUndo: version.origin === "auto" && version.adopted };
     const currentHead = adoptedHead.get(roomId, rootId)?.versionId ?? null;
-    return { ...result, rootId, ...(id !== currentHead && version.baseId !== currentHead && { staleBase: true }) };
+    return { ...result, currentHead, ...(includeContext && { rootId }),
+      ...(id !== currentHead && version.baseId !== currentHead && { staleBase: true }) };
   }
 
   function stage(roomId) {
@@ -208,7 +236,14 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
     return publishedResult.get(room.id, existing.id).id;
   }
 
-  function publishVersion(room, user, { clientId, text, baseId, fallbackTitle, draftFingerprint, checkTarget }) {
+  // Only linked images have durable storage. A new room-scoped file ID grants
+  // access to the immutable bytes without exposing the private file or message.
+  const shareImage = db.prepare(`INSERT INTO files
+    (id, room_id, uploader_id, storage_key, media_type, size, width, height, sha256, created_at, state)
+    SELECT ?, ?, uploader_id, storage_key, media_type, size, width, height, sha256, ?, 'ready' FROM files
+    WHERE id=? AND room_id=? AND uploader_id=? AND message_id IS NOT NULL AND state='ready'`);
+
+  function publishVersion(room, user, { clientId, text, baseId, fallbackTitle, draftFingerprint, checkTarget, images }) {
     const outcome = transaction(db, () => {
       const duplicate = duplicateVersion(room, user, clientId, draftFingerprint);
       if (duplicate) return { id: duplicate, duplicate: true };
@@ -219,12 +254,19 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
         kind: "user", authorId: user.id, purpose: "operation", clientId, text: title,
         data: { draftFingerprint, baseId },
       });
+      const attachmentIds = images?.ids.map(sourceId => {
+        const id = randomUUID();
+        if (!shareImage.run(id, room.id, now(), sourceId, images.chatId, user.id).changes) {
+          fail("invalid_input", "只能分享自己在本工作区已发送的图片");
+        }
+        return id;
+      });
       const version = messages.add(room.id, {
-        kind: "ai", authorId: user.id, purpose: "operation", status: "done",
+        attachmentIds, kind: "ai", authorId: user.id, purpose: "operation", status: "done",
         text, replyTo: trigger.id,
       });
       const announcement = messages.add(room.id, {
-        kind: "system", authorId: user.id, event: "work.submitted", replyTo: version.id,
+        kind: "system", authorId: user.id, event: "work.submitted", replyTo: version.id, data: { title },
         text: `${user.nickname} 提交了「${title}」`,
       });
       return { id: version.id, trigger, version, announcement };
@@ -249,8 +291,11 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
     const text = input.text ?? draft.text;
     if (text.length > 30_000) fail("invalid_input", "草稿过长，请缩短内容再发布");
     const fallbackTitle = baseId ? work(room.id, baseId).title : "个人草稿";
-    const draftFingerprint = tokenHash(JSON.stringify([draftId, baseId, text]));
-    return publishVersion(room, user, { clientId, text, baseId, fallbackTitle, draftFingerprint });
+    const fingerprint = [draftId, baseId, text];
+    if (input.imageIds?.length) fingerprint.push(input.imageIds);
+    const draftFingerprint = tokenHash(JSON.stringify(fingerprint));
+    return publishVersion(room, user, { clientId, text, baseId, fallbackTitle, draftFingerprint,
+      images: { chatId: chat.id, ids: input.imageIds ?? [] } });
   }
 
   function notes(roomId) {
@@ -274,14 +319,36 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
     };
   }
 
-  function record(room, user, id, checkTarget) {
+  function record(room, user, id, { checkTarget, adoption } = {}) {
     const item = messages.get(room.id, id);
     const version = item?.purpose === "operation" ? work(room.id, id) : null;
     if (!version && discussion(room.id, id).kind !== "user") fail("invalid_input", "请选择成员发出的消息");
+    if (version) requireOwner(room);
     const root = version ? workRootId(room.id, id) : null;
     const event = transaction(db, () => {
+      if (adoption) {
+        const { clientId, expectedHead, replaceStale = false } = adoption;
+        const previous = messages.existing(room.id, user.id, `adopt:${clientId}`);
+        if (previous) {
+          if (previous.event !== "work.adopted" || previous.replyTo !== id ||
+              previous.data?.expectedHead !== expectedHead || previous.data?.replaceStale !== replaceStale) {
+            fail("invalid_input", "这次提交编号已被使用");
+          }
+          return null;
+        }
+        const head = adoptedHead.get(room.id, root)?.versionId ?? null;
+        if (head !== expectedHead) fail("head_changed");
+        if (id === head) fail("conflict", "此版本已采用");
+        if (version.baseId !== head && !replaceStale) {
+          fail("stale_base", "候选基于旧版本，请确认是否替换当前采用版本");
+        }
+      }
       checkTarget?.();
       if (hasConfirmation.get(room.id, id)) return null;
+      if (root) {
+        const candidate = submission.get({ roomId: room.id, id });
+        if (candidate && ['withdrawn', 'declined'].includes(candidate.status)) fail("conflict", "这个候选已结束审阅");
+      }
       if (root) db.prepare("DELETE FROM room_confirmations WHERE room_id=? AND work_root=?").run(room.id, root);
       db.prepare("INSERT INTO room_confirmations (room_id,message_id,confirmed_by,work_root,created_at) VALUES (?,?,?,?,?)")
         .run(room.id, id, user.id, root, now());
@@ -289,6 +356,7 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
         kind: "system", authorId: user.id, purpose: version ? "operation" : "notes",
         event: version ? "work.adopted" : "notes.confirmed", replyTo: id,
         text: version ? `${user.nickname} 采用了「${version.title}」` : "",
+        ...(adoption && { clientId: `adopt:${adoption.clientId}`, data: { expectedHead: adoption.expectedHead, replaceStale: Boolean(adoption.replaceStale) } }),
       });
     });
     if (event) events.message(event);
@@ -298,6 +366,7 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
     const event = transaction(db, () => {
       const removed = deleteConfirmation.get(room.id, id);
       if (!removed) return null;
+      if (removed.workRoot) requireOwner(room);
       const version = removed.workRoot ? work(room.id, id) : null;
       return messages.add(room.id, {
         kind: "system", authorId: user.id, purpose: version ? "operation" : "notes",
@@ -308,9 +377,36 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
     if (event) events.message(event);
   }
 
-  async function serve(action, { req, res, body, access, initial, publicView }) {
+  async function serve(action, { req, res, url, body, access, initial, publicView }) {
     const { method } = req;
     const roomId = initial.room.id;
+    if (action === "candidates" && method === "GET") {
+      const before = Number(url.searchParams.get("before") ?? Number.MAX_SAFE_INTEGER);
+      if (!Number.isSafeInteger(before) || before < 1) fail("invalid_input");
+      const rows = submissionPage.all({ roomId, before });
+      return json(res, 200, { candidates: rows.slice(0, 40).map(({ id, title, author, createdAt, status, authorId }) => ({
+        id, title, author, createdAt, status,
+        canWithdraw: status === "pending" && initial.room.role !== "viewer" && authorId === initial.user.id,
+        canDecline: status === "pending" && initial.room.role === "owner",
+      })), nextBefore: rows.length > 40 ? rows[39].seq : null });
+    }
+    const candidateId = /^candidates\/([^/]+)$/.exec(action ?? "")?.[1];
+    if (candidateId && method === "PATCH") {
+      const { status } = await body(z.strictObject({ status: z.enum(["withdrawn", "declined"]) }));
+      const { room, user } = access();
+      requireWriter(room);
+      const updated = transaction(db, () => {
+        const row = submission.get({ roomId, id: candidateId });
+        if (!row) fail("not_found");
+        if (status === "declined" ? room.role !== "owner" : row.authorId !== user.id) fail("forbidden");
+        if (row.status === status) return null;
+        if (row.status !== "pending") fail("conflict", "候选状态已变化，请查看最新状态");
+        const announcement = messages.get(roomId, row.announcementId);
+        return messages.updateData(roomId, announcement.id, { ...announcement.data, decision: status, decidedBy: user.id });
+      });
+      if (updated) events.message(updated);
+      return res.writeHead(204).end();
+    }
     if (action === "stage" && method === "GET") return json(res, 200, stage(roomId));
     if (publicView && action === "progress" && method === "GET") return json(res, 200, transaction(db, () => {
       const { user } = access();
@@ -406,10 +502,21 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
       return json(res, result.duplicate ? 200 : 202, { message: publicView ? publicRoomMessage(message) : message });
     }
     if (action === "confirmations" && method === "POST") {
-      const { messageId } = await body(confirm);
+      const input = await body(adoptionInput.partial({ clientId: true, expectedHead: true, replaceStale: true }));
       const { room, user } = access();
       requireWriter(room);
-      record(room, user, messageId);
+      const isWork = messages.get(room.id, input.messageId)?.purpose === "operation";
+      if (isWork) {
+        requireOwner(room);
+        const parsed = adoptionInput.safeParse(input);
+        if (!parsed.success) fail("invalid_input", "采用作品时需要确认当前版本和提交编号");
+        record(room, user, input.messageId, { adoption: parsed.data });
+      } else {
+        if (input.clientId !== undefined || input.expectedHead !== undefined || input.replaceStale !== undefined) {
+          fail("invalid_input", "版本采用参数仅用于作品");
+        }
+        record(room, user, input.messageId);
+      }
       return res.writeHead(204).end();
     }
     const confirmationId = /^confirmations\/([^/]+)$/.exec(action ?? "")?.[1];
@@ -537,9 +644,9 @@ export function createRoomContent({ db, rooms, messages, events, ai }) {
     toolAdopt(scope, args, approved) {
       const room = scopedRoom(scope, "adopt");
       const user = activeUser.get(scope.actorId);
-      record(room, user, args.versionId, () => {
+      record(room, user, args.versionId, { checkTarget() {
         if (!approved || !sameApprovalResource(approved, target(scope, "adopt", args))) fail("head_changed");
-      });
+      } });
       return { roomId: room.id, artifactId: workRootId(room.id, args.versionId), versionId: args.versionId };
     },
   };

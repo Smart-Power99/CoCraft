@@ -282,7 +282,7 @@ export function createRoomRoutes({ db, auth, rooms, invites, messages, events, m
       invites.revoke(room, user.id, inviteId);
       return res.writeHead(204).end();
     }
-    if (!initial.room.private_chat) return content.serve(action, { req, res, body, access, initial, publicView: Boolean(sharedJournal) });
+    if (!initial.room.private_chat) return content.serve(action, { req, res, url, body, access, initial, publicView: Boolean(sharedJournal) });
     fail("not_found");
   };
 }

@@ -22,6 +22,7 @@ import {
   type RoomSummary,
   type RoomNotes,
   type RoomProgress,
+  type CandidatePage,
   type RoomOperation,
   type RoomWork,
   type PrivateDraft,
@@ -52,6 +53,7 @@ type MessageInput = {
   reasoningEffort?: ReasoningEffort;
   parentId?: string | null;
   baseVersionId?: string;
+  quotedVersionId?: string;
 };
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -371,6 +373,14 @@ export const api = {
     });
   },
 
+  getCandidates(roomId: string, before: number | undefined, signal: AbortSignal): Promise<CandidatePage> {
+    return request(`/api/rooms/${encodeURIComponent(roomId)}/candidates${before ? `?before=${before}` : ""}`, { signal });
+  },
+
+  decideCandidate(roomId: string, id: string, status: "withdrawn" | "declined"): Promise<void> {
+    return request(`/api/rooms/${encodeURIComponent(roomId)}/candidates/${encodeURIComponent(id)}`, { method: "PATCH", body: { status } });
+  },
+
   getWorkbench(id: string, signal: AbortSignal): Promise<{ chat: { id: string } | null; draft?: PrivateDraft }> {
     return request(`/api/rooms/${encodeURIComponent(id)}/workbench`, { signal });
   },
@@ -383,7 +393,7 @@ export const api = {
     return request(`/api/rooms/${encodeURIComponent(id)}/workbench/draft`, { method: "PUT", body });
   },
 
-  submitWorkbenchDraft(id: string, body: { clientId: string; draftId?: string; text?: string; baseId?: string }): Promise<{ id: string }> {
+  submitWorkbenchDraft(id: string, body: { clientId: string; draftId?: string; text?: string; baseId?: string; imageIds?: string[] }): Promise<{ id: string }> {
     return request(`/api/rooms/${encodeURIComponent(id)}/works`, { method: "POST", body });
   },
 
@@ -435,6 +445,12 @@ export const api = {
 
   confirm(id: string, messageId: string): Promise<void> {
     return request(`/api/rooms/${encodeURIComponent(id)}/confirmations`, { method: "POST", body: { messageId } });
+  },
+
+  adoptWork(id: string, messageId: string, expectedHead: string | null, clientId: string, replaceStale: boolean): Promise<void> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/confirmations`, {
+      method: "POST", body: { messageId, expectedHead, clientId, replaceStale },
+    });
   },
 
   unconfirm(id: string, messageId: string): Promise<void> {

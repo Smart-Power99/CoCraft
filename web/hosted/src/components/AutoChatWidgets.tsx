@@ -167,7 +167,7 @@ export function AutoSummaryEventCard({
       ? `CoCraft AI 已总结聊天：${meta.summary}`
       : "CoCraft AI 已把聊天总结进方案";
   const text = message.text.trim() || fallbackText;
-  const canUndo = myRole !== "viewer" && !superseded && Boolean(meta.workId) && Boolean(onUndoAuto);
+  const canUndo = myRole === "owner" && !superseded && Boolean(meta.workId) && Boolean(onUndoAuto);
 
   async function handleConfirmUndo() {
     if (!meta.workId || !onUndoAuto || undoing) return;

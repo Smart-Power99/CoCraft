@@ -55,8 +55,10 @@ test("M4-01～04 公共上下文只读授权来源，强杀后复用固定 Room 
   const foreign = await post(app, privateRoom + "/works", owner, "m4-foreign-01", "# FOREIGN_ARTIFACT");
   assert.equal(baseline.status, 201);
   assert.equal(foreign.status, 201);
-  const confirm = id => app.call(room + "/confirmations", "POST", { messageId: id }, owner.cookie);
-  assert.equal((await confirm(baseline.data.id)).status, 204);
+  const confirm = (id, ...heads) => app.call(room + "/confirmations", "POST", {
+    messageId: id, ...(heads.length ? { expectedHead: heads[0], clientId: `adopt-${id}` } : {}),
+  }, owner.cookie);
+  assert.equal((await confirm(baseline.data.id, null)).status, 204);
   const old = await post(app, room + "/messages", owner, "m4-history-01", "PUBLIC_HISTORY");
   assert.equal(old.status, 201);
   const text = "请核对这份目标 " + baseline.data.id;
@@ -76,7 +78,7 @@ test("M4-01～04 公共上下文只读授权来源，强杀后复用固定 Room 
   const next = await app.call(room + "/works", "POST",
     { clientId: "m4-baseline-02", text: "# UPDATED_HEAD", baseId: baseline.data.id }, owner.cookie);
   assert.equal(next.status, 201, JSON.stringify(next.data));
-  assert.equal((await confirm(next.data.id)).status, 204);
+  assert.equal((await confirm(next.data.id, baseline.data.id)).status, 204);
   assert.equal((await post(app, room + "/messages", owner, "m4-history-02", "LATE_PUBLIC_HISTORY")).status, 201);
   first.tools(["read_artifact", { versionId: baseline.data.id }]);
   const runId = await awaitCrash(app);
@@ -126,10 +128,12 @@ test("G4-C1 新成员可按权限核对 Room 事实，私人工作区保持原�
   const room = await createRoom(app, owner);
   assert.equal((await app.call(room + "/workbench", "POST", {}, owner.cookie)).status, 200);
   const goal = (await post(app, room + "/messages", owner, "m4-room-goal", "共享目标：保留城市展厅入口")).data.message;
-  const confirm = id => app.call(room + "/confirmations", "POST", { messageId: id }, owner.cookie);
+  const confirm = (id, ...heads) => app.call(room + "/confirmations", "POST", {
+    messageId: id, ...(heads.length ? { expectedHead: heads[0], clientId: `adopt-${id}` } : {}),
+  }, owner.cookie);
   assert.equal((await confirm(goal.id)).status, 204);
   const firstWork = (await post(app, room + "/works", owner, "m4-room-adopted", "# 原版展厅")).data;
-  assert.equal((await confirm(firstWork.id)).status, 204);
+  assert.equal((await confirm(firstWork.id, null)).status, 204);
   const pending = await app.call(room + "/works", "POST", { clientId: "m4-room-pending", text: "# 有待审阅的改版", baseId: firstWork.id }, owner.cookie);
   assert.equal(pending.status, 201);
   const operation = await post(app, room + "/operations", owner, "m4-pending-task", "正在整理导览任务");
@@ -157,7 +161,7 @@ test("G4-C1 新成员可按权限核对 Room 事实，私人工作区保持原�
 
   const newGoal = (await post(app, room + "/messages", owner, "m4-goal-change", "UPDATED_SHARED_GOAL")).data.message;
   assert.equal((await confirm(newGoal.id)).status, 204);
-  assert.equal((await confirm(pending.data.id)).status, 204);
+  assert.equal((await confirm(pending.data.id, firstWork.id)).status, 204);
   pendingModel.write("# 导览任务已完成"); pendingModel.done();
   const active = await app.call(root + "/" + started.data.runId, "GET", undefined, newMember.cookie);
   assert.deepEqual(active.data.run.contextNotice, { goalChanged: true, versionChanged: true });

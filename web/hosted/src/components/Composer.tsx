@@ -1,3 +1,4 @@
+import type { VersionReference } from "../api/types";
 import {
   useCallback,
   useEffect,
@@ -61,6 +62,8 @@ type ComposerProps = {
   privateChat?: boolean;
   modelDialogue?: boolean;
   placeholder?: string;
+  quotedVersion?: VersionReference;
+  onClearQuote?: () => void;
   streamingAiMessages: Message[];
   aiConcurrency?: number;
   runApi?: boolean;
@@ -90,6 +93,8 @@ export function Composer({
   privateChat = false,
   modelDialogue = false,
   placeholder,
+  quotedVersion,
+  onClearQuote,
   streamingAiMessages,
   aiConcurrency,
   runApi = false,
@@ -120,7 +125,7 @@ export function Composer({
 
   roomIdRef.current = roomId;
   roleRef.current = role;
-  const canAttach = !modelDialogue;
+  const canAttach = !modelDialogue && (!privateChat || runApi);
 
   const updateAttachment = useCallback(
     (localId: string, updater: (item: ComposerAttachment) => ComposerAttachment) => {
@@ -390,6 +395,10 @@ export function Composer({
     el.style.height = `${Math.min(Math.max(el.scrollHeight, 44), 120)}px`;
   }, [text]);
 
+  useEffect(() => {
+    if (quotedVersion) textareaRef.current?.focus();
+  }, [quotedVersion]);
+
   async function triggerSend() {
     if (sendingRef.current) return;
     if (!canSend) {
@@ -594,6 +603,10 @@ export function Composer({
 
   return (
     <div className="composer-wrap">
+      {quotedVersion && <div className="candidate-quote">
+        <span>引用《{quotedVersion.title}》</span>
+        <button type="button" className="btn-link btn-link--compact" onClick={onClearQuote}>取消引用</button>
+      </div>}
       {privateChat && activeRuns.filter(run => run.status === "SUSPENDED").map(run =>
         <RunWaitCard key={`${run.runId}:${run.messageRevision ?? ""}`} runId={run.runId} />)}
       {privateChat && activeRuns.length > 0 && (

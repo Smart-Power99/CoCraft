@@ -20,7 +20,7 @@ const m3 = process.env.COCRAFT_TEST_M3_UI === "1" && (process.env.HARNESS_ENABLE
 const m4 = process.env.COCRAFT_TEST_M4_UI === "1" && (process.env.HARNESS_ENABLED ?? "1") === "1";
 try {
   const upstream = await fakeUpstream(t);
-  const app = await hosted(t, { ...upstream.env, HARNESS_ENABLED: process.env.HARNESS_ENABLED ?? "1", COCRAFT_AUTO_DAILY_LIMIT: "0",
+  const app = await hosted(t, { ...upstream.env, HARNESS_ENABLED: process.env.HARNESS_ENABLED ?? "1", COCRAFT_AUTO_DAILY_LIMIT: "0", COCRAFT_DEFAULT_VISION: "1",
     COCRAFT_WEB_DIR: resolve("web/dist-hosted") }, m3 ? resolve("server/test/m3-approval-entry.mjs") : undefined);
   await app.start();
   if (m3) await writeFile(join(app.env.COCRAFT_DATA_DIR, "fixture-resource.json"),
@@ -245,6 +245,156 @@ try {
       await send("Page.navigate", { url: app.address + path });
       return sessionId;
     };
+    const lineageRoom = await createRoom(app, owner, "版本接续验收");
+    const writer = await register(app, await createInvite(app, lineageRoom, owner), "接续成员");
+    assert.equal((await app.call(lineageRoom + "/workbench", "POST", {}, owner.cookie)).status, 200);
+    const postWork = async (clientId, text, baseId) => {
+      const result = await app.call(lineageRoom + "/works", "POST", { clientId, text, baseId }, owner.cookie);
+      assert.equal(result.status, 201);
+      return result.data.id;
+    };
+    const firstVersion = await postWork("lineage-first", "# 初稿\n第一版正文");
+    const secondVersion = await postWork("lineage-second", "# 修订稿\n第二版正文", firstVersion);
+    await openActor(writer, lineageRoom.slice(4));
+    await until(`document.querySelector('[aria-label="查看作品版本 修订稿"]')`, "latest work visible");
+    const firstCard = 'Array.from(document.querySelectorAll(".candidate-card")).find(card => card.querySelector("strong")?.textContent === "初稿")';
+    await until(firstCard, "candidate card for v1");
+    await evaluate(`${firstCard}.querySelectorAll("button")[1].click()`);
+    await until('document.activeElement?.matches("#studio-chat .composer__textarea")', "discussion focuses public composer");
+    await input("保留初稿的开场。"); await click("发送");
+    await until('document.querySelector(".candidate-reference")?.textContent === "引用《初稿》"', "discussion includes fixed version");
+    assert.equal((await app.call(lineageRoom + "/confirmations", "POST", { messageId: secondVersion, expectedHead: null, replaceStale: true, clientId: "chrome-adopt-lineage" }, owner.cookie)).status, 204);
+    await send("Page.reload");
+    await until('document.querySelector(".candidate-reference")', "discussion restored from history");
+    await click("引用《初稿》");
+    await until('document.querySelector("dialog[open] .md-body")?.textContent.includes("第一版正文")', "chat reference opens v1 after v2 adoption");
+    await click("关闭"); await screenshot("r2-chat-version-reference");
+    report.checks.push({label: "R2 candidate discussion points to original version after shared head changes and reload"});
+    await click("候选列表");
+    await until('document.querySelector(".candidate-list")?.textContent.includes("已采用")', "candidate review list");
+    await screenshot("r2-candidates-desktop"); await click("关闭");
+    await click("查看作品版本 修订稿");
+    await until('document.querySelectorAll(".work-version-btn").length === 2', "two fixed versions");
+    await evaluate('document.querySelectorAll(".work-version-btn")[1].click()');
+    await until('document.querySelector(".work-version-btn.is-current")?.textContent.startsWith("v1")', "history opens first version");
+    await click("私下修改此版");
+    const editorField = 'document.querySelector("textarea[aria-label=编辑私人草稿]")';
+    await until(`${editorField}?.value.includes("第一版正文")`, "draft seeded from history");
+    const select = 'document.querySelector("select[aria-label=选择对照版本]")';
+    await evaluate(`${select}.value=${JSON.stringify(secondVersion)}; ${select}.dispatchEvent(new Event("change",{bubbles:true}))`);
+    await until('document.querySelector(".studio-draft__sheet")?.textContent.includes("第二版正文")', "different comparison content");
+    await click("保存草稿");
+    await until('document.querySelector(".studio-draft-actions")?.textContent.includes("草稿已保存")', "fixed base saved");
+    const stored = await app.call(lineageRoom + "/workbench", "GET", undefined, writer.cookie);
+    assert.equal(stored.data.draft.baseId, firstVersion);
+    assert.match(stored.data.draft.text, /第一版正文/);
+    const assertCandidate = async expectedBase => {
+      const ops = await app.call(lineageRoom + "/operations", "GET", undefined, owner.cookie);
+      const latest = ops.data.operations.find(op => op.kind === "submit");
+      const version = await app.call(lineageRoom + "/works/" + latest.resultId, "GET", undefined, owner.cookie);
+      assert.equal(version.data.baseId, expectedBase);
+      if (expectedBase) {
+        assert.equal(version.data.attachments.length, 1);
+        const image = await fetch(app.address + version.data.attachments[0].url, { headers: { Cookie: owner.cookie } });
+        assert.equal(image.status, 200);
+      } else assert.equal(version.data.attachments, undefined);
+      return version.data.text;
+    };
+    const published = 'document.querySelector(".studio-draft__footer")?.textContent.includes("已分享")';
+    const picture = await readFile(new URL("../server/test/fixtures/hosted-images/picture.png", import.meta.url));
+    await evaluate(`(() => { const picker = document.querySelector('.studio-agent-thread input[type="file"]');
+      const files = new DataTransfer(); files.items.add(new File([Uint8Array.from(atob(${JSON.stringify(picture.toString("base64"))}), c => c.charCodeAt(0))],"配图.png",{type:"image/png"}));
+      picker.files = files.files; picker.dispatchEvent(new Event("change",{bubbles:true})); })()`);
+    await until('document.querySelector(".studio-agent-thread .composer-thumb:not(.is-busy):not(.is-error)")', "private photo uploaded");
+    await evaluate('document.querySelector(".studio-agent-thread .composer__send").click()');
+    const imageReply = await upstream.next(); imageReply.write("收到配图。"); imageReply.done();
+    await click("分享为候选");
+    await until('document.querySelector("dialog[open] input[type=checkbox]")', "share confirmation offers private photo");
+    assert.equal(await evaluate('document.querySelector("dialog input").checked'), false);
+    await click("返回编辑");
+    const beforeShare = await app.call(lineageRoom + "/operations", "GET", undefined, owner.cookie);
+    assert.equal(beforeShare.data.operations.filter(op => op.kind === "submit").length, 2);
+    await click("分享为候选"); await evaluate('document.querySelector("dialog input").click()');
+    await screenshot("r2-share-with-photo");
+    await click("确认分享"); await until(published, "candidate published from v1");
+    assert.match(await assertCandidate(firstVersion), /第一版正文/);
+    await send("Emulation.setDeviceMetricsOverride", { width: 320, height: 700, deviceScaleFactor: 1, mobile: false });
+    await until('document.querySelector("nav[aria-label=房间分区], nav[aria-label=私人工作区分区]")', "mobile room");
+    if (await evaluate('document.querySelector(".studio-bench-toggle")?.getAttribute("aria-expanded") === "false"')) await click("我的工作区");
+    await click("我的草稿");
+    await until('Array.from(document.querySelectorAll("button")).some(el => el.textContent === "从空白开始" && el.getClientRects().length)', "mobile saved draft restored");
+    // A native confirmation protects the existing draft. Accept this specific dialog.
+    const confirmBlank = event => {
+      const frame = JSON.parse(event.data);
+      if (frame.method === "Page.javascriptDialogOpening" && frame.sessionId === sessionId) {
+        void send("Page.handleJavaScriptDialog", { accept: true });
+      }
+    };
+    ws.addEventListener("message", confirmBlank);
+    try { await click("从空白开始"); } finally { ws.removeEventListener("message", confirmBlank); }
+    await until(`${editorField}?.value === ""`, "blank editor");
+    await evaluate(`Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(${editorField},"独立作品"); ${editorField}.dispatchEvent(new Event("input",{bubbles:true}))`);
+    await click("分享为候选");
+    assert.ok(await evaluate('document.querySelector("dialog[open]").scrollWidth <= document.querySelector("dialog[open]").clientWidth + 1'));
+    await screenshot("r2-share-320");
+    await click("确认分享"); await until(published, "new independent work published");
+    assert.equal(await assertCandidate(null), "独立作品");
+    assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll(".studio-draft-actions button")].every(el => el.getBoundingClientRect().right <= innerWidth + 1)'));
+    report.checks.push({ label: "R2 fixed history base survives comparison, save and share; blank draft publishes a separate work at 320px" });
+    await send("Page.reload"); await until('document.querySelector("nav[aria-label=房间分区]")', "mobile room tabs");
+    await click("房间聊天"); await click("引用《初稿》");
+    await until('document.querySelector("dialog[open] .md-body")?.textContent.includes("第一版正文")', "mobile fixed-version preview");
+    await click("关闭"); await screenshot("r2-chat-version-320");
+    assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll(".candidate-card")].every(el => el.getBoundingClientRect().right <= innerWidth + 1)'));
+    await click("作品"); await click("候选列表");
+    await until('document.querySelector(".candidate-list")?.textContent.includes("撤回候选")', "submitter can withdraw at 320px");
+    assert.equal(await evaluate('document.querySelector(".candidate-list").textContent.includes("标为未采用")'), false);
+    ws.addEventListener("message", confirmBlank);
+    try { await click("撤回候选"); } finally { ws.removeEventListener("message", confirmBlank); }
+    await until('document.querySelector(".candidate-list").textContent.includes("已撤回")', "withdrawn status persisted");
+    assert.equal((await app.call(lineageRoom + "/candidates/" + firstVersion, "PATCH", { status: "declined" }, owner.cookie)).status, 204);
+    await until('document.querySelector(".candidate-list").textContent.includes("未采用")', "owner decision updates open member list via SSE");
+    await screenshot("r2-candidates-320");
+    assert.ok(await evaluate('document.querySelector("dialog").scrollWidth <= document.querySelector("dialog").clientWidth + 1'));
+    report.checks.push({label: "R2 candidate statuses, writer withdrawal and live owner review at 320px"});
+    const reviewed = await postWork("chrome-reviewed-candidate", "# 待审版本\n候选正文", secondVersion);
+    const rival = await postWork("chrome-rival-candidate", "# 先采用的版本\n已采用正文", secondVersion);
+    await openActor(owner, lineageRoom.slice(4));
+    await until('document.querySelector(".studio-stage-actions")', "owner review room loaded");
+    await click("候选列表");
+    await until('document.querySelector(".candidate-list")?.textContent.includes("待审版本")', "owner sees review queue");
+    await click("待审版本");
+    await until('Array.from(document.querySelectorAll("dialog button")).some(el => el.textContent === "采用版本")', "owner sees adoption action");
+    let pausedAdoption;
+    intercept = async event => { pausedAdoption = event; };
+    await send("Fetch.enable", { patterns: [{ urlPattern: `*${lineageRoom}/confirmations` }] });
+    await click("采用版本");
+    for (let i = 0; i < 80 && !pausedAdoption; i++) await pause(50);
+    assert.equal(JSON.parse(pausedAdoption.request.postData).expectedHead, secondVersion);
+    const ownerLogin = await app.call("/api/session", "POST", { nickname: "聊天验收", password });
+    assert.equal(ownerLogin.status, 200);
+    assert.equal((await app.call(lineageRoom + "/confirmations", "POST", {
+      messageId: rival, expectedHead: secondVersion, clientId: "chrome-rival-adopt",
+    }, ownerLogin.cookie)).status, 204);
+    await send("Fetch.continueRequest", { requestId: pausedAdoption.requestId });
+    await until('document.querySelector("dialog [role=alert]")?.textContent.includes("共同版本刚刚更新")', "stale adoption conflict shown");
+    await screenshot("r2-adoption-conflict");
+    await send("Fetch.disable"); intercept = null;
+    await click("查看当前采用版本");
+    await until('document.querySelector("dialog h3")?.textContent === "先采用的版本"', "current adopted version opens");
+    await send("Emulation.setDeviceMetricsOverride", { width: 320, height: 700, deviceScaleFactor: 1, mobile: false });
+    await until('document.querySelector("nav[aria-label=房间分区]") && document.querySelector(".studio-stage-actions")', "mobile owner room");
+    await click("候选列表");
+    await until('document.querySelector(".candidate-list")?.textContent.includes("待审版本")', "mobile review queue");
+    await click("待审版本");
+    await until('Array.from(document.querySelectorAll("dialog button")).some(el => el.textContent === "仍然采用")', "mobile stale replacement action");
+    await screenshot("r2-adoption-mobile");
+    ws.addEventListener("message", confirmBlank);
+    try { await click("仍然采用"); } finally { ws.removeEventListener("message", confirmBlank); }
+    await until('document.querySelector("dialog .work-dialog-meta__badge--adopted")', "explicit replacement is adopted");
+    const workAfter = (await app.call(lineageRoom + "/works/" + reviewed, "GET", undefined, owner.cookie)).data;
+    assert.equal(workAfter.currentHead, reviewed);
+    report.checks.push({ label: "R2 adoption pins the reviewed head, displays real 409, and confirms stale replacement at 320px" });
     sessionId = ownerSession;
     await send("Page.navigate", { url: app.address + `/rooms/${shared.id}` });
     await until('document.querySelector(".composer__textarea")', "owner public composer");
@@ -291,7 +441,7 @@ try {
       assert.equal(chat.status, 201);
       const version = await app.call(roomPath + "/works", "POST", { clientId: "chrome-offline-adopted", text: "# 展厅恢复验收\n\n断线后双方采用一致。" }, owner.cookie);
       assert.equal(version.status, 201, JSON.stringify(version.data));
-      assert.equal((await app.call(roomPath + "/confirmations", "POST", { messageId: version.data.id }, owner.cookie)).status, 204);
+      assert.equal((await app.call(roomPath + "/confirmations", "POST", { messageId: version.data.id, expectedHead: null, clientId: "chrome-adopt-offline" }, owner.cookie)).status, 204);
       sessionId = ownerSession;
       await until('document.querySelector(".timeline")?.textContent.includes("乙断线期间甲补充的公共消息") && document.querySelector("#studio-stage")?.textContent.includes("断线后双方采用一致。")',
         "connected member sees contribution and adopted stage");

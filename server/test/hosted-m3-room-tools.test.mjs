@@ -20,7 +20,7 @@ test("M3-32～35 Room 工具读取、候选发布、采用 CAS、权限撤销及
   const base = await app.call(`${room}/works`, "POST", { clientId: "room-tool-base", text: "# 展厅基线" }, owner.cookie);
   assert.equal(base.status, 201);
   const baseId = base.data.id;
-  const confirm = messageId => app.call(`${room}/confirmations`, "POST", { messageId }, owner.cookie);
+  const confirm = (messageId, expectedHead = null) => app.call(`${room}/confirmations`, "POST", { messageId, expectedHead, clientId: `adopt-${messageId}` }, owner.cookie);
   assert.equal((await confirm(baseId)).status, 204);
   const adopted = async () => (await app.call(room, "GET", undefined, owner.cookie)).data.adoptedVersions?.[0]?.versionId;
   assert.equal(await adopted(), baseId);
@@ -85,7 +85,7 @@ test("M3-32～35 Room 工具读取、候选发布、采用 CAS、权限撤销及
   const stale = await start(owner, ownerChat, "room-adoption-2", "采用第二个候选");
   const staleApproval = await approval(owner, stale, "request_room_adoption", { versionId: candidate, expectedHead: versionId });
   const rival = (await app.call(`${room}/works`, "POST", { clientId: "rival-candidate", text: "# 先被采用", baseId: versionId }, owner.cookie)).data.id;
-  assert.equal((await confirm(rival)).status, 204);
+  assert.equal((await confirm(rival, versionId)).status, 204);
   assert.ok([403, 409].includes((await approve(staleApproval.path, owner)).status));
   await approve(staleApproval.path, owner, "denied");
   assert.equal((await finish(owner, stale.id)).error.code, "forbidden");
@@ -115,7 +115,7 @@ test("G3-C1 采用批准已持久化后主线变化，重启接续也不能落�
     return result.data.id;
   }
   const baseId = await work("room-head-before", "# 当前版本");
-  assert.equal((await app.call(`${room}/confirmations`, "POST", { messageId: baseId }, owner.cookie)).status, 204);
+  assert.equal((await app.call(`${room}/confirmations`, "POST", { messageId: baseId, expectedHead: null, clientId: "adopt-approved-base" }, owner.cookie)).status, 204);
   const versionId = await work("room-approved-version", "# 待采用版本", baseId);
   const alternateId = await work("room-alternate-version", "# 其他候选", baseId);
   const sent = await app.call(runs, "POST", { sessionId: chat, clientId: "room-stale-approved", text: "采用这条候选", skill: "none" }, owner.cookie);
@@ -132,7 +132,7 @@ test("G3-C1 采用批准已持久化后主线变化，重启接续也不能落�
   await app.stop("SIGKILL");
   const legacy = await hosted(t, { HARNESS_ENABLED: "0", COCRAFT_DATA_DIR: dirname(app.database) });
   await legacy.start();
-  assert.equal((await legacy.call(`${room}/confirmations`, "POST", { messageId: alternateId }, owner.cookie)).status, 204);
+  assert.equal((await legacy.call(`${room}/confirmations`, "POST", { messageId: alternateId, expectedHead: baseId, clientId: "adopt-approved-rival" }, owner.cookie)).status, 204);
   await legacy.stop();
   await app.start();
   const resumed = await upstream.next();

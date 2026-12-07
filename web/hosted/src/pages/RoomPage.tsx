@@ -1,3 +1,4 @@
+import type { VersionReference } from "../api/types";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { api } from "../api/client";
 import type { Message } from "../api/types";
@@ -89,6 +90,7 @@ export function RoomPage({
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelTab, setPanelTab] = useState<"members" | "invites">("members");
   const [retryNotice, setRetryNotice] = useState<string | null>(null);
+  const [quotedVersion, setQuotedVersion] = useState<VersionReference>();
   const [surface, setSurface] = useState<RoomSurface>(null);
   const [confirmationStatus, setConfirmationStatus] = useState("");
   const [confirmationError, setConfirmationError] = useState("");
@@ -180,10 +182,6 @@ export function RoomPage({
   }
 
   async function messageAction(message: Message, action: MessageActionKind) {
-    if (action === "work") {
-      if (message.replyTo) setSurface({ view: "work", id: message.replyTo });
-      return;
-    }
     if (action === "start") {
       setSurface({ view: "start", sourceId: message.id, text: message.text });
       return;
@@ -322,6 +320,7 @@ export function RoomPage({
         freshConfirmed={freshConfirmed}
         auto={privateChat ? undefined : auto}
         failedAutoMessageIds={privateChat ? undefined : failedAutoMessageIds}
+        onDiscussWork={privateChat ? undefined : setQuotedVersion}
         onOpenWork={privateChat ? undefined : (workId) => setSurface({ view: "work", id: workId })}
         onUndoAuto={privateChat ? undefined : undoAutoVersion}
         peelingConfirmed={peelingConfirmed}
@@ -342,7 +341,13 @@ export function RoomPage({
         activeRuns={activeRuns}
         stoppingIds={stoppingIds}
         onStopAi={stopAi}
-        onSend={sendMessage}
+        quotedVersion={quotedVersion}
+        onClearQuote={() => setQuotedVersion(undefined)}
+        onSend={async (text, askAi, skill, effort, attachments) => {
+          const result = await sendMessage(text, askAi, skill, effort, attachments, undefined, quotedVersion?.id);
+          if (result.ok || result.networkError) setQuotedVersion(current => current === quotedVersion ? undefined : current);
+          return result;
+        }}
         onFocusInput={handleFocusInput}
       />
   </div> : null;
@@ -455,7 +460,7 @@ export function RoomPage({
         <div className="room-desktop-split">
           <div className="room-center">
             {studioRoom ? <RoomStudio roomId={room.id} roomName={room.name} liveEdits={liveEdits} me={me} skills={skills} isDesktop={isDesktop}
-              connected={connectionStatus !== "reconnecting"} canWrite={role !== "viewer"} revision={contentRevision}
+              connected={connectionStatus !== "reconnecting"} canWrite={role !== "viewer"} canAdopt={role === "owner"} revision={contentRevision}
               auto={auto} autoPreview={autoPreview} autoNoChangeNotice={autoNoChangeNotice} autoFailedNotice={autoFailedNotice}
               lastAutoDone={lastAutoDone} messages={messages}
               surface={surface} open={setSurface} onSource={openSource} onUnconfirmed={id => { markUnconfirmed(id); }} onChatVisible={handleFocusInput}

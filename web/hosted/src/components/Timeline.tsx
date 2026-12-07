@@ -9,7 +9,7 @@ import {
   Suspense,
   type RefObject,
 } from "react";
-import { isApiError, type Message, type PendingMessage, type Role, type RoomAuto, type Skill } from "../api/types";
+import { isApiError, type Message, type PendingMessage, type Role, type VersionReference, type RoomAuto, type Skill } from "../api/types";
 import { generateClientId } from "../lib/id";
 import { formatErrorMessage } from "../lib/validation";
 import { formatDividerTime, isSameDay } from "../lib/time";
@@ -61,6 +61,7 @@ type TimelineProps = {
   freshConfirmed?: ReadonlySet<string>;
   auto?: RoomAuto;
   failedAutoMessageIds?: ReadonlySet<string>;
+  onDiscussWork?: (version: VersionReference) => void;
   onOpenWork?: (workId: string) => void;
   onUndoAuto?: (versionId: string) => Promise<UndoAutoResult>;
   /** 正在揭下章的消息，用来播放揭章动效。 */
@@ -174,6 +175,7 @@ export function Timeline({
   auto,
   failedAutoMessageIds,
   onOpenWork,
+  onDiscussWork,
   onUndoAuto,
   peelingConfirmed,
   onAction,
@@ -365,13 +367,16 @@ export function Timeline({
               onOpenWork={onOpenWork}
               onUndoAuto={onUndoAuto}
             />
-          ) : (
-            <div className="system-event">
-              {msg.event === "work.submitted" && msg.replyTo && onAction ?
-                <button type="button" className="btn-link btn-link--compact"
-                  onClick={() => onAction(msg, "work")}>{msg.text}</button> : msg.text}
-            </div>
-          )
+          ) : msg.event === "work.submitted" && msg.replyTo && onOpenWork ? (
+            <article className="auto-event-card candidate-card" aria-label="作品候选">
+              {msg.data?.title ? <><span>{msg.author?.name ?? "成员"} 分享了候选</span><strong>{msg.data.title}</strong></> : <strong>{msg.text}</strong>}
+              <div className="auto-event-card__actions">
+                <button type="button" className="auto-event-card__btn" onClick={() => onOpenWork(msg.replyTo!)}>查看此版</button>
+                {onDiscussWork && myRole !== "viewer" && <button type="button" className="auto-event-card__btn auto-event-card__btn--quiet"
+                  onClick={() => onDiscussWork({ id: msg.replyTo!, title: msg.data?.title ?? msg.text })}>讨论此版</button>}
+              </div>
+            </article>
+          ) : <div className="system-event">{msg.text}</div>
         ) : msg.kind === "ai" ? (
           <AiMessageBlock
             message={msg}

@@ -192,7 +192,15 @@ export type RoomWorkVersion = {
   adopted: boolean;
 };
 
+export const candidateLabels = { pending: "待采用", adopted: "已采用", declined: "未采用", withdrawn: "已撤回" } as const;
+export type CandidateStatus = keyof typeof candidateLabels;
+export type CandidatePage = { candidates: { id: string; title: string; author: string; createdAt: string;
+  status: CandidateStatus; canWithdraw: boolean; canDecline: boolean }[]; nextBefore: number | null };
+
 export type RoomWork = {
+  currentHead: string | null;
+  candidateStatus?: CandidateStatus;
+  attachments?: FileRef[];
   id: string;
   title: string;
   text: string;
@@ -282,6 +290,8 @@ export type MessageAutoMeta = {
   undone?: boolean;
 };
 
+export type VersionReference = { id: string; title: string };
+
 export type Message = {
   id: string;
   roomId: string;
@@ -317,6 +327,7 @@ export type Message = {
     feedback?: FeedbackVote;
     automatic?: boolean;
     proposal?: AiProposal;
+    quotedVersion?: VersionReference;
     approval?: { by: UserRef; triggerId: string };
     sourceMessages?: string[];
     previousAdoptedId?: string | null;
@@ -448,6 +459,7 @@ export type PendingMessage = {
   reasoningEffort?: ReasoningEffort;
   parentId?: string | null;
   baseVersionId?: string;
+  quotedVersionId?: string;
   createdAt: string;
   state: "sending" | "failed";
 };

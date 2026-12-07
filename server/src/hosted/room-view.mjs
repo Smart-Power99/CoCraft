@@ -22,6 +22,7 @@ export function publicRoomMessage(message) {
       // Diagnostics stay internal. The compatibility metrics DTO already selects timing and count only.
       ...(data.executionMetrics && { executionMetrics: pick(data.executionMetrics,
         ["path", "durationMs", "firstTokenMs", "firstTextMs", "outputTokens"]) }),
+      ...(data.quotedVersion && { quotedVersion: pick(data.quotedVersion, ["id", "title"]) }),
       ...(data.user && { user: person(data.user) }),
       ...(data.by && { by: person(data.by) }),
       ...(data.invitedBy && { invitedBy: person(data.invitedBy) }),

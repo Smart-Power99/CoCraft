@@ -34,3 +34,35 @@ test('私人草稿按房间与成员保存，重开恢复，旧修订不能覆�
   expectError(await get(editor), 403, 'not_member');
   expectError(await put(editor, current), 403, 'not_member');
 });
+
+test('房间讨论校验固定作品版本、成员写权限与重试身份', async t => {
+  const app = await hosted(t, { HARNESS_ENABLED: '1' });
+  await app.start();
+  const owner = await app.setup();
+  const room = await createRoom(app, owner);
+  const other = await createRoom(app, owner);
+  const viewer = await register(app, await createInvite(app, room, owner, 'viewer'), '读者');
+  const call = (path, method, data, actor = owner) => app.call(path, method, data, actor.cookie);
+  const version = async (roomPath, title) => {
+    await call(roomPath + '/workbench', 'POST', {});
+    const result = await call(roomPath + '/works', 'POST', { clientId: 'version-fixture', text: '# ' + title });
+    assert.equal(result.status, 201);
+    return result.data.id;
+  };
+  const id = await version(room, '第一版');
+  const foreign = await version(other, '另一个房间');
+  const message = { clientId: 'version-discussion', text: '保留这段', quotedVersionId: id };
+  const post = (input, actor = owner) => call(room + '/messages', 'POST', input, actor);
+  expectError(await post({ ...message, quotedVersionId: foreign }), 404, 'not_found');
+  expectError(await post(message, viewer), 403, 'forbidden');
+  const sent = await post(message);
+  assert.equal(sent.status, 201);
+  assert.deepEqual(sent.data.message.data.quotedVersion, { id, title: '第一版' });
+  assert.deepEqual((await post(message)).data.message, sent.data.message);
+  expectError(await post({ ...message, quotedVersionId: undefined }), 400, 'invalid_input');
+  expectError(await post({ ...message, text: '换过内容' }), 400, 'invalid_input');
+  const bench = (await call(room + '/workbench', 'GET')).data.chat;
+  expectError(await call('/api/rooms/' + bench.id + '/messages', 'POST', message), 400, 'invalid_input');
+  const history = await call(room + '/messages', 'GET', undefined, viewer);
+  assert.deepEqual(history.data.messages.find(m => m.id === sent.data.message.id)?.data.quotedVersion, { id, title: '第一版' });
+});

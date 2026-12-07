@@ -66,6 +66,7 @@ export const postInput = z.object({
   modelId: z.string().trim().min(1).max(180).optional(),
   requireTools: z.boolean().optional(),
   baseVersionId: z.uuid().optional(),
+  quotedVersionId: z.uuid().optional(),
 });
 
 export function createAi({ db, config, rooms, messages, models, events, skills, storage, notifyAuto, readRunFile, readWorkVersion, readContextWorks, readTaskMemory,
@@ -659,7 +660,11 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
       if (editMessageId && (!room.model_chat || edit?.kind !== "user" || edit.author?.id !== user.id)) fail("not_found");
       if (edit && (edit.attachments.length || attachments.length || !text || input.parentId === undefined)) fail("invalid_input");
       const mentioned = !purpose && !room.private_chat && mention.test(text);
+      if (input.quotedVersionId && (room.private_chat || purpose)) fail("invalid_input", "版本引用仅用于房间讨论");
       if (existing) {
+        if (existing.data?.quotedVersion?.id !== input.quotedVersionId || (input.quotedVersionId && existing.text !== text)) {
+          fail("invalid_input", "这次提交编号已被使用");
+        }
         if (harnessReply.get(existing.id) && (text !== existing.text
           || (room.private_chat && input.skill !== undefined && input.skill !== existing.skill))) {
           fail("invalid_input", "这次提交编号已被使用");
@@ -714,7 +719,9 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
           const name = Array.from((text || "[图片]").replace(/\s+/g, " ")).slice(0, 32).join("");
           db.prepare("UPDATE rooms SET name = ? WHERE id = ?").run(name, room.id);
         }
-        const data = { ...(input.modelId && { requestedModel: input.modelId }), ...(input.requireTools && { requireTools: true }),
+        const quotedVersion = input.quotedVersionId && readWorkVersion(room.id, user.id, input.quotedVersionId);
+        const data = { ...(quotedVersion && { quotedVersion: { id: quotedVersion.versionId, title: quotedVersion.title } }),
+          ...(input.modelId && { requestedModel: input.modelId }), ...(input.requireTools && { requireTools: true }),
           ...(input.baseVersionId && { workspaceBaseId: input.baseVersionId }),
           ...(edit ? { editedMessageId: edit.id, editedFrom: edit.data?.editedFrom ?? edit.id, editHead: head } : {}),
           ...(effort && { reasoningEffort: effort }), ...(baseId && { baseId }), ...(askAi && groupAi && { groupAi: true }) };

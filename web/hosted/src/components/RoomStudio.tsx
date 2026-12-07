@@ -50,6 +50,7 @@ type RoomStudioProps = {
   isDesktop: boolean;
   connected: boolean;
   canWrite: boolean;
+  canAdopt: boolean;
   revision: number;
   auto: RoomAuto;
   autoPreview: AutoPreview | null;
@@ -84,6 +85,7 @@ export function RoomStudio({
   isDesktop,
   connected,
   canWrite,
+  canAdopt,
   revision,
   auto,
   autoPreview,
@@ -291,6 +293,12 @@ export function RoomStudio({
     onChatVisible();
   }
 
+  function showWorkspace() {
+    setMobilePane("stage");
+    setWorkspace(isDesktop ? "drawer" : "full");
+    requestAnimationFrame(() => workspaceTrigger.current?.focus());
+  }
+
   async function edit(work: StageWork, publicly: boolean) {
     setEditError("");
     setNotice("");
@@ -306,9 +314,7 @@ export function RoomStudio({
       } else {
         setPrivateBase(await api.getWork(roomId, work.id, new AbortController().signal));
       }
-      setMobilePane("stage");
-      setWorkspace(isDesktop ? "drawer" : "full");
-      requestAnimationFrame(() => workspaceTrigger.current?.focus());
+      showWorkspace();
     } catch (cause) {
       setEditError(formatErrorMessage(cause));
     } finally {
@@ -377,6 +383,7 @@ export function RoomStudio({
             )}
           </div>
           <div className="studio-stage-actions">
+            <button type="button" onClick={() => open({ view: "candidates" })}>候选列表</button>
             <button type="button" onClick={() => open({ view: "favorites" })}>我的收藏</button>
             <button type="button" onClick={() => open({ view: "notes" })}>聊天笔记</button>
             <button type="button" aria-pressed={operationsOpen}
@@ -640,6 +647,11 @@ export function RoomStudio({
           surface={surface}
           open={open}
           onOperationStarted={() => { setRefresh(value => value + 1); setWorkspace("closed"); setMobilePane("stage"); }}
+          onPrivateEdit={work => {
+            if (direct) { setEditError("请先结束当前的直接编辑。"); return; }
+            setPrivateBase(work);
+            showWorkspace();
+          }}
           onStageRefresh={() => setRefresh(value => value + 1)}
           onUnconfirmed={onUnconfirmed}
           onSource={id => {
@@ -653,6 +665,7 @@ export function RoomStudio({
             return result;
           }}
           canWrite={canWrite}
+          canAdopt={canAdopt}
           revision={revision}
         />
       </section>
