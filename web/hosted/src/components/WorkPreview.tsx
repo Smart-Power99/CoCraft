@@ -1,13 +1,20 @@
 import { useMemo, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import type { GeneratedImage } from "../api/types";
 
-export function ResultText({ text, notes = false, preview = false }: { text: string; notes?: boolean; preview?: boolean }) {
+export function ResultText({ text, notes = false, preview = false, dialogue = false }: {
+  text: string; notes?: boolean; preview?: boolean; dialogue?: boolean;
+}) {
   return <div className="md-body">
-    <Markdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={["img"]}
+    <Markdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={dialogue ? undefined : ["img"]}
       components={{
         table: ({ children }) => <div className="md-table-wrap"><table>{children}</table></div>,
         ...(preview ? { a: ({ children }) => <span>{children}</span> } : {}),
+        ...(dialogue ? {
+          a: ({ children, href }) => <a href={href} target="_blank" rel="noreferrer">{children}</a>,
+          img: ({ alt }) => <span className="md-img-alt">{alt || "[图片]"}</span>,
+        } : {}),
         ...(notes ? { h2: ({ children }) => <h3>{children}</h3> } : {}),
       }}>
       {text}
@@ -58,8 +65,32 @@ function isolatedPage(html: string) {
   return `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${rule}"></head><body>${template.innerHTML}</body></html>`;
 }
 
-export function WorkPreview({ text, compact = false, mimeType }: {
+type ResultContent = { text: string; mimeType?: string } | { image: GeneratedImage };
+
+export function ArtifactRenderer({ artifact, compact = false, dialogue = false }: {
+  artifact: ResultContent; compact?: boolean; dialogue?: boolean;
+}) {
+  return "image" in artifact ? <PersistedImage image={artifact.image} />
+    : <TextArtifact {...artifact} compact={compact} dialogue={dialogue} />;
+}
+
+export function WorkPreview({ text, compact, mimeType }: {
   text: string; compact?: boolean; mimeType?: string;
+}) {
+  return <ArtifactRenderer artifact={{ text, mimeType }} compact={compact} />;
+}
+
+function PersistedImage({ image }: { image: GeneratedImage }) {
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  return failed ? <p role="alert">图片未能加载。<button type="button" className="btn-link" onClick={() => {
+    setFailed(false); setAttempt(value => value + 1);
+  }}>重新加载图片</button></p> : <img key={attempt} src={`${image.url}?attempt=${attempt}`} alt="生成结果"
+    width={image.width} height={image.height} loading="lazy" onError={() => setFailed(true)} />;
+}
+
+function TextArtifact({ text, compact, dialogue, mimeType }: {
+  text: string; compact: boolean; dialogue: boolean; mimeType?: string;
 }) {
   const unfinished = (/^```html\b/i.test(text.trim().replace(/^#[ \t]+[^\r\n]+\r?\n+/, "").trim())
     && !/\r?\n```\s*$/.test(text));
@@ -68,7 +99,7 @@ export function WorkPreview({ text, compact = false, mimeType }: {
   const [loaded, setLoaded] = useState("");
   const [failed, setFailed] = useState("");
   if (unfinished) return <div className="md-body work-source"><p role="status">内容尚未完成，暂以源码显示。</p><pre><code>{text}</code></pre></div>;
-  if (!asset) return <ResultText text={text} preview={compact} />;
+  if (!asset) return <ResultText text={text} preview={compact} dialogue={dialogue} />;
   if (asset.kind === "html") return page
     ? <iframe className="work-frame" sandbox="" title="HTML 页面预览" srcDoc={page} />
     : <div className="work-media" aria-label="HTML 页面">HTML 页面</div>;

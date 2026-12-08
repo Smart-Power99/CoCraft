@@ -1,12 +1,10 @@
 import { useState } from "react";
 import type { FileRef, PendingAttachment } from "../api/types";
-import { hashBucket } from "../lib/avatar";
 
 export type AttachmentLike = FileRef | PendingAttachment;
 
 type MessageAttachmentsProps = {
   attachments: AttachmentLike[];
-  seed: string;
   isSelf?: boolean;
   isSending?: boolean;
   onOpenImage?: (
@@ -86,28 +84,15 @@ function PhotoImage({ attachment, alt, className }: PhotoImageProps) {
   );
 }
 
-function CornerTapes() {
-  return (
-    <>
-      <span className="photo-corner photo-corner--tl" aria-hidden="true" />
-      <span className="photo-corner photo-corner--tr" aria-hidden="true" />
-      <span className="photo-corner photo-corner--bl" aria-hidden="true" />
-      <span className="photo-corner photo-corner--br" aria-hidden="true" />
-    </>
-  );
-}
-
 export function MessageAttachments({
   attachments,
-  seed,
   isSelf = false,
   isSending = false,
   onOpenImage,
 }: MessageAttachmentsProps) {
   if (attachments.length === 0) return null;
 
-  const tiltVariant = hashBucket(seed, 3);
-  const sheetBase = `photo-sheet photo-sheet--t${tiltVariant}${isSelf ? " photo-sheet--self" : ""}${isSending ? " is-sending" : ""}`;
+  const sheetBase = `photo-sheet${isSelf ? " photo-sheet--self" : ""}${isSending ? " is-sending" : ""}`;
 
   if (attachments.length === 1) {
     const att = attachments[0]!;
@@ -117,7 +102,6 @@ export function MessageAttachments({
 
     return (
       <div className={`${sheetBase} photo-sheet--single`}>
-        <CornerTapes />
         <button
           type="button"
           className="photo-single-btn"
@@ -140,7 +124,6 @@ export function MessageAttachments({
 
   return (
     <div className={`${sheetBase} photo-sheet--grid${isTwo ? " photo-sheet--two" : ""}`}>
-      <CornerTapes />
       <div
         className={`photo-grid${isTwo ? " photo-grid--two" : ""}`}
         role="group"

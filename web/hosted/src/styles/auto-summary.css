@@ -1,8 +1,3 @@
-/*
- * AI 总结与舞台整版展示样式
- * 沿用 main 的 Looseleaf 设计令牌（--ll-*）与现有手绘素材，不引入额外换肤。
- */
-
 /* ================================================================== */
 /* 舞台顶栏：非安排消息时的轻提示                                        */
 /* ================================================================== */
@@ -13,8 +8,8 @@
   gap: 6px;
   padding: 2px 8px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--ll-paper-shade) 65%, transparent);
-  color: var(--ll-pencil-text);
+  background: color-mix(in srgb, var(--surface-raised) 65%, transparent);
+  color: var(--muted-foreground);
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
@@ -24,7 +19,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--ll-marker);
+  background: var(--primary);
   flex: none;
   animation: auto-dot-pulse 1.8s ease-in-out infinite;
 }
@@ -40,7 +35,6 @@
 }
 
 /* ================================================================== */
-/* 舞台整版布局、多作品切换与纸张                                        */
 /* ================================================================== */
 
 .stage-sheet-wrap {
@@ -84,13 +78,13 @@
   min-height: 36px;
   max-width: 220px;
   padding: 4px 12px;
-  border: 1.5px solid var(--ll-pencil-mark);
-  border-radius: 4px 8px 5px 7px / 7px 4px 8px 5px;
-  background: var(--ll-paper);
-  color: var(--ll-ink-soft);
+  border: 1.5px solid var(--control-border);
+  border-radius: var(--radius-control);
+  background: var(--background);
+  color: var(--foreground);
   font-size: 13px;
   font-weight: 600;
-  transition: background-color var(--ll-dur-hover) var(--ll-ease-out), border-color var(--ll-dur-hover) var(--ll-ease-out);
+  transition: background-color var(--motion-fast) ease-out, border-color var(--motion-fast) ease-out;
 }
 
 .stage-work-tab > span {
@@ -100,14 +94,14 @@
 }
 
 .stage-work-tab:hover {
-  background: var(--ll-paper-shade);
-  color: var(--ll-ink);
+  background: var(--surface-raised);
+  color: var(--foreground);
 }
 
 .stage-work-tab.is-active {
-  background: var(--ll-hi-select);
-  border-color: var(--ll-ink);
-  color: var(--ll-ink);
+  background: var(--accent-tint);
+  border-color: var(--foreground);
+  color: var(--foreground);
   font-weight: 700;
 }
 
@@ -115,12 +109,10 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--ll-marker);
+  background: var(--primary);
   flex: none;
   animation: auto-dot-pulse 1.6s ease-in-out infinite;
 }
-
-/* 舞台中央的主纸张 */
 .stage-sheet {
   position: relative;
   isolation: isolate;
@@ -128,16 +120,13 @@
   flex-direction: column;
   gap: 16px;
   padding: clamp(18px, 2.6vw, 30px) clamp(16px, 3vw, 34px) clamp(24px, 3vw, 38px);
-  border: 1px solid color-mix(in srgb, var(--ll-pencil-mark) 72%, transparent);
+  border: 1px solid color-mix(in srgb, var(--control-border) 72%, transparent);
   border-radius: 2px;
-  background-color: var(--ll-slip);
-  background-image: var(--ll-tex-fibre), var(--ll-tex-slip), var(--ll-paper-light);
-  background-size: 240px 240px, 128px 128px, 100% 100%;
-  box-shadow: var(--ll-shadow-paper);
+  background-color: var(--background);
 }
 
 .stage-sheet.is-live-editing {
-  border-color: var(--ll-check-ink);
+  border-color: var(--success-text);
 }
 
 .stage-sheet__header {
@@ -154,12 +143,10 @@
   left: 0;
   right: 0;
   bottom: 0;
-  height: 5px;
+  height: 1px;
   pointer-events: none;
-  background-color: var(--ll-pencil);
+  background-color: var(--border);
   opacity: 0.72;
-  -webkit-mask: url("../looseleaf/materials/edge/edge-h-1.svg") center / 96px 5px repeat-x;
-  mask: url("../looseleaf/materials/edge/edge-h-1.svg") center / 96px 5px repeat-x;
 }
 
 .stage-sheet__top {
@@ -177,7 +164,7 @@
   gap: 6px 10px;
   min-width: 0;
   font-size: 13px;
-  color: var(--ll-pencil-text);
+  color: var(--muted-foreground);
 }
 
 .stage-sheet__origin {
@@ -186,8 +173,8 @@
   gap: 5px;
   padding: 1px 8px;
   border-radius: 3px 7px 4px 6px;
-  background: color-mix(in srgb, var(--ll-sticky-yellow) 55%, var(--ll-paper));
-  color: var(--ll-ink);
+  background: color-mix(in srgb, var(--warning-tint) 55%, var(--background));
+  color: var(--foreground);
   font-size: 12px;
   font-weight: 700;
 }
@@ -207,7 +194,7 @@
 
 .stage-sheet__title {
   margin: 0;
-  color: var(--ll-ink);
+  color: var(--foreground);
   font-size: clamp(20px, 2.3vw, 26px);
   line-height: 1.35;
   font-weight: 700;
@@ -216,7 +203,7 @@
 
 .stage-sheet__body {
   min-width: 0;
-  color: var(--ll-ink);
+  color: var(--foreground);
   font-size: 15px;
   line-height: 1.72;
   overflow-wrap: anywhere;
@@ -232,7 +219,7 @@
 
 .stage-sheet__empty-text {
   margin: 0;
-  color: var(--ll-pencil-text);
+  color: var(--muted-foreground);
   font-size: 14px;
 }
 
@@ -255,7 +242,7 @@
 
 .stage-pending-section__title {
   margin: 0;
-  color: var(--ll-ink-soft);
+  color: var(--foreground);
   font-size: 13px;
   font-weight: 700;
 }
@@ -272,16 +259,14 @@
   flex-direction: column;
   gap: 6px;
   padding: 12px 14px;
-  border: 1px solid color-mix(in srgb, var(--ll-pencil-mark) 70%, transparent);
+  border: 1px solid color-mix(in srgb, var(--control-border) 70%, transparent);
   border-radius: 3px 6px 4px 5px;
-  background-color: var(--ll-pad);
-  background-image: var(--ll-tex-slip), var(--ll-paper-light);
+  background-color: var(--surface);
   background-size: 128px 128px, 100% 100%;
-  box-shadow: var(--ll-shadow-slip);
 }
 
 .stage-pending-card.is-live-editing {
-  border-color: var(--ll-check-ink);
+  border-color: var(--success-text);
 }
 
 .stage-pending-card__top {
@@ -291,7 +276,7 @@
   flex-wrap: wrap;
   gap: 4px 8px;
   font-size: 12px;
-  color: var(--ll-pencil-text);
+  color: var(--muted-foreground);
 }
 
 .stage-pending-card__tag {
@@ -301,8 +286,8 @@
   align-items: center;
   padding: 1px 6px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--ll-hi) 45%, var(--ll-paper));
-  color: var(--ll-ink);
+  background: color-mix(in srgb, var(--accent-tint) 45%, var(--background));
+  color: var(--foreground);
   font-size: 11px;
   font-weight: 700;
 }
@@ -312,13 +297,13 @@
   font-size: 15px;
   font-weight: 700;
   line-height: 1.38;
-  color: var(--ll-ink);
+  color: var(--foreground);
   overflow-wrap: anywhere;
 }
 
 .stage-pending-card__preview {
   margin: 0;
-  color: var(--ll-ink-soft);
+  color: var(--foreground);
   font-size: 13px;
   line-height: 1.5;
   display: -webkit-box;
@@ -340,16 +325,16 @@
 .stage-pending-card__btn {
   min-height: 36px;
   padding: 2px 12px;
-  border: 1.5px solid var(--ll-ink);
+  border: 1.5px solid var(--foreground);
   border-radius: 4px 7px 5px 6px;
-  background: var(--ll-slip);
-  color: var(--ll-ink);
+  background: var(--background);
+  color: var(--foreground);
   font-size: 13px;
   font-weight: 700;
 }
 
 .stage-pending-card__btn:hover {
-  background: var(--ll-hi-select);
+  background: var(--accent-tint);
 }
 
 /* ================================================================== */
@@ -364,35 +349,18 @@
   justify-content: space-between;
   gap: 6px 12px;
   padding: 10px 14px 10px 22px;
-  background-color: var(--ll-sticky-yellow);
-  background-image: var(--ll-tex-slip), var(--ll-paper-light);
+  background-color: var(--warning-tint);
   background-size: 128px 128px, 100% 100%;
-  border: 1px solid var(--ll-pencil-mark);
+  border: 1px solid var(--control-border);
   border-radius: 3px 6px 5px 4px;
-  box-shadow: var(--ll-shadow-sticky);
-  transform: rotate(-0.3deg);
   transition: opacity 340ms ease-out;
-}
-
-/* 左侧一截手绘美纹纸胶带 */
-.auto-live-note::before {
-  content: "";
-  position: absolute;
-  left: -14px;
-  top: 50%;
-  width: 34px;
-  height: 16px;
-  margin-top: -8px;
-  pointer-events: none;
-  rotate: -84deg;
-  background: url("../looseleaf/materials/prop/tape-masking.svg") center / contain no-repeat;
 }
 
 .auto-live-note__text {
   font-size: 14px;
   line-height: 1.5;
   font-weight: 700;
-  color: var(--ll-ink);
+  color: var(--foreground);
   min-width: 0;
   flex: 1 1 180px;
   overflow-wrap: anywhere;
@@ -405,7 +373,7 @@
   font-size: 13px;
   line-height: 1.4;
   font-weight: 600;
-  color: var(--ll-ink-soft);
+  color: var(--foreground);
   white-space: nowrap;
   flex: none;
 }
@@ -414,18 +382,18 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--ll-marker);
+  background: var(--primary);
   flex: none;
   animation: auto-dot-pulse 1.6s ease-in-out infinite;
 }
 
 .auto-live-note--no-change {
-  background-color: var(--ll-pad);
+  background-color: var(--surface);
 }
 
 .auto-live-note--failed {
-  background-color: var(--ll-sticky-pink);
-  border-color: color-mix(in srgb, var(--ll-red) 55%, var(--ll-pencil-mark));
+  background-color: var(--danger-tint);
+  border-color: color-mix(in srgb, var(--danger-text) 55%, var(--control-border));
 }
 
 .auto-live-note.is-fading {
@@ -444,7 +412,7 @@
 .stage-ghost-sheet__title-skel {
   display: block;
   border-radius: 4px 7px 5px 6px;
-  background: color-mix(in srgb, var(--ll-pencil) 22%, transparent);
+  background: color-mix(in srgb, var(--muted-foreground) 22%, transparent);
   animation: auto-skel-breathe 1.8s ease-in-out infinite;
 }
 
@@ -477,12 +445,9 @@
   flex-direction: column;
   gap: 16px;
   padding: clamp(20px, 3vw, 32px);
-  border: 1.5px dashed var(--ll-pencil-mark);
+  border: 1.5px dashed var(--control-border);
   border-radius: 4px 7px 5px 6px;
-  background-color: color-mix(in srgb, var(--ll-slip) 82%, transparent);
-  background-image: var(--ll-tex-fibre), var(--ll-paper-light);
-  background-size: 240px 240px, 100% 100%;
-  box-shadow: var(--ll-shadow-loose);
+  background-color: color-mix(in srgb, var(--background) 82%, transparent);
 }
 
 .stage-ghost-sheet__head {
@@ -495,8 +460,8 @@
   align-self: flex-start;
   padding: 2px 9px;
   border-radius: 3px 7px 4px 6px;
-  background: var(--ll-hi-select);
-  color: var(--ll-ink);
+  background: var(--accent-tint);
+  color: var(--foreground);
   font-size: 12px;
   font-weight: 700;
 }
@@ -506,7 +471,7 @@
   font-size: clamp(20px, 2.4vw, 26px);
   line-height: 1.38;
   font-weight: 700;
-  color: var(--ll-ink);
+  color: var(--foreground);
 }
 
 .stage-ghost-sheet__title-skel {
@@ -521,7 +486,7 @@
 /* 空舞台的 AI 总结提示 */
 .stage-empty-auto-hint {
   margin: 0 0 14px;
-  color: var(--ll-pencil-text);
+  color: var(--muted-foreground);
   font-size: 14px;
   line-height: 1.55;
 }
@@ -534,11 +499,10 @@
   justify-content: center;
   gap: 8px;
   padding: 7px 14px;
-  background-color: var(--ll-sticky-yellow);
-  background-image: var(--ll-tex-slip);
+  background-color: var(--warning-tint);
   background-size: 128px 128px;
-  border-bottom: 1px solid var(--ll-pencil-mark);
-  color: var(--ll-ink);
+  border-bottom: 1px solid var(--control-border);
+  color: var(--foreground);
   font-size: 13px;
   font-weight: 700;
   line-height: 1.45;
@@ -582,20 +546,19 @@
   min-width: 24px;
   height: 22px;
   padding: 0 4px;
-  border: 1.5px solid var(--ll-red);
+  border: 1.5px solid var(--danger-text);
   border-radius: 3px 5px 4px 5px;
-  color: var(--ll-red);
+  color: var(--danger-text);
   font-size: 12px;
   font-weight: 700;
   line-height: 1;
-  transform: rotate(-5deg);
   user-select: none;
 }
 
 .auto-block-tag--removed {
   border-style: dashed;
-  border-color: var(--ll-pencil-mark);
-  color: var(--ll-pencil-text);
+  border-color: var(--control-border);
+  color: var(--muted-foreground);
   opacity: 0.8;
 }
 
@@ -614,23 +577,23 @@
 
 .auto-preview-block--new,
 .auto-preview-block--changed {
-  background: color-mix(in srgb, var(--ll-red) 7%, transparent);
-  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--ll-red) 68%, transparent);
+  background: color-mix(in srgb, var(--danger-text) 7%, transparent);
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--danger-text) 68%, transparent);
   padding-inline: 0 10px;
   padding-block: 6px;
 }
 
 .auto-preview-block--new .md-body,
 .auto-preview-block--changed .md-body {
-  color: color-mix(in srgb, var(--ll-red) 28%, var(--ll-ink));
+  color: color-mix(in srgb, var(--danger-text) 28%, var(--foreground));
 }
 
 .auto-preview-block--removed .auto-preview-block__body,
 .auto-preview-block--removed .md-body {
-  color: var(--ll-pencil-text);
+  color: var(--muted-foreground);
   opacity: 0.6;
   text-decoration: line-through;
-  text-decoration-color: var(--ll-pencil-mark);
+  text-decoration-color: var(--control-border);
   text-decoration-thickness: 1.5px;
 }
 
@@ -640,16 +603,16 @@
 
 @keyframes auto-block-flash {
   0% {
-    background: color-mix(in srgb, var(--ll-red) 15%, var(--ll-sticky-yellow));
-    box-shadow: inset 3px 0 0 var(--ll-red);
+    background: color-mix(in srgb, var(--danger-text) 15%, var(--warning-tint));
+    box-shadow: inset 3px 0 0 var(--danger-text);
   }
   25% {
-    background: color-mix(in srgb, var(--ll-red) 10%, transparent);
-    box-shadow: inset 3px 0 0 color-mix(in srgb, var(--ll-red) 78%, transparent);
+    background: color-mix(in srgb, var(--danger-text) 10%, transparent);
+    box-shadow: inset 3px 0 0 color-mix(in srgb, var(--danger-text) 78%, transparent);
   }
   100% {
-    background: color-mix(in srgb, var(--ll-red) 5%, transparent);
-    box-shadow: inset 3px 0 0 color-mix(in srgb, var(--ll-red) 45%, transparent);
+    background: color-mix(in srgb, var(--danger-text) 5%, transparent);
+    box-shadow: inset 3px 0 0 color-mix(in srgb, var(--danger-text) 45%, transparent);
   }
 }
 
@@ -668,8 +631,8 @@
   height: 1.05em;
   margin-inline-start: 3px;
   vertical-align: -0.15em;
-  background: var(--ll-red);
-  border-radius: 1px;
+  background: var(--danger-text);
+  border-radius: var(--radius-control);
   animation: auto-cursor-blink 0.9s steps(1, end) infinite;
 }
 
@@ -699,7 +662,7 @@
 }
 
 .msg-auto-mark--summarizing {
-  color: var(--ll-pencil-text);
+  color: var(--muted-foreground);
   padding: 1px 2px;
 }
 
@@ -707,7 +670,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--ll-marker);
+  background: var(--primary);
   flex-shrink: 0;
   animation: auto-dot-pulse 1.6s ease-in-out infinite;
 }
@@ -717,7 +680,7 @@
   padding: 0 2px;
   border: 0;
   background: transparent;
-  color: var(--ll-ink-you);
+  color: var(--link);
   font-weight: 600;
   border-radius: 4px;
 }
@@ -727,25 +690,25 @@
   align-items: center;
   padding: 1px 6px;
   border-radius: 4px;
-  border-bottom: 1.5px solid color-mix(in srgb, var(--ll-ink-you) 45%, transparent);
+  border-bottom: 1.5px solid color-mix(in srgb, var(--link) 45%, transparent);
   transition: background-color 140ms ease, color 140ms ease;
 }
 
 .msg-auto-mark--recorded:hover .msg-auto-mark__pill {
-  background: var(--ll-hi-select);
-  color: var(--ll-link-hover);
+  background: var(--accent-tint);
+  color: var(--link);
 }
 
 .msg-auto-mark--recorded-static {
-  color: var(--ll-ink-you);
+  color: var(--link);
   font-weight: 600;
   padding: 1px 2px;
 }
 
 .msg-auto-mark--failed {
-  color: var(--ll-ink);
-  background: var(--ll-sticky-pink);
-  border-left: 2.5px solid var(--ll-red);
+  color: var(--foreground);
+  background: var(--danger-tint);
+  border-left: 2.5px solid var(--danger-text);
   border-radius: 2px 4px 4px 2px;
   padding: 2px 7px;
 }
@@ -758,15 +721,13 @@
   margin: 10px auto;
   padding: 10px 12px;
   max-width: 440px;
-  background-color: var(--ll-sticky-yellow);
-  background-image: var(--ll-tex-slip), var(--ll-paper-light);
+  background-color: var(--warning-tint);
   background-size: 128px 128px, 100% 100%;
-  border: 1px solid var(--ll-pencil-mark);
+  border: 1px solid var(--control-border);
   border-radius: 4px 7px 5px 6px;
-  box-shadow: var(--ll-shadow-sticky);
   font-size: 13px;
   line-height: 1.5;
-  color: var(--ll-ink);
+  color: var(--foreground);
 }
 
 .auto-event-card__head {
@@ -781,13 +742,12 @@
   align-items: center;
   padding: 1px 6px;
   margin-top: 1px;
-  border: 1.5px solid var(--ll-ink-you);
+  border: 1.5px solid var(--link);
   border-radius: 3px 5px 4px 5px;
-  color: var(--ll-ink-you);
+  color: var(--link);
   font-size: 11px;
   font-weight: 700;
   line-height: 1.2;
-  transform: rotate(-3deg);
 }
 
 .auto-event-card__text {
@@ -809,38 +769,38 @@
   min-width: 44px;
   min-height: 36px;
   padding: 2px 11px;
-  border: 1.5px solid var(--ll-ink);
+  border: 1.5px solid var(--foreground);
   border-radius: 4px 7px 5px 6px;
-  background: var(--ll-slip);
-  color: var(--ll-ink-you);
+  background: var(--background);
+  color: var(--link);
   font-size: 13px;
   font-weight: 700;
 }
 
 .auto-event-card__btn:hover:not(:disabled) {
-  background: var(--ll-hi-select);
-  color: var(--ll-ink);
+  background: var(--accent-tint);
+  color: var(--foreground);
 }
 
 .auto-event-card__btn--danger {
-  border-color: var(--ll-red);
-  color: var(--ll-red);
+  border-color: var(--danger-text);
+  color: var(--danger-text);
 }
 
 .auto-event-card__btn--danger:hover:not(:disabled) {
-  background: var(--ll-sticky-pink);
-  color: var(--ll-ink);
+  background: var(--danger-tint);
+  color: var(--foreground);
 }
 
 .auto-event-card__btn--quiet {
   border-color: transparent;
   background: transparent;
-  color: var(--ll-ink-soft);
+  color: var(--foreground);
 }
 
 .auto-event-card__btn--quiet:hover:not(:disabled) {
-  background: var(--ll-paper-shade);
-  color: var(--ll-ink);
+  background: var(--surface-raised);
+  color: var(--foreground);
 }
 
 .auto-event-card__btn:disabled {
@@ -853,30 +813,30 @@
   flex-direction: column;
   gap: 6px;
   padding-top: 6px;
-  border-top: 1px dashed var(--ll-pencil-mark);
+  border-top: 1px dashed var(--control-border);
 }
 
 .auto-event-card__confirm-text {
   margin: 0;
   font-size: 13px;
-  color: var(--ll-ink);
+  color: var(--foreground);
 }
 
 .auto-event-card__status {
   font-size: 12px;
   font-weight: 700;
-  color: var(--ll-pencil-text);
+  color: var(--muted-foreground);
 }
 
 .auto-event-card__error {
   margin: 0;
   padding: 5px 8px;
-  border: 1px solid var(--ll-red);
+  border: 1px solid var(--danger-text);
   border-radius: 4px;
-  background: var(--ll-slip);
+  background: var(--background);
   font-size: 12px;
   line-height: 1.45;
-  color: var(--ll-red);
+  color: var(--danger-text);
 }
 
 /* ================================================================== */
@@ -889,10 +849,9 @@
   flex-direction: column;
   gap: 8px;
   padding: 12px;
-  border: 1px solid color-mix(in srgb, var(--ll-pencil-mark) 72%, transparent);
+  border: 1px solid color-mix(in srgb, var(--control-border) 72%, transparent);
   border-radius: 4px;
-  background-color: var(--ll-pad);
-  background-image: var(--ll-tex-slip), var(--ll-paper-light);
+  background-color: var(--surface);
   background-size: 128px 128px, 100% 100%;
 }
 
@@ -907,17 +866,17 @@
 .room-auto-card__title {
   font-size: 15px;
   font-weight: 700;
-  color: var(--ll-ink);
+  color: var(--foreground);
 }
 
 .room-auto-switch {
   min-width: 44px;
   min-height: 40px;
   padding: 4px 10px;
-  border: 1.5px solid var(--ll-ink);
+  border: 1.5px solid var(--foreground);
   border-radius: 5px 8px 4px 7px;
-  background: var(--ll-slip);
-  color: var(--ll-ink);
+  background: var(--background);
+  color: var(--foreground);
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -928,11 +887,11 @@
 }
 
 .room-auto-switch:hover:not(:disabled) {
-  background: var(--ll-paper-shade);
+  background: var(--surface-raised);
 }
 
 .room-auto-switch.is-on {
-  background: var(--ll-hi-select);
+  background: var(--accent-tint);
 }
 
 .room-auto-switch:disabled {
@@ -945,13 +904,13 @@
   width: 28px;
   height: 16px;
   border-radius: 12px;
-  border: 1.5px solid var(--ll-ink);
-  background: var(--ll-paper-shade);
+  border: 1.5px solid var(--foreground);
+  background: var(--surface-raised);
   flex-shrink: 0;
 }
 
 .room-auto-switch.is-on .room-auto-switch__track {
-  background: var(--ll-slip);
+  background: var(--background);
 }
 
 .room-auto-switch__thumb {
@@ -961,13 +920,13 @@
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  background: var(--ll-pencil);
+  background: var(--muted-foreground);
   transition: transform 140ms ease, background-color 140ms ease;
 }
 
 .room-auto-switch.is-on .room-auto-switch__thumb {
   transform: translateX(12px);
-  background: var(--ll-ink);
+  background: var(--foreground);
 }
 
 .room-auto-state {
@@ -975,37 +934,37 @@
   align-items: center;
   min-height: 28px;
   padding: 2px 9px;
-  border: 1px solid var(--ll-pencil-mark);
+  border: 1px solid var(--control-border);
   border-radius: 5px 7px 4px 6px;
-  background: var(--ll-slip);
-  color: var(--ll-ink-soft);
+  background: var(--background);
+  color: var(--foreground);
   font-size: 13px;
   font-weight: 700;
   flex-shrink: 0;
 }
 
 .room-auto-state.is-on {
-  background: var(--ll-hi-select);
-  border-color: var(--ll-ink);
-  color: var(--ll-ink);
+  background: var(--accent-tint);
+  border-color: var(--foreground);
+  color: var(--foreground);
 }
 
 .room-auto-card__desc {
   margin: 0;
   font-size: 13px;
   line-height: 1.55;
-  color: var(--ll-ink-soft);
+  color: var(--foreground);
 }
 
 .room-auto-card__note {
   margin: 0;
   padding: 6px 9px;
-  border-left: 2.5px solid var(--ll-marker);
+  border-left: 2.5px solid var(--primary);
   border-radius: 2px;
-  background: var(--ll-slip);
+  background: var(--background);
   font-size: 13px;
   line-height: 1.5;
-  color: var(--ll-ink);
+  color: var(--foreground);
 }
 
 /* ================================================================== */
@@ -1023,7 +982,7 @@
   gap: 6px 10px;
   margin-bottom: 12px;
   font-size: 13px;
-  color: var(--ll-pencil-text);
+  color: var(--muted-foreground);
 }
 
 .work-dialog-meta__badge {
@@ -1036,33 +995,33 @@
 }
 
 .work-dialog-meta__badge--adopted {
-  background: var(--ll-check);
-  color: var(--ll-check-ink);
+  background: var(--success-tint);
+  color: var(--success-text);
 }
 
 .work-dialog-meta__badge--pending {
-  background: var(--ll-paper-shade);
-  color: var(--ll-ink-soft);
+  background: var(--surface-raised);
+  color: var(--foreground);
 }
 
 .work-dialog-meta__badge--auto {
-  background: var(--ll-hi-select);
-  color: var(--ll-ink);
+  background: var(--accent-tint);
+  color: var(--foreground);
 }
 
 .work-versions {
   margin: 0 0 14px;
   padding: 10px 12px;
-  border: 1px dashed var(--ll-pencil-mark);
+  border: 1px dashed var(--control-border);
   border-radius: 4px;
-  background: color-mix(in srgb, var(--ll-paper) 75%, transparent);
+  background: color-mix(in srgb, var(--background) 75%, transparent);
 }
 
 .work-versions__label {
   margin: 0 0 8px;
   font-size: 12px;
   font-weight: 700;
-  color: var(--ll-pencil-text);
+  color: var(--muted-foreground);
 }
 
 .work-versions__list {
@@ -1082,31 +1041,31 @@
   gap: 5px;
   min-height: 32px;
   padding: 3px 9px;
-  border: 1px solid var(--ll-pencil-mark);
+  border: 1px solid var(--control-border);
   border-radius: 4px 7px 5px 6px;
-  background: var(--ll-slip);
-  color: var(--ll-ink-soft);
+  background: var(--background);
+  color: var(--foreground);
   font-size: 12px;
   font-weight: 600;
 }
 
 .work-version-btn:hover {
-  background: var(--ll-paper-shade);
-  color: var(--ll-ink);
+  background: var(--surface-raised);
+  color: var(--foreground);
 }
 
 .work-version-btn.is-current {
-  background: var(--ll-hi-select);
-  border-color: var(--ll-ink);
-  color: var(--ll-ink);
+  background: var(--accent-tint);
+  border-color: var(--foreground);
+  color: var(--foreground);
   font-weight: 700;
 }
 
 .work-version-btn__adopted {
   padding: 0 5px;
   border-radius: 999px;
-  background: var(--ll-check);
-  color: var(--ll-check-ink);
+  background: var(--success-tint);
+  color: var(--success-text);
   font-size: 11px;
   font-weight: 700;
 }
@@ -1114,9 +1073,9 @@
 .work-dialog-undo-confirm {
   margin-top: 12px;
   padding: 10px 12px;
-  border: 1px solid var(--ll-red);
+  border: 1px solid var(--danger-text);
   border-radius: 4px;
-  background: color-mix(in srgb, var(--ll-sticky-pink) 42%, var(--ll-slip));
+  background: color-mix(in srgb, var(--danger-tint) 42%, var(--background));
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1125,7 +1084,7 @@
 .work-dialog-undo-confirm p {
   margin: 0;
   font-size: 13px;
-  color: var(--ll-ink);
+  color: var(--foreground);
 }
 
 .work-dialog-undo-confirm__actions {
@@ -1153,10 +1112,6 @@
 
   .auto-live-note {
     padding: 9px 12px 9px 16px;
-  }
-
-  .auto-live-note::before {
-    display: none;
   }
 
   .auto-preview-block {

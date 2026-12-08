@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+import { HostedThreadMessages } from "./HostedThread";
 import {
   useCallback,
   useEffect,
@@ -5,8 +7,6 @@ import {
   useMemo,
   useRef,
   useState,
-  lazy,
-  Suspense,
   type RefObject,
 } from "react";
 import { isApiError, type Message, type PendingMessage, type Role, type VersionReference, type RoomAuto, type Skill } from "../api/types";
@@ -14,7 +14,7 @@ import { generateClientId } from "../lib/id";
 import { formatErrorMessage } from "../lib/validation";
 import { formatDividerTime, isSameDay } from "../lib/time";
 import type { UndoAutoResult } from "../state/useRoom";
-import type { ConfirmationMeta } from "../looseleaf/useConfirmations";
+import type { ConfirmationMeta } from "../state/useConfirmations";
 import { AiMessageBlock } from "./AiMessageBlock";
 import { AutoSummaryEventCard, deriveAutoChatState, extractAutoMessageMeta } from "./AutoChatWidgets";
 import { ImageLightbox } from "./ImageLightbox";
@@ -23,9 +23,10 @@ import type { AttachmentLike } from "./MessageAttachments";
 import { PendingMessageRow, UserMessageRow, type OpenImageHandler } from "./MessageBubble";
 import { ReplyBranchPicker, type ModelReplyAction } from "./ModelReplyControls";
 
-const HostedThreadProjection = lazy(() => import("./HostedThreadProjection").then(module => ({ default: module.HostedThreadProjection })));
+
 
 type TimelineProps = {
+  artifacts?: { cards: ReadonlyMap<string, { content: ReactNode; direct: boolean }>; status: ReactNode };
   roomId: string;
   ownerId: string;
   myUserId: string;
@@ -42,7 +43,6 @@ type TimelineProps = {
   onLoadOlder: () => Promise<boolean>;
   onRetryPending: (clientId: string) => void;
   onRetryAi: (messageId: string) => Promise<void>;
-  onSend?: (text: string) => Promise<void>;
   onStopAi?: (messageId: string) => Promise<void>;
   onApproveAi?: (messageId: string) => Promise<void>;
   onOpenInvites?: () => void;
@@ -142,6 +142,7 @@ function QuestionActions({ message, head, edit, select }: {
 }
 
 export function Timeline({
+  artifacts,
   roomId,
   ownerId,
   myUserId,
@@ -158,7 +159,6 @@ export function Timeline({
   onLoadOlder,
   onRetryPending,
   onRetryAi,
-  onSend,
   onStopAi,
   onApproveAi,
   onOpenInvites,
@@ -380,6 +380,7 @@ export function Timeline({
         ) : msg.kind === "ai" ? (
           <AiMessageBlock
             message={msg}
+            artifact={artifacts?.cards.get(msg.id)}
             skills={skills}
             canRetry={myRole !== "viewer" && (myRole === "owner" || msg.author?.id === myUserId)}
             canStop={myRole !== "viewer" && (myRole === "owner" || msg.author?.id === myUserId)}
@@ -471,13 +472,8 @@ export function Timeline({
             </div>
           ) : null}
 
-          {privateChat ? <Suspense fallback={<p className="loading-line" role="status">正在打开对话…</p>}><HostedThreadProjection key={roomId} messages={messages}
-            onNew={async text => {
-              if (!onSend) throw new Error("请使用消息输入区发送问题。");
-              await onSend(text);
-            }}
-
-          >{renderMessage}</HostedThreadProjection></Suspense> : messages.map((message, index) => renderMessage(message, index))}
+          {privateChat ? <HostedThreadMessages messages={messages}>{renderMessage}</HostedThreadMessages>
+            : messages.map((message, index) => renderMessage(message, index))}
 
           {pendingMessages.map((pending) => (
             <PendingMessageRow
@@ -488,7 +484,11 @@ export function Timeline({
             />
           ))}
 
-          {showEmptyRoomHint ? (
+          {artifacts && [...artifacts.cards].filter(([id]) => !messages.some(message => message.id === id))
+            .map(([id, artifact]) => <div key={id}>{artifact.content}</div>)}
+          {artifacts?.status}
+
+          {showEmptyRoomHint && !artifacts?.cards.size ? (
             <div className="empty-room">
               <p className="empty-room__line">{privateChat ? "从一个问题开始，也可以贴上想一起完善的想法。" : "房间建好了，还没有人说话。"}</p>
               {privateChat && <p className="empty-room__line">这里的对话仅自己可见；需要共创时，进入共享房间并 @CoCraft AI。</p>}

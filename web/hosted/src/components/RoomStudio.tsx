@@ -21,7 +21,6 @@ import {
 } from "../lib/markdownBlocks";
 import { formatAiTime } from "../lib/time";
 import { formatErrorMessage } from "../lib/validation";
-import { Stamp } from "../looseleaf/Stamp";
 import type { AutoDoneSignal, AutoNoticeState, UndoAutoResult } from "../state/useRoom";
 import {
   AutoDiffBlocks,
@@ -505,9 +504,9 @@ export function RoomStudio({
                     <div className="stage-sheet__top">
                       <div className="stage-sheet__meta">
                         {activeWork.adopted ? (
-                          <Stamp tone="green" seed={activeWork.id} className="studio-work__stamp">
+                          <span className="status-label status-label--success studio-work__stamp">
                             当前采用
-                          </Stamp>
+                          </span>
                         ) : (
                           <span className="studio-work-status">待采用</span>
                         )}
@@ -515,12 +514,12 @@ export function RoomStudio({
                           <>
                             <span className="stage-sheet__origin">CoCraft AI 总结</span>
                             {formatWorkTime(activeWork) && (
-                              <span className="ll-num">{formatWorkTime(activeWork)}</span>
+                              <span className="tabular">{formatWorkTime(activeWork)}</span>
                             )}
                           </>
                         ) : activeWork.adopted && activeWork.adoptedBy ? (
                           <>
-                            <span className="ll-num">
+                            <span className="tabular">
                               {activeWork.adoptedBy} 采用
                               {activeWork.adoptedAt ? ` · ${formatAiTime(activeWork.adoptedAt)}` : ""}
                             </span>
@@ -529,7 +528,7 @@ export function RoomStudio({
                             )}
                           </>
                         ) : (
-                          <span className="ll-num">
+                          <span className="tabular">
                             {activeWork.author}
                             {formatWorkTime(activeWork) ? ` · ${formatWorkTime(activeWork)}` : ""}
                           </span>
@@ -622,7 +621,7 @@ export function RoomStudio({
                               <span className="stage-pending-card__tag">
                                 {isSameRoot ? "新改版 · 待采用" : "待采用"}
                               </span>
-                              <span className="ll-num">
+                              <span className="tabular">
                                 {isAutoOrigin(item) ? "CoCraft AI 总结" : item.author}
                                 {item.createdAt ? ` · ${formatAiTime(item.createdAt)}` : ""}
                               </span>

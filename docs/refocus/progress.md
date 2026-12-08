@@ -58,11 +58,51 @@ node scripts/validate-m1-chat-ui.mjs /tmp/cocraft-m5r-hosted
 
 未覆盖：impeccable 引擎缺少本地安装且默认目录不可写，未获得 detector 结果。已用源码与真实 Chrome 截图完成基线审计。真机触屏、Safari/微信 WebView、目标主题、Phase C 对照、真人、当前真实供应商、费用和生产均待独立验收。原 G5 未关闭，Room Gate 同样独立。回退本批只涉及仓库文档和截图，无数据恢复步骤。
 
+## Phase B · M5R-05～08
+
+基线 `main / af9d04ca0b4734600c69e6df34b81c651c9c0bf2`，实施在 `feat/m5r-visual-foundation`。用户已确认开始 Phase B。本批保留现有页面路径和执行方式，先统一浏览器中可见的语义颜色、控件和主题。后续阶段处理 Agent 交互和共创路径。
+
+| 编号 | 状态 | 交付与边界 |
+| --- | --- | --- |
+| M5R-05 | PASS | 两个入口复用 `web/shared/theme.css`、`theme.ts` 和原生 `ThemeSelect`。默认跟随系统，可固定浅色/深色，刷新保留，系统改变时正确跟随。使用系统中文字体与本机存储，支持已验证的 Safari 16.4 CSS 构建目标。 |
+| M5R-06 | PASS | 共用按钮、字段、焦点与状态颜色，复用原生 dialog、收纳导航和头像。键盘、焦点返回及合成触控验证通过。保留角色、审批、错误和重试的现有命令。 |
+| M5R-07 | PASS | Hosted 宿主移除 Looseleaf 章面、贴图、字体和生成链，标记仍表达确认与采用事实。Room Lab 使用现有独立入口并迁至主题令牌。用户网页仍在原隔离 iframe 中按作品自己的样式呈现。 |
+| M5R-08 | PASS | 仅在两张已授权站内图片上提供 Bencho 叠图，默认并排，加载失败自动返回。随构建分发 MIT 许可，无新增依赖。Byunie 许可和源码待确认，其余候选延后。详见 [组件清单](component-inventory.md)。 |
+
+### 验收结果
+
+- `pnpm build`、`pnpm check:harness`、`node --test scripts/test-room-lab.mjs` 和外层 `make audit` 通过。服务端回归 **585/585**。两个 Web 构建及服务端包完成，保留既有大分包提示。
+- Hosted 整合浏览器命令同 Phase A，**98 项 / 97 张截图**。关闭态 **14 项 / 14 张截图**，`node scripts/validate-m5-images-ui.mjs /tmp/cocraft-m5r-b-verified-images` **9 项 / 7 张截图**。叠图覆盖固定版本的授权读取、键盘、模拟触控和媒体缺失回退。
+- 普通 Web 两个 Local 聊天开关通过浏览器冒烟，发送、流式回复、变更主题和刷新会话成功。测试使用本机模拟网关，在 1440px 与 390px 各有证据。
+- 两种主题各检查 21 组设计令牌对比度。普通文本最低浅色 **4.99:1**、深色 **6.65:1**，输入边界最低浅色 **3.33:1**、深色 **4.05:1**。360/390/768/1024/1440px 检查深色房间页面无横向溢出。静态 Impeccable 检测收尾无警告。Chrome 输出包含窄屏、双倍文字、失败、审批和预览证据。
+- Hosted 主 CSS 从 **467.23 kB** 减至 **138.49 kB**，gzip 从 **94.67 kB** 减至 **24.70 kB**。构建资产中无 Looseleaf 字体、SVG 或 PNG，包含 Bencho 的许可证。依赖清单、锁文件、服务端、API、持久数据和部署配置保持原样。
+
+关键截图（本机 MOCK）：[Hosted 浅色设置 1440](screenshots/phase-b/hosted-light-settings-1440.png) · [Hosted 深色房间 1440](screenshots/phase-b/hosted-dark-room-1440.png) · [Hosted 深色房间 390](screenshots/phase-b/hosted-dark-room-390.png) · [图片叠图与触控 320](screenshots/phase-b/image-compare-320.png) · [普通 Web 浅色 1440](screenshots/phase-b/local-light-1440.png) · [普通 Web 深色 390](screenshots/phase-b/local-dark-390.png)。
+
+本批回退只需回退 Web 样式、主题 UI 和叠图组件，站点数据、用户作品和运行接口无需迁移。若需要恢复默认主题，可在设置里选「跟随系统」。Safari、实体触屏、微信 WebView、真人试用、真实模型和生产发布仍按后续验收执行，当前 Gate B 使用隔离 Chrome 证据。进入 C 前按 [运行时决策](runtime-decision.md) 验证单条链路。
+
+## Phase C · M5R-09～13
+
+在本地分支 `feat/m5r-visual-foundation` 完成 Agent 前端适配与附件入口收拢。UI 变更沿用现有命令、数据表、模型网关和配置开关。
+
+| 任务 | 状态 | 验收 |
+| --- | --- | --- |
+| M5R-09 | PASS | 以相同的 Hosted Chrome fixture 对照 Phase B 与 Phase C，保留 ExternalStoreRuntime，扩展到 Composer 草稿。普通 Web 保留 AI SDK adapter。适配路径、数据流与回退见 [决议](runtime-decision.md#phase-c-决议)。 |
+| M5R-10 | PASS | Hosted 两个私人入口共享同一 Thread 与 Composer，普通 Web 移除独立图片页签。创作、普通图片上传与参考图上传使用附件入口，沿用确认成功、重试和权限语义。普通 Web 的图片用作生图参考。 |
+| M5R-11 | PASS | 现有 Run 状态支持审批、补充信息、取消和重试。直接生图状态回到原回复，文字工具的审批继续走现有卡片。同一审批离开对话后返回可继续，其他线程看不到它。 |
+| M5R-12 | PASS | Hosted 对话通过同一成果渲染契约展示真实持久化的图片、网页和 Markdown。浏览器检查 HTML 沙箱与 CSP、Markdown 表格和未知代码安全回退、图片加载错误及重载。房间分享显式产生候选。 |
+| M5R-13 | PASS | 保留 Room 和 Run 的独立事件序列。浏览器与服务端共同覆盖重连、页面重载、原线程恢复、并发、取消、过期审批、授权撤销与隔离。 |
+
+### 验收结果
+
+- `pnpm test` 服务端 **585/585**，`pnpm build`、`pnpm check:harness`、Room Lab、`git diff --check` 与外层 `make audit` 通过。
+- Hosted Chrome 主链路 **99** 项，旧链路 **14** 项，图片专项 **11** 项。桌面与 390px、320px 实测，图片专项包含 320px 双倍字号。普通 Web 两个 Local 聊天开关在 Chrome 实测发送、流式文字、上传作参考、编辑图片和刷新恢复。
+- 样例截图均使用隔离本机模拟服务。[桌面共用输入与生图](screenshots/phase-c/workbench-image-composer-1440.png) · [390px 个人 Agent 图片回复](screenshots/phase-c/personal-image-reply-390.png) · [320px 房间工作区图片回复](screenshots/phase-c/workbench-image-reply-320.png)
+- Gate C 通过本机技术验收。真实网关、实体移动设备、真人试用和发布按后续阶段验收。Phase B 和 C 当前保留在本地工作区，GitHub 已合并到 Phase A。
+
 ## 后续批次
 
 | 阶段 | 编号 | 状态 | 进入条件 |
 | --- | --- | --- | --- |
-| B 视觉基础 | M5R-05～08 | NOT_STARTED | 所有者确认 Phase A，先跑语义令牌、原生 primitive 和双入口主题。 |
-| C Agent UI | M5R-09～13 | NOT_STARTED | Gate B，按现有适配路径完成同场景验证。 |
 | D 共创路径 | M5R-14～20 | NOT_STARTED | Gate C，按 [迁移顺序](audit.md#可回退的迁移顺序) 完成并验证。 |
 | E 产品与发布 | M5R-21～26 | NOT_STARTED | Gate D，真人和真实网关分别具备条件。 |

@@ -1,13 +1,13 @@
 # M5R 外部组件与宿主样式清单
 
-审计于 2026-12-08，基线 `0d5cbfc`。本批只读取源码、许可和现有锁文件，下面的候选均未引入。维护负责人按库注明，CoCraft 接入由对应实施批次负责。Vite 产品当前以客户端渲染为主，SSR 栏反映源码限制，未运行候选组件的 SSR 或集成构建。
+Phase A 审计于 2026-12-08，基线 `0d5cbfc`。当时只读取源码、许可和现有锁文件。Phase B 的实际取舍见下方。维护负责人按库注明，CoCraft 接入由对应实施批次负责。Vite 产品当前以客户端渲染为主，SSR 栏反映源码限制，未运行候选组件的 SSR 或集成构建。
 
 ## 已锁定或已有的组件
 
 | 来源、版本和许可 | 实际路径和依赖 | 使用与兼容判断 | 下一批改动与验证 |
 | --- | --- | --- | --- |
 | [assistant-ui 官方仓库](https://github.com/assistant-ui/assistant-ui) · AgentbaseAI · MIT · `@assistant-ui/react@0.15.32`、`@assistant-ui/ai-sdk@0.0.16` | 锁文件现有依赖。Hosted 的 `components/HostedThreadProjection.tsx`、普通 Web 的 `src/Conversation.tsx`。React 19.3.0；AI SDK 适配 peer 为 `ai ^7.0.101`，项目锁 `7.0.163` | 两个 Vite 入口均已构建。官方 API 示例随版本变化，通过本地类型决定可用 hook、回调和 primitive。候选 composer、viewport、parts 复用无需换 UI 框架。保持现有纯客户端接入 | M5R-09～13 先按 [运行时审计](runtime-decision.md) 验证。业务审批/附件/分支继续走 CoCraft。 |
-| [Looseleaf](https://github.com/kevintngo/looseleaf/tree/4bdb647) · Kevin T. Ngo / contributors · MIT | [本地来源和许可证](../../web/hosted/looseleaf/README.md)。源码副本只供 Node 生成素材，运行期是 SVG/PNG/CSS 和 Kevin Sans 字体。 | 老浅色宿主的真实依赖。新主题不能单靠换变量清除烘焙的颜色和墨线。 | 分批下线见下表。仍分发素材时保留 MIT 许可，旧截图和历史版本保留。 |
+| [Looseleaf](https://github.com/kevintngo/looseleaf/tree/4bdb647) · Kevin T. Ngo / contributors · MIT | [基线版本的来源和许可证](https://github.com/Smart-Power99/CoCraft/tree/af9d04ca0b4734600c69e6df34b81c651c9c0bf2/web/hosted/looseleaf)。源码副本只供 Node 生成素材，运行期是 SVG/PNG/CSS 和 Kevin Sans 字体。 | 老浅色宿主的真实依赖。新主题不能单靠换变量清除烘焙的颜色和墨线。 | 分批下线见下表。仍分发素材时保留 MIT 许可，旧截图和历史版本保留。 |
 | [shadcn/ui](https://github.com/shadcn-ui/ui) · shadcn/ui contributors · MIT · 未选定组件提交 | 源码型 registry。仓库现有原生 `RoomDialog`、表单和焦点处理，未发现 Tailwind 或 shadcn registry 配置。 | 先复用原生 dialog、按钮、菜单和现有可访问交互。上游示例的 Tailwind、Radix 或 Base UI 依赖按具体项目选择核对，SSR 视 primitive 而定。 | 只有现成 primitive 缺口有明确复用收益才选具体文件，锁提交、记录许可证和 CSS 适配，不运行整站初始化。 |
 
 ## Bencho 与 Byunie
@@ -39,3 +39,10 @@ Bencho 以 Lorenzo Cabra 的公开仓库提交 [2702ce8](https://github.com/cabr
 | `web/hosted/src/room-lab/room.css`、`docs/design/ui/` | 独立原型样式、历史设计资料 | 原型单独验证，保留历史证据。Arch/验收文档中的旧素材路径不当作生产运行依赖。 |
 
 Phase B 起用 `rg -n 'looseleaf|--ll-|ll-stamp|KevinSans' web scripts`、两套 Vite 构建和 dist 资产清单联查。对照本批 Hosted 主 CSS 467.23 kB（gzip 94.67 kB）与 Legacy 普通 Web CSS 7.06 kB（gzip 2.36 kB），度量后续变化。包体数字来自打包输出，未进行运行时性能基准。
+
+
+## Phase B 实际取舍
+
+- 引入 Bencho Image Compare 的同框分层、裁切和分隔线，用原生 range 替代弹性曲线、惯性和自定义指针循环。组件在 `WorkVersionComparison` 的两份同源授权图片之间按需打开。默认使用原并排比较，加载失败自动回退。外链媒体仍保留既有点击加载行为，不会作为叠图的自动请求。客户端不缩放改变图像比例，两图各按原比例适配同一框，仍可切回并排查看各自细节。React/Vite 两套构建通过，无新增运行依赖或 Tailwind。来源固定到本页记录的 Bencho 提交，分发包含 [完整 MIT 许可证](../../web/hosted/public/licenses/bencho-image-compare.txt)。
+- Byunie 在 Phase A 无法核对源码和许可，本批无引入。其余 Bencho 候选对当前阶段没有需要新增的行为，继续用现有成员、版本和进度组件。
+- Hosted 宿主移除 Looseleaf 字体、纹理、生成代码与状态章，替换公共样式中的贴图、摆动和手绘外框。原确认视图仍读取既有确认 API，`useConfirmations` 已移到状态目录。Room Lab 继续独立运行并共用主题，历史方案仍可从基线追溯。

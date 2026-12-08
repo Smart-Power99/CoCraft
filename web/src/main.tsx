@@ -1,3 +1,5 @@
+import "../shared/theme";
+import "../shared/theme.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { api, errorText, type SavedThread, type Settings, type Skill, type Thread } from "./api";
@@ -61,12 +63,15 @@ function App() {
   }
   const title = threads.find(item => item.id === active?.id)?.title || active?.title || "新对话";
   const navigation = <>
-    <div className="brand"><span className="brand-mark" aria-hidden="true">C</span>CoCraft</div>
+    <div className="brand"><svg className="brand-mark" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="m12 2 9 5v10l-9 5-9-5V7l9-5ZM3 7l9 5 9-5m-9 5v10" />
+      </svg>CoCraft</div>
     <button className="new-thread" disabled={loading || running} onClick={() => void select()}><span aria-hidden="true">＋</span> 新对话</button>
     <h2 className="sidebar-heading">最近对话</h2>
     <nav aria-label="最近对话">{threads.map(item => <button key={item.id} className="history" aria-current={active?.id === item.id ? "page" : undefined}
       title={item.title} disabled={loading || running} onClick={() => void select(item.id)}>{item.title}</button>)}</nav>
-    <button className="settings-button" disabled={!settings} onClick={() => { setDrawer(false); setEditing(true); }}>模型设置</button>
+    <button className="settings-button" disabled={!settings} onClick={() => { setDrawer(false); setEditing(true); }}>设置</button>
   </>;
   return <div className="app">
     <aside className="sidebar">{navigation}</aside>

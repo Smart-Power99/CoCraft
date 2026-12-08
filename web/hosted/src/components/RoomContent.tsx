@@ -343,7 +343,7 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
             <span className="work-dialog-meta__badge work-dialog-meta__badge--auto">AI 总结</span>
           ) : workNow.aiAssisted && <span className="work-dialog-meta__badge work-dialog-meta__badge--auto">AI 协助</span>}
           {workNow.author ? <span>{workNow.author}</span> : null}
-          {workNow.createdAt ? <span className="ll-num">{formatDividerTime(workNow.createdAt)}</span> : null}
+          {workNow.createdAt ? <span className="tabular">{formatDividerTime(workNow.createdAt)}</span> : null}
           {(!workNow.adopted || isFavorite) && <button type="button" className="btn-link btn-link--compact"
             onClick={() => saveFavorite(workNow.id, !isFavorite)}>{isFavorite ? "取消收藏" : "收藏候选"}</button>}
         </div>
@@ -390,9 +390,9 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
                       aria-pressed={isCurrent}
                       onClick={() => switchSurface({ view: "work", id: ver.id })}
                     >
-                      <span className="ll-num">v{versionNumber}</span>
+                      <span className="tabular">v{versionNumber}</span>
                       <span>{labelAuthor}</span>
-                      {timeText ? <span className="ll-num">{timeText}</span> : null}
+                      {timeText ? <span className="tabular">{timeText}</span> : null}
                       {ver.adopted ? <span className="work-version-btn__adopted">采用</span> : null}
                       {favorites.includes(ver.id) ? <span className="work-version-btn__favorite">已收藏</span> : null}
                     </button>

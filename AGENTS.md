@@ -4,7 +4,7 @@
 
 CoCraft 让人们像玩《我的世界》一样，用对话一起建造。造物间以共同作品和公共交流为主，个人创作和房间私人创作按需进入。先让用户完成表达想法、生成作品、明确分享、反馈、按选定版本接续的闭环。
 
-当前按 [M5R 产品与工程规范](docs/refocus/CoCraft_Product_Refocus_M5R.md) 和 [进度表](docs/refocus/progress.md) 执行。暂停新增 M6 及后续功能，保护现有提交和工作区改动。Phase A 只交付审计、基线及项目规范，Phase B 在所有者确认后开始。原开发清单编号、M5-43、G5 和 Room 独立验收继续有效。
+当前按 [M5R 产品与工程规范](docs/refocus/CoCraft_Product_Refocus_M5R.md) 和 [进度表](docs/refocus/progress.md) 执行。暂停新增 M6 及后续功能，保护现有提交和工作区改动。Phase A 已合入主干，Phase B 和 C 已完成本机技术验收。后续从 Phase D 开始，按阶段验收结果推进。原开发清单编号、M5-43、G5 和 Room 独立验收继续有效。
 
 ## 产品与工程
 

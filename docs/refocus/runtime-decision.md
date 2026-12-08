@@ -33,3 +33,18 @@ Hosted 已在用 `ExternalStoreRuntime`。继续用它桥接服务端消息，�
 2. 对照基准为文字/工具顺序和终态、断线快照与增量、附件失败重试、停止确认、审批/输入及过期、固定基线、多线程独立、离页恢复和服务端请求数。标记两种现有入口已经验证的能力，区分只有 Hosted 支持的业务。
 3. 无架构收益时保留现有 Hosted ExternalStoreRuntime，按 Thread/Composer 纵向迁移。重点是让 UI primitive 复用现有 command 和 projector，同时移除迁移过的自定义通用输入。能力受限时保留当下能跑的最小按钮或渲染实现并记录。现阶段没有 AG-UI 互操作需求，未添加依赖或 transport。
 4. 每批提交可独立回退 UI 注册与调用方。先在隔离库恢复开关 0/1 再考虑发布。保持 API、存量消息、Run 和作品文件可读取；迁移后以失败、已停止和待确认分别验收，避免用重复请求作恢复。
+
+
+## Phase C 决议
+
+Hosted 私人工作区和个人对话共用按需加载的 [HostedThreadRuntime](../../web/hosted/src/components/HostedThread.tsx)。两处在同一 Provider 内使用 `ThreadPrimitive.Messages` 和 `ComposerPrimitive.Input`。会话 ID 同时划定 Runtime、服务端历史和草稿的生命周期。公共 Timeline 继续直接读取成员消息。
+
+实际对照沿用 Phase B 的 Hosted Chrome fixture 和同一套本机 HTTP/SSE、模拟网关与临时 SQLite。原入口让 ExternalStoreRuntime 只读消息，再用独立文本输入发送。Phase C 让同一 Runtime 持有 Agent 草稿并渲染真实消息。两条路径均验证按键、流式输出、失败重试、刷新、取消和审批。扩展后的 Provider 复用输入原语，文字、聊天附件与图片参考在界面上共用一个入口。旧的图片表单及独立页签已移除。普通 Web 的 AI SDK adapter 也经过同功能浏览器验收。它消费 `/api/chat` 的 UIMessage 流，Hosted 消费已授权的 Room/Run SSE。把 AI SDK transport 引入 Hosted 需要额外转换历史、分支、批准和游标，当前两个入口继续各用原传输。
+
+- 文本与普通附件仍通过 `useRoom.sendMessage`，复用待发记录、附件上传进度、幂等 ID、失败恢复和引用校验。Hosted 输入使用 assistant-ui 草稿，快捷键与 IME 处理沿用已有逻辑，业务提交走现有命令入口。SDK 自带发送和取消没有绑定到第二套传输。
+- 图片走现有私有 Run 命令。选择器把普通聊天文件交给 `attachmentIds`，把当前生图参考交给 `referenceIds`。随对话展示图片 Run 卡和结果，直接生图使用其自己的取消／重试状态。自然语言调用工具时，审批、表单续步和外部待确认继续使用真实 Run 卡。个人对话只展示私人图片，房间工作区通过现有发布命令明确分享为候选。
+- [ArtifactRenderer](../../web/hosted/src/components/WorkPreview.tsx) 统一授权图片、隔离 HTML 和 Markdown。会话中图片按真实 AI 消息 ID 关联，分支或分页内暂无该消息时仍可查看。HTML 按现有沙箱与 CSP 渲染，未完成内容保留为安全源码。Markdown 保持表格和代码，未知组件以正文或源码显示。
+- 普通 Web 继续使用 `useAISDKRuntime` 及现有私有图片接口。普通消息服务只接收文本，附件入口可把图片作为生图参考。两种 Local 聊天开关均以实际流式文字、图片编辑及重载验证。
+- 回退可还原前端 Provider、Composer 和结果展示。保留相同 session、历史记录、文件、API 和开关，可直接打开已验证的旧前端。Hosted 公开入口仍按需加载 assistant-ui 分包。
+
+实测证据和范围见 [Phase C 进度](progress.md#phase-c--m5r-0913)。报告中的浏览器和服务端使用隔离本机模拟网关。真实供应商、账单和现场试用仍按 Phase E 验证。

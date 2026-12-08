@@ -8,6 +8,9 @@ import {
   type ChangeEvent,
   type ClipboardEvent,
   type DragEvent,
+  type SetStateAction,
+  type ComponentPropsWithRef,
+  type ComponentType,
   type KeyboardEvent,
 } from "react";
 import { api } from "../api/client";
@@ -35,6 +38,8 @@ import { navigate } from "../lib/router";
 import { aiMention as mention, formatErrorMessage } from "../lib/validation";
 import type { SendResult } from "../state/useRoom";
 import { useApp } from "../state/AppContext";
+import { AgentComposer } from "./HostedThread";
+import type { ImageCreation } from "./ImageCreation";
 import { RunWaitCard } from "./RunWaitCard";
 import { RunToolProgress } from "./RunToolProgress";
 
@@ -54,7 +59,7 @@ function revokeBlobUrl(url: string | undefined) {
   }
 }
 
-type ComposerProps = {
+export type ComposerProps = {
   me: Me;
   role: Role;
   skills: Skill[];
@@ -62,6 +67,7 @@ type ComposerProps = {
   roomId: string;
   privateChat?: boolean;
   modelDialogue?: boolean;
+  image?: ImageCreation;
   placeholder?: string;
   quotedVersion?: VersionReference;
   onClearQuote?: () => void;
@@ -87,7 +93,25 @@ const MAX_LENGTH = 4000;
 const COUNT_THRESHOLD = 3600;
 const partialMention = /(^|[\s\p{P}\p{Script=Han}])@([a-z]*[ \t]*[a-z]*)$/iu;
 
-export function Composer({
+export type ComposerInputProps = Pick<ComponentPropsWithRef<"textarea">,
+  "id" | "ref" | "className" | "rows" | "placeholder" | "onChange" | "onFocus" | "onKeyDown" | "onPaste">;
+
+type Draft = {
+  text: string;
+  setText: (next: SetStateAction<string>) => void;
+  AgentInput?: ComponentType<ComposerInputProps>;
+};
+
+export function Composer(props: ComposerProps) {
+  return props.privateChat ? <AgentComposer {...props} /> : <RoomComposer {...props} />;
+}
+
+function RoomComposer(props: ComposerProps) {
+  const [text, setText] = useState(props.initialText ?? "");
+  return <ComposerContent {...props} text={text} setText={setText} />;
+}
+
+export function ComposerContent({
   me,
   role,
   skills: catalog,
@@ -95,22 +119,30 @@ export function Composer({
   roomId,
   privateChat = false,
   modelDialogue = false,
+  image,
   placeholder,
   quotedVersion,
   onClearQuote,
-  initialText = "",
+  text,
+  setText,
+  AgentInput,
   workReference,
   streamingAiMessages,
   aiConcurrency,
   runApi = false,
-  activeRuns = [],
+  activeRuns: runs = [],
   stoppingIds,
   onStopAi,
   onSend,
   onFocusInput,
-}: ComposerProps) {
+}: ComposerProps & Draft) {
   const inputId = useId();
-  const [text, setText] = useState(initialText);
+  const attachmentMenu = useRef<HTMLDetailsElement>(null);
+  const activeRuns = image ? runs.filter(run => !image.runIds.has(run.runId)) : runs;
+  const imageMode = Boolean(image?.available && image.open);
+  const imageFocusRequest = image?.focusRequest;
+  const draftText = useRef(text);
+  draftText.current = text;
   const [submitError, setSubmitError] = useState<{ text: string; settings: boolean }>();
   const [dismissMention, setDismissMention] = useState(false);
   const [showSkills, setShowSkills] = useState(false);
@@ -275,10 +307,15 @@ export function Composer({
     if (role === "viewer") cancelAndClearAttachments();
   }, [cancelAndClearAttachments, role]);
 
+  function addFiles(files: File[], rejected = 0) {
+    if (imageMode) void image?.upload(files, rejected);
+    else enqueueFiles(files, rejected);
+  }
+
   const handleFileInputChange = (e: ChangeEvent<HTMLInputElement>) => {
     const selected = e.target.files ? Array.from(e.target.files) : [];
     e.target.value = "";
-    if (selected.length > 0) enqueueFiles(selected);
+    if (selected.length > 0) addFiles(selected);
   };
 
   const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -286,7 +323,7 @@ export function Composer({
     const { files, rejectedCount, shouldPreventDefault } = extractClipboardImages(e.clipboardData);
     if (files.length === 0 && rejectedCount === 0) return;
     if (shouldPreventDefault) e.preventDefault();
-    enqueueFiles(files, rejectedCount);
+    addFiles(files, rejectedCount);
   };
 
   const hasDraggedFiles = (data: DataTransfer | null) =>
@@ -352,7 +389,7 @@ export function Composer({
     e.stopPropagation();
     setDragState("idle");
     const { files, rejectedCount } = extractDropImages(e.dataTransfer);
-    if (files.length > 0 || rejectedCount > 0) enqueueFiles(files, rejectedCount);
+    if (files.length > 0 || rejectedCount > 0) addFiles(files, rejectedCount);
   };
 
   const trimmed = text.trim();
@@ -390,23 +427,32 @@ export function Composer({
   const hasUploading = draftAttachments.some(item => item.status === "preparing" || item.status === "uploading");
   const firstUploadError = draftAttachments.find(item => item.status === "error") ?? null;
   const allAttachmentsReady = draftAttachments.every(item => item.status === "uploaded" && item.uploaded !== null);
-  const canSend = (length > 0 || (!automaticMention && canAttach && hasAttachments)) && length <= MAX_LENGTH && !precheck
+  const canSend = imageMode ? length > 0 && length <= MAX_LENGTH && !image?.active && !image?.busy
+    : (length > 0 || (!automaticMention && canAttach && hasAttachments)) && length <= MAX_LENGTH && !precheck
     && !(privateChat && activeStreamingCount > 0 && !runApi) && (!canAttach || allAttachmentsReady)
     && (!mentioned || Boolean(trimmed.replace(mention, "$1").trim()));
-  const showVisionHint = askAi && hasAttachments && !me.model.vision && !precheck;
+  const showVisionHint = !imageMode && askAi && hasAttachments && !me.model.vision && !precheck;
 
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(Math.max(el.scrollHeight, 44), 120)}px`;
-  }, [text]);
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, 44), imageMode ? 82 : 120)}px`;
+  }, [text, imageMode]);
 
   useEffect(() => {
     if (quotedVersion) textareaRef.current?.focus();
   }, [quotedVersion]);
 
+  useEffect(() => {
+    if (imageMode) textareaRef.current?.focus();
+  }, [imageMode, imageFocusRequest]);
+
   async function triggerSend() {
+    if (imageMode) {
+      if (canSend && await image?.submit(trimmed) && draftText.current === text) setText("");
+      return;
+    }
     if (sendingRef.current) return;
     if (!canSend) {
       if (canAttach && hasUploading) setAttachmentNotice("图片还在上传，完成后即可发送。");
@@ -481,25 +527,47 @@ export function Composer({
   const isStoppingPrivate = Boolean(singleStreaming && stoppingIds.has(singleStreaming.id));
   const isStoppingSingle = Boolean(singleStopTarget && stoppingIds.has(singleStopTarget.id));
 
-  const imagePickButton = canAttach && <>
-    <input ref={fileInputRef} type="file" accept="image/*" multiple className="sr-only" tabIndex={-1}
-      aria-hidden="true" onChange={handleFileInputChange} />
-    <button type="button" className="image-pick-btn" disabled={draftAttachments.length >= MAX_ATTACHMENTS}
-      aria-label="选择图片" onClick={() => fileInputRef.current?.click()}>
-      <svg width="16" height="16" viewBox="0 0 18 18" fill="none" aria-hidden="true" focusable="false">
-        <rect x="2.2" y="3.2" width="13.6" height="11.6" rx="2" stroke="currentColor" strokeWidth="1.6" />
-        <circle cx="6.2" cy="7.2" r="1.3" fill="currentColor" />
-        <path d="M3.2 13.4L7.1 9.8L10 12.2L12.1 10.4L14.8 13.4" stroke="currentColor" strokeWidth="1.5"
-          strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-      <span>{hasAttachments ? `图片 ${draftAttachments.length}/${MAX_ATTACHMENTS}` : "图片"}</span>
-    </button>
+  const attachmentIcon = <svg width="16" height="16" viewBox="0 0 24 24" fill="none"
+    stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M12 5v14M5 12h14" />
+  </svg>;
+  const pickDisabled = imageMode ? !image?.canUpload : draftAttachments.length >= MAX_ATTACHMENTS;
+  const uploadLabel = imageMode ? "添加参考图" : "上传图片";
+  const pickFile = () => {
+    if (attachmentMenu.current) attachmentMenu.current.open = false;
+    fileInputRef.current?.click();
+  };
+  const imagePickButton = (canAttach || image?.available) && <>
+    <input ref={fileInputRef} type="file" accept={imageMode ? "image/png,image/jpeg,image/webp" : "image/*"}
+      multiple className="sr-only" tabIndex={-1} aria-hidden="true" onChange={handleFileInputChange} />
+    {image?.available ? <details className="composer-attachment-menu" ref={attachmentMenu}
+      onKeyDown={event => {
+        if (event.key !== "Escape" || !event.currentTarget.open) return;
+        event.currentTarget.open = false;
+        event.currentTarget.querySelector("summary")?.focus();
+      }} onBlur={event => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+      }}>
+      <summary className="image-pick-btn" aria-label="附件">{attachmentIcon}<span>附件</span></summary>
+      <div className="composer-attachment-menu__items">
+        {(imageMode ? image.canUpload || image.references.length > 0 : canAttach) &&
+          <button type="button" disabled={pickDisabled} onClick={pickFile}>{uploadLabel}</button>}
+        <button type="button" onClick={() => {
+          if (attachmentMenu.current) attachmentMenu.current.open = false;
+          image.setOpen(!imageMode);
+          textareaRef.current?.focus();
+        }}>{imageMode ? "返回对话" : "创作图片"}</button>
+      </div>
+    </details> : <button type="button" className="image-pick-btn" disabled={pickDisabled}
+      aria-label="附件" onClick={pickFile}>{attachmentIcon}
+      <span>{hasAttachments ? `附件 ${draftAttachments.length}/${MAX_ATTACHMENTS}` : "附件"}</span>
+    </button>}
   </>;
 
   const tools = privateChat && <div className="composer__toolbar composer__toolbar--model">
-    <button type="button" className="ask-ai-toggle" aria-expanded={showSkills}
-      onClick={() => setShowSkills(value => !value)}>技能</button>
-    {reasoningEfforts.length > 0 && (
+    {!imageMode && <button type="button" className="ask-ai-toggle" aria-expanded={showSkills}
+      onClick={() => setShowSkills(value => !value)}>技能</button>}
+    {!imageMode && reasoningEfforts.length > 0 && (
       <select className="input composer__effort" aria-label="思考强度" value={effort ?? ""}
         onChange={event => {
           const level = event.target.value as ReasoningEffort | "";
@@ -510,9 +578,9 @@ export function Composer({
       </select>
     )}
     {imagePickButton}
-    {hasUploading ? <span className="composer__toolbar-note">图片上传中…</span> : null}
+    {!imageMode && hasUploading ? <span className="composer__toolbar-note">图片上传中…</span> : null}
   </div>;
-  const skillPicker = privateChat && showSkills && <div className="skill-area">
+  const skillPicker = privateChat && !imageMode && showSkills && <div className="skill-area">
     <div className="skill-strip" role="group" aria-label="选择技能">
       {[{ slug: "none", name: "不使用" }, { slug: "auto", name: "自动" }, ...skills].map(item => (
         <button key={item.slug} type="button" className={`skill-chip${skill === item.slug ? " is-active" : ""}`}
@@ -523,24 +591,27 @@ export function Composer({
     </div>
     {selectedDescription && <p className="skill-desc">{selectedDescription}</p>}
   </div>;
+  const inputProps = {
+    id: inputId,
+    ref: textareaRef,
+    className: "composer__textarea",
+    rows: 1,
+    placeholder: imageMode ? "描述想生成或修改的图片…" :
+      placeholder ?? (privateChat ? "发消息" : isDesktop ? "发消息，或 @CoCraft AI…" : "发消息或 @ 点名"),
+    onChange: (event: ChangeEvent<HTMLTextAreaElement>) => {
+      if (!AgentInput) setText(event.target.value);
+      if (imageMode) image?.change();
+      setDismissMention(false);
+      if (submitError) setSubmitError(undefined);
+    },
+    onFocus: onFocusInput,
+    onKeyDown: handleKeyDown,
+    onPaste: canAttach || imageMode ? handlePaste : undefined,
+  };
   const input = <>
-    <label className="sr-only" htmlFor={inputId}>输入消息</label>
-    <textarea
-      id={inputId}
-      ref={textareaRef}
-      className="composer__textarea"
-      rows={1}
-      value={text}
-      placeholder={placeholder ?? (privateChat ? "发消息" : isDesktop ? "发消息，或 @CoCraft AI…" : "发消息或 @ 点名")}
-      onChange={event => {
-        setText(event.target.value);
-        setDismissMention(false);
-        if (submitError) setSubmitError(undefined);
-      }}
-      onFocus={onFocusInput}
-      onKeyDown={handleKeyDown}
-      onPaste={canAttach ? handlePaste : undefined}
-    />
+    <label className="sr-only" htmlFor={inputId}>{imageMode ? "图片描述" : "输入消息"}</label>
+    {AgentInput ? <AgentInput {...inputProps} />
+      : <textarea {...inputProps} value={text} />}
   </>;
   const attachmentStrip = canAttach && hasAttachments ? (
     <div className="composer-attachments" aria-label="待发送图片">
@@ -585,7 +656,7 @@ export function Composer({
         {length} / {MAX_LENGTH}
       </span>
     )}
-    {privateChat && singleStreaming && canStopPrivate && (!runApi || !canSend) ? (
+    {privateChat && !imageMode && singleStreaming && canStopPrivate && (!runApi || !canSend) ? (
       <button type="button" className="btn btn--danger-outline btn--compact personal-run__stop"
         aria-label={isStoppingPrivate ? "正在停止" : "停止生成"}
         title={modelDialogue ? (isStoppingPrivate ? "正在停止" : "停止生成") : undefined}
@@ -596,14 +667,14 @@ export function Composer({
         <span className={modelDialogue ? "sr-only" : undefined}>{isStoppingPrivate ? "停止中…" : "停止"}</span>
       </button>
     ) : (
-      <button type="button" className={`composer__send${askAi ? " is-ai" : ""}`}
-        title={modelDialogue ? "发送消息" : undefined}
+      <button type="button" className={`composer__send${askAi ? " is-ai" : ""}${imageMode ? " composer__send--image" : ""}`}
+        title={imageMode ? "生成图片" : modelDialogue ? "发送消息" : undefined}
         disabled={!canSend} onClick={() => void triggerSend()}>
-        {modelDialogue && <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        {modelDialogue && !imageMode && <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
           strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M12 19V5m-6 6 6-6 6 6" />
         </svg>}
-        <span className={modelDialogue ? "sr-only" : undefined}>发送</span>
+        <span className={modelDialogue && !imageMode ? "sr-only" : undefined}>{imageMode ? image?.busy ? "处理中…" : image?.references.length ? "修改图片" : "生成图片" : "发送"}</span>
       </button>
     )}
   </div>;
@@ -624,7 +695,9 @@ export function Composer({
           <ul>
             {activeRuns.map((run, index) => {
               const queued = run.status === "QUEUED" || run.status === "CREATED";
-              const label = queued ? "排队中" : run.status === "SUSPENDED" ? "等待恢复"
+              const label = queued ? "排队中" : run.status === "SUSPENDED" ?
+                  run.waitReason === "approval" ? "等待确认" : run.waitReason === "input" ? "等待补充"
+                    : run.waitReason === "external" ? "等待外部结果" : "等待恢复"
                 : run.status === "CANCELLING" ? "正在停止" : "正在生成";
               const stopping = stoppingIds.has(run.aiMessageId) || run.status === "CANCELLING";
               return <li key={run.runId}><div className="run-tasks__row">
@@ -663,10 +736,10 @@ export function Composer({
         <div className="viewer-bar" role="note">你是只读成员，可以查看讨论，不能发言。</div>
       ) : (
         <div className={`composer${dragState !== "idle" ? " is-dragging" : ""}${dragState === "invalid" ? " is-dragging-invalid" : ""}`}
-          onDragEnter={canAttach ? handleDragEnter : undefined}
-          onDragOver={canAttach ? handleDragOver : undefined}
-          onDragLeave={canAttach ? handleDragLeave : undefined}
-          onDrop={canAttach ? handleDrop : undefined}>
+          onDragEnter={canAttach || imageMode ? handleDragEnter : undefined}
+          onDragOver={canAttach || imageMode ? handleDragOver : undefined}
+          onDragLeave={canAttach || imageMode ? handleDragLeave : undefined}
+          onDrop={canAttach || imageMode ? handleDrop : undefined}>
           <div className="composer__inner">
             {dragState !== "idle" ? (
               <div className={`composer-drop-hint${dragState === "invalid" ? " is-invalid" : ""}`} aria-hidden="true">
@@ -680,7 +753,17 @@ export function Composer({
                 onClick={workReference.onRemove}>移除引用</button>}
             </div>}
             {!privateChat && workReference && imagePickButton}
-            {attachmentStrip}
+            {imageMode ? <>
+              <div className="composer__notice">
+                <span>创作图片</span>
+                <button type="button" className="btn-link btn-link--compact" onClick={() => {
+                  image?.setOpen(false);
+                  textareaRef.current?.focus();
+                }}>返回对话</button>
+              </div>
+              {image?.options}
+              {image?.feedback}
+            </> : attachmentStrip}
             {suggestMention && <div className="composer__mention">
               <button type="button" className="btn btn--secondary btn--compact"
                 onMouseDown={event => event.preventDefault()} onClick={insertMention}>@CoCraft AI</button>
@@ -695,16 +778,16 @@ export function Composer({
                 <button type="button" className="btn-link btn-link--compact" onClick={() => navigate("/settings?section=models")}>去设置</button>
               ) : null}
             </div>}
-            {attachmentNotice && <div className="composer__notice composer__notice--warn" role="status">
+            {!imageMode && attachmentNotice && <div className="composer__notice composer__notice--warn" role="status">
               <span>{attachmentNotice}</span>
             </div>}
-            {precheck && <div className="composer__notice composer__notice--warn" role="status">
+            {!imageMode && precheck && <div className="composer__notice composer__notice--warn" role="status">
               <span>{precheck}</span>
               {privateChat && userGatewayAllowed && activeStreamingCount === 0 && (
                 <button type="button" className="btn-link btn-link--compact" onClick={() => navigate("/settings?section=models")}>去设置</button>
               )}
             </div>}
-            {submitError && <div className="composer__notice composer__notice--danger" role="alert">
+            {!imageMode && submitError && <div className="composer__notice composer__notice--danger" role="alert">
               <span>{submitError.text}</span>
               {submitError.settings && (
                 <button type="button" className="btn-link btn-link--compact" onClick={() => navigate("/settings?section=models")}>去设置</button>
