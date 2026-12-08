@@ -28,6 +28,8 @@ CoCraft 首版通过手机和桌面浏览器使用。打开链接即可加入，
 
 ## 开发进度
 
+当前进入 **M5R Product Refocus**。暂停 M6 及后续新增功能。第一批从 [Phase A 审计](docs/refocus/audit.md) 和 [实施进度](docs/refocus/progress.md) 开始。产品原则和九张界面参考见 [M5R 产品与工程规范](docs/refocus/CoCraft_Product_Refocus_M5R.md)。原 M5、G5 和 Room 记录按各自验收时点阅读。
+
 2026-12-03 完成 M2-23～26，G2 六项通过。公开 Room 快照与独立游标支持断线补读，两位成员恢复一致的 Run、贡献与采用版。484/484 回归通过。 [最终验收](docs/validation/m2-final-gate.md) · [房间接续契约](docs/architecture/shared-room-recovery.md)
 
 2026-12-03 完成 M2-15～22。Hosted 私人对话和工作区支持刷新接续、排队取消与活动任务列表，个人问题和回复可以切换历史分支。479/479 回归通过。公共 Room 快照和双客户端接续留在 M2-23～26。[验收](docs/validation/m2-stream-history.md) · [流与历史契约](docs/architecture/run-stream-and-history.md)
