@@ -506,7 +506,7 @@ export type RunInput = {
   request: { question: string; fields: RunInputField[] };
 };
 
-export type RunTask = Pick<RunSnapshot, "runId" | "aiMessageId" | "messageId" | "status" | "purpose" | "question" | "toolProgress"> & { messageRevision?: number };
+export type RunTask = Pick<RunSnapshot, "runId" | "aiMessageId" | "messageId" | "status" | "purpose" | "question" | "toolProgress" | "waitReason"> & { messageRevision?: number };
 
 export type RoomSnapshotResponse = {
   room: RoomDetail;

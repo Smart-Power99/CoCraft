@@ -12,8 +12,7 @@ import {
 } from "react";
 import type { Message } from "../api/types";
 import { formatConfirmTime } from "../lib/time";
-import { Stamp } from "../looseleaf/Stamp";
-import type { ConfirmationMeta } from "../looseleaf/useConfirmations";
+import type { ConfirmationMeta } from "../state/useConfirmations";
 
 export type MessageActionKind = "start" | "confirm" | "unconfirm";
 
@@ -327,7 +326,7 @@ export function MessageActionBubble({
         <div className={`msg-stamp-row${isSelf ? " is-self" : ""}`}>
           {peeling && !confirmed ? (
             <span className="bubble-stamp-btn is-peeling" aria-hidden="true">
-              <Stamp tone="red" seed={message.id} className="bubble__stamp-chip">已确认</Stamp>
+              <span className="status-label status-label--confirmed">已确认</span>
             </span>
           ) : (
             <button
@@ -339,9 +338,9 @@ export function MessageActionBubble({
               aria-controls={visible ? menuId : undefined}
               onClick={handleStampClick}
             >
-              <Stamp tone="red" fresh={stampFresh} seed={message.id} className="bubble__stamp-chip">
+              <span className={`status-label status-label--confirmed${stampFresh ? " status-label--fresh" : ""}`}>
                 已确认
-              </Stamp>
+              </span>
             </button>
           )}
         </div>
@@ -406,7 +405,7 @@ export function MessageActionBubble({
           ) : null}
 
           <svg className="msg-action-bubble__tail" width="16" height="9" viewBox="0 0 16 9" fill="none" aria-hidden="true">
-            <path d="M1.5 0.5 C4.5 2.5, 6.2 5.5, 8 8.2 C9.8 5.2, 11.8 2.6, 14.5 0.5" fill="var(--ll-slip)" stroke="var(--ll-ink)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M1.5 0.5 C4.5 2.5, 6.2 5.5, 8 8.2 C9.8 5.2, 11.8 2.6, 14.5 0.5" fill="var(--background)" stroke="var(--foreground)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
         </div>
       ) : null}

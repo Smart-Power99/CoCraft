@@ -27,7 +27,7 @@
   overflow: auto;
   overflow-wrap: anywhere;
 }
-.room-content-dialog::backdrop { background: rgb(22 34 27 / 30%); }
+.room-content-dialog::backdrop { background: var(--overlay); }
 .room-content-dialog__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .room-content-dialog__head h2 { margin: 0; font-size: 19px; }
 .room-content-dialog h3 { margin: 16px 0 6px; font-size: 16px; }
@@ -43,13 +43,13 @@
 .room-content-form select { font: inherit; }
 .room-content-form textarea { resize: vertical; }
 .request-error { display: grid; justify-items: start; gap: 10px; margin-block: 12px; overflow-wrap: anywhere; }
-.request-error p { margin: 0; color: var(--ll-red); }
+.request-error p { margin: 0; color: var(--danger-text); }
 .request-error .btn { max-width: 100%; white-space: normal; }
 .boot-error { width: min(100%, 440px); }
 .boot-error h1 { margin: 0 0 12px; font-size: 1.5rem; }
 .composer-wrap > .run-wait__error { width: min(calc(100% - 24px), 44rem); margin: 8px auto; }
-.work-reference-picker { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--ll-pencil-mark); border-radius: 8px; }
-.work-reference-picker p, .work-references p { margin: 0; color: var(--ll-pencil-text); font-size: 13px; }
+.work-reference-picker { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--control-border); border-radius: 8px; }
+.work-reference-picker p, .work-references p { margin: 0; color: var(--muted-foreground); font-size: 13px; }
 .work-reference-option, .room-content-form .work-reference-option { display: flex; align-items: start; gap: 8px; overflow-wrap: anywhere; min-height: 32px; }
 .work-reference-option input { flex: none; margin-top: 4px; }
 .work-references { display: grid; gap: 8px; margin-block: 16px; overflow-wrap: anywhere; }
@@ -63,7 +63,6 @@
 .chat-original { white-space: pre-wrap; }
 
 .room-content-dialog--work.room-content-dialog--comparing {
-  --ll-tilt: 0deg;
   width: min(calc(100% - 28px), 920px);
 }
 
@@ -92,13 +91,13 @@
 }
 
 .work-comparison select { width: 100%; min-width: 0; }
-.work-comparison__status { margin: 12px 0; color: var(--ll-pencil-text); font-size: 13px; }
+.work-comparison__status { margin: 12px 0; color: var(--muted-foreground); font-size: 13px; }
 
 .work-comparison__previews { margin-top: 14px; align-items: start; }
 .work-comparison__previews > section {
   min-width: 0;
   padding: 10px;
-  border: 1px solid var(--ll-pencil-mark);
+  border: 1px solid var(--control-border);
   border-radius: 4px;
 }
 .work-comparison__previews h4 { margin: 0 0 8px; font-size: 14px; }
@@ -116,7 +115,7 @@
 
 .work-comparison__changes li {
   padding-top: 8px;
-  border-top: 1px solid var(--ll-pencil-mark);
+  border-top: 1px solid var(--control-border);
 }
 
 .work-comparison__changes h4 { margin: 0 0 6px; font-size: 14px; }
@@ -130,16 +129,16 @@
 
 .work-comparison__before {
   background: var(--danger-bg);
-  border-inline-start: 3px solid var(--danger);
+  border: 1px solid var(--danger-line);
 }
 
 .work-comparison__after {
-  background: var(--ll-check);
-  border-inline-start: 3px solid var(--ll-check-ink);
+  background: var(--success-tint);
+  border: 1px solid color-mix(in srgb, var(--success-text) 45%, var(--border));
 }
 
 .work-comparison__columns > :only-child { grid-column: 1 / -1; }
-.work-comparison__changes span { color: var(--ll-pencil-text); font-size: 12px; }
+.work-comparison__changes span { color: var(--muted-foreground); font-size: 12px; }
 .work-comparison__changes pre {
   margin: 4px 0 0;
   white-space: pre-wrap;
@@ -153,14 +152,14 @@
 }
 
 .work-version-btn__favorite {
-  color: var(--ll-pencil-text);
+  color: var(--muted-foreground);
   font-size: 11px;
 }
 
 .work-favorites-device,
 .work-favorites-meta,
 .work-favorites-pages span {
-  color: var(--ll-pencil-text);
+  color: var(--muted-foreground);
   font-size: 13px;
 }
 .work-favorites-meta { display: block; }
@@ -181,7 +180,7 @@
 
 .work-favorites-list li {
   padding: 6px 0;
-  border-bottom: 1px solid var(--ll-pencil-mark);
+  border-bottom: 1px solid var(--control-border);
 }
 
 .work-favorites-list li > :first-child { min-width: 0; }

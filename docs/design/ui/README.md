@@ -1,6 +1,8 @@
 # CoCraft 线上 H5 · UI 规范
 
-> 状态：**v2**。2026-12-01 起视觉方向改为 Looseleaf 纸张手绘风，见下一节；页面结构、交互规则和文案表沿用 v1，仍然以本文为准。
+> 本文保留 Looseleaf 阶段的历史设计和交互记录。当前视觉约束见 [M5R 规范](../../refocus/CoCraft_Product_Refocus_M5R.md)，旧素材与生成方式见 [M5R Phase A 基线](https://github.com/Smart-Power99/CoCraft/tree/af9d04ca0b4734600c69e6df34b81c651c9c0bf2/web/hosted/looseleaf)。
+
+> 历史版本 **v2**。2026-12-01 起采用 Looseleaf 纸张手绘风，页面结构、交互规则和文案表沿用 v1。
 > 过程：[Gemini 初稿](gemini-proposal.md)、[Gemini 画稿](gemini-mockup.html) → Opus 合并稿（第 0 节）→ [Gemini 回应](gemini-response.md) → 定稿（第 0.3 节已并入正文）→ v2 换视觉方向。画稿和 v1 的颜色示例是旧方向，不再作为视觉依据。
 > 接口见 [../api.md](../api.md)，系统设计见 [../h5-rooms.md](../h5-rooms.md)。
 

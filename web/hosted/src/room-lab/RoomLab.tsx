@@ -3,6 +3,8 @@ import { createRoot } from 'react-dom/client';
 import { PanelResizeHandle } from '../components/PanelResizeHandle';
 import { Preview } from './Preview';
 import { adopt, head, id, seed, share, type Member, type Snapshot } from './model';
+import '../../../shared/theme';
+import '../../../shared/theme.css';
 import '../styles/tokens.css';
 import '../styles/layout.css';
 import './room.css';

@@ -35,7 +35,7 @@ export function RoomConcurrencySetting({
   }
 
   return (
-    <section className="room-concurrency-card ll-edge" aria-label="AI 同时回答数">
+    <section className="room-concurrency-card" aria-label="AI 同时回答数">
       <div className="room-concurrency-card__row">
         <span className="room-concurrency-card__title">AI 同时回答数</span>
         {canEdit ? (
@@ -49,7 +49,7 @@ export function RoomConcurrencySetting({
             >
               −
             </button>
-            <span className="room-concurrency-stepper__num ll-num" aria-live="polite">
+            <span className="room-concurrency-stepper__num tabular" aria-live="polite">
               {safeValue}
             </span>
             <button
@@ -63,7 +63,7 @@ export function RoomConcurrencySetting({
             </button>
           </div>
         ) : (
-          <span className="room-concurrency-card__value ll-num">最多 {safeValue} 个</span>
+          <span className="room-concurrency-card__value tabular">最多 {safeValue} 个</span>
         )}
       </div>
       <p className="room-concurrency-card__hint">

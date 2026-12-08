@@ -4,6 +4,7 @@ import type { RoomWork, RoomWorkVersion } from "../api/types";
 import { compareMarkdownLines, stripLeadingTitle } from "../lib/markdownBlocks";
 import { formatConfirmTime } from "../lib/time";
 import { formatErrorMessage } from "../lib/validation";
+import { ImageCompare } from "./bencho-image-compare/ImageCompare";
 import { getWorkArtwork, WorkPreview } from "./WorkPreview";
 
 type VersionText = Pick<RoomWork, "id" | "text" | "title" | "artifact">;
@@ -24,10 +25,17 @@ export function WorkVersionComparison({ roomId, work, versions }: {
     ?? versions.find(version => version.id !== work.id)!.id);
   const [targetId, setTargetId] = useState(work.id);
   const [retry, setRetry] = useState(0);
+  const [overlayKey, setOverlayKey] = useState<string>();
+  const [failedOverlayKey, setFailedOverlayKey] = useState<string>();
   const [loaded, setLoaded] = useState<{ key: string; comparison: Comparison }>();
   const { id: currentId, text: currentText, title: currentTitle, artifact: currentArtifact } = work;
   const key = `${baseId}:${targetId}:${retry}`;
   const comparison = loaded?.key === key ? loaded.comparison : undefined;
+  const beforeImage = comparison?.status === "preview" ? getWorkArtwork(comparison.before.text, comparison.before.artifact?.mimeType) : null;
+  const afterImage = comparison?.status === "preview" ? getWorkArtwork(comparison.after.text, comparison.after.artifact?.mimeType) : null;
+  const canOverlay = beforeImage?.kind === "image" && beforeImage.url.startsWith("/api/image-assets/")
+    && afterImage?.kind === "image" && afterImage.url.startsWith("/api/image-assets/");
+  const showOverlay = canOverlay && overlayKey === key && failedOverlayKey !== key;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -68,12 +76,12 @@ export function WorkVersionComparison({ roomId, work, versions }: {
   return <section className="work-comparison" id="work-version-comparison" aria-label="作品版本对比">
     <div className="work-comparison__columns">
       <label>基准版本
-        <select className="input" value={baseId} onChange={event => setBaseId(event.target.value)}>
+        <select className="input" value={baseId} onChange={event => { setBaseId(event.target.value); setOverlayKey(undefined); setFailedOverlayKey(undefined); }}>
           {versionOptions(targetId)}
         </select>
       </label>
       <label>目标版本
-        <select className="input" value={targetId} onChange={event => setTargetId(event.target.value)}>
+        <select className="input" value={targetId} onChange={event => { setTargetId(event.target.value); setOverlayKey(undefined); setFailedOverlayKey(undefined); }}>
           {versionOptions(baseId)}
         </select>
       </label>
@@ -83,7 +91,17 @@ export function WorkVersionComparison({ roomId, work, versions }: {
       {comparison.message}{" "}
       <button type="button" className="btn-link btn-link--compact" onClick={() => setRetry(value => value + 1)}>重试</button>
     </p>}
-    {comparison?.status === "preview" && <div className="work-comparison__columns work-comparison__previews">
+    {canOverlay && <button type="button" className="btn btn--secondary btn--compact" aria-expanded={showOverlay}
+      onClick={() => { setOverlayKey(showOverlay ? undefined : key); setFailedOverlayKey(undefined); }}>
+      {showOverlay ? "返回并排预览" : "叠图比较"}
+    </button>}
+    {failedOverlayKey === key && <p className="field-error" role="alert">图片暂时无法叠图比较，已返回并排预览。</p>}
+    {comparison?.status === "preview" && (showOverlay
+      ? <ImageCompare key={key}
+        before={{ url: beforeImage.url, title: comparison.before.title }}
+        after={{ url: afterImage.url, title: comparison.after.title }}
+        onUnavailable={() => setFailedOverlayKey(key)} />
+      : <div className="work-comparison__columns work-comparison__previews">
       <section aria-label="基准版预览">
         <h4>基准版 · {comparison.before.title}</h4>
         <WorkPreview key={comparison.before.id} text={stripLeadingTitle(comparison.before.text, comparison.before.title)} mimeType={comparison.before.artifact?.mimeType} />
@@ -92,7 +110,7 @@ export function WorkVersionComparison({ roomId, work, versions }: {
         <h4>目标版 · {comparison.after.title}</h4>
         <WorkPreview key={comparison.after.id} text={stripLeadingTitle(comparison.after.text, comparison.after.title)} mimeType={comparison.after.artifact?.mimeType} />
       </section>
-    </div>}
+    </div>)}
     {comparison?.status === "ready" && <>
       <p role="status" className="work-comparison__status">{comparison.diff.grouped
         ? "内容较长，集中显示发生改动的范围。"

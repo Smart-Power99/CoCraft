@@ -706,6 +706,14 @@ try {
         const requests = upstream.requestCount;
         await send("Page.reload");
         await until('document.querySelector(".run-wait button")', "approval restored after reload");
+        if (button === "批准读取") {
+          const otherChat = (await app.call("/api/me/chats", "POST", {}, owner.cookie)).data.chat.id;
+          await send("Page.navigate", { url: app.address + "/chats/" + otherChat });
+          await until(`location.pathname.endsWith(${JSON.stringify(otherChat)}) && document.querySelector(".composer__textarea")`, "other Agent thread");
+          assert.equal(await evaluate('document.querySelector(".run-wait") === null'), true);
+          await send("Page.navigate", { url: app.address + "/chats/" + chat });
+          await until('document.querySelector(".run-wait button")', "original approval restored after leaving the thread");
+        }
         assert.equal(upstream.requestCount, requests);
         assert.equal(await evaluate('document.querySelector(".run-wait details").open'), false);
         assert.match(await evaluate('document.querySelector(".run-wait").textContent'), /费用|计费/);
@@ -723,7 +731,7 @@ try {
         await until(`!document.querySelector(".run-wait") && document.querySelector(".timeline")?.textContent.includes(${JSON.stringify(`已处理${button}。`)})`,
           "approval handled on the original Run");
       }
-      report.checks.push({ label: "M3 approval and rejection survive browser refresh and feed the original Run" });
+      report.checks.push({ label: "M3 approval survives refresh and reopening its own thread, then resumes the original Run" });
       await input("请整理纪要"); await click("发送");
       const first = await upstream.next();
       first.tools(["request_input", { question: "请确认纪要的用途", fields: [

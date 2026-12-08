@@ -1,13 +1,13 @@
 /* 对话消息、运行状态与输入组件，外层仍由 H5 的布局样式负责。 */
 .model-dialogue {
-  --dialogue-bg: #fff;
-  --dialogue-fg: #18181b;
-  --dialogue-muted: #616168;
-  --dialogue-subtle: #f4f4f5;
-  --dialogue-border: #e4e4e7;
-  --dialogue-danger: #a12622;
-  --dialogue-warning: #85420b;
-  --dialogue-accent: #2563eb;
+  --dialogue-bg: var(--background);
+  --dialogue-fg: var(--foreground);
+  --dialogue-muted: var(--muted-foreground);
+  --dialogue-subtle: var(--surface);
+  --dialogue-border: var(--border);
+  --dialogue-danger: var(--danger-text);
+  --dialogue-warning: var(--warning-text);
+  --dialogue-accent: var(--link);
   --dialogue-width: 760px;
   --dialogue-gutter: 16px;
 }
@@ -68,7 +68,7 @@
 
 .model-dialogue .status-banner--warn {
   color: var(--dialogue-warning);
-  background: #fffbeb;
+  background: var(--warning-tint);
 }
 
 .model-dialogue .msg-row--self {
@@ -124,8 +124,8 @@
 
 .model-dialogue .model-restriction {
   color: var(--dialogue-fg);
-  background: #fffbeb;
-  border: 1px solid #f3dfb0;
+  background: var(--warning-tint);
+  border: 1px solid var(--warning-text);
   border-radius: 12px;
   padding: 10px 12px;
 }
@@ -183,8 +183,8 @@
 }
 
 .model-dialogue .model-reply-icon[aria-pressed="true"] {
-  background-color: #dbeafe;
-  color: #1e40af;
+  background-color: var(--accent-tint);
+  color: var(--link);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -206,11 +206,10 @@
 }
 
 .model-dialogue .md-body a {
-  color: #1d4ed8;
+  color: var(--link);
 }
 
 .model-dialogue .md-body :is(pre, code, blockquote) {
-  border-image: none;
   color: var(--dialogue-fg);
   background: var(--dialogue-subtle);
 }
@@ -230,7 +229,6 @@
 }
 
 .model-dialogue .md-body :is(th, td) {
-  border-image: none;
   border-bottom: 1px solid var(--dialogue-border);
 }
 
@@ -251,7 +249,7 @@
   border: 1px solid var(--dialogue-border);
   border-radius: 999px;
   background: var(--dialogue-bg);
-  box-shadow: 0 2px 8px #18181b14;
+  box-shadow: 0 2px 8px rgb(var(--shadow-rgb) / 0.08);
   color: var(--dialogue-fg);
   animation: none;
 }
@@ -269,18 +267,19 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  border: 1px solid #d4d4d8;
-  border-radius: 24px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-composer);
   padding: 8px;
   background: var(--dialogue-bg);
-  box-shadow: 0 2px 8px #18181b0d;
+  box-shadow: none;
 }
 
 .model-dialogue .model-composer:has(.composer__textarea:focus) {
-  border-color: #a1a1aa;
+  border-color: var(--link);
 }
 
 .model-dialogue .composer__textarea {
+  outline: none;
   flex: none;
   width: 100%;
   border: 0;
@@ -288,6 +287,8 @@
   color: var(--dialogue-fg);
   caret-color: var(--dialogue-accent);
 }
+
+.model-dialogue .composer__textarea:focus { outline: none; }
 
 .model-dialogue .composer__textarea::placeholder {
   color: var(--dialogue-muted);
@@ -340,12 +341,19 @@
 }
 
 .model-dialogue :is(.composer__send, .personal-run__stop.btn):hover:not(:disabled) {
-  background: #3f3f46;
+  background: color-mix(in srgb, var(--primary) 84%, var(--background));
+}
+
+.model-dialogue .composer__send.composer__send--image {
+  width: auto;
+  padding-inline: .8rem;
+  white-space: nowrap;
+  border-radius: var(--radius-control);
 }
 
 .model-dialogue .composer__send:disabled {
-  background: #d4d4d8;
-  color: #52525b;
+  background: var(--surface-raised);
+  color: var(--muted-foreground);
 }
 
 .model-dialogue :is(.composer__notice, .skill-area) {
@@ -361,7 +369,7 @@
 
 .model-dialogue .composer__notice--danger {
   color: var(--dialogue-danger);
-  background: #fff1f2;
+  background: var(--danger-tint);
 }
 
 .model-dialogue .skill-area {

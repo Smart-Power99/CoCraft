@@ -114,7 +114,7 @@ export function AutoLiveNote({
       <span className="auto-live-note__text">{promptText}</span>
       <span className="auto-live-note__phase">
         <span className="auto-live-note__dot" aria-hidden="true" />
-        <span className="ll-num">{phaseLabel}</span>
+        <span className="tabular">{phaseLabel}</span>
       </span>
     </aside>
   );

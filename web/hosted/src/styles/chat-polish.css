@@ -1,14 +1,5 @@
-/*
- * 聊天侧交互打磨：手绘气泡操作菜单、印章重排与揭章动效、操作记录状态标签、
- * 聊天笔记确认项、房间 AI 并发步进器。
- * 全部沿用 tokens.css 的 --ll-* Looseleaf 令牌。
- */
-
 /* ================================================================== */
-/* 1. 消息气泡操作菜单与重排后的「已确认」印章                         */
 /* ================================================================== */
-
-/* 移除旧版右侧重叠印章对消息行的挤压 */
 .msg-row:has(.bubble__stamp) {
   padding-right: 0;
 }
@@ -20,8 +11,6 @@
 .studio-chat :is(.bubble, .bubble--other).is-confirmed {
   padding-right: 11px;
 }
-
-/* 稍微给工作室聊天气泡多 2px 呼吸感，字不贴墨线框 */
 .studio-chat :is(.bubble, .bubble--other) {
   padding: 6px 11px 7px;
 }
@@ -70,7 +59,7 @@
 }
 
 .msg-bubble-trigger.is-interactive:focus-visible {
-  outline: 2px solid var(--ll-focus);
+  outline: 2px solid var(--link);
   outline-offset: 4px;
 }
 
@@ -95,7 +84,7 @@
   border: 0;
   border-radius: 4px;
   background: transparent;
-  transition: transform var(--ll-dur-hover) var(--ll-ease-settle);
+  transition: transform var(--motion-fast) ease-out;
 }
 
 @media (hover: hover) {
@@ -109,37 +98,15 @@
 }
 
 .bubble-stamp-btn:focus-visible {
-  outline: 2px solid var(--ll-focus);
+  outline: 2px solid var(--link);
   outline-offset: 2px;
-}
-
-.bubble__stamp-chip {
-  --ll-stamp-scale: 0.56;
 }
 
 /* 揭章动效：从左下角轻轻掀开消失 */
 .bubble-stamp-btn.is-peeling {
   pointer-events: none;
   transform-origin: left bottom;
-  animation: ll-stamp-peel 250ms var(--ll-ease-in) forwards;
 }
-
-@keyframes ll-stamp-peel {
-  0% {
-    opacity: 1;
-    transform: translateY(0) rotate(0deg) scale(1);
-  }
-  38% {
-    opacity: 0.85;
-    transform: translateY(-4px) rotate(6deg) scale(1.05);
-  }
-  100% {
-    opacity: 0;
-    transform: translateY(-14px) rotate(14deg) scale(0.82);
-  }
-}
-
-/* 手绘风格悬浮气泡操作条（带小尾巴） */
 .msg-action-bubble {
   position: absolute;
   z-index: 30;
@@ -149,14 +116,12 @@
   width: max-content;
   max-width: min(264px, calc(100vw - 40px));
   padding: 4px 6px;
-  background-color: var(--ll-slip);
-  background-image: var(--ll-tex-slip), var(--ll-paper-light);
+  background-color: var(--background);
   background-size: 128px 128px, 100% 100%;
-  border: 1.5px solid var(--ll-ink);
-  border-radius: 9px 12px 10px 11px / 11px 9px 12px 10px;
-  box-shadow: var(--ll-shadow-lift);
-  color: var(--ll-ink);
-  animation: ll-action-pop 150ms var(--ll-ease-pop) both;
+  border: 1.5px solid var(--foreground);
+  border-radius: var(--radius-control);
+  color: var(--foreground);
+  animation: ll-action-pop 150ms ease-out both;
 }
 
 .msg-action-bubble.is-other {
@@ -230,7 +195,7 @@
   align-items: center;
   gap: 6px;
   padding: 4px 8px 3px;
-  color: var(--ll-pencil-text);
+  color: var(--muted-foreground);
   font-size: 12px;
   font-weight: 500;
   line-height: 1.35;
@@ -241,7 +206,7 @@
 
 .msg-action-bubble__meta + .msg-action-bubble__row {
   padding-top: 3px;
-  border-top: 1px dashed var(--ll-line-soft);
+  border-top: 1px dashed var(--border);
 }
 
 .msg-action-bubble__dot {
@@ -249,7 +214,7 @@
   height: 6px;
   flex: none;
   border-radius: 50%;
-  background: var(--ll-red);
+  background: var(--danger-text);
 }
 
 .msg-action-bubble__row {
@@ -265,38 +230,38 @@
   min-height: 36px;
   padding: 0 9px;
   border: 0;
-  border-radius: 4px 8px 5px 7px / 7px 4px 8px 5px;
+  border-radius: var(--radius-control);
   background: transparent;
-  color: var(--ll-ink);
+  color: var(--foreground);
   font-size: 13px;
   font-weight: 700;
   line-height: 1.2;
   white-space: nowrap;
-  transition: background-color var(--ll-dur-fade) var(--ll-ease-out), color var(--ll-dur-fade) var(--ll-ease-out);
+  transition: background-color var(--motion-fast) ease-out, color var(--motion-fast) ease-out;
 }
 
 .msg-action-bubble__btn--confirm {
-  color: var(--ll-check-ink);
+  color: var(--success-text);
 }
 
 .msg-action-bubble__btn--danger {
-  color: var(--ll-red);
+  color: var(--danger-text);
 }
 
 @media (hover: hover) {
   .msg-action-bubble__btn:hover {
-    background-color: var(--ll-hi-select);
+    background-color: var(--accent-tint);
   }
 
   .msg-action-bubble__btn--danger:hover {
-    background-color: color-mix(in srgb, var(--ll-red) 12%, transparent);
+    background-color: color-mix(in srgb, var(--danger-text) 12%, transparent);
   }
 }
 
 .msg-action-bubble__btn:focus-visible {
-  outline: 2px solid var(--ll-focus);
+  outline: 2px solid var(--link);
   outline-offset: -2px;
-  background-color: var(--ll-hi-select);
+  background-color: var(--accent-tint);
 }
 
 .msg-action-bubble__svg {
@@ -307,22 +272,10 @@
   width: 1px;
   height: 16px;
   flex: none;
-  background: var(--ll-line-soft);
-}
-
-@keyframes ll-action-pop {
-  from {
-    opacity: 0;
-    transform: translateY(3px) scale(0.95);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+  background: var(--border);
 }
 
 /* ================================================================== */
-/* 2. 操作记录状态小章/小标签（替代红铅笔删除线）                       */
 /* ================================================================== */
 
 .op-status {
@@ -330,8 +283,8 @@
   align-items: center;
   gap: 5px;
   padding: 2px 9px;
-  border: 1.5px solid var(--ll-pencil-mark);
-  border-radius: 4px 9px 5px 8px / 8px 4px 9px 5px;
+  border: 1.5px solid var(--control-border);
+  border-radius: var(--radius-control);
   font-size: 12px;
   font-weight: 700;
   line-height: 1.35;
@@ -340,27 +293,27 @@
 }
 
 .op-status--done {
-  border-color: color-mix(in srgb, var(--ll-green) 58%, transparent);
-  background: color-mix(in srgb, var(--ll-check) 85%, var(--ll-slip));
-  color: var(--ll-check-ink);
+  border-color: color-mix(in srgb, var(--success-text) 58%, transparent);
+  background: color-mix(in srgb, var(--success-tint) 85%, var(--background));
+  color: var(--success-text);
 }
 
 .op-status--failed {
-  border-color: color-mix(in srgb, var(--ll-red) 60%, transparent);
-  background: color-mix(in srgb, var(--ll-red) 10%, var(--ll-slip));
-  color: var(--ll-red);
+  border-color: color-mix(in srgb, var(--danger-text) 60%, transparent);
+  background: color-mix(in srgb, var(--danger-text) 10%, var(--background));
+  color: var(--danger-text);
 }
 
 .op-status--streaming {
-  border-color: var(--ll-pencil-mark);
-  background: color-mix(in srgb, var(--ll-paper-shade) 80%, var(--ll-slip));
-  color: var(--ll-pencil-text);
+  border-color: var(--control-border);
+  background: color-mix(in srgb, var(--surface-raised) 80%, var(--background));
+  color: var(--muted-foreground);
 }
 
 .op-status--stopped {
-  border-color: var(--ll-line-soft);
-  background: color-mix(in srgb, var(--ll-paper-shade) 55%, var(--ll-slip));
-  color: var(--ll-pencil-text);
+  border-color: var(--border);
+  background: color-mix(in srgb, var(--surface-raised) 55%, var(--background));
+  color: var(--muted-foreground);
 }
 
 .op-status__dot {
@@ -401,7 +354,7 @@
   gap: 10px;
   padding: 8px 8px 8px 32px;
   border-radius: 4px;
-  background: color-mix(in srgb, var(--ll-paper-shade) 40%, transparent);
+  background: color-mix(in srgb, var(--surface-raised) 40%, transparent);
 }
 
 .notes-confirmed-item::before {
@@ -411,9 +364,9 @@
   top: 10px;
   width: 20px;
   height: 20px;
-  background-color: var(--ll-green);
-  -webkit-mask: url("../looseleaf/materials/icon/circle-check-20.svg") center / contain no-repeat;
-  mask: url("../looseleaf/materials/icon/circle-check-20.svg") center / contain no-repeat;
+  background-color: var(--success-text);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20d%3D%22M22%2012a10%2010%200%201%200-20%200%2010%2010%200%200%200%2020%200ZM8%2012l3%203%205-6%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20d%3D%22M22%2012a10%2010%200%201%200-20%200%2010%2010%200%200%200%2020%200ZM8%2012l3%203%205-6%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E") center / contain no-repeat;
 }
 
 .notes-confirmed-item__main {
@@ -435,7 +388,7 @@
 }
 
 .notes-confirmed-item__meta {
-  color: var(--ll-pencil-text);
+  color: var(--muted-foreground);
   font-size: 12px;
   line-height: 1.4;
 }
@@ -444,19 +397,19 @@
   flex: none;
   min-height: 32px;
   padding: 0 9px;
-  border: 1px solid color-mix(in srgb, var(--ll-red) 45%, transparent);
-  border-radius: 4px 8px 5px 7px / 7px 4px 8px 5px;
+  border: 1px solid color-mix(in srgb, var(--danger-text) 45%, transparent);
+  border-radius: var(--radius-control);
   background: transparent;
-  color: var(--ll-red);
+  color: var(--danger-text);
   font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
-  transition: background-color var(--ll-dur-fade) var(--ll-ease-out);
+  transition: background-color var(--motion-fast) ease-out;
 }
 
 @media (hover: hover) {
   .notes-confirmed-item__cancel:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--ll-red) 10%, transparent);
+    background: color-mix(in srgb, var(--danger-text) 10%, transparent);
   }
 }
 
@@ -465,7 +418,6 @@
 }
 
 /* ================================================================== */
-/* 4. 对话框小屏滚动修复：头部固定，正文独立滚动，胶带不裁切             */
 /* ================================================================== */
 
 .room-content-dialog {
@@ -546,7 +498,7 @@ html[data-keyboard="open"] :is(.studio-chat, .studio-agent-thread) .composer {
   margin-bottom: 14px;
   padding: 12px;
   border-radius: 3px;
-  background-color: var(--ll-slip);
+  background-color: var(--background);
 }
 
 .room-concurrency-card__row {
@@ -557,7 +509,7 @@ html[data-keyboard="open"] :is(.studio-chat, .studio-agent-thread) .composer {
 }
 
 .room-concurrency-card__title {
-  color: var(--ll-ink);
+  color: var(--foreground);
   font-size: 14px;
   font-weight: 700;
   line-height: 1.4;
@@ -565,13 +517,13 @@ html[data-keyboard="open"] :is(.studio-chat, .studio-agent-thread) .composer {
 
 .room-concurrency-card__hint {
   margin: 0;
-  color: var(--ll-pencil-text);
+  color: var(--muted-foreground);
   font-size: 12px;
   line-height: 1.45;
 }
 
 .room-concurrency-card__value {
-  color: var(--ll-ink);
+  color: var(--foreground);
   font-size: 14px;
   font-weight: 700;
 }
@@ -589,31 +541,31 @@ html[data-keyboard="open"] :is(.studio-chat, .studio-agent-thread) .composer {
   width: 36px;
   height: 36px;
   padding: 0;
-  border: 1.5px solid var(--ll-ink);
-  border-radius: 5px 8px 6px 7px / 7px 5px 8px 6px;
-  background: var(--ll-paper);
-  color: var(--ll-ink);
+  border: 1.5px solid var(--foreground);
+  border-radius: var(--radius-control);
+  background: var(--background);
+  color: var(--foreground);
   font-size: 18px;
   font-weight: 700;
   line-height: 1;
-  transition: background-color var(--ll-dur-fade) var(--ll-ease-out);
+  transition: background-color var(--motion-fast) ease-out;
 }
 
 @media (hover: hover) {
   .room-concurrency-stepper__btn:hover:not(:disabled) {
-    background: var(--ll-hi-select);
+    background: var(--accent-tint);
   }
 }
 
 .room-concurrency-stepper__btn:disabled {
-  border-color: var(--ll-line-soft);
-  color: var(--ll-pencil-mark);
+  border-color: var(--border);
+  color: var(--control-border);
 }
 
 .room-concurrency-stepper__num {
   min-width: 28px;
   text-align: center;
-  color: var(--ll-ink);
+  color: var(--foreground);
   font-size: 15px;
   font-weight: 700;
 }

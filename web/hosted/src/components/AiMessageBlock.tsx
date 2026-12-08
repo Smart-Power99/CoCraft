@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ArtifactRenderer, ResultText } from "./WorkPreview";
 import { reasoningEffortLabels, type Message, type Skill } from "../api/types";
 import { copyToClipboard } from "../lib/clipboard";
 import { navigate } from "../lib/router";
@@ -15,6 +14,7 @@ const actionLabels = { notes: "整理聊天笔记", generate: "生成作品草�
 
 type AiMessageBlockProps = {
   message: Message;
+  artifact?: { content: ReactNode; direct: boolean };
   skills: Skill[];
   canRetry: boolean;
   /** 仅个人对话使用：个人对话一次只能生成一条。房间内按本条消息自身状态判断。 */
@@ -31,6 +31,7 @@ type AiMessageBlockProps = {
 
 export function AiMessageBlock({
   message,
+  artifact,
   skills,
   canRetry,
   hasStreamingAi = false,
@@ -77,7 +78,7 @@ export function AiMessageBlock({
   const recovery = replyRecovery(message.error?.code);
   // 个人对话单支流式，全局有生成中即禁用；房间多路并发，只看本条消息自身是否在生成。
   const blockActions = isStreaming || (privateChat && hasStreamingAi);
-  const hasText = message.text.length > 0;
+  const hasText = !artifact?.direct && message.text.length > 0;
   const showWriting = isStreaming && privateChat && hasText;
   const effort = privateChat ? message.data?.reasoningEffort : undefined;
   const reasoningTokens = privateChat ? message.data?.reasoningTokens : undefined;
@@ -197,7 +198,7 @@ export function AiMessageBlock({
       </header>}
 
       <div className="ai-block__body">
-        {isStreaming && !hasText ? (
+        {isStreaming && !hasText && !artifact?.direct ? (
           privateChat ? (
             message.data?.runStatus === "SUSPENDED"
               ? <p className="personal-run" role="status">等待你的操作</p>
@@ -212,39 +213,17 @@ export function AiMessageBlock({
           </p>
         )}
 
-        {hasText ? (
-          <div className="md-body">
-            <ReactMarkdown
-              remarkPlugins={[remarkGfm]}
-              skipHtml
-              components={{
-                table: ({ children, ...props }) => (
-                  <div className="md-table-wrap">
-                    <table {...props}>{children}</table>
-                  </div>
-                ),
-                a: ({ children, ...props }) => (
-                  <a {...props} target="_blank" rel="noreferrer">
-                    {children}
-                  </a>
-                ),
-                img: ({ alt }) => <span className="md-img-alt">{alt || "[图片]"}</span>,
-              }}
-            >
-              {message.text}
-            </ReactMarkdown>
-          </div>
-        ) : null}
+        {hasText && (privateChat && status === "done"
+          ? <ArtifactRenderer artifact={{ text: message.text }} dialogue />
+          : <ResultText text={message.text} dialogue />)}
 
-        {isStopped ? (
-          <p className="ai-block__footnote">
-            {hasText
-              ? `${stopper}停止了这次回复，以上是已生成的部分`
-              : `${stopper}停止了这次回复`}
-          </p>
-        ) : null}
+        {artifact?.content}
 
-        {isFailed ? (
+        {isStopped && !artifact?.direct && <p className="ai-block__footnote">
+          {hasText ? `${stopper}停止了这次回复，以上是已生成的部分` : `${stopper}停止了这次回复`}
+        </p>}
+
+        {isFailed && !artifact?.direct ? (
           <p className="ai-block__error" role="alert">
             {message.error?.message || "回复失败，请稍后重试。"}
             <span className="ai-block__recovery">{!privateChat && recovery.settings ? "请联系管理员检查共享 AI 配置或额度后，再重试。" : recovery.text}</span>
@@ -268,10 +247,10 @@ export function AiMessageBlock({
           </section>
         )}
 
-        {(!isStreaming && hasText) || ((isStopped || isFailed) && canRetry) || canRegenerate || branchPicker ? (
+        {(!isStreaming && hasText) || ((isStopped || isFailed) && canRetry && !artifact?.direct) || canRegenerate || branchPicker ? (
           <div className="ai-block__actions">
             <div className="ai-block__actions-left">
-              {(isStopped || isFailed) && canRetry ? (
+              {(isStopped || isFailed) && canRetry && !artifact?.direct ? (
                 <button
                   type="button"
                   className="btn btn--secondary btn--compact"
@@ -281,7 +260,7 @@ export function AiMessageBlock({
                   {retrying ? "重试中…" : "重试"}
                 </button>
               ) : null}
-              {privateChat && isFailed && canRetry && recovery.settings && (
+              {privateChat && isFailed && canRetry && !artifact?.direct && recovery.settings && (
                 <button type="button" className="btn-link" onClick={() => navigate("/settings?section=models")}>去设置</button>
               )}
             </div>

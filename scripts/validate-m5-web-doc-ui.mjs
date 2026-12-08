@@ -49,8 +49,8 @@ export async function validateWebDocs({ app, owner, upstream, send, evaluate, un
   assert.ok(work); assert.equal(work.artifact.mimeType, "text/html; charset=utf-8");
   assert.equal((await adopt(app, room, owner, work.id)).status, 204);
   await navigate(); await click("查看作品版本 周末网页");
-  await until('document.querySelector("iframe[title=\'HTML 页面预览\']")', "M5.4 real generated HTML preview");
-  const frame = await evaluate(`({sandbox:document.querySelector('iframe').getAttribute('sandbox'),src:document.querySelector('iframe').srcdoc,pwned:document.body.dataset.pwned})`);
+  await until('document.querySelector("dialog[open] iframe[title=\'HTML 页面预览\']")', "M5.4 real generated HTML preview");
+  const frame = await evaluate(`(() => { const frame=document.querySelector('dialog[open] iframe'); return {sandbox:frame.getAttribute('sandbox'),src:frame.srcdoc,pwned:document.body.dataset.pwned}; })()`);
   assert.equal(frame.sandbox, ""); assert.equal(frame.pwned, undefined);
   assert.doesNotMatch(frame.src, /<script|onerror|<form|href="javascript:|src="https:/i);
   assert.match(frame.src, /default-src 'none'/);
@@ -125,4 +125,30 @@ export async function validateWebDocs({ app, owner, upstream, send, evaluate, un
   assert.equal(await evaluate('document.querySelectorAll(".studio-draft iframe").length'), 0);
   await layout("M5.4 incomplete HTML stays escaped source inside the 320px private workspace");
   await screenshot("m54-incomplete-private-320");
+  const personal = (await call("/api/me/chats", "POST", {})).data.chat;
+  assert.ok(personal?.id);
+  const chatUrl = app.address + "/chats/" + personal.id;
+  await resize(1440);
+  await send("Page.navigate", { url: chatUrl });
+  await until('document.querySelector(".model-dialogue .composer__textarea")', "M5R personal composer");
+  const reply = async (question, result) => {
+    await fill(".composer__textarea", question);
+    await until('document.querySelector(".composer__send:not(:disabled)")', "M5R shared send");
+    await evaluate('document.querySelector(".composer__send").click()');
+    const upstreamRequest = await upstream.next();
+    upstreamRequest.write(result); upstreamRequest.done();
+  };
+  await reply("做一个周末集合网页", source);
+  await until('document.querySelector(".timeline iframe.work-frame")', "M5R isolated HTML within personal thread");
+  assert.ok(await evaluate(`(() => {
+    const frame = document.querySelector('.timeline iframe');
+    return frame.getAttribute('sandbox') === '' && !/<script|onerror|<form|src="https:/i.test(frame.srcdoc);
+  })()`));
+  await reply("写一份 Markdown 集合纪要", markdown);
+  await until('document.querySelector(".timeline .md-table-wrap table")', "M5R Markdown within the same personal thread");
+  assert.ok(await evaluate('document.querySelector(".timeline code.language-unknown-widget")?.textContent.includes("<script>")'));
+  await send("Page.reload");
+  await until('document.querySelector(".timeline iframe") && document.querySelector(".timeline .md-table-wrap table")', "M5R both Artifact types reloaded");
+  await screenshot("m5r-personal-web-and-markdown");
+  report.checks.push({ label: "M5R personal thread renders and restores HTML and Markdown from the same hosted composer" });
 }

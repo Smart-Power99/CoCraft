@@ -1,3 +1,4 @@
+import { HostedThreadRuntime } from "./HostedThread";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { Me, PrivateDraft, RoomWork, RunSnapshot, Skill, StageWork } from "../api/types";
@@ -6,7 +7,7 @@ import { formatErrorMessage } from "../lib/validation";
 import { useRoom } from "../state/useRoom";
 import { useApp } from "../state/AppContext";
 import { Dialog } from "./RoomDialog";
-import { ImageCreation } from "./ImageCreation";
+import { useImageCreation } from "./ImageCreation";
 import { Composer } from "./Composer";
 import { WorkPreview } from "./WorkPreview";
 import { Timeline } from "./Timeline";
@@ -215,6 +216,8 @@ function WorkbenchThread({ initialDraft, chatId, roomId, me, skills, isDesktop, 
     }
   }
 
+  const image = useImageCreation({ enabled: chat.runApi && canWrite && !!chat.room && !chat.revoked,
+    sessionId: chatId, roomId, activeRuns: chat.activeRuns, baseId: baseId || null, baseText: selectedBase?.text, onPublished });
   if (chat.loading) return <p className="studio-bench-empty loading-line">加载个人对话…</p>;
   if (!chat.room || chat.loadError || chat.revoked) return <div className="studio-bench-empty">
     <p className="room-create__err" role="alert">{chat.loadError ?? "无法打开个人对话。"}</p>
@@ -227,34 +230,28 @@ function WorkbenchThread({ initialDraft, chatId, roomId, me, skills, isDesktop, 
       <button type="button" aria-current={mobilePane === "draft" ? "page" : undefined} onClick={() => setMobilePane("draft")}>我的草稿</button>
     </nav>}
     <div className="studio-bench-body has-draft" data-mobile-pane={isDesktop ? undefined : mobilePane}>
-    <div className="studio-agent-thread">
+    <HostedThreadRuntime key={chatId} messages={chat.messages}><div className="studio-agent-thread">
       {managedTools && roomSkillsError && <RequestError message={roomSkillsError} retryLabel="重新读取房间技能"
         onRetry={() => setRoomSkillsAttempt(value => value + 1)} />}
       {chat.runApi && <TaskMemoryControl sessionId={chatId} />}
-      {chat.runApi && canWrite && <ImageCreation sessionId={chatId} roomId={roomId} baseId={baseId || null} baseText={selectedBase?.text}
-        onPublished={onPublished} />}
+      {image.configStatus}
       {chat.connectionStatus === "reconnecting" && <p className="status-banner status-banner--warn" role="status">个人对话正在重连…</p>}
       {replyError && <p className="status-banner status-banner--warn" role="alert">{replyError}</p>}
       {chat.stopError && <p className="status-banner status-banner--warn" role="alert">{chat.stopError}</p>}
-      <Timeline roomId={chatId} ownerId={me.id} myUserId={me.id} myRole="owner" privateChat
+      <Timeline artifacts={image.artifacts} roomId={chatId} ownerId={me.id} myUserId={me.id} myRole="owner" privateChat
         skills={visibleSkills} messages={chat.messages} pendingMessages={chat.pendingMessages} hasMore={chat.hasMore}
         loadingMore={chat.loadingMore} hasStreamingAi={chat.streamingAiMessages.length > 0}
         stoppingIds={chat.stoppingIds}
         scrollRef={scrollRef} isNearBottomRef={nearBottom} onLoadOlder={chat.loadOlderMessages}
         onRetryPending={id => void chat.retryPendingMessage(id)}
         onStopAi={chat.stopAi}
-        onSend={async text => {
-          const result = await chat.sendMessage(text, true, me.skillPreferences.defaultSkill, undefined, [],
-            chat.runApi ? baseId || undefined : undefined);
-          if (!result.ok) throw new Error(result.networkError ? "发送未确认，请在原消息重试。" : result.error.message);
-        }}
         onRetryAi={async id => {
           setReplyError("");
           const error = await chat.retryAi(id);
           if (error) setReplyError(formatErrorMessage(error));
         }} />
       <Composer me={me} role="owner" skills={visibleSkills} isDesktop={isDesktop} roomId={chat.runApi ? chatId : roomId} privateChat
-        placeholder="说说想做什么…" streamingAiMessages={chat.streamingAiMessages}
+        placeholder="说说想做什么…" image={image} streamingAiMessages={chat.streamingAiMessages}
         workReference={chat.runApi && selectedBase ? { title: selectedBase.title } : undefined}
         runApi={chat.runApi} activeRuns={chat.activeRuns}
         stoppingIds={chat.stoppingIds} onStopAi={chat.stopAi}
@@ -263,7 +260,7 @@ function WorkbenchThread({ initialDraft, chatId, roomId, me, skills, isDesktop, 
         onFocusInput={() => {
           if (nearBottom.current) scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
         }} />
-    </div>
+    </div></HostedThreadRuntime>
     <section
       className="studio-draft"
       aria-label="个人草稿"

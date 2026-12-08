@@ -205,7 +205,7 @@ html[data-keyboard="open"] .viewer-bar {
 }
 
 .skill-chip.is-active .skill-chip__pill {
-  background: var(--pine-tint);
+  background: var(--accent-tint);
   border-color: var(--pine-line);
   color: var(--pine);
   font-weight: 500;
@@ -296,7 +296,7 @@ html[data-keyboard="open"] .viewer-bar {
   border: 0;
   border-radius: 8px;
   background: var(--send-dark);
-  color: #ffffff;
+  color: var(--primary-foreground);
   font-size: 15px;
   font-weight: 500;
   transition: background-color 160ms ease, opacity 160ms ease;
@@ -341,7 +341,7 @@ html[data-keyboard="open"] .viewer-bar {
   position: fixed;
   inset: 0;
   z-index: 40;
-  background: rgba(31, 37, 33, 0.36);
+  background: var(--overlay);
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -650,10 +650,6 @@ html[data-keyboard="open"] .viewer-bar {
   font-weight: 650;
 }
 
-
-
-
-
 .settings-content:not([hidden]) {
   display: grid;
   gap: 14px;
@@ -827,7 +823,6 @@ html[data-keyboard="open"] .viewer-bar {
     padding: 14px;
   }
 
-
   .settings-skill-default {
     flex-wrap: wrap;
   }
@@ -882,10 +877,6 @@ html[data-keyboard="open"] .viewer-bar {
 
 .settings-agent :is(.field__hint, .settings-check) {
   overflow-wrap: anywhere;
-}
-
-@media (max-width: 460px) {
-
 }
 
 .settings-tool-form,

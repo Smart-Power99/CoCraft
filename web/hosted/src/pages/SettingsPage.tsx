@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ThemeSelect } from "../../../shared/ThemeSelect";
 import { navigate } from "../lib/router";
 import { useApp } from "../state/AppContext";
 import { AccountSettings } from "./AccountSettings";
@@ -11,6 +12,7 @@ import { PersonalAgentSettings } from "./PersonalAgentSettings";
 
 const sections = [
   { id: "account", name: "账号与安全", group: "个人" },
+  { id: "appearance", name: "外观", group: "个人" },
   { id: "models", name: "对话模型", group: "个人" },
   { id: "agents", name: "个人助手", group: "个人", managed: true },
   { id: "skills", name: "技能", group: "工具" },
@@ -56,6 +58,7 @@ export function SettingsPage({ section, isDesktop }: { section: string | null; i
       </nav>}
       {allowed.filter(s => s === active || visited.includes(s.id)).map(s => <section key={s.id} id={`settings-${s.id}`} className="settings-content" aria-label={s.name} hidden={s !== active}>
         {s.id === "account" && <AccountSettings />}
+        {s.id === "appearance" && <ThemeSelect />}
         {s.id === "models" && <ModelSettings model={me.model} />}
         {s.id === "room-agent" && <RoomAgentSettings />}
         {s.id === "agents" && <PersonalAgentSettings model={me.model} />}

@@ -1,3 +1,5 @@
+import { HostedThreadRuntime } from "../components/HostedThread";
+import { useImageCreation } from "../components/ImageCreation";
 import type { VersionReference } from "../api/types";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { api } from "../api/client";
@@ -12,7 +14,7 @@ import { Timeline } from "../components/Timeline";
 import { TaskMemoryControl } from "../components/TaskMemoryControl";
 import { navigate } from "../lib/router";
 import { formatErrorMessage } from "../lib/validation";
-import { useConfirmations } from "../looseleaf/useConfirmations";
+import { useConfirmations } from "../state/useConfirmations";
 import { useApp } from "../state/AppContext";
 import { useRoom } from "../state/useRoom";
 
@@ -219,8 +221,10 @@ export function RoomPage({
     }
   }
 
-  if (!me) return null;
   const privateChat = Boolean(room?.privateChat);
+  const image = useImageCreation({ enabled: privateChat && runApi && role !== "viewer" && !revoked,
+    sessionId: roomId, activeRuns, baseId: null });
+  if (!me) return null;
   const studioRoom = studio && !privateChat;
   const personalTitle = privateChat && room?.name === "新对话"
     ? messages.find(item => item.kind === "user")?.text.trim().slice(0, 32) : undefined;
@@ -237,8 +241,9 @@ export function RoomPage({
         : "你已不在这个房间，或房间不存在"
     : "";
 
-  const chat = room && role ? <div className={modelDialogue ? "room-chat-layer model-dialogue" : "room-chat-layer"}>
+  const chatContent = room && role ? <div className={modelDialogue ? "room-chat-layer model-dialogue" : "room-chat-layer"}>
       {privateChat && runApi && <TaskMemoryControl key={room.id} sessionId={room.id} />}
+      {image.configStatus}
       {stopError && <p className="status-banner status-banner--warn" role="alert">{stopError}</p>}
       {connectionStatus === "reconnecting" ? (
         <div className="status-banner status-banner--warn" role="status">
@@ -293,6 +298,7 @@ export function RoomPage({
         </div>
       ) : null}
       <Timeline
+        artifacts={image.artifacts}
         roomId={room.id}
         ownerId={room.ownerId}
         myUserId={me.id}
@@ -310,10 +316,6 @@ export function RoomPage({
         onRetryPending={(cid) => void retryPendingMessage(cid)}
         onRetryAi={handleRetryAi}
         onStopAi={stopAi}
-        onSend={async text => {
-          const result = await sendMessage(text, true, me.skillPreferences.defaultSkill);
-          if (!result.ok) throw new Error(result.networkError ? "发送未确认，请在原消息重试。" : result.error.message);
-        }}
         onApproveAi={privateChat ? undefined : approveAiProposal}
         onOpenInvites={openInvites}
         privateChat={privateChat}
@@ -344,6 +346,7 @@ export function RoomPage({
         privateChat={privateChat}
         modelDialogue={modelDialogue}
         initialText={initialPrompt}
+        image={privateChat ? image : undefined}
         streamingAiMessages={streamingAiMessages}
         aiConcurrency={room.aiConcurrency}
         runApi={runApi}
@@ -367,6 +370,7 @@ export function RoomPage({
         onFocusInput={handleFocusInput}
       />
   </div> : null;
+  const chat = privateChat ? <HostedThreadRuntime key={roomId} messages={messages}>{chatContent}</HostedThreadRuntime> : chatContent;
 
   return (
     <div className={`room-page${isDesktop ? "" : " room-page--mobile"}${studioRoom ? " room-page--studio" : ""}`}>

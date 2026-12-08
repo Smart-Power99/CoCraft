@@ -1,6 +1,6 @@
 import type { Message, PendingMessage, Skill } from "../api/types";
 import { MessageAutoMarkBadge, type MessageAutoMark } from "./AutoChatWidgets";
-import type { ConfirmationMeta } from "../looseleaf/useConfirmations";
+import type { ConfirmationMeta } from "../state/useConfirmations";
 import { Avatar } from "./Avatar";
 import { MessageActionBubble, type MessageActionKind } from "./MessageActionBubble";
 import { MessageAttachments, type AttachmentLike } from "./MessageAttachments";
@@ -64,11 +64,11 @@ export function UserMessageRow({
   const hasAttachments = attachments.length > 0;
   const hasText = message.text.length > 0;
   const attachmentStrip = hasAttachments ? (
-    <MessageAttachments attachments={attachments} seed={message.id} isSelf={isSelf} onOpenImage={onOpenImage} />
+    <MessageAttachments attachments={attachments} isSelf={isSelf} onOpenImage={onOpenImage} />
   ) : null;
   const quote = message.data?.quotedVersion;
   const textBubble = hasText || quote || !hasAttachments ? (
-    <div className={`bubble ${isSelf ? "bubble--self" : "bubble--other"}${stampClasses}${stampFresh ? " ll-stamp-recoil" : ""}`}>
+    <div className={`bubble ${isSelf ? "bubble--self" : "bubble--other"}${stampClasses}`}>
       {quote && onOpenWork && <button type="button" className="btn-link btn-link--compact candidate-reference"
         onClick={() => onOpenWork(quote.id)}>引用《{quote.title}》</button>}
       {askTag ? <span className="ask-tag">{askTag}</span> : null}
@@ -159,7 +159,6 @@ export function PendingMessageRow({ pending, skills, onRetry }: PendingMessageRo
       {pending.attachments.length > 0 ? (
         <MessageAttachments
           attachments={pending.attachments}
-          seed={pending.clientId}
           isSelf
           isSending={isSending}
         />

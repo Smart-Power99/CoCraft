@@ -177,15 +177,57 @@ export async function validateM5Final({ app, owner, upstream, send, evaluate, un
     assert.ok(controls.length > 0);
     assert.deepEqual(controls.filter(node => !node.name?.value?.trim()).map(node => node.role.value), []);
     report.checks.push({ label: "M5.6 Chrome accessibility tree exposes names for visible settings controls", controls: controls.length });
-    const contrast = await evaluate(`(() => {
-      const style=getComputedStyle(document.documentElement);
-      const rgb=name=>style.getPropertyValue(name).trim().match(/[a-f0-9]{6}/i)?.[0].match(/../g).map(value=>parseInt(value,16)/255);
-      const luminance=color=>color.map(v=>v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4).reduce((n,v,i)=>n+v*[0.2126,0.7152,0.0722][i],0);
-      const paper=luminance(rgb('--ll-paper'));
-      return ['--ll-ink','--ll-ink-muted','--ll-pencil-text','--ll-red'].map(name=>{const ink=luminance(rgb(name));return {name,ratio:(Math.max(ink,paper)+0.05)/(Math.min(ink,paper)+0.05)};});
+    const systemScheme = value => send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value }] });
+    const themed = value => until(`document.documentElement.dataset.scheme === ${JSON.stringify(value)}`, `theme ${value}`);
+    const themeControl = "#settings-appearance select";
+    const contrast = () => evaluate(`(() => {
+      const style = getComputedStyle(document.documentElement);
+      const luminance = name => style.getPropertyValue(name).trim().slice(1).match(/../g)
+        .map(hex => parseInt(hex, 16) / 255)
+        .map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+        .reduce((total, v, i) => total + v * [0.2126, 0.7152, 0.0722][i], 0);
+      const pairs = ['--foreground','--muted-foreground','--link','--danger-text','--warning-text','--success-text']
+        .flatMap(text => ['--background','--surface','--surface-raised'].map(surface => [text, surface, 4.5]));
+      pairs.push(['--primary-foreground', '--primary', 4.5], ['--control-border','--background',3], ['--control-border','--surface',3]);
+      return pairs.map(([text, surface, minimum]) => {
+        const a = luminance(text), b = luminance(surface);
+        return { text, surface, minimum, ratio: (Math.max(a,b)+0.05)/(Math.min(a,b)+0.05) };
+      });
     })()`);
-    assert.ok(contrast.every(item => item.ratio >= 4.5), JSON.stringify(contrast));
-    report.checks.push({ label: "M5.6 nominal paper/ink, muted, pencil and error text token pairs meet 4.5:1 contrast", contrast });
+    await systemScheme("light");
+    await go("/settings?section=appearance");
+    await until(`document.querySelector("${themeControl}")?.value === "system"`, "appearance settings");
+    await themed("light");
+    const light = await contrast();
+    await resize(1440);
+    await until('document.querySelector(".rail")?.getBoundingClientRect().width >= 240', "desktop navigation settles");
+    await screenshot("m5r-light-appearance-1440");
+    await systemScheme("dark");
+    await themed("dark");
+    const dark = await contrast();
+    assert.ok([...light, ...dark].every(item => item.ratio >= item.minimum), JSON.stringify({ light, dark }));
+    await fill(themeControl, "light"); await themed("light");
+    await send("Page.reload");
+    await until(`document.querySelector("${themeControl}")?.value === "light"`, "light choice survives refresh");
+    await themed("light");
+    await fill(themeControl, "dark"); await themed("dark");
+    await resize(390);
+    await screenshot("m5r-dark-appearance-390");
+    await go(room.slice(4));
+    await until('document.querySelector(".studio-stage .work-frame")', "dark room with adopted HTML");
+    await themed("dark");
+    for (const width of [360, 390, 768, 1024, 1440]) {
+      await resize(width);
+      await until(`innerWidth === ${width}`, "viewport resized");
+      await pause(250);
+      assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), `Room overflow at ${width}px`);
+      if (width === 390 || width === 1440) await screenshot(`m5r-dark-room-${width}`);
+    }
+    await go("/settings?section=appearance");
+    await until(`document.querySelector("${themeControl}")?.value === "dark"`, "dark preference persisted across navigation");
+    await systemScheme("light"); await themed("dark");
+    await fill(themeControl, "system"); await themed("light");
+    report.checks.push({ label: "M5R appearance switches, persists, follows system and meets text/control contrast", light, dark });
     assert.equal(upstream.requestCount - initialRequests, 5, "one artifact and two human-in-the-loop requests, with exactly one continuation each");
   } finally {
     await network(false); await send("Emulation.setEmulatedMedia", { features: [] }); await send("Fetch.disable"); setIntercept(undefined);

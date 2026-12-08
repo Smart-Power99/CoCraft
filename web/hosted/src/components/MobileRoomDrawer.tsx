@@ -91,7 +91,7 @@ export function MobileRoomDrawer({
       <aside
         ref={drawerRef}
         id="mobile-room-drawer"
-        className="room-drawer ll-paper ll-paper--pad"
+        className="room-drawer"
         role="dialog"
         aria-modal="true"
         aria-label="房间列表"
