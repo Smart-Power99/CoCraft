@@ -401,7 +401,7 @@ export function useRoom(roomId: string) {
       if (message.status !== "streaming") return previous.filter(run => run.runId !== runId);
       // Terminal Run status can arrive before the business reply is projected.
       const existing = previous.find(run => run.runId === runId);
-      const next = runIsTerminal(status) && existing ? existing : task;
+      const next = runIsTerminal(status) && existing ? existing : { ...task, ...(existing?.toolProgress && { toolProgress: existing.toolProgress }) };
       return existing ? previous.map(run => run.runId === runId ? next : run) : [...previous, next];
     });
   }, []);
@@ -678,6 +678,7 @@ export function useRoom(roomId: string) {
           message?: Message;
           output?: { id: string; text: string };
           contentRev?: number;
+          activeRuns?: RunSnapshot[];
           auto?: unknown;
         } = JSON.parse(event.data);
         if (last === undefined || !Number.isSafeInteger(id) || id !== frame.seq || frame.roomId !== roomId
@@ -691,6 +692,7 @@ export function useRoom(roomId: string) {
           setContentRevision(revision => Math.max(revision + 1, contentRev));
           void refreshMe();
         }
+        if (frame.activeRuns) setActiveRuns(frame.activeRuns);
         if (frame.auto !== undefined) applyAutoState(normalizeRoomAuto(frame.auto, autoRef.current));
         if (frame.output) {
           const { id, text } = frame.output;
@@ -1074,14 +1076,16 @@ export function useRoom(roomId: string) {
     setConnStatus,
   ]);
 
+  // Keep one authorized stream through suspension so tool decisions cannot be lost before resume.
   const watchedRunId = (activeRuns.find(run => run.status === "RUNNING" || run.status === "CANCELLING")
-    ?? activeRuns.find(run => run.status !== "SUSPENDED"))?.runId;
+    ?? activeRuns.find(run => run.status !== "SUSPENDED") ?? activeRuns[0])?.runId;
   useEffect(() => {
     if (!runApi || !room?.privateChat || !watchedRunId || loading || revoked) return;
     const seed = runSeeds.current.get(watchedRunId);
     runSeeds.current.delete(watchedRunId);
     let terminalTimer: number | undefined;
     let lastRunText: string | undefined;
+    let lastTools: RunSnapshot["toolProgress"];
     function unauthorized(status: number) {
       if (status === 401) handleUnauthenticated(true);
       else void probeAfterClosed();
@@ -1108,6 +1112,10 @@ export function useRoom(roomId: string) {
     }
     const stop = watchRun(watchedRunId, seed, {
       update(run) {
+        if (run.toolProgress !== lastTools) {
+          lastTools = run.toolProgress;
+          setActiveRuns(previous => previous.map(task => task.runId === run.runId ? { ...task, toolProgress: run.toolProgress } : task));
+        }
         if (run.text === lastRunText) return;
         const recovering = lastRunText === undefined;
         lastRunText = run.text;
@@ -1591,7 +1599,7 @@ export function useRoom(roomId: string) {
   const runTasks = useMemo(() => {
     if (!activeRuns.length) return [];
     const questions = new Map(messages.filter(message => message.kind === "user").map(message => [message.id, message.text]));
-    return activeRuns.map(run => ({ ...run, question: questions.get(run.messageId) }));
+    return activeRuns.map(run => ({ ...run, question: questions.get(run.messageId) ?? run.question }));
   }, [activeRuns, messages]);
 
   return {

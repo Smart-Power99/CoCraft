@@ -11,6 +11,7 @@ import { Composer } from "./Composer";
 import { WorkPreview } from "./WorkPreview";
 import { Timeline } from "./Timeline";
 import { TaskMemoryControl } from "./TaskMemoryControl";
+import { RequestError } from "./RequestError";
 
 type WorkbenchProps = {
   roomId: string;
@@ -65,7 +66,7 @@ export function RoomWorkbench(props: WorkbenchProps) {
     {chatId ? <WorkbenchThread key={chatId} {...props} initialDraft={initialDraft} chatId={chatId} /> : (
       <div className="studio-bench-empty">
         {chatId === null && !seedId && <>
-          <p>和 Agent 一起创作，或从房间作品带入一份副本。</p>
+          <p>先私下试做，或从房间作品带入一份副本。</p>
           <button type="button" className="btn btn--primary btn--compact" disabled={opening}
             onClick={() => void open()}>{opening ? "正在打开…" : "开始创作"}</button>
         </>}
@@ -81,16 +82,19 @@ function WorkbenchThread({ initialDraft, chatId, roomId, me, skills, isDesktop, 
   const chat = useRoom(chatId);
   const { managedTools } = useApp();
   const [roomSkills, setRoomSkills] = useState<Skill[]>([]);
+  const [roomSkillsError, setRoomSkillsError] = useState("");
+  const [roomSkillsAttempt, setRoomSkillsAttempt] = useState(0);
   useEffect(() => {
     if (!managedTools) return;
     const controller = new AbortController();
+    setRoomSkillsError("");
     api.getSkills(roomId, controller.signal).then(({ skills: scoped }) => {
       if (!controller.signal.aborted) setRoomSkills(scoped);
-    }).catch(() => {
-      if (!controller.signal.aborted) setRoomSkills([]);
+    }).catch(error => {
+      if (!controller.signal.aborted) { setRoomSkills([]); setRoomSkillsError(formatErrorMessage(error)); }
     });
     return () => controller.abort();
-  }, [managedTools, roomId, skills]);
+  }, [managedTools, roomId, skills, roomSkillsAttempt]);
   const visibleSkills = managedTools ? roomSkills : skills;
   const scrollRef = useRef<HTMLDivElement>(null);
   const nearBottom = useRef(true);
@@ -224,6 +228,8 @@ function WorkbenchThread({ initialDraft, chatId, roomId, me, skills, isDesktop, 
     </nav>}
     <div className="studio-bench-body has-draft" data-mobile-pane={isDesktop ? undefined : mobilePane}>
     <div className="studio-agent-thread">
+      {managedTools && roomSkillsError && <RequestError message={roomSkillsError} retryLabel="重新读取房间技能"
+        onRetry={() => setRoomSkillsAttempt(value => value + 1)} />}
       {chat.runApi && <TaskMemoryControl sessionId={chatId} />}
       {chat.runApi && canWrite && <ImageCreation sessionId={chatId} roomId={roomId} baseId={baseId || null} baseText={selectedBase?.text}
         onPublished={onPublished} />}
@@ -248,7 +254,7 @@ function WorkbenchThread({ initialDraft, chatId, roomId, me, skills, isDesktop, 
           if (error) setReplyError(formatErrorMessage(error));
         }} />
       <Composer me={me} role="owner" skills={visibleSkills} isDesktop={isDesktop} roomId={chat.runApi ? chatId : roomId} privateChat
-        placeholder="和 Agent 创作…" streamingAiMessages={chat.streamingAiMessages}
+        placeholder="说说想做什么…" streamingAiMessages={chat.streamingAiMessages}
         workReference={chat.runApi && selectedBase ? { title: selectedBase.title } : undefined}
         runApi={chat.runApi} activeRuns={chat.activeRuns}
         stoppingIds={chat.stoppingIds} onStopAi={chat.stopAi}
@@ -282,10 +288,10 @@ function WorkbenchThread({ initialDraft, chatId, roomId, me, skills, isDesktop, 
             disabled={saving || publishing} onClick={startBlank}>从空白开始</button>}
           {draft && manualText !== undefined && <button type="button" className="btn btn--secondary btn--compact"
             onClick={() => {
-              if (manualText !== draft.text && !window.confirm("用最新 Agent 回复替换当前草稿？")) return;
+              if (manualText !== draft.text && !window.confirm("用最新 AI 回复替换当前草稿？")) return;
               setSourceDraftId(draft.id);
               setManualText(undefined);
-            }}>用 Agent 回复</button>}
+            }}>用 AI 回复</button>}
           <button type="button" className="btn btn--secondary btn--compact" aria-pressed={editing}
             onClick={() => setEditing(value => !value)}>{editing ? "预览" : "编辑内容"}</button>
           {(works.length > 0 || baseId) && <button type="button" className="btn btn--secondary btn--compact"
@@ -328,7 +334,7 @@ function WorkbenchThread({ initialDraft, chatId, roomId, me, skills, isDesktop, 
           <h4>房间版本</h4>
           {comparisonId !== baseId ? <ComparisonPreview key={comparisonId} roomId={roomId} id={comparisonId} /> :
             baseError ? <p className="room-create__err" role="alert">{baseError}</p> :
-            base?.id === baseId ? <WorkPreview text={base.text} /> : <p role="status">读取版本…</p>}
+            base?.id === baseId ? <WorkPreview text={base.text} mimeType={base.artifact?.mimeType} /> : <p role="status">读取版本…</p>}
         </div>}
         <div className={`studio-draft__sheet${editing ? " is-editing" : ""}`}>
           {editing ? <textarea aria-label="编辑私人草稿" className="input studio-work-editor"
@@ -379,5 +385,5 @@ function ComparisonPreview({ roomId, id }: { roomId: string; id: string }) {
     return () => controller.abort();
   }, [roomId, id]);
   if (error) return <p className="room-create__err" role="alert">{error}</p>;
-  return work ? <WorkPreview text={work.text} /> : <p role="status">读取版本…</p>;
+  return work ? <WorkPreview text={work.text} mimeType={work.artifact?.mimeType} /> : <p role="status">读取版本…</p>;
 }

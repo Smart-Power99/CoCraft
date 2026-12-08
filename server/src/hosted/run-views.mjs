@@ -7,6 +7,8 @@ export function runView(db, run, message, includeTools = false) {
     visibility: run.input.scope.visibility, ...(run.retryOfRunId && { retryOfRunId: run.retryOfRunId }),
     messageId: message.replyTo, aiMessageId: message.id, status: run.status, version: run.version,
     lastEventSeq: run.lastEventSeq, createdAt: run.createdAt, updatedAt: run.updatedAt, text: saved?.text ?? "",
+    ...(run.input.scope.visibility === "private" && { toolProgress: db.prepare(
+      "SELECT id,status FROM agent_tool_calls WHERE run_id=? ORDER BY created_at,id").all(run.id) }),
     ...(run.suspension && { waitReason: run.suspension.reason }),
     ...(includeTools && run.input.scope.visibility === "private" && run.suspension?.reason === "approval"
       && { approvalId: run.suspension.approvalId }),
@@ -29,9 +31,13 @@ export function activeRunViews(db, messages, room) {
     .all(room.id, visibility, room.private_chat ? null : room.id).flatMap(row => {
       const run = Run.parse(JSON.parse(row.data));
       const message = messages.get(room.id, run.input.clientRequestId);
-      return message?.data?.execution === "harness" && !message.purpose
+      if (!(message?.kind === "ai" && message.data?.execution === "harness"
         && message.author?.id === run.actorId && message.replyTo === run.trigger.messageId
-        ? [runView(db, run, message)] : [];
+      )) return [];
+      const view = runView(db, run, message);
+      // Public creation progress is visible; unfinished file contents stay in the version workflow.
+      return [{ ...view, ...(!room.private_chat && message.purpose && { text: "", purpose: message.purpose,
+        question: messages.get(room.id, message.replyTo)?.text.slice(0, 300) ?? "" }) }];
     });
 }
 

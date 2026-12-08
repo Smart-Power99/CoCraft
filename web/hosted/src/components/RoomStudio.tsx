@@ -407,7 +407,7 @@ export function RoomStudio({
                 <button type="button" className="btn-link" onClick={() => open({ view: "tasks" })}>
                   {stage.tasks.length ? "全部任务" : "新建任务"}
                 </button>}
-              <button type="button" className="btn-link" onClick={() => open({ view: "progress" })}>房间进展</button>
+              <button type="button" className="btn-link" onClick={() => open({ view: "progress" })}>看看别人做了什么</button>
             </div>
             {stage?.tasks && <TaskSummary tasks={stage.tasks} open={open} />}
           </div>}
@@ -419,11 +419,11 @@ export function RoomStudio({
           {notice && <p className="studio-stage-status" role="status">{notice}</p>}
           {stage && <>
             {(stage.pending.length > 0 || activeRuns.length > 0) && <div className="studio-stage-activity" role="status">
-              {stage.pending.map(operation => <span key={operation.id}><span className="studio-activity-dot" aria-hidden="true" />
+              {stage.pending.filter(operation => !activeRuns.some(run => run.aiMessageId === operation.id)).map(operation => <span key={operation.id}><span className="studio-activity-dot" aria-hidden="true" />
                 AI 正在处理「{operation.title}」</span>)}
               {activeRuns.map(run => <span key={run.runId}><span className="studio-activity-dot" aria-hidden="true" />
                 {run.status === "SUSPENDED" ? "AI 等待继续" : run.status === "QUEUED" || run.status === "CREATED" ? "AI 正在排队"
-                  : run.status === "CANCELLING" ? "AI 正在停止" : "AI 正在回复"}
+                  : run.status === "CANCELLING" ? "AI 正在停止" : run.purpose ? "AI 正在创作" : "AI 正在回复"}
                 {run.question ? `「${Array.from(run.question).slice(0, 48).join("")}${Array.from(run.question).length > 48 ? "…" : ""}」` : ""}
               </span>)}
             </div>}
@@ -594,7 +594,7 @@ export function RoomStudio({
                     ) : activeDiffBlocks ? (
                       <AutoDiffBlocks blocks={activeDiffBlocks} />
                     ) : activeBodyText.trim() ? (
-                      <WorkPreview text={activeBodyText} />
+                      <WorkPreview text={activeBodyText} mimeType={activeWork.mimeType} />
                     ) : (
                       <p className="stage-sheet__empty-text">这份方案暂时还没有正文内容。</p>
                     )}
@@ -687,6 +687,7 @@ export function RoomStudio({
           tasks={stage?.tasks}
           works={stage?.works ?? []}
           activeRuns={activeRuns}
+          creationEnabled={stage?.creationEnabled === true}
           revision={revision}
         />
       </section>

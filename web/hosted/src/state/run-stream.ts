@@ -47,7 +47,14 @@ export function watchRun(runId: string, seed: RunSnapshot | undefined, handlers:
         if (frame.type === "message.delta" && typeof frame.payload.text === "string") text += frame.payload.text;
         if (frame.type === "message.completed" && typeof frame.payload.text === "string") text = frame.payload.text;
         if (frame.type.startsWith("run.") && statuses.has(frame.payload.status)) status = frame.payload.status;
-        current = { ...current, text, status, lastEventSeq: frame.seq };
+        let toolProgress = current.toolProgress;
+        if (frame.type.startsWith("tool.") && typeof frame.payload.toolCallId === "string"
+          && ["PENDING", "RUNNING", "COMPLETED", "FAILED", "DENIED", "CANCELLED", "UNKNOWN"].includes(frame.payload.status)) {
+          const tool = { id: frame.payload.toolCallId, status: frame.payload.status };
+          const previous = toolProgress ?? [];
+          toolProgress = previous.some(item => item.id === tool.id) ? previous.map(item => item.id === tool.id ? tool : item) : [...previous, tool];
+        }
+        current = { ...current, text, status, ...(toolProgress && { toolProgress }), lastEventSeq: frame.seq };
         show();
       } catch { reload(stream); }
     });

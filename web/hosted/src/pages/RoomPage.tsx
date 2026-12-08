@@ -188,7 +188,10 @@ export function RoomPage({
 
   async function messageAction(message: Message, action: MessageActionKind) {
     if (action === "start") {
-      setSurface({ view: "start", sourceId: message.id, text: message.text });
+      const through = messages.filter(row => row.seq >= message.seq && !row.purpose
+        && (row.kind === "user" || (row.kind === "ai" && ["done", "stopped"].includes(row.status ?? ""))))
+        .sort((a, b) => b.seq - a.seq)[0];
+      setSurface({ view: "start", sourceId: message.id, discussionThroughId: through?.id, text: "" });
       return;
     }
     if (action === "unconfirm") {

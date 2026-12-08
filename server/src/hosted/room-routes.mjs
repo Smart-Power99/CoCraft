@@ -202,7 +202,7 @@ export function createRoomRoutes({ db, auth, rooms, invites, messages, events, m
             newest.set(row.messageId, row.seq);
             if (row.kind === "message") touched.add(row.messageId);
           }
-          return rows.map(row => {
+          const frames = rows.map(row => {
             const entry = { roomId, seq: row.seq, kind: row.kind, ...(row.messageId && { messageId: row.messageId }) };
             if (newest.get(row.messageId) !== row.seq) return entry;
             if (row.kind === "auto") return { ...entry, auto: autoSummary.status(room) };
@@ -217,6 +217,9 @@ export function createRoomRoutes({ db, auth, rooms, invites, messages, events, m
             }
             return { ...entry, message: msg, ...adoption };
           });
+          const progress = frames.findLast(frame => frame.contentRev !== undefined);
+          if (progress) progress.activeRuns = activeRunViews(db, messages, room);
+          return frames;
         });
         return events.subscribeJournal(roomId, initial, res, after, read,
           ai.snapshots(roomId, { legacyOnly: true }), edits, auto, authorize);

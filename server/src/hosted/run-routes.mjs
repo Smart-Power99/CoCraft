@@ -20,7 +20,7 @@ function integer(raw, min = 0, max = Number.MAX_SAFE_INTEGER) {
   if (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw)) || Number(raw) < min || Number(raw) > max) fail("invalid_input");
   return Number(raw);
 }
-function eventView(event) {
+function eventView(event, privateOwner) {
   let payload = {};
   const p = event.payload;
   // A cursor frame is retained even for private/internal events: seq never acquires gaps.
@@ -31,6 +31,7 @@ function eventView(event) {
   if (event.type === "message.started") payload = { messageId: p.messageId };
   if (event.type === "message.delta" && p.field === "text") payload = { messageId: p.messageId, field: "text", text: p.text };
   if (event.type === "message.completed") payload = { messageId: p.messageId, text: p.message.text };
+  if (privateOwner && event.type.startsWith("tool.")) payload = { toolCallId: p.toolCallId, status: p.status };
   return { id: event.id, runId: event.runId, seq: event.seq, timestamp: event.timestamp,
     type: Object.keys(payload).length ? event.type : "cursor", payload };
 }
@@ -279,7 +280,8 @@ export function createRunRoutes({ imageCreation, db, config, rooms, messages, ai
             if (resetRequired || (!batch.length && after < run.lastEventSeq)
               || batch.some((event, index) => event.seq !== after + index + 1)) return reset();
             for (const event of batch) {
-              const frame = `id: ${event.seq}\nevent: run-event\ndata: ${JSON.stringify(eventView(event))}\n\n`;
+              const frame = `id: ${event.seq}\nevent: run-event\ndata: ${JSON.stringify(eventView(event,
+                run.input.scope.visibility === "private" && run.actorId === actorId))}\n\n`;
               if (res.writableNeedDrain && res.writableLength + Buffer.byteLength(frame) > 256 * 1024) { res.destroy(); return close(); }
               res.write(frame);
               after = event.seq;

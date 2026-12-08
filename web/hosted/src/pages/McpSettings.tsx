@@ -3,6 +3,7 @@ import { api } from "../api/client";
 import type { McpServer } from "../api/types";
 import { formatErrorMessage } from "../lib/validation";
 import { useApp } from "../state/AppContext";
+import { RequestError } from "../components/RequestError";
 
 const labels = { ready: "可用", unchecked: "待检查", disabled: "已停用", unavailable: "无法连接" };
 
@@ -13,18 +14,22 @@ export function McpSettings() {
   const [selected, setSelected] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [attempt, setAttempt] = useState(0);
   const active = servers.find(item => item.id === selected);
   const scope = room || undefined;
 
   useEffect(() => {
     const controller = new AbortController();
+    setLoading(true); setLoadError("");
     api.mcpServers(scope, controller.signal).then(({ servers }) => {
       if (!controller.signal.aborted) setServers(servers);
     }).catch(cause => {
-      if (!controller.signal.aborted) setError(formatErrorMessage(cause));
-    });
+      if (!controller.signal.aborted) setLoadError(formatErrorMessage(cause));
+    }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [scope]);
+  }, [scope, attempt]);
 
   async function change(work: () => Promise<{ server: McpServer }>) {
     setBusy(true);
@@ -57,6 +62,8 @@ export function McpSettings() {
 
   return <section className="settings-card">
     <h2 className="settings-card__title">MCP 连接</h2>
+    {loading && <p className="loading-line" role="status">读取外部工具连接…</p>}
+    {loadError && <RequestError message={loadError} retryLabel="重新读取外部工具连接" onRetry={() => setAttempt(value => value + 1)} />}
     <label className="settings-tool-form">使用范围<select className="input" value={room} disabled={busy} onChange={event => {
       setServers([]); setSelected(""); setError(""); setRoom(event.target.value);
     }}>
@@ -64,7 +71,7 @@ export function McpSettings() {
       {rooms.filter(item => item.role !== "viewer").map(item => <option key={item.id} value={item.id}>{item.name} · 私人工作区</option>)}
     </select></label>
     <form className="settings-tool-form" onSubmit={save}>
-      <label>连接<select className="input" value={selected} disabled={busy} onChange={event => setSelected(event.target.value)}>
+      <label>连接<select className="input" value={selected} disabled={busy || loading || !!loadError} onChange={event => setSelected(event.target.value)}>
         <option value="">添加连接</option>
         {servers.map(item => <option key={item.id} value={item.id}>{item.endpoint}</option>)}
       </select></label>
@@ -73,9 +80,10 @@ export function McpSettings() {
         <label>访问令牌<input className="input" name="credential" type="password" autoComplete="off" disabled={busy} maxLength={2048} /></label>
         {active?.hasCredential && <label><input type="checkbox" name="clearCredential" disabled={busy} /> 清除当前令牌</label>}
       </div>
-      <div><button className="btn btn--primary" disabled={busy}>保存连接</button></div>
+      <div><button className="btn btn--primary" disabled={busy || loading || !!loadError}>保存连接</button></div>
     </form>
     {error && <p className="alert alert--danger" role="alert">{error}</p>}
+    {!loading && !loadError && !servers.length && <p className="empty-list-copy">此范围还没有外部工具连接。</p>}
     {servers.length > 0 && <ul className="settings-list">
       {servers.map(item => <li className="settings-row" key={item.id}>
         <div className="settings-tool-detail">

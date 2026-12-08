@@ -1,5 +1,7 @@
 # CoCraft 线上 H5 房间 · 系统设计（PLAN B 阶段）
 
+> 本文是早期 PLAN B 历史设计；当前 Runtime、assistant-ui 私人消息投影、作品与运行状态以 [M5 验收](../validation/m5-frontend-and-gate.md)为准。原始阶段范围保留追溯，不作为当前能力清单。
+
 > 设计：Opus 5.5　后端实现：GPT-6.2 Sol　前端实现：Gemini 4 Neon　
 > 配套文档：[接口契约 api.md](api.md) · [UI 定稿 ui/README.md](ui/README.md)
 >

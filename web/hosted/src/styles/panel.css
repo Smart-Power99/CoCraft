@@ -994,14 +994,14 @@ html[data-keyboard="open"] .viewer-bar {
   padding: 0;
 }
 
-.run-tasks li {
+.run-tasks__row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
 
-.run-tasks li > button {
+.run-tasks__row > button {
   flex: none;
 }
 

@@ -2,6 +2,7 @@ import { useEffect, useId, useState, type FormEvent } from "react";
 import { api } from "../api/client";
 import type { RunApproval, RunInput } from "../api/types";
 import { formatErrorMessage } from "../lib/validation";
+import { RequestError } from "./RequestError";
 
 type Wait = { kind: "approval"; id: string; value: RunApproval }
   | { kind: "input"; id: string; value: RunInput }
@@ -12,12 +13,14 @@ export function RunWaitCard({ runId }: { runId: string }) {
   const [wait, setWait] = useState<Wait | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [loadError, setLoadError] = useState("");
+  const [loaded, setLoaded] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
+    setLoaded(false);
     const { signal } = controller;
     async function load() {
       const { run } = await api.getRun(runId, signal);
@@ -34,7 +37,7 @@ export function RunWaitCard({ runId }: { runId: string }) {
     }
     void load().catch(error => {
       if (!signal.aborted) setLoadError(formatErrorMessage(error, "无法加载任务请求，请重试。"));
-    });
+    }).finally(() => { if (!signal.aborted) setLoaded(true); });
     return () => controller.abort();
   }, [attempt, runId]);
 
@@ -69,13 +72,12 @@ export function RunWaitCard({ runId }: { runId: string }) {
   }
 
   if (loadError) return <div className="run-wait">
-    <p role="alert">{loadError}</p>
-    <button type="button" className="btn btn--secondary btn--compact" onClick={() => {
+    <RequestError message={loadError} onRetry={() => {
       setLoadError("");
       setAttempt(value => value + 1);
-    }}>重试</button>
+    }} />
   </div>;
-  if (!wait) return null;
+  if (!wait) return loaded ? null : <p className="loading-line" role="status">读取待确认请求…</p>;
   if (wait.kind === "external") return <section className="run-wait" aria-labelledby={titleId}>
     <h2 id={titleId}>等待核实工具结果</h2>
     <p>外部服务未确认这次操作的结果。请先到相关服务查看记录，任务已暂停自动执行。</p>

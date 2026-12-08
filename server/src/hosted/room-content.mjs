@@ -10,12 +10,17 @@ import { publicRoomMessage } from "./room-view.mjs";
 import { requireOwner, requireWriter } from "./rooms.mjs";
 import { tokenHash } from "./secrets.mjs";
 import { sameApprovalResource } from "../harness/tools/approval-access.mjs";
+import { checkTextArtifact } from "./text-artifact.mjs";
+import { mergeTextVersions } from "./version-merge.mjs";
 
 const clientId = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/);
+const referencesInput = z.array(z.uuid()).max(8).refine(ids => new Set(ids).size === ids.length);
 const submit = z.object({
   clientId, text: z.string().trim().min(1).max(4000),
   sourceId: z.uuid().optional(), baseId: z.uuid().optional(),
-});
+  discussionThroughId: z.uuid().optional(), format: z.enum(["html", "markdown"]).optional(),
+  referenceVersionIds: referencesInput.optional(),
+}).refine(value => !value.discussionThroughId || value.sourceId);
 const confirm = z.object({ messageId: z.uuid() });
 const adoptionInput = confirm.extend({
   clientId,
@@ -28,7 +33,8 @@ const workText = z.string().trim().min(1).max(30_000);
 const draftInput = z.object({ clientId, draftId: z.uuid().optional(), text: workText.optional(), baseId: z.uuid().optional(), direct: z.never().optional(),
   imageIds: z.array(z.uuid()).max(9).refine(ids => new Set(ids).size === ids.length).optional() })
   .refine(value => value.draftId || value.text);
-const directInput = z.strictObject({ clientId, text: workText, baseId: z.uuid().optional(), direct: z.literal(true) });
+const directInput = z.strictObject({ clientId, text: workText, baseId: z.uuid().optional(), direct: z.literal(true), referenceVersionIds: referencesInput.optional() });
+const mergeInput = z.strictObject({ clientId, text: workText, expectedHeadVersionId: z.uuid(), confirmed: z.literal(true) });
 const feedbackInput = z.strictObject({ clientId, text: z.string().trim().min(1).max(1500) });
 const renameInput = z.strictObject({ clientId, title: z.string().trim().min(1).max(80) });
 const liveStart = z.object({ id: clientId, baseId: z.uuid() });
@@ -143,6 +149,19 @@ export function createRoomContent({ db, imageCreation, rooms, messages, events, 
       JOIN messages t ON t.room_id=m.room_id AND t.id=m.reply_to
       WHERE m.room_id=$roomId
   ) SELECT id FROM chain WHERE parent IS NULL`);
+  const inheritedReferences = db.prepare(`WITH RECURSIVE chain(parent, refs) AS (
+    SELECT json_extract(t.data, '$.baseId'), json_extract(t.data, '$.referenceVersionIds')
+      FROM messages m JOIN messages t ON t.room_id=m.room_id AND t.id=m.reply_to
+      WHERE m.room_id=$roomId AND m.id=$versionId
+    UNION ALL
+    SELECT json_extract(t.data, '$.baseId'), json_extract(t.data, '$.referenceVersionIds')
+      FROM chain JOIN messages m ON m.id=chain.parent
+      JOIN messages t ON t.room_id=m.room_id AND t.id=m.reply_to
+      WHERE m.room_id=$roomId AND chain.refs IS NULL
+  ) SELECT refs FROM chain WHERE refs IS NOT NULL LIMIT 1`);
+  const versionParent = db.prepare(`SELECT json_extract(t.data, '$.baseId') AS baseId
+    FROM messages m JOIN messages t ON t.room_id=m.room_id AND t.id=m.reply_to
+    WHERE m.room_id=? AND m.id=?`);
   const versionTree = `WITH RECURSIVE links AS MATERIALIZED (
     SELECT m.id, m.seq, json_extract(t.data, '$.baseId') AS baseId
     FROM messages m JOIN messages t ON t.room_id=m.room_id AND t.id=m.reply_to
@@ -210,6 +229,18 @@ export function createRoomContent({ db, imageCreation, rooms, messages, events, 
     return item;
   }
 
+  function discussionInput(room, fromId, throughId) {
+    const from = discussion(room.id, fromId), through = discussion(room.id, throughId);
+    if (from.seq > through.seq) fail("invalid_input", "讨论范围的结束消息必须在开始消息之后");
+    const rows = messages.history(room.id, through.seq, room.seq, 81).filter(row => row.seq >= from.seq).reverse();
+    if (!rows.some(row => row.id === fromId) || !rows.some(row => row.id === throughId)
+      || rows.length > 80 || rows.reduce((total, row) => total + row.text.length, 0) > 24_000) {
+      fail("invalid_input", "请选择最多 80 条、合计 24000 字以内的已完成讨论");
+    }
+    return { fromId, throughId, throughSeq: through.seq, throughRevision: room.seq,
+      messages: rows.map(row => { const item = messages.get(room.id, row.id); return { id: item.id, seq: item.seq, rev: item.rev }; }) };
+  }
+
   function work(roomId, id) {
     const result = messages.get(roomId, id);
     if (result?.purpose !== "operation" || result.kind !== "ai" || result.status !== "done") {
@@ -233,6 +264,40 @@ export function createRoomContent({ db, imageCreation, rooms, messages, events, 
     return root.id;
   }
 
+  function referenceIds(roomId, baseId, selected) {
+    // Immutable parent metadata provides inheritance, never the current adopted head.
+    if (selected === undefined && baseId) {
+      const inherited = inheritedReferences.get({ roomId, versionId: baseId });
+      if (inherited) selected = JSON.parse(inherited.refs);
+    }
+    const ids = referencesInput.parse(selected ?? []);
+    for (const id of ids) work(roomId, id);
+    return ids;
+  }
+
+  function referenceVersions(roomId, id) {
+    return referenceIds(roomId, id).map(id => {
+      const version = work(roomId, id);
+      return { id, title: version.title, author: version.author, createdAt: version.createdAt };
+    });
+  }
+
+  function mergeProposal(roomId, candidateId) {
+    const candidate = work(roomId, candidateId);
+    const headId = adoptedHead.get(roomId, workRootId(roomId, candidateId))?.versionId;
+    if (!headId || headId === candidateId) fail("invalid_input", "请先选择与当前采用版不同的候选");
+    const head = work(roomId, headId);
+    const ancestors = new Set();
+    for (let id = candidateId; id; id = versionParent.get(roomId, id)?.baseId) ancestors.add(id);
+    let baseId = headId;
+    while (baseId && !ancestors.has(baseId)) baseId = versionParent.get(roomId, baseId)?.baseId;
+    if (!baseId) fail("invalid_input", "这两个版本没有共同来源，请并排查看");
+    const base = work(roomId, baseId);
+    const versions = [head, base, candidate];
+    const merge = mergeTextVersions(versions.map(version => ({ text: version.text, mimeType: artifacts.find(roomId, version.id)?.mimeType })));
+    return { candidateVersionId: candidateId, headVersionId: headId, baseVersionId: baseId, ...merge };
+  }
+
   function workDetails(roomId, id, includeContext) {
     const { aiAssisted, ...version } = work(roomId, id);
     const rootId = workRootId(roomId, id);
@@ -246,12 +311,15 @@ export function createRoomContent({ db, imageCreation, rooms, messages, events, 
         runId: artifact.source === "room_run" ? artifact.runId : null, mimeType: artifact.mimeType, checksum: artifact.checksum,
         size: artifact.size, createdAt: artifact.createdAt, source: artifact.source,
         publiclyShared: artifacts.isShared(roomId, id), downloadUrl: `/api/rooms/${roomId}/works/${id}/download` }, parentVersionId: version.baseId, baseVersionId: version.baseId,
-      changeSummary: artifact.changeSummary && JSON.parse(artifact.changeSummary) }) };
+      changeSummary: artifact.changeSummary && JSON.parse(artifact.changeSummary),
+      ...(/^text\/(html|markdown)/.test(artifact.mimeType) && { quality: checkTextArtifact(version.text, artifact.mimeType.startsWith("text/html") ? "html" : "markdown") }) }) };
     const headId = adoptedHead.get(roomId, rootId)?.versionId ?? null;
     const head = { headId, ...(id !== headId && version.baseId !== headId && { staleBase: true }) };
     if (!includeContext) return { ...result, ...head };
     const change = baseChange(roomId, version);
-    return { ...result, ...head, rootId, aiAssisted, change, feedback: versionFeedback.all(roomId, id).reverse() };
+    const trigger = messages.get(roomId, messages.get(roomId, id).replyTo);
+    return { ...result, ...head, rootId, aiAssisted, change, feedback: versionFeedback.all(roomId, id).reverse(),
+      referenceVersions: referenceVersions(roomId, id), ...(trigger.data?.mergeSources && { mergeSources: trigger.data.mergeSources }) };
   }
 
   function stage(roomId, includeCandidates = false) {
@@ -260,9 +328,10 @@ export function createRoomContent({ db, imageCreation, rooms, messages, events, 
       const heading = workHeading(text);
       const body = heading ? text.slice(0, heading.start) + text.slice(heading.end) : text;
       const adopted = Boolean(row.adopted);
+      const mimeType = artifacts.find(roomId, id)?.mimeType;
       return {
         id, rootId, title: renamedTitle.get(roomId, rootId)?.title ?? workTitle(text, fallbackTitle, heading), ...workAttribution(origin, author),
-        adopted, preview: shorten(body.trim(), 2400), ...(adopted && { text }),
+        adopted, preview: shorten(body.trim(), 2400), ...(adopted && { text }), ...(mimeType && { mimeType }),
         createdAt, adoptedAt: adopted ? adoptedAt : null, adoptedBy: adopted ? adoptedBy : null, versionCount,
       };
     });
@@ -286,9 +355,10 @@ export function createRoomContent({ db, imageCreation, rooms, messages, events, 
     WHERE id=? AND room_id=? AND uploader_id=? AND message_id IS NOT NULL AND state='ready'`);
 
   async function publishVersion(room, user, { clientId, text, baseId, fallbackTitle, draftFingerprint, aiAssisted,
-    source = "member", runId, access, checkTarget, image, images }) {
+    source = "member", runId, access, checkTarget, image, images, referenceVersionIds, mergeSources }) {
     const duplicate = duplicateVersion(room, user, clientId, draftFingerprint);
     if (duplicate) return { id: duplicate, duplicate: true };
+    const refs = referenceIds(room.id, baseId, referenceVersionIds);
     checkTarget?.();
     takeSubmission(`${user.id}:${room.id}`);
     const artifact = artifactWrites ? await artifacts.store({ roomId: room.id, ownerId: user.id,
@@ -302,7 +372,8 @@ export function createRoomContent({ db, imageCreation, rooms, messages, events, 
       const title = workTitle(text, fallbackTitle);
       const trigger = messages.add(room.id, {
         kind: "user", authorId: user.id, purpose: "operation", clientId, text: title,
-        data: { draftFingerprint, baseId, ...(aiAssisted && { aiAssisted: true }) },
+        data: { draftFingerprint, baseId, ...(refs.length || referenceVersionIds !== undefined ? { referenceVersionIds: refs } : {}),
+          ...(mergeSources && { mergeSources }), ...(aiAssisted && { aiAssisted: true }) },
       });
       const attachmentIds = images?.ids.map(sourceId => {
         const id = randomUUID();
@@ -535,7 +606,7 @@ export function createRoomContent({ db, imageCreation, rooms, messages, events, 
       return res.writeHead(204).end();
     }
     if (action === "stage" && method === "GET") return json(res, 200, publicView
-      ? transaction(db, () => ({ ...stage(roomId, true), goal: rooms.goal(roomId), tasks: tasks.list(roomId) })) : stage(roomId));
+      ? transaction(db, () => ({ ...stage(roomId, true), creationEnabled: Boolean(artifactWrites), goal: rooms.goal(roomId), tasks: tasks.list(roomId) })) : stage(roomId));
     if (publicView && action === "progress" && method === "GET") return json(res, 200, transaction(db, () => {
       const { user } = access();
       const scope = { roomId, sessionId: roomId, actorId: user.id, visibility: "room" };
@@ -549,9 +620,11 @@ export function createRoomContent({ db, imageCreation, rooms, messages, events, 
       const input = await body(publicView ? z.union([directInput, draftInput.strict()]) : draftInput, workBodyLimit);
       const { room, user } = access();
       requireWriter(room);
+      if (input.referenceVersionIds && !artifactWrites) fail("invalid_input", "请先启用房间创作 Runtime");
       const result = input.direct
         ? await publishVersion(room, user, { ...input, access, fallbackTitle: input.baseId ? work(room.id, input.baseId).title : "人工贡献",
-          draftFingerprint: tokenHash(JSON.stringify(["direct", input.baseId, input.text])) })
+          draftFingerprint: tokenHash(JSON.stringify(["direct", input.baseId, input.text,
+            ...(input.referenceVersionIds !== undefined ? [input.referenceVersionIds] : [])])) })
         : await publishDraft(room, user, input, access);
       return json(res, result.duplicate ? 200 : 201, { id: result.id });
     }
@@ -562,6 +635,34 @@ export function createRoomContent({ db, imageCreation, rooms, messages, events, 
       requireWriter(room);
       const result = addFeedback(room, user, feedbackVersion, input);
       return json(res, result.duplicate ? 200 : 201, { id: result.message.id });
+    }
+    const mergeId = publicView && artifactWrites && /^works\/([^/]+)\/merge$/.exec(action ?? "")?.[1];
+    if (mergeId && method === "GET") return json(res, 200, transaction(db, () => mergeProposal(roomId, mergeId)));
+    if (mergeId && method === "POST") {
+      const input = await body(mergeInput, workBodyLimit);
+      const { room, user } = access();
+      requireWriter(room);
+      const draftFingerprint = tokenHash(JSON.stringify(["merge", mergeId, input.expectedHeadVersionId, input.text]));
+      const duplicate = duplicateVersion(room, user, input.clientId, draftFingerprint);
+      if (duplicate) return json(res, 200, { id: duplicate });
+      work(roomId, mergeId);
+      const rootId = workRootId(roomId, mergeId);
+      const checkTarget = () => {
+        if (adoptedHead.get(roomId, rootId)?.versionId !== input.expectedHeadVersionId) {
+          fail("head_changed", "共同版本刚刚更新，请重新查看合并建议。你的编辑内容仍可保留。", {
+            head: { id: adoptedHead.get(roomId, rootId)?.versionId ?? null }, candidate: { id: mergeId } });
+        }
+      };
+      checkTarget();
+      const proposal = mergeProposal(roomId, mergeId);
+      if (!proposal.supported) fail("invalid_input", proposal.reason);
+      if (/^(?:<{7}|\|{7}|={7}|>{7})(?: |$)/m.test(input.text)) fail("invalid_input", "请先处理并删除所有冲突标记");
+      const refs = [...new Set([...referenceIds(roomId, mergeId), ...referenceIds(roomId, proposal.headVersionId)])];
+      if (refs.length > 8) fail("invalid_input", "两个版本的引用合计超过 8 个，请先分别整理引用");
+      const result = await publishVersion(room, user, { ...input, baseId: proposal.headVersionId, access, checkTarget,
+        fallbackTitle: work(roomId, mergeId).title, draftFingerprint, referenceVersionIds: refs,
+        mergeSources: { candidateVersionId: mergeId, headVersionId: proposal.headVersionId, baseVersionId: proposal.baseVersionId } });
+      return json(res, result.duplicate ? 200 : 201, { id: result.id });
     }
     if (action === "live-edits" && method === "POST") {
       const { id, baseId } = await body(liveStart);
@@ -614,12 +715,20 @@ export function createRoomContent({ db, imageCreation, rooms, messages, events, 
         kind: operationKinds.get(item.event) ?? (item.submitted ? "submit" : item.baseId ? "revise" : "generate"),
       })) });
       if (method === "POST") {
-        const { sourceId, baseId, ...input } = await body(submit);
+        const { sourceId, baseId, discussionThroughId, format, referenceVersionIds, ...input } = await body(submit);
         const { room, user } = access();
         requireWriter(room);
         if (sourceId) discussion(room.id, sourceId);
         if (baseId) work(room.id, baseId);
-        const result = ai.post(room, user, input, { purpose: "operation", sourceId, baseId });
+        if ((discussionThroughId || format || referenceVersionIds) && !artifactWrites) fail("invalid_input", "请先启用房间创作 Runtime");
+        const existing = messages.existing(room.id, user.id, input.clientId);
+        const throughId = discussionThroughId ?? sourceId;
+        const selected = artifactWrites && sourceId ? existing?.data?.discussionInput?.fromId === sourceId
+          && existing.data.discussionInput.throughId === throughId ? existing.data.discussionInput
+          : discussionInput(room, sourceId, throughId) : undefined;
+        const refs = artifactWrites && referenceIds(room.id, baseId, referenceVersionIds);
+        const result = ai.post(room, user, input, { purpose: "operation", sourceId, baseId, format, discussionInput: selected,
+          ...(refs && (refs.length || referenceVersionIds !== undefined) && { referenceVersionIds: refs }) });
         return json(res, result.duplicate ? 200 : 202, {});
       }
     }
@@ -790,8 +899,10 @@ export function createRoomContent({ db, imageCreation, rooms, messages, events, 
   }
 
   function runArtifactInput(version, runId, text) {
-    const baseId = messages.get(version.roomId, version.replyTo)?.data?.baseId;
-    return { roomId: version.roomId, ownerId: version.author.id, requestId: version.id, source: "room_run", runId, text,
+    const trigger = messages.get(version.roomId, version.replyTo);
+    const baseId = trigger?.data?.baseId;
+    const format = trigger?.data?.format ?? (baseId && artifacts.find(version.roomId, baseId)?.mimeType.startsWith("text/html") ? "html" : undefined);
+    return { roomId: version.roomId, ownerId: version.author.id, requestId: version.id, source: "room_run", runId, text, format,
       changeSummary: baseId ? changedLines(work(version.roomId, baseId).text, text) : null };
   }
 
@@ -848,7 +959,8 @@ export function createRoomContent({ db, imageCreation, rooms, messages, events, 
     readVersionForMember(roomId, actorId, versionId) {
       if (rooms.requireMember(roomId, actorId).private_chat) fail("forbidden");
       const { title, text } = work(roomId, versionId);
-      return { artifactId: workRootId(roomId, versionId), versionId, title, text };
+      const references = referenceVersions(roomId, versionId).map(({ id, title }) => ({ versionId: id, title, text: work(roomId, id).text }));
+      return { artifactId: workRootId(roomId, versionId), versionId, title, text, ...(references.length && { references }) };
     },
     readSharedGoal(scope) {
       const room = scopedRoom(scope);

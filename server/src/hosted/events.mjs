@@ -97,7 +97,7 @@ export function createEvents(messages, auth) {
       const live = new Map(snapshots.map(snapshot => [snapshot.id, snapshot]));
       for (const message of replay) {
         const current = { ...message, ...live.get(message.id) };
-        send(connection, frame("message", connection.publicView ? publicRoomMessage(current) : current, message.rev));
+        send(connection, frame("message", connection.publicView || current.event?.startsWith("artifact.") ? publicRoomMessage(current) : current, message.rev));
       }
       sendInitial(connection, snapshots, edits, auto);
     },
@@ -130,8 +130,9 @@ export function createEvents(messages, auth) {
       for (const connection of group) {
         if (connection.journal) continue;
         if (message.status !== "streaming") connection.snapshotLengths.delete(message.id);
-        if (connection.publicView) publicEvent ??= frame(eventName, publicRoomMessage(message), message.rev);
-        send(connection, connection.publicView ? publicEvent : event);
+        const publicView = connection.publicView || message.event?.startsWith("artifact.");
+        if (publicView) publicEvent ??= frame(eventName, publicRoomMessage(message), message.rev);
+        send(connection, publicView ? publicEvent : event);
       }
     },
     branch(roomId, branch) {

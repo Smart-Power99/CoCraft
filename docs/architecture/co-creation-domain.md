@@ -1,5 +1,7 @@
 # M0 双人共创领域契约
 
+> 本文记录 M0 时点，表中的旧权限与缺口不代表当前实现。现行权限和公共投影见 [M5.5 多人共创](../validation/m5-multiplayer.md)：作品采用仅房主可执行并校验 CAS，私人 Run 关联不进入公共 Artifact 事件，公开创作任务已接入快照和持久重连。固定引用、历史接续与人工合并见 [M5.5.1 版本协作](../validation/m5-version-workflow.md)。M0 原始调查保留供历史追溯。
+
 2026-12-02核验，基线f3e8c63，M0-27～31。[本批验收与Gate](../validation/m0-final-gate.md)。这是现有领域事实、Run引用契约及MVP约束，不把后续Task/Artifact服务当作当前能力。
 
 ## 真实对象与事实源

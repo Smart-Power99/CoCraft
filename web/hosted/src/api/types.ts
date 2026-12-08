@@ -238,12 +238,20 @@ export type RoomWork = {
   change?: VersionChange | null;
   feedback?: VersionFeedback[];
   artifact?: RoomWorkArtifact;
+  quality?: { status: "passed" | "warning"; checks: Record<string, "passed" | "warning">; warnings: string[] };
   parentVersionId?: string | null;
   baseVersionId?: string | null;
   changeSummary?: { added: number; removed: number } | null;
+  referenceVersions?: { id: string; title: string; author: string; createdAt: string }[];
+  mergeSources?: { candidateVersionId: string; headVersionId: string; baseVersionId: string };
 };
 
+export type WorkMergeProposal = { candidateVersionId: string; headVersionId: string; baseVersionId: string } & (
+  { supported: false; reason: string } | { supported: true; proposedText: string; conflictCount: number }
+);
+
 export type StageWork = {
+  mimeType?: string;
   id: string;
   rootId: string;
   title: string;
@@ -259,6 +267,7 @@ export type StageWork = {
 };
 
 export type StageSnapshot = {
+  creationEnabled?: boolean;
   works: StageWork[];
   pending: { id: string; title: string; author: string }[];
   goal?: RoomGoal;
@@ -432,6 +441,9 @@ export type ImageRequest = { prompt: string; referenceIds: string[]; size?: stri
 export type ImageQuota = { used: number; limit: number; resetsAt: string };
 export type ImageConfiguration = { modelId: string; maxCount: number; edit: boolean; sizes: string[]; quota: ImageQuota };
 export type RunSnapshot = {
+  toolProgress?: { id: string; status: "PENDING" | "RUNNING" | "COMPLETED" | "FAILED" | "DENIED" | "CANCELLED" | "UNKNOWN" }[];
+  purpose?: "operation" | "notes";
+  question?: string;
   imageQuota?: ImageQuota;
   imageUsage?: { requested: number; generated: number; costStatus: "unknown" };
   imageGeneration?: boolean;
@@ -494,7 +506,7 @@ export type RunInput = {
   request: { question: string; fields: RunInputField[] };
 };
 
-export type RunTask = Pick<RunSnapshot, "runId" | "aiMessageId" | "messageId" | "status"> & { messageRevision?: number };
+export type RunTask = Pick<RunSnapshot, "runId" | "aiMessageId" | "messageId" | "status" | "purpose" | "question" | "toolProgress"> & { messageRevision?: number };
 
 export type RoomSnapshotResponse = {
   room: RoomDetail;

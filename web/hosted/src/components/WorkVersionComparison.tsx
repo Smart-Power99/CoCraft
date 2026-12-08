@@ -6,7 +6,7 @@ import { formatConfirmTime } from "../lib/time";
 import { formatErrorMessage } from "../lib/validation";
 import { getWorkArtwork, WorkPreview } from "./WorkPreview";
 
-type VersionText = Pick<RoomWork, "id" | "text" | "title">;
+type VersionText = Pick<RoomWork, "id" | "text" | "title" | "artifact">;
 
 type Comparison =
   | { status: "ready"; diff: ReturnType<typeof compareMarkdownLines> }
@@ -25,7 +25,7 @@ export function WorkVersionComparison({ roomId, work, versions }: {
   const [targetId, setTargetId] = useState(work.id);
   const [retry, setRetry] = useState(0);
   const [loaded, setLoaded] = useState<{ key: string; comparison: Comparison }>();
-  const { id: currentId, text: currentText, title: currentTitle } = work;
+  const { id: currentId, text: currentText, title: currentTitle, artifact: currentArtifact } = work;
   const key = `${baseId}:${targetId}:${retry}`;
   const comparison = loaded?.key === key ? loaded.comparison : undefined;
 
@@ -34,12 +34,12 @@ export function WorkVersionComparison({ roomId, work, versions }: {
     const { signal } = controller;
     function loadVersion(id: string): Promise<VersionText> {
       return id === currentId
-        ? Promise.resolve({ id: currentId, text: currentText, title: currentTitle })
+        ? Promise.resolve({ id: currentId, text: currentText, title: currentTitle, artifact: currentArtifact })
         : api.getWork(roomId, id, signal);
     }
     Promise.all([loadVersion(baseId), loadVersion(targetId)]).then(([before, after]) => {
       if (signal.aborted) return;
-      const comparison: Comparison = getWorkArtwork(before.text) || getWorkArtwork(after.text)
+      const comparison: Comparison = getWorkArtwork(before.text, before.artifact?.mimeType) || getWorkArtwork(after.text, after.artifact?.mimeType)
         ? { status: "preview", before, after }
         : { status: "ready", diff: compareMarkdownLines(before.text, after.text) };
       setLoaded({ key, comparison });
@@ -47,7 +47,7 @@ export function WorkVersionComparison({ roomId, work, versions }: {
       if (!signal.aborted) setLoaded({ key, comparison: { status: "failed", message: formatErrorMessage(error) } });
     });
     return () => controller.abort();
-  }, [roomId, currentId, currentText, currentTitle, baseId, targetId, key]);
+  }, [roomId, currentId, currentText, currentTitle, currentArtifact, baseId, targetId, key]);
 
   function versionOptions(otherId: string) {
     const options = versions.map((version, index) => {
@@ -86,11 +86,11 @@ export function WorkVersionComparison({ roomId, work, versions }: {
     {comparison?.status === "preview" && <div className="work-comparison__columns work-comparison__previews">
       <section aria-label="基准版预览">
         <h4>基准版 · {comparison.before.title}</h4>
-        <WorkPreview key={comparison.before.id} text={stripLeadingTitle(comparison.before.text, comparison.before.title)} />
+        <WorkPreview key={comparison.before.id} text={stripLeadingTitle(comparison.before.text, comparison.before.title)} mimeType={comparison.before.artifact?.mimeType} />
       </section>
       <section aria-label="目标版预览">
         <h4>目标版 · {comparison.after.title}</h4>
-        <WorkPreview key={comparison.after.id} text={stripLeadingTitle(comparison.after.text, comparison.after.title)} />
+        <WorkPreview key={comparison.after.id} text={stripLeadingTitle(comparison.after.text, comparison.after.title)} mimeType={comparison.after.artifact?.mimeType} />
       </section>
     </div>}
     {comparison?.status === "ready" && <>
