@@ -665,7 +665,7 @@ export function createAi({ db, config, imageCreation, rooms, messages, models, e
       return { runId, messageId: result.message.id, aiMessageId: assistant.id, duplicate: result.duplicate,
         message: result.message, aiMessage: messages.get(room.id, assistant.id), ...(branch && { branch }) };
     },
-    post(room, user, input, { purpose, sourceId, baseId, proposal, queue = false, editMessageId } = {}) {
+    post(room, user, input, { purpose, sourceId, baseId, format, discussionInput, referenceVersionIds, proposal, queue = false, editMessageId } = {}) {
       requireWriter(room);
       const existing = messages.existing(room.id, user.id, input.clientId);
       const text = (input.image?.prompt ?? input.text).trim();
@@ -690,6 +690,8 @@ export function createAi({ db, config, imageCreation, rooms, messages, models, e
         const requestParent = edit ? existing.data?.editHead : existing.replyTo;
         const requestedBase = room.private_chat ? existing.data?.workspaceBaseId : existing.data?.workVersionId;
         if (purpose !== existing.purpose || effort !== existing.data?.reasoningEffort || editMessageId !== existing.data?.editedMessageId ||
+          format !== existing.data?.format || JSON.stringify(discussionInput) !== JSON.stringify(existing.data?.discussionInput) ||
+          JSON.stringify(referenceVersionIds) !== JSON.stringify(existing.data?.referenceVersionIds) ||
           (input.parentId !== undefined && (input.parentId !== requestParent || text !== existing.text)) ||
           (mentioned && text !== existing.text) || input.baseVersionId !== requestedBase ||
           (existing.attachments.length !== attachments.length
@@ -747,6 +749,8 @@ export function createAi({ db, config, imageCreation, rooms, messages, models, e
         }
         const quotedVersion = input.quotedVersionId && readWorkVersion(room.id, user.id, input.quotedVersionId);
         const data = { ...(quotedVersion && { quotedVersion: { id: quotedVersion.versionId, title: quotedVersion.title } }),
+          ...(format && { format }), ...(discussionInput && { discussionInput }),
+          ...(referenceVersionIds !== undefined && { referenceVersionIds }),
           ...(input.image && { imageRequest: input.image }),
           ...(input.modelId && { requestedModel: input.modelId }), ...(input.requireTools && { requireTools: true }),
           ...(input.baseVersionId && { [room.private_chat ? "workspaceBaseId" : "workVersionId"]: input.baseVersionId }),

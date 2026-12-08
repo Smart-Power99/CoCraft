@@ -416,6 +416,7 @@ export function createHostedRuntime({ db, config, imageCreation, rooms, messages
               assertLease();
             } catch (error) {
               if (error.code === "artifact_unavailable") throw new HarnessError("storage_busy");
+              if (error.code === "artifact_invalid") throw new HarnessError("model_error");
               if ([403, 404].includes(error.status)) throw new HarnessError("forbidden");
               throw error;
             }

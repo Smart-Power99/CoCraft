@@ -11,9 +11,12 @@ import {
 import { api } from "../api/client";
 import { isApiError, type Me, type RoomSummary, type Skill } from "../api/types";
 import { currentPathWithSearch, navigate, parseLocation, sanitizeNextPath } from "../lib/router";
+import { formatErrorMessage } from "../lib/validation";
 
 type AppContextValue = {
   booting: boolean;
+  bootError: string;
+  retryBoot: () => void;
   needsSetup: boolean;
   me: Me | null;
   skills: Skill[];
@@ -23,6 +26,7 @@ type AppContextValue = {
   rooms: RoomSummary[];
   roomsLoading: boolean;
   roomsLoaded: boolean;
+  roomsError: string;
   sessionExpiredNotice: boolean;
   globalQuotaExhausted: boolean;
   globalQuotaBannerVisible: boolean;
@@ -46,6 +50,9 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [booting, setBooting] = useState(true);
+  const [bootError, setBootError] = useState("");
+  const [bootAttempt, setBootAttempt] = useState(0);
+  const retryBoot = useCallback(() => { setBooting(true); setBootError(""); setBootAttempt(value => value + 1); }, []);
   const [needsSetup, setNeedsSetup] = useState(false);
   const [me, setMeState] = useState<Me | null>(null);
   const [skills, setSkills] = useState<Skill[]>([]);
@@ -54,6 +61,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [roomsLoading, setRoomsLoading] = useState(false);
   const [roomsLoaded, setRoomsLoaded] = useState(false);
+  const [roomsError, setRoomsError] = useState("");
   const [sessionExpiredNotice, setSessionExpiredNotice] = useState(false);
   const [globalQuotaExhausted, setGlobalQuotaExhausted] = useState(false);
   const [globalQuotaDismissed, setGlobalQuotaDismissed] = useState(false);
@@ -82,6 +90,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setMe(null);
     setRooms([]);
     setRoomsLoaded(false);
+    setRoomsError("");
     const route = parseLocation();
     if (route.name === "invite" || route.name === "setup") {
       return;
@@ -113,6 +122,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const refreshRooms = useCallback(async () => {
     if (!meRef.current) return;
     setRoomsLoading(true);
+    setRoomsError("");
     try {
       const res = await api.getRooms();
       setRooms(res.rooms);
@@ -120,7 +130,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       if (isApiError(err) && err.status === 401) {
         handleUnauthenticated(true);
-      }
+      } else setRoomsError(formatErrorMessage(err, "无法读取房间列表，请重试。"));
     } finally {
       setRoomsLoading(false);
     }
@@ -245,10 +255,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
               const target = next && next !== "/" ? `/login?next=${encodeURIComponent(next)}` : "/login";
               navigate(target, { replace: true });
             }
-          }
+          } else setBootError(formatErrorMessage(err, "无法读取登录状态，请重试。"));
         }
-      } catch {
-        // Network error during initial boot; leave ready so user can retry on login/current page
+      } catch (error) {
+        if (active) setBootError(formatErrorMessage(error, "暂时无法连接服务，请重试。"));
       } finally {
         if (active) setBooting(false);
       }
@@ -257,7 +267,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, [loadSkills, refreshRooms, setMe]);
+  }, [bootAttempt, loadSkills, refreshRooms, setMe]);
 
   // Refresh room list whenever returning to foreground
   useEffect(() => {
@@ -287,6 +297,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AppContextValue>(
     () => ({
       booting,
+      bootError, retryBoot,
       needsSetup,
       me,
       skills,
@@ -296,6 +307,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       rooms,
       roomsLoading,
       roomsLoaded,
+      roomsError,
       sessionExpiredNotice,
       globalQuotaExhausted,
       globalQuotaBannerVisible,
@@ -316,6 +328,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }),
     [
       booting,
+      bootError, retryBoot,
       needsSetup,
       me,
       skills,
@@ -325,6 +338,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       rooms,
       roomsLoading,
       roomsLoaded,
+      roomsError,
       sessionExpiredNotice,
       globalQuotaExhausted,
       globalQuotaBannerVisible,

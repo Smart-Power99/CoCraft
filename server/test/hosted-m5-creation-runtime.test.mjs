@@ -128,7 +128,8 @@ test("M5-04/06/07 Hosted 显式创作和结构化建议走各自 Agent；授权�
   await app.start();
   assert.equal((await post(room + "/ai-proposals/approve", { messageId: legacySuggestion.data.aiMessageId })).status, 202);
   const upgraded = await upstream.next();
-  assert.match(upgraded.system, /交付完整 Markdown/);
+  assert.match(upgraded.system, /交付完整作品/);
+  assert.match(upgraded.system, /默认 Markdown/);
   upgraded.write("# 返程方案"); upgraded.done();
   await until(async () => (await operations()).find(item => item.text === "准备返程方案" && item.status === "done"));
   assert.equal((await post(room + "/ai-proposals/approve", { messageId: legacySuggestion.data.aiMessageId })).status, 200);

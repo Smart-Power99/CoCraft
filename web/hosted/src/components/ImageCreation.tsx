@@ -3,6 +3,7 @@ import { api } from "../api/client";
 import type { GeneratedImage, ImageConfiguration, ImageMediaType, RunSnapshot } from "../api/types";
 import { generateClientId } from "../lib/id";
 import { formatErrorMessage } from "../lib/validation";
+import { RequestError } from "./RequestError";
 
 const terminal = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
 
@@ -10,6 +11,10 @@ export function ImageCreation({ sessionId, roomId, baseId, baseText, onPublished
   sessionId: string; roomId: string; baseId: string | null; baseText?: string; onPublished: () => void;
 }) {
   const [config, setConfig] = useState<ImageConfiguration | null>(null);
+  const [configLoading, setConfigLoading] = useState(true);
+  const [configError, setConfigError] = useState("");
+  const [configAttempt, setConfigAttempt] = useState(0);
+  const [runsLoading, setRunsLoading] = useState(false);
   const [open, setOpen] = useState(false);
   const [prompt, setPrompt] = useState("");
   const [size, setSize] = useState("");
@@ -25,14 +30,17 @@ export function ImageCreation({ sessionId, roomId, baseId, baseText, onPublished
   const promptRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     const controller = new AbortController();
+    setConfigLoading(true); setConfigError("");
     api.imageConfiguration(controller.signal).then(({ image }) => {
       if (!controller.signal.aborted) { setConfig(image); setSize(image?.sizes[0] ?? ""); }
-    }).catch(cause => { if (!controller.signal.aborted) setError(formatErrorMessage(cause)); });
+    }).catch(cause => { if (!controller.signal.aborted) setConfigError(formatErrorMessage(cause)); })
+      .finally(() => { if (!controller.signal.aborted) setConfigLoading(false); });
     return () => controller.abort();
-  }, [sessionId]);
+  }, [sessionId, configAttempt]);
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
+    setRunsLoading(true);
     let timer: ReturnType<typeof setTimeout>;
     async function read() {
       try {
@@ -42,6 +50,7 @@ export function ImageCreation({ sessionId, roomId, baseId, baseText, onPublished
         setRuns(images);
         if (images.some(run => !terminal.has(run.status))) timer = setTimeout(read, 1200);
       } catch (cause) { if (!controller.signal.aborted) setError(formatErrorMessage(cause)); }
+      finally { if (!controller.signal.aborted) setRunsLoading(false); }
     }
     void read();
     return () => { controller.abort(); clearTimeout(timer); };
@@ -51,6 +60,9 @@ export function ImageCreation({ sessionId, roomId, baseId, baseText, onPublished
     if (id) setReferences([{ id, url: `/api/image-assets/${id}` }]);
     requestId.current = undefined;
   }, [baseId, baseText, config?.edit]);
+  if (configLoading) return <p className="loading-line" role="status">读取图片创作…</p>;
+  if (configError) return <RequestError message={configError} retryLabel="重试图片创作"
+    onRetry={() => setConfigAttempt(value => value + 1)} />;
   if (!config) return null;
   const active = runs.some(run => !terminal.has(run.status));
   async function perform(action: () => Promise<void>) {
@@ -108,6 +120,8 @@ export function ImageCreation({ sessionId, roomId, baseId, baseText, onPublished
       {error && <p role="alert" className="room-create__err">{error} <button type="button" className="btn-link"
         onClick={() => { setError(""); setReadAttempt(value => value + 1); }}>重新读取状态</button></p>}
       {notice && <p role="status">{notice}</p>}
+      {runsLoading && <p className="loading-line" role="status">读取图片任务…</p>}
+      {!runsLoading && !error && runs.length === 0 && <p className="empty-list-copy">还没有生成的图片。写下想画的内容后开始。</p>}
       {runs.map(run => <section key={run.runId} className="studio-image__result" aria-label="图片任务">
         {!terminal.has(run.status) ? <>
           <p>{run.waitReason === "external" ? run.imageStatus === "cancel-requested" ? "正在核实取消结果，费用可能无法撤回。" : "等待图片结果，可离开后再回来。" : "正在生成图片…"}</p>

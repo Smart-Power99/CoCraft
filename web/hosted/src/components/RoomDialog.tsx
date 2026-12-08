@@ -3,7 +3,15 @@ import { createPortal } from "react-dom";
 
 export function Dialog({ title, className = "", onClose, children }: { title: string; className?: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => { ref.current?.showModal(); }, []);
+  useEffect(() => {
+    const opener = document.activeElement;
+    const dialog = ref.current;
+    dialog?.showModal();
+    return () => {
+      dialog?.close();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, []);
   return createPortal(<dialog className={`room-content-dialog${className ? ` ${className}` : ""}`} aria-label={title} ref={ref}
     onClick={event => { if (event.target === ref.current) onClose(); }}
     onCancel={event => {

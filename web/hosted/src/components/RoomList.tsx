@@ -8,6 +8,7 @@ import { formatRoomListTime } from "../lib/time";
 import { formatErrorMessage, validateRoomName } from "../lib/validation";
 import { useApp } from "../state/AppContext";
 import { RailTooltip, useRailTooltip } from "./RailTooltip";
+import { RequestError } from "./RequestError";
 
 type RoomListProps = {
   activeRoomId?: string | null;
@@ -47,7 +48,7 @@ export function RoomList({
   onNavigate,
   homeTasks,
 }: RoomListProps) {
-  const { rooms, roomsLoading, roomsLoaded, refreshRooms, handleUnauthenticated, managedTools } = useApp();
+  const { rooms, roomsLoading, roomsLoaded, roomsError, refreshRooms, handleUnauthenticated, managedTools } = useApp();
   const [creating, setCreating] = useState(false);
   const [roomName, setRoomName] = useState("");
   const [roomGoal, setRoomGoal] = useState("");
@@ -56,15 +57,18 @@ export function RoomList({
   const [chats, setChats] = useState<ChatSummary[]>([]);
   const [startingChat, setStartingChat] = useState(false);
   const [chatError, setChatError] = useState("");
+  const [chatLoadError, setChatLoadError] = useState("");
+  const [chatAttempt, setChatAttempt] = useState(0);
   const { tooltip, hide: hideTooltip, bind: bindTooltip } = useRailTooltip(collapsed);
 
   useEffect(() => {
     const controller = new AbortController();
-    api.getChats(controller.signal).then((result) => setChats(result.chats)).catch((error) => {
-      if (!controller.signal.aborted) setChatError(formatErrorMessage(error));
+    setChatLoadError("");
+    api.getChats(controller.signal).then((result) => { if (!controller.signal.aborted) setChats(result.chats); }).catch((error) => {
+      if (!controller.signal.aborted) setChatLoadError(formatErrorMessage(error));
     });
     return () => controller.abort();
-  }, [activeChatId]);
+  }, [activeChatId, chatAttempt]);
 
   useEffect(() => {
     if (autoOpenCreate && !collapsed) {
@@ -129,6 +133,8 @@ export function RoomList({
   if (collapsed) {
     return (
       <div className="room-list-block room-list-block--collapsed">
+        {roomsError && <button type="button" className="rail-mini-btn" aria-label="重新读取房间列表"
+          title={roomsError} onClick={() => void refreshRooms()}>重试</button>}
         <div className="rail-mini-actions">
           <button
             type="button"
@@ -322,10 +328,12 @@ export function RoomList({
         </div>
       </details>}
       {homeTasks}
+      {roomsError && <RequestError message={roomsError} onRetry={() => void refreshRooms()} retryLabel="重新读取房间列表" />}
+      {chatLoadError && <RequestError message={chatLoadError} onRetry={() => setChatAttempt(value => value + 1)} retryLabel="重新读取个人对话" />}
       {homeTasks && rooms.length > 0 && <h2>最近的房间</h2>}
       {!roomsLoaded && roomsLoading ? (
-        <p className="loading-line">加载中…</p>
-      ) : rooms.length === 0 ? (
+        <p className="loading-line" role="status">加载中…</p>
+      ) : rooms.length === 0 && !roomsError ? (
         <p className="empty-list-copy">
           还没有房间。新建一个，然后把邀请链接发给要一起商量的人。
         </p>

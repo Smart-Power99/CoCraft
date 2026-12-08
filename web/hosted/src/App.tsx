@@ -5,6 +5,7 @@ import { DesktopRail } from "./components/DesktopRail";
 import { MobileRoomDrawer } from "./components/MobileRoomDrawer";
 import { PanelResizeHandle } from "./components/PanelResizeHandle";
 import { RoomList } from "./components/RoomList";
+import { RequestError } from "./components/RequestError";
 import { useRailCollapsed } from "./lib/railState";
 import { currentPathWithSearch, navigate, useRoute } from "./lib/router";
 import { starterPrompts } from "./lib/starterPrompts";
@@ -20,7 +21,7 @@ import { AppProvider, useApp } from "./state/AppContext";
 function AppShell() {
   const route = useRoute();
   const isDesktop = useIsDesktop();
-  const { booting, needsSetup, me, liveAnnouncement, managedTools } = useApp();
+  const { booting, bootError, retryBoot, needsSetup, me, liveAnnouncement, managedTools } = useApp();
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const mobileDrawerTriggerRef = useRef<HTMLButtonElement | null>(null);
   const inDesktopShell = Boolean(
@@ -41,7 +42,7 @@ function AppShell() {
   const closeMobileDrawer = useCallback(() => setMobileDrawerOpen(false), []);
 
   useEffect(() => {
-    if (booting) return;
+    if (booting || bootError) return;
     if (needsSetup && route.name !== "setup") {
       navigate("/setup", { replace: true });
       return;
@@ -62,15 +63,21 @@ function AppShell() {
       const target = next ? `/login?next=${encodeURIComponent(next)}` : "/login";
       navigate(target, { replace: true });
     }
-  }, [booting, me, needsSetup, route]);
+  }, [booting, bootError, me, needsSetup, route]);
 
   if (booting) {
     return (
       <main className="loading-screen">
-        <p className="loading-line">加载中…</p>
+        <p className="loading-line" role="status">加载中…</p>
       </main>
     );
   }
+  if (bootError) return <main className="loading-screen">
+    <section className="entry-card boot-error">
+      <h1>暂时无法打开 CoCraft</h1>
+      <RequestError message={bootError} onRetry={retryBoot} />
+    </section>
+  </main>;
 
   let content = null;
 

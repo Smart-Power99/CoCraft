@@ -13,13 +13,14 @@ import type { UndoAutoResult } from "../state/useRoom";
 import { ResultText, WorkPreview } from "./WorkPreview";
 import { FavoriteVersions, useWorkFavorites } from "./WorkFavorites";
 import { WorkVersionComparison } from "./WorkVersionComparison";
+import { WorkMergeReview } from "./WorkMergeReview";
 import { RoomGoalEditor } from "./RoomGoalEditor";
 import { TaskBoard, TaskDetail, TaskLinkPicker, taskStatusLabels } from "./RoomTasks";
 
 export type RoomSurface =
   | { view: "notes" | "favorites" | "progress" | "goal" | "tasks" | "candidates" }
   | { view: "source" | "work" | "task"; id: string }
-  | { view: "start"; text: string; sourceId?: string; baseId?: string; baseTitle?: string }
+  | { view: "start"; text: string; sourceId?: string; discussionThroughId?: string; baseId?: string; baseTitle?: string }
   | null;
 
 const operationLabels: Record<RoomOperation["kind"], string> = {
@@ -37,7 +38,7 @@ const operationLabels: Record<RoomOperation["kind"], string> = {
 const statusLabels = { streaming: "进行中", done: "已完成", stopped: "已停止", failed: "失败" };
 
 export function RoomContent({ roomId, memberId, operationsOpen, surface, open, onOperationStarted, onPrivateWork, onReferenceWork, onSource, onUndoAuto, onStageRefresh, onUnconfirmed, canWrite, isOwner, revision,
-  tasks, works, activeRuns }:{
+  tasks, works, activeRuns, creationEnabled }:{
   roomId: string; memberId: string; operationsOpen: boolean; surface: RoomSurface; open: (surface: RoomSurface) => void;
   onOperationStarted: () => void; onSource: (id: string) => void;
   onPrivateWork: (id: string) => void;
@@ -45,6 +46,7 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
   onUndoAuto?: (versionId: string) => Promise<UndoAutoResult>;
   onStageRefresh?: () => void; onUnconfirmed?: (id: string) => void;
   canWrite: boolean; isOwner: boolean; revision: number;
+  creationEnabled: boolean;
   tasks?: BuildTask[]; works: StageWork[]; activeRuns: (RunTask & { question?: string })[];
 }) {
   const [operations, setOperations] = useState<RoomOperation[]>();
@@ -195,7 +197,7 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
 
     {surface?.view === "start" && <Dialog key="start" title={tasks ? "发起共创" : "发起操作"} onClose={close}>
       <OperationForm roomId={roomId} initial={surface} operations={operations ?? []}
-        works={works} contributionsEnabled={Boolean(tasks)} onPrivateWork={onPrivateWork} onStarted={versionId => {
+        works={works} contributionsEnabled={Boolean(tasks)} fileCreationEnabled={creationEnabled} onPrivateWork={onPrivateWork} onStarted={versionId => {
           setRefresh(value => value + 1);
           switchSurface(versionId ? { view: "work", id: versionId } : null);
           onOperationStarted();
@@ -346,6 +348,23 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
             onClick={() => saveFavorite(workNow.id, !isFavorite)}>{isFavorite ? "取消收藏" : "收藏候选"}</button>}
         </div>
         {workNow.change && <p className="notes-confirmed-item__meta">基于 {workNow.change.baseTitle} · 新增 {workNow.change.added} 行 · 删除 {workNow.change.removed} 行</p>}
+        {!!workNow.referenceVersions?.length && <section className="work-references" aria-label="固定版本引用">
+          <h4>引用的作品版本</h4>
+          <p>引用保持此版，其他作品更新采用版时不会跟随变化。</p>
+          <ul>{workNow.referenceVersions.map(ref => <li key={ref.id}>
+            <button type="button" className="btn-link" onClick={() => switchSurface({ view: "work", id: ref.id })}>
+              {ref.title} · {ref.author} · {formatConfirmTime(ref.createdAt)}
+            </button>
+          </li>)}</ul>
+        </section>}
+        {workNow.mergeSources && <section className="work-references" aria-label="合并来源">
+          <h4>合并来源</h4>
+          <div className="room-content-dialog__actions">{([
+            ["原候选", workNow.mergeSources.candidateVersionId], ["当时的共同版", workNow.mergeSources.headVersionId],
+            ["共同来源版", workNow.mergeSources.baseVersionId],
+          ] as const).map(([label, id]) => <button key={label} type="button" className="btn-link"
+            onClick={() => switchSurface({ view: "work", id })}>{label}</button>)}</div>
+        </section>}
         {versions.length > 0 && (
           <section className="work-versions" aria-label="版本历史">
             <div className="work-versions__head">
@@ -385,7 +404,12 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
         )}
         {comparing
           ? <WorkVersionComparison key={workNow.id} roomId={roomId} work={workNow} versions={versions} />
-          : <WorkPreview text={stripLeadingTitle(workNow.text, workNow.title)} />}
+          : <WorkPreview text={stripLeadingTitle(workNow.text, workNow.title)} mimeType={workNow.artifact?.mimeType} />}
+        {!comparing && workNow.quality && <details className="work-quality">
+          <summary>{workNow.quality.status === "passed" ? "文件检查通过" : "文件检查有提醒"}</summary>
+          {workNow.quality.warnings.length ? <ul>{workNow.quality.warnings.map(item => <li key={item}>{item}</li>)}</ul>
+            : <p>文件可读取，结构检查通过。未调用模型自动修复。</p>}
+        </details>}
         {!comparing && workNow.attachments?.map((file, index) => <img key={file.id} className="candidate-image"
           src={file.url} alt={`候选配图 ${index + 1}`} width={file.width} height={file.height} />)}
         {!comparing && confirmUndoAuto && workNow.autoUndo && (
@@ -464,12 +488,8 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
           {workNow.artifact && <button type="button" className="btn btn--secondary btn--compact" disabled={busy}
             onClick={() => void run(async () => {
               const file = await api.downloadWork(roomId, workNow.id);
-              const url = URL.createObjectURL(file);
-              const anchor = document.createElement("a");
-              anchor.href = url;
-              anchor.download = `cocraft-${workNow.id}.md`;
-              anchor.click();
-              window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+              const mime = workNow.artifact!.mimeType;
+              downloadBlob(file, `cocraft-${workNow.id}.${mime.startsWith("text/html") ? "html" : mime.startsWith("image/") ? mime.split("/")[1] : "md"}`);
             })}>下载作品</button>}
           {canWrite && workNow.artifact && <button type="button" className="btn btn--secondary btn--compact" disabled={busy}
             onClick={() => void run(async () => {
@@ -492,9 +512,9 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
               setNotice("已复制作品内容");
             })}>复制内容</button>
           {canWrite && <button type="button" className="btn btn--secondary btn--compact"
-            onClick={() => { close(); onPrivateWork(workNow.id); }}>私下修改此版</button>}
+            onClick={() => { close(); onPrivateWork(workNow.id); }}>从这版私下继续</button>}
           {canWrite && <button type="button" className="btn btn--secondary btn--compact"
-            onClick={() => switchSurface({ view: "start", text: "", baseId: workNow.id, baseTitle: workNow.title })}>继续改版</button>}
+            onClick={() => switchSurface({ view: "start", text: "", baseId: workNow.id, baseTitle: workNow.title })}>{workNow.staleBase ? "从旧版本继续" : "试一个新方案"}</button>}
           {canWrite && tasks && <button type="button" className="btn btn--secondary btn--compact"
             onClick={() => { close(); onReferenceWork({ id: workNow.id, title: workNow.title }); }}>在聊天里请 AI 看这版</button>}
           {isOwner && workNow.candidateStatus !== "declined" && workNow.candidateStatus !== "withdrawn" && (workNow.adopted ? (
@@ -508,9 +528,13 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
               onClick={() => { setNotice(""); setConfirmReplace(true); }}>替换为这个版本</button>
           ) : (
             <button type="button" className="btn btn--primary btn--compact" disabled={busy}
-              onClick={() => void adopt(workNow)}>采用版本</button>
+              onClick={() => void adopt(workNow)}>用这个版本</button>
           ))}
         </div>}
+        {canWrite && tasks && creationEnabled && workNow.artifact && workNow.headId && !workNow.adopted && <WorkMergeReview
+          key={`merge-${workNow.id}`} roomId={roomId} versionId={workNow.id} onSaved={id => {
+            onStageRefresh?.(); switchSurface({ view: "work", id });
+          }} />}
       </>}
     </Dialog>}
 
@@ -556,20 +580,39 @@ function WorkFeedback({ roomId, work, canWrite, onSaved }: {
   </section>;
 }
 
-function OperationForm({ roomId, initial, operations, works, contributionsEnabled, onPrivateWork, onStarted }:{
+function OperationForm({ roomId, initial, operations, works, contributionsEnabled, fileCreationEnabled, onPrivateWork, onStarted }:{
   roomId: string; initial: Extract<RoomSurface, { view: "start" }>; operations: RoomOperation[];
   works: StageWork[]; contributionsEnabled: boolean; onPrivateWork: (id: string) => void; onStarted: (versionId?: string) => void;
+  fileCreationEnabled: boolean;
 }) {
   const [text, setText] = useState(initial.text);
   const [base, setBase] = useState(initial.baseId ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [manual, setManual] = useState(false);
+  const [format, setFormat] = useState<"" | "html" | "markdown">(initial.baseId ? "" : "markdown");
+  const [discussionRange, setDiscussionRange] = useState(false);
+  const [referenceIds, setReferenceIds] = useState<string[]>();
+  const [baseReferences, setBaseReferences] = useState<{ baseId: string; items: NonNullable<RoomWork["referenceVersions"]> }>();
   const requestId = useRef<string | undefined>(undefined);
   const versions = new Map(operations.filter(item => item.resultId && ["generate", "revise", "submit", "auto"].includes(item.kind))
     .map(item => [item.resultId!, item.text]));
   for (const work of works) versions.set(work.id, work.title + (work.adopted ? "（当前采用）" : "（候选）"));
   if (initial.baseId && !versions.has(initial.baseId)) versions.set(initial.baseId, initial.baseTitle ?? "已选作品版本");
+
+  useEffect(() => {
+    setReferenceIds(undefined); setBaseReferences(undefined);
+    if (!base || !fileCreationEnabled) return;
+    const controller = new AbortController();
+    api.getWork(roomId, base, controller.signal).then(work => {
+      if (!controller.signal.aborted) setBaseReferences({ baseId: base, items: work.referenceVersions ?? [] });
+    }).catch(error => { if (!controller.signal.aborted) setError(formatErrorMessage(error)); });
+    return () => controller.abort();
+  }, [roomId, base, fileCreationEnabled]);
+  const inherited = baseReferences?.baseId === base ? baseReferences.items : [];
+  const selectedRefs = referenceIds ?? inherited.map(item => item.id);
+  const referenceChoices = new Map(inherited.map(item => [item.id, `${item.title}（沿用引用）`]));
+  for (const work of works.filter(work => work.adopted && work.id !== base)) referenceChoices.set(work.id, `${work.title}（当前采用）`);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -577,12 +620,15 @@ function OperationForm({ roomId, initial, operations, works, contributionsEnable
     setBusy(true);
     setError("");
     try {
-      const input = { clientId: requestId.current ??= generateClientId(), text, baseId: base || undefined };
+      const input = { clientId: requestId.current ??= generateClientId(), text, baseId: base || undefined,
+        ...(fileCreationEnabled && referenceIds !== undefined && { referenceVersionIds: referenceIds }) };
       if (manual) {
         const version = await api.contributeVersion(roomId, input);
         onStarted(version.id);
       } else {
-        await api.startOperation(roomId, { ...input, sourceId: initial.sourceId });
+        await api.startOperation(roomId, { ...input, sourceId: initial.sourceId,
+          ...(fileCreationEnabled && { format: format || undefined,
+            discussionThroughId: discussionRange ? initial.discussionThroughId : undefined }) });
         onStarted();
       }
     } catch (error) { setError(formatErrorMessage(error)); }
@@ -600,6 +646,27 @@ function OperationForm({ roomId, initial, operations, works, contributionsEnable
       <option value="ai">请 CoCraft AI 起草</option>
       <option value="manual">填写我的作品内容</option>
     </select></label>}
+    {fileCreationEnabled && !manual && <label>文件格式<select className="input" disabled={busy} value={format}
+      onChange={event => { requestId.current = undefined; setFormat(event.target.value as typeof format); }}>
+      <option value="">按要求或沿用原版</option><option value="markdown">Markdown 文档</option><option value="html">HTML 网页</option>
+    </select></label>}
+    {initial.sourceId && !manual && <label>讨论范围<select className="input" disabled={busy} value={discussionRange ? "range" : "single"}
+      onChange={event => { requestId.current = undefined; setDiscussionRange(event.target.value === "range"); }}>
+      <option value="single">仅这条消息</option>
+      {fileCreationEnabled && initial.discussionThroughId && initial.discussionThroughId !== initial.sourceId
+        && <option value="range">从这条到打开窗口时的最新讨论</option>}
+    </select></label>}
+    {fileCreationEnabled && (!base || baseReferences?.baseId === base) && referenceChoices.size > 0 && <fieldset className="work-reference-picker">
+      <legend>引用其他作品（可选，最多 8 个）</legend>
+      <p>固定到勾选的版本，后续更新不会自动替换引用。</p>
+      {[...referenceChoices].map(([id, title]) => <label key={id} className="work-reference-option">
+        <input type="checkbox" name="referenceVersionIds" value={id} checked={selectedRefs.includes(id)}
+          disabled={busy || (!selectedRefs.includes(id) && selectedRefs.length >= 8)} onChange={event => {
+            requestId.current = undefined;
+            setReferenceIds(event.target.checked ? [...selectedRefs, id] : selectedRefs.filter(value => value !== id));
+          }} />{title}
+      </label>)}
+    </fieldset>}
     <label>{manual ? "作品内容" : "要做什么"}<textarea autoFocus className="input" rows={4}
       maxLength={manual ? 30_000 : 4000} required disabled={busy} value={text}
       onChange={event => { requestId.current = undefined;setText(event.target.value); }} /></label>

@@ -17,10 +17,12 @@ export function publicRoomMessage(message) {
     ...(message.purpose && { purpose: message.purpose }),
     ...(message.auto && { auto: pick(message.auto, ["sourceMessages", "previousAdoptedId", "workId", "undone"]) }),
     data: data ? {
-      ...pick(data, ["execution", "runId", "runStatus", "guardrail", "automatic", "groupAi",
+      ...pick(data, ["execution", "runStatus", "guardrail", "automatic", "groupAi",
         "name", "aiConcurrency", "role", "sourceMessages", "previousAdoptedId", "title", "summary",
         "taskId", "taskAction", "taskStatus", "linkKind", "versionId", "workVersionId",
-        "artifactId", "sourceMessageId", "runId"]),
+        "artifactId", "sourceMessageId"]),
+      // Artifact audit links may belong to a private workspace, including historical events.
+      ...(!message.event?.startsWith("artifact.") && pick(data, ["runId"])),
       // Diagnostics stay internal. The compatibility metrics DTO already selects timing and count only.
       ...(data.executionMetrics && { executionMetrics: pick(data.executionMetrics,
         ["path", "durationMs", "firstTokenMs", "firstTextMs", "outputTokens"]) }),

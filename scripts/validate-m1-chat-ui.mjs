@@ -8,6 +8,10 @@ import { join, resolve } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { hosted, createInvite, createRoom, register, password } from "../server/test/hosted-helpers.mjs";
 import { fakeUpstream } from "../server/test/hosted-upstream.mjs";
+import { validateWebDocs } from "./validate-m5-web-doc-ui.mjs";
+import { validateMultiplayer } from "./validate-m5-multiplayer-ui.mjs";
+import { validateVersionWorkflow } from "./validate-m5-version-ui.mjs";
+import { validateM5Final } from "./validate-m5-final-ui.mjs";
 
 const output = resolve(process.argv[2] ?? join(tmpdir(), "cocraft-m1-chat-ui"));
 await mkdir(output, { recursive: true });
@@ -16,10 +20,14 @@ const cleanup = [];
 const t = { after: callback => cleanup.push(callback) };
 let browser, ws;
 const report = { checks: [], exceptions: [], screenshots: [] };
-const m3 = process.env.COCRAFT_TEST_M3_UI === "1" && (process.env.HARNESS_ENABLED ?? "1") === "1";
+const m54Only = process.env.COCRAFT_TEST_M54_ONLY === "1";
+const m55Only = process.env.COCRAFT_TEST_M55_ONLY === "1";
+const m551Only = process.env.COCRAFT_TEST_M551_ONLY === "1";
+const m56Only = process.env.COCRAFT_TEST_M56_ONLY === "1";
+const m3 = (m56Only || process.env.COCRAFT_TEST_M3_UI === "1") && (process.env.HARNESS_ENABLED ?? "1") === "1";
 const m4 = process.env.COCRAFT_TEST_M4_UI === "1" && (process.env.HARNESS_ENABLED ?? "1") === "1";
 const m5 = process.env.COCRAFT_TEST_M5_UI === "1" && (process.env.HARNESS_ENABLED ?? "1") === "1";
-const m5Creation = m5 && process.env.COCRAFT_TEST_M5_CREATION_UI === "1";
+const m5Creation = m54Only || m55Only || m551Only || m56Only || (m5 && process.env.COCRAFT_TEST_M5_CREATION_UI === "1");
 try {
   const upstream = await fakeUpstream(t);
   const app = await hosted(t, { ...upstream.env, HARNESS_ENABLED: process.env.HARNESS_ENABLED ?? "1", COCRAFT_AUTO_DAILY_LIMIT: "0", COCRAFT_DEFAULT_VISION: "1",
@@ -53,6 +61,7 @@ try {
     const message = JSON.parse(event.data);
     if (message.id) { pending.get(message.id)?.(message); pending.delete(message.id); }
     if (message.method === "Runtime.exceptionThrown") report.exceptions.push(message.params.exceptionDetails.text);
+    if (message.method?.startsWith("Browser.download")) (report.downloads ??= []).push(message.params);
     if (message.method === "Network.requestWillBeSentExtraInfo") {
       const cursor = Object.entries(message.params.headers).find(([key]) => key.toLowerCase() === "last-event-id")?.[1];
       if (cursor) eventSourceHeaders.set(message.params.requestId, cursor);
@@ -85,7 +94,11 @@ try {
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await send("Page.navigate", { url: app.address + `/chats/${chat.id}` });
   await until('document.querySelector(".composer__textarea")', "personal composer");
-  const click = label => evaluate(`(() => {const el=Array.from(document.querySelectorAll('button')).find(el=>el.getClientRects().length && (el.getAttribute('aria-label')===${JSON.stringify(label)} || el.textContent.trim()===${JSON.stringify(label)})); if(!el || el.disabled)throw Error('missing enabled control: '+${JSON.stringify(label)});el.scrollIntoView({block:'nearest'});el.click();})()`);
+  const click = async label => {
+    // Portal dialogs call showModal in an effect; wait for a genuinely actionable control.
+    await until(`Array.from(document.querySelectorAll('button')).some(el=>el.getClientRects().length&&!el.disabled&&(el.getAttribute('aria-label')===${JSON.stringify(label)}||el.textContent.trim()===${JSON.stringify(label)}))`, label);
+    await evaluate(`(() => {const el=Array.from(document.querySelectorAll('button')).find(el=>el.getClientRects().length && (el.getAttribute('aria-label')===${JSON.stringify(label)} || el.textContent.trim()===${JSON.stringify(label)})); if(!el || el.disabled)throw Error('missing enabled control: '+${JSON.stringify(label)});el.scrollIntoView({block:'nearest'});el.click();})()`);
+  };
   const canRegenerate = 'Array.from(document.querySelectorAll("button")).some(el => el.getClientRects().length && el.getAttribute("aria-label")==="重新生成" && !el.disabled)';
   const input = text => evaluate(`(() => {const el=document.querySelector('.composer__textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,${JSON.stringify(text)});el.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   const state = value => `Boolean(document.querySelector('.ai-block[data-reply-state="${value}"]'))`;
@@ -94,6 +107,21 @@ try {
     await writeFile(join(output, name + ".png"), Buffer.from(capture.data, "base64"));
     report.screenshots.push(name + ".png");
   };
+  const fill = (selector, value) => evaluate(`(() => {
+    const field = document.querySelector(${JSON.stringify(selector)});
+    const prototype = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype
+      : field instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(prototype, "value").set.call(field, ${JSON.stringify(value)});
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    if (field instanceof HTMLSelectElement) field.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  if (m56Only) await validateM5Final({ app, owner, upstream, send, evaluate, until, click, fill, screenshot, report, output,
+    setIntercept: handler => { intercept = handler; } });
+  else if (m551Only) await validateVersionWorkflow({ app, owner, upstream, send, evaluate, until, click, fill, screenshot, report });
+  else if (m55Only) await validateMultiplayer({ app, owner, upstream, send, evaluate, until, click, screenshot, report, sessionId,
+    useSession: selected => { sessionId = selected; } });
+  else if (m54Only) await validateWebDocs({ app, owner, upstream, send, evaluate, until, click, fill, screenshot, report, output });
+  else {
   const checkLayout = async label => {
     const result = await evaluate(`({width:innerWidth,doc:document.documentElement.scrollWidth,body:document.body.scrollWidth,
       composer:document.querySelector('.composer').getBoundingClientRect().toJSON(),
@@ -280,7 +308,7 @@ try {
     await until('document.querySelectorAll(".work-version-btn").length === 2', "two fixed versions");
     await evaluate('document.querySelectorAll(".work-version-btn")[1].click()');
     await until('document.querySelector(".work-version-btn.is-current")?.textContent.startsWith("v1")', "history opens first version");
-    await click("私下修改此版");
+    await click("从这版私下继续");
     const editorField = 'document.querySelector("textarea[aria-label=编辑私人草稿]")';
     await until(`${editorField}?.value.includes("第一版正文")`, "draft seeded from history");
     const select = 'document.querySelector("select[aria-label=选择对照版本]")';
@@ -367,11 +395,11 @@ try {
     await click("候选列表");
     await until('document.querySelector(".candidate-list")?.textContent.includes("待审版本")', "owner sees review queue");
     await click("待审版本");
-    await until('Array.from(document.querySelectorAll("dialog button")).some(el => el.textContent === "采用版本")', "owner sees adoption action");
+    await until('Array.from(document.querySelectorAll("dialog button")).some(el => el.textContent === "用这个版本")', "owner sees adoption action");
     let pausedAdoption;
     intercept = async event => { pausedAdoption = event; };
     await send("Fetch.enable", { patterns: [{ urlPattern: `*${lineageRoom}/confirmations` }] });
-    await click("采用版本");
+    await click("用这个版本");
     for (let i = 0; i < 80 && !pausedAdoption; i++) await pause(50);
     assert.equal(JSON.parse(pausedAdoption.request.postData).expectedHeadVersionId, secondVersion);
     const ownerLogin = await app.call("/api/session", "POST", { nickname: "聊天验收", password });
@@ -832,9 +860,9 @@ try {
     report.checks.push({ label: "M4 task memory save and clear, long text fits 320px" });
 
     await send("Page.navigate", { url: app.address + `/rooms/${shared.id}` });
-    await until('Array.from(document.querySelectorAll("button")).some(el => el.getClientRects().length && el.textContent === "房间进展")',
+    await until('Array.from(document.querySelectorAll("button")).some(el => el.getClientRects().length && el.textContent === "看看别人做了什么")',
       "M4 Room progress action");
-    await click("房间进展");
+    await click("看看别人做了什么");
     await until('document.querySelector("dialog[aria-label=房间进展]") && !document.querySelector("dialog[aria-label=房间进展] .loading-line")',
       "M4 Room progress loads");
     assert.ok(await evaluate('document.querySelector("dialog[aria-label=房间进展]").getBoundingClientRect().right <= innerWidth + 1'));
@@ -844,14 +872,6 @@ try {
   if (m5) {
     const resize = (width, height) => send("Emulation.setDeviceMetricsOverride",
       { width, height, deviceScaleFactor: 1, mobile: false });
-    const fill = (selector, value) => evaluate(`(() => {
-      const field = document.querySelector(${JSON.stringify(selector)});
-      const prototype = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype
-        : field instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
-      Object.getOwnPropertyDescriptor(prototype, "value").set.call(field, ${JSON.stringify(value)});
-      field.dispatchEvent(new Event("input", { bubbles: true }));
-      if (field instanceof HTMLSelectElement) field.dispatchEvent(new Event("change", { bubbles: true }));
-    })()`);
     await send("Network.setCookie", { name: owner.cookie.slice(0, cookieAt), value: owner.cookie.slice(cookieAt + 1), url: app.address });
     await resize(1440, 900);
     await send("Page.navigate", { url: app.address + "/" });
@@ -897,7 +917,7 @@ try {
     await until('document.querySelector("dialog[aria-label=作品版本]")?.textContent.includes("亲子路线")', "M5 candidate dialog");
     assert.equal((await app.call(roomPath + "/confirmations", "POST", { messageId: parallel.data.id, expectedHeadVersionId: work.data.id, clientId: "chrome-m5-adopt-parallel" },
       owner.cookie)).status, 204);
-    await click("采用版本");
+    await click("用这个版本");
     await until('document.querySelector("dialog[aria-label=作品版本] [role=alert]")?.textContent.includes("共同版本刚刚更新")',
       "M5 concurrent adoption reported in dialog");
     await until('Array.from(document.querySelectorAll("dialog[aria-label=作品版本] button")).some(el => el.textContent === "替换为这个版本")',
@@ -941,7 +961,7 @@ try {
     await click("关闭");
     await evaluate('document.querySelector("button[aria-label=\'查看作品版本 导览初版\']").click()');
     await until('document.querySelector("dialog[aria-label=作品版本]")?.textContent.includes("亲子路线")', "M5 continue from adopted version");
-    await click("继续改版");
+    await click("试一个新方案");
     const creationForm = 'dialog[aria-label="发起共创"]';
     await until(`document.querySelector(${JSON.stringify(creationForm + " select")})?.selectedOptions[0]?.textContent.includes("导览初版")`,
       "M5 version is preselected");
@@ -1019,7 +1039,7 @@ try {
       await screenshot("m5-desktop-structured-room-candidate");
       report.checks.push({ label: "M5 structured Room suggestion waits for confirmation and publishes only a candidate" });
     }
-    await click("房间进展");
+    await click("看看别人做了什么");
     await until('document.querySelector("dialog[aria-label=房间进展]")?.textContent.includes("周末还需要验证一次。")',
       "M5 recent activity in room progress");
     assert.ok(await evaluate(`document.querySelector("dialog[aria-label=房间进展]").textContent.includes(${JSON.stringify(taskTitle)})`));
@@ -1113,7 +1133,8 @@ try {
     const shareUrl = await evaluate('document.querySelector("dialog[aria-label=作品版本] a[href*=\'/api/shared/artifacts/\']").href');
     const publicRead = await evaluate(`fetch(${JSON.stringify(shareUrl)}, { credentials: "omit" }).then(async response => ({status:response.status, body:await response.text(), disposition:response.headers.get("content-disposition")}))`);
     assert.equal(publicRead.status, 200);
-    assert.equal(publicRead.body, unsafeHtml);
+    assert.equal(publicRead.body, unsafeHtml.split("```html\n")[1].split("\n```")[0]);
+    assert.match(publicRead.disposition, /\.html/);
     assert.match(publicRead.disposition, /^attachment;/);
     await click("撤销公开链接");
     await until('Array.from(document.querySelectorAll("dialog[aria-label=作品版本] button")).some(el => el.textContent.trim() === "创建公开链接")',
@@ -1177,6 +1198,21 @@ try {
     assert.equal(contribution.data.text, privateText);
     assert.ok(afterContribution.data.works.some(work => work.id === htmlWork.data.id && work.adopted));
     report.checks.push({ label: "R1 private draft survives reload and M5 contributes it as a candidate on its saved baseline at 320px" });
+    if (m5Creation && process.env.COCRAFT_TEST_M54_UI === "1") await validateWebDocs({
+      app, owner, upstream, send, evaluate, until, click, fill, screenshot, report, output,
+    });
+    if (m5Creation && process.env.COCRAFT_TEST_M55_UI === "1") await validateMultiplayer({
+      app, owner, upstream, send, evaluate, until, click, screenshot, report, sessionId,
+      useSession: selected => { sessionId = selected; },
+    });
+    if (m5Creation && process.env.COCRAFT_TEST_M551_UI === "1") await validateVersionWorkflow({
+      app, owner, upstream, send, evaluate, until, click, fill, screenshot, report, output,
+    });
+    if (m5Creation && process.env.COCRAFT_TEST_M56_UI === "1") await validateM5Final({
+      app, owner, upstream, send, evaluate, until, click, fill, screenshot, report, output,
+      setIntercept: handler => { intercept = handler; },
+    });
+  }
   }
   assert.deepEqual(report.exceptions, [], "browser runtime exceptions");
   await writeFile(join(output, "report.json"), JSON.stringify(report, null, 2));

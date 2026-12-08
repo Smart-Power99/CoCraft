@@ -102,7 +102,7 @@ export const RunInput = z.strictObject({
     historyThrough: Counter, roomRevision: Counter.optional(), branchHead: Id.optional(), artifactRoomId: Id.optional(),
     works: z.array(z.strictObject({ id: Id, adopted: z.boolean() })).max(24).optional(),
     vision: z.boolean(), connectionRevision: z.string().regex(/^[0-9a-f]{64}$/),
-    memoryRevision: Id.optional(), previousNoteId: Id.optional(),
+    memoryRevision: Id.optional(), previousNoteId: Id.optional(), fullBase: z.literal(true).optional(),
     roomFacts: z.strictObject({ revision: Counter, goalIds: z.array(Id).max(8), taskIds: z.array(Id).max(8),
       heads: z.array(z.strictObject({ rootId: Id, versionId: Id })).max(12) }).optional(),
   }).optional(),

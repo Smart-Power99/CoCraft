@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { HttpError } from "../shared/http.mjs";
 import { transaction } from "./db.mjs";
+import { artifactExtension, checkTextArtifact, textArtifact } from "./text-artifact.mjs";
 
 const mimeType = "text/markdown; charset=utf-8";
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -50,13 +51,16 @@ export function createRoomArtifacts(db, storage) {
     (version_id, room_id, owner_id, run_id, storage_key, mime_type, checksum, size, created_at, source, change_summary)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
 
-  function describe({ roomId, ownerId, requestId, text, bytes: binary, mimeType: contentType = mimeType, source, runId = null, changeSummary }) {
-    const bytes = binary ?? Buffer.from(text, "utf8");
+  function describe({ roomId, ownerId, requestId, text, format, bytes: binary, mimeType: contentType, source, runId = null, changeSummary }) {
+    const file = binary ? null : textArtifact(text, format);
+    if (file) checkTextArtifact(text, format);
+    contentType ??= file?.mimeType ?? mimeType;
+    const bytes = binary ?? Buffer.from(file.text, "utf8");
     const checksum = digest(bytes);
     // A repeated write to this key can only supply identical bytes.
     const attempt = digest(JSON.stringify([ownerId, requestId, source]));
-    const storageKey = `artifacts/${roomId}/${attempt}/${checksum}.${contentType.startsWith("image/") ? contentType.split("/")[1] : "md"}`;
-    return { roomId, ownerId, runId, storageKey, checksum, size: bytes.length, source, changeSummary, mimeType: contentType };
+    const storageKey = `artifacts/${roomId}/${attempt}/${checksum}.${artifactExtension(contentType)}`;
+    return { roomId, ownerId, runId, storageKey, checksum, size: bytes.length, source, changeSummary, mimeType: contentType, bytes };
   }
 
   return {
@@ -82,7 +86,7 @@ export function createRoomArtifacts(db, storage) {
     describe,
     async store(input) {
       const artifact = describe(input);
-      try { await storage.put(artifact.storageKey, input.bytes ?? Buffer.from(input.text, "utf8"), artifact.mimeType); }
+      try { await storage.put(artifact.storageKey, artifact.bytes, artifact.mimeType); }
       catch { throw unavailable(); }
       return artifact;
     },
@@ -117,7 +121,8 @@ export function createRoomArtifacts(db, storage) {
       }
       access();
       res.writeHead(200, { "Content-Type": artifact.mimeType, "Content-Length": bytes.length,
-        "Content-Disposition": `attachment; filename="cocraft-${artifact.id}.${artifact.mimeType.startsWith("image/") ? artifact.mimeType.split("/")[1] : "md"}"`, "Content-Security-Policy": "sandbox" });
+        "Content-Disposition": `attachment; filename="cocraft-${artifact.id}.${artifactExtension(artifact.mimeType)}"`,
+        "Content-Security-Policy": "sandbox; default-src 'none'", "X-Content-Type-Options": "nosniff" });
       res.end(bytes);
     },
   };

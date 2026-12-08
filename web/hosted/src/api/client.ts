@@ -31,6 +31,7 @@ import {
   type CandidatePage,
   type RoomOperation,
   type RoomWork,
+  type WorkMergeProposal,
   type PrivateDraft,
   type LiveWorkSession,
   type StageSnapshot,
@@ -444,7 +445,7 @@ export const api = {
     return request(`/api/rooms/${encodeURIComponent(id)}/works`, { method: "POST", body });
   },
 
-  contributeVersion(id: string, body: { clientId: string; text: string; baseId?: string }): Promise<{ id: string }> {
+  contributeVersion(id: string, body: { clientId: string; text: string; baseId?: string; referenceVersionIds?: string[] }): Promise<{ id: string }> {
     return request(`/api/rooms/${encodeURIComponent(id)}/works`, { method: "POST", body: { ...body, direct: true } });
   },
 
@@ -469,7 +470,8 @@ export const api = {
     return request(`/api/rooms/${encodeURIComponent(id)}/live-edits/${encodeURIComponent(editId)}/publish`, { method: "POST", body });
   },
 
-  startOperation(id: string, body: { clientId: string; text: string; sourceId?: string; baseId?: string }) {
+  startOperation(id: string, body: { clientId: string; text: string; sourceId?: string; baseId?: string;
+    discussionThroughId?: string; format?: "html" | "markdown"; referenceVersionIds?: string[] }) {
     return request(`/api/rooms/${encodeURIComponent(id)}/operations`, { method: "POST", body });
   },
 
@@ -497,6 +499,14 @@ export const api = {
 
   getWork(id: string, messageId: string, signal: AbortSignal): Promise<RoomWork> {
     return request(`/api/rooms/${encodeURIComponent(id)}/works/${encodeURIComponent(messageId)}`, { signal });
+  },
+
+  getWorkMerge(id: string, versionId: string): Promise<WorkMergeProposal> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/works/${encodeURIComponent(versionId)}/merge`);
+  },
+
+  saveWorkMerge(id: string, versionId: string, body: { clientId: string; text: string; expectedHeadVersionId: string; confirmed: true }): Promise<{ id: string }> {
+    return request(`/api/rooms/${encodeURIComponent(id)}/works/${encodeURIComponent(versionId)}/merge`, { method: "POST", body });
   },
 
   renameWork(id: string, versionId: string, input: { clientId: string; title: string }): Promise<{ title: string; duplicate: boolean }> {

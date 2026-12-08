@@ -11,6 +11,7 @@ export function TaskMemoryControl({ sessionId }: { sessionId: string }) {
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!open) return;
@@ -24,7 +25,7 @@ export function TaskMemoryControl({ sessionId }: { sessionId: string }) {
       setFeedback(formatErrorMessage(error));
     });
     return () => controller.abort();
-  }, [open, sessionId]);
+  }, [open, sessionId, attempt]);
 
   async function change(clear: boolean) {
     if (!draft || busy) return;
@@ -66,5 +67,7 @@ export function TaskMemoryControl({ sessionId }: { sessionId: string }) {
       </div>
     </form> : !failed && <p className="loading-line" role="status">正在读取…</p>)}
     {open && feedback && <p role={failed ? "alert" : "status"}>{feedback}</p>}
+    {open && failed && !draft && <button type="button" className="btn btn--secondary btn--compact"
+      onClick={() => setAttempt(value => value + 1)}>重新读取任务记忆</button>}
   </details>;
 }

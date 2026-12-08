@@ -35,6 +35,9 @@ export function createHostedRunContext({ messages, authorize, actorId, room, tri
       const current = messages.get(room.id, trigger.id);
       if (!current || current.kind !== "user" || current.purpose !== trigger.purpose || current.seq !== trigger.seq
         || (roomAction && current.data?.baseId !== baseId)
+        || JSON.stringify(current.data?.discussionInput) !== JSON.stringify(trigger.data?.discussionInput)
+        || JSON.stringify(current.data?.referenceVersionIds) !== JSON.stringify(trigger.data?.referenceVersionIds)
+        || current.data?.format !== trigger.data?.format
         || current.text !== trigger.text || current.replyTo !== trigger.replyTo
         || JSON.stringify(current.attachments) !== JSON.stringify(trigger.attachments)) throw new HarnessError("resume_not_ready");
       return current;
@@ -56,6 +59,7 @@ export function createHostedRunContext({ messages, authorize, actorId, room, tri
     const facts = (publicRoom || baseId) && readContextFacts(workScope);
     const base = baseId && readWorkVersion(artifactRoomId, actorId, baseId);
     return { historyThrough: trigger.seq, ...(room.model_chat && { branchHead: trigger.id }),
+      ...(base && { fullBase: true }),
       ...(base && { base: { artifactId: base.artifactId, versionId: base.versionId } }),
       ...(facts && { roomFacts: { revision: facts.revision, goalIds: facts.goals.map(item => item.id),
         taskIds: facts.tasks.map(item => item.id), heads: facts.adopted.map(({ rootId, versionId }) => ({ rootId, versionId })) } }),
@@ -69,7 +73,9 @@ export function createHostedRunContext({ messages, authorize, actorId, room, tri
     source("system", { id: publicRoom ? "hosted-room" : "hosted-personal" },
       () => [roomAction === "notes"
         ? "整理房间聊天笔记，只交付「待办」和「待确认问题」两个 Markdown 小节。保留上一版中仍有效的条目，每条用 [[#消息编号]] 指向原话。"
-        : roomAction ? "按成员明确发起或确认的要求交付完整 Markdown 作品。改版时保留基线格式，只修改指定内容，直接给出成稿。"
+        : roomAction ? ["按成员明确发起或确认的要求交付完整作品。改版时保留基线格式，只修改指定内容，直接给出成稿。",
+          trigger.data?.format === "html" ? "交付可独立打开的完整 HTML 文件，内联样式和图片，不依赖外部脚本、字体或资源。直接输出 HTML 或一个完整 html 代码块。"
+            : trigger.data?.format === "markdown" ? "交付 Markdown 文档。" : "新建作品默认 Markdown；成员明确要求网页时交付可独立打开的完整 HTML，内联样式，不依赖外部资源。"].join("\n")
         : structuredRoom ? ["你是 CoCraft AI。直接回应成员。不要声称已发布或采用，也不要把个人意见说成共识。",
           "只有缺失信息会影响作品结果时才追问。",
           settings.profile?.capabilities.includes("tools") === false ? null
@@ -113,11 +119,26 @@ export function createHostedRunContext({ messages, authorize, actorId, room, tri
     const version = base && source("artifact", { id: base.versionId },
       () => readWorkVersion(artifactRoomId, actorId, base.versionId)).value;
     if (version && version.artifactId !== base.artifactId) throw new HarnessError("resume_not_ready");
-    const input = { request, source: original?.text, version: version?.text };
+    const selection = current.data?.discussionInput;
+    const discussion = selection?.messages.map(ref => source("discussion", { id: ref.id, through: selection.throughSeq }, () => {
+      const row = messages.get(room.id, ref.id);
+      if (!row || row.purpose || !["user", "ai"].includes(row.kind) || row.seq !== ref.seq || row.rev !== ref.rev
+        || row.seq > selection.throughSeq || row.rev > selection.throughRevision
+        || (row.kind === "ai" && !["done", "stopped"].includes(row.status))) throw new HarnessError("resume_not_ready");
+      return { id: row.id, number: row.seq, author: row.author?.name ?? "CoCraft AI", text: row.text };
+    }).value);
+    const refs = current.data?.referenceVersionIds;
+    const references = refs !== undefined ? refs.map(id => {
+      const item = source("artifact", { id }, () => readWorkVersion(artifactRoomId, actorId, id)).value;
+      return { versionId: id, title: item.title, text: item.text };
+    }) : version?.references;
+    const input = { request, source: original?.text, ...(discussion && { discussion }), version: version?.text,
+      ...(references?.length && { references }) };
     const modelMessages = render(input);
     return { modelMessages, works: [], fingerprint: input,
       assemble(budget) {
-        return { modelMessages, snapshot: budget.record(modelMessages, { history: original ? [{ id: original.id, seq: original.seq }] : [] }) };
+        return { modelMessages, snapshot: budget.record(modelMessages, { history: discussion
+          ? discussion.map(row => ({ id: row.id, seq: row.number })) : original ? [{ id: original.id, seq: original.seq }] : [] }) };
       },
     };
   }
@@ -152,7 +173,8 @@ export function createHostedRunContext({ messages, authorize, actorId, room, tri
       () => readWorkVersion(artifactRoomId, actorId, base.versionId)).value;
     if (version && version.artifactId !== base.artifactId) throw new HarnessError("resume_not_ready");
     const shared = { ...(facts && { room: facts }),
-      ...(version && { base: { artifactId: version.artifactId, versionId: version.versionId, title: version.title, excerpt: clipText(version.text, 2400) } }) };
+      ...(version && { base: { artifactId: version.artifactId, versionId: version.versionId, title: version.title,
+        ...(anchor.fullBase ? { text: version.text, ...(version.references && { references: version.references }) } : { excerpt: clipText(version.text, 2400) }) } }) };
     const note = !publicRoom && anchor.memoryRevision ? memory() : null;
     if (note && (!note.enabled || note.revision !== anchor.memoryRevision)) throw new HarnessError("resume_not_ready");
     const systemMessage = { role: "system", parts: [text(system)] };

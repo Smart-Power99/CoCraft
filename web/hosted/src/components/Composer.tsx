@@ -36,6 +36,7 @@ import { aiMention as mention, formatErrorMessage } from "../lib/validation";
 import type { SendResult } from "../state/useRoom";
 import { useApp } from "../state/AppContext";
 import { RunWaitCard } from "./RunWaitCard";
+import { RunToolProgress } from "./RunToolProgress";
 
 type ComposerAttachment = {
   localId: string;
@@ -615,6 +616,8 @@ export function Composer({
       </div>}
       {privateChat && activeRuns.filter(run => run.status === "SUSPENDED").map(run =>
         <RunWaitCard key={`${run.runId}:${run.messageRevision ?? ""}`} runId={run.runId} />)}
+      {privateChat && activeRuns.some(run => run.toolProgress?.some(tool => ["FAILED", "DENIED", "UNKNOWN"].includes(tool.status)))
+        && <p className="run-wait__error" role="alert">部分工具未完成。打开运行中任务查看详情；结果待核实时请勿重复执行。</p>}
       {privateChat && activeRuns.length > 0 && (
         <details className="run-tasks">
           <summary>运行中任务（{activeRuns.length}）</summary>
@@ -624,10 +627,12 @@ export function Composer({
               const label = queued ? "排队中" : run.status === "SUSPENDED" ? "等待恢复"
                 : run.status === "CANCELLING" ? "正在停止" : "正在生成";
               const stopping = stoppingIds.has(run.aiMessageId) || run.status === "CANCELLING";
-              return <li key={run.runId}>
+              return <li key={run.runId}><div className="run-tasks__row">
                 <span className="run-tasks__label" title={run.question}>{index + 1}. {label}{run.question && ` · ${run.question}`}</span>
                 <button type="button" className="btn-link btn-link--compact" aria-label={`${queued ? "取消排队" : "停止任务"} ${index + 1}`}
                   disabled={stopping} onClick={() => void onStopAi(run.aiMessageId)}>{queued ? "取消排队" : "停止任务"}</button>
+                </div>
+                {run.toolProgress && <RunToolProgress tools={run.toolProgress} />}
               </li>;
             })}
           </ul>

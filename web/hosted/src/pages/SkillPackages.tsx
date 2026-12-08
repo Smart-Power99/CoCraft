@@ -3,6 +3,7 @@ import { api } from "../api/client";
 import type { SkillPackage } from "../api/types";
 import { formatErrorMessage } from "../lib/validation";
 import { useApp } from "../state/AppContext";
+import { RequestError } from "../components/RequestError";
 
 export function SkillPackages() {
   const { me, rooms, loadSkills } = useApp();
@@ -12,18 +13,22 @@ export function SkillPackages() {
   const [removing, setRemoving] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [attempt, setAttempt] = useState(0);
   const roomId = scope.startsWith("room/") ? scope.slice(5) : undefined;
   const kind = roomId ? "room" : scope === "approved" ? "approved" : "personal";
 
   useEffect(() => {
     const controller = new AbortController();
+    setLoading(true); setLoadError("");
     api.skillPackages(kind, roomId, controller.signal).then(({ packages }) => {
       if (!controller.signal.aborted) setItems(packages);
     }).catch(cause => {
-      if (!controller.signal.aborted) setError(formatErrorMessage(cause));
-    });
+      if (!controller.signal.aborted) setLoadError(formatErrorMessage(cause));
+    }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [roomId, kind]);
+  }, [roomId, kind, attempt]);
 
   async function change(work: () => Promise<unknown>) {
     setBusy(true);
@@ -60,6 +65,8 @@ export function SkillPackages() {
 
   return <section className="settings-card">
     <h2 className="settings-card__title">已安装技能</h2>
+    {loading && <p className="loading-line" role="status">读取已安装技能…</p>}
+    {loadError && <RequestError message={loadError} retryLabel="重新读取已安装技能" onRetry={() => setAttempt(value => value + 1)} />}
     <form className="settings-tool-form" onSubmit={upload}>
       <label>管理范围<select className="input" value={scope} disabled={busy} onChange={event => {
         setItems([]); setSelected(""); setRemoving(""); setError(""); setScope(event.target.value);
@@ -69,15 +76,16 @@ export function SkillPackages() {
         {rooms.filter(room => room.role === "owner").map(room =>
           <option key={room.id} value={`room/${room.id}`}>{room.name}</option>)}
       </select></label>
-      <label>安装或更新<select className="input" value={selected} disabled={busy} onChange={event => setSelected(event.target.value)}>
+      <label>安装或更新<select className="input" value={selected} disabled={busy || loading || !!loadError} onChange={event => setSelected(event.target.value)}>
         <option value="">安装新技能</option>
         {items.map(item => <option key={item.id} value={item.id}>更新 {item.name}</option>)}
       </select></label>
       <label>SKILL.md<input className="input" name="document" type="file" accept=".md" required disabled={busy} /></label>
       <label>引用文件（可选）<input className="input" name="references" type="file" accept=".md,.txt,.csv,.json" multiple disabled={busy} /></label>
-      <div><button className="btn btn--primary" disabled={busy}>{selected ? "更新技能" : "安装技能"}</button></div>
+      <div><button className="btn btn--primary" disabled={busy || loading || !!loadError}>{selected ? "更新技能" : "安装技能"}</button></div>
     </form>
     {error && <p className="alert alert--danger" role="alert">{error}</p>}
+    {!loading && !loadError && !items.length && <p className="empty-list-copy">此范围还没有安装技能。</p>}
     {items.length > 0 && <ul className="settings-list">
       {items.map(item => <li className="settings-row" key={item.id}>
         <div><strong>{item.name}</strong>{item.version && <p className="field__hint">版本 {item.version}</p>}</div>
