@@ -20,6 +20,8 @@ export function getWorkArtwork(text: string) {
   const block = /^```html[ \t]*\r?\n([\s\S]*?)\r?\n```$/i.exec(content);
   if (block) return { kind: "html" as const, html: block[1]! };
   if (/^(?:<!doctype\s+html\s*>|<html(?:\s|>))/i.test(content)) return { kind: "html" as const, html: content };
+  const localImage = /^!\[[^\]]*\]\((\/api\/image-assets\/[a-f0-9-]{36})\)$/.exec(content);
+  if (localImage) return { kind: "image" as const, url: localImage[1]!, label: "生成图片" };
   const reference = /^(!?)\[([^\]]*)\]\((https:\/\/[^\s)]+)\)$/.exec(content);
   const address = reference?.[3] ?? (/^https:\/\/\S+$/.test(content) ? content : "");
   if (!address) return null;

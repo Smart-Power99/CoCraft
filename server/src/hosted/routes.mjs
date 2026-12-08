@@ -21,8 +21,8 @@ const mcpSettings = z.strictObject({ endpoint: z.string().trim().min(1).max(300)
 const mcpRefresh = z.strictObject({ expectedRevision: mcpRevision });
 const skillDelete = z.strictObject({ expectedRevision: z.string().regex(/^[a-f0-9]{64}$/) });
 
-export function createRoutes({ db, auth, models, skills, skillLibrary, mcp, config, signal, rooms, invites, messages, events, ai, content, files, autoSummary, roomJournal, roomTasks, contextData, agentSettings }) {
-  const routeRuns = createRunRoutes({ db, config, rooms, messages, ai, signal });
+export function createRoutes({ imageCreation, db, auth, models, skills, skillLibrary, mcp, config, signal, rooms, invites, messages, events, ai, content, files, autoSummary, roomJournal, roomTasks, contextData, agentSettings }) {
+  const routeRuns = createRunRoutes({ imageCreation, db, config, rooms, messages, ai, signal });
   const serveStatic = createStatic(config.webDir);
   const routeRooms = createRoomRoutes({ db, auth, rooms, invites, messages, events, models, ai, content, files, config, autoSummary, roomJournal, roomTasks });
   const catalog = Array.from(skills.values(), ({ slug, name, description }) => ({ slug, name, description }));
@@ -44,6 +44,11 @@ export function createRoutes({ db, auth, models, skills, skillLibrary, mcp, conf
     const authenticate = () => auth.require(req, res, network);
     const body = (schema, limit) => payload(req, schema, limit);
 
+    if (path === "/api/image-config" && method === "GET") {
+      const { user } = authenticate();
+      return json(res, 200, { image: config.harnessRoomOperations && config.defaultGateway && config.image
+        ? { ...config.image, quota: imageCreation.quota(user.id) } : null });
+    }
     if (path === "/api/health" && method === "GET") return json(res, 200, { ok: true });
     const publicArtifact = path.match(/^\/api\/shared\/artifacts\/([A-Za-z0-9_-]{43})$/);
     if (publicArtifact && method === "GET") return content.downloadSharedArtifact(publicArtifact[1], res);
@@ -193,6 +198,27 @@ export function createRoutes({ db, auth, models, skills, skillLibrary, mcp, conf
     }
     if (path === "/api/agent/runs" || path.startsWith("/api/agent/runs/")) {
       return routeRuns({ path, url, req, res, body, authenticate });
+    }
+    const imageAsset = path.match(/^\/api\/image-assets\/([a-f0-9-]+)(\/publish)?$/);
+    if (imageAsset && imageCreation) {
+      const [, id, publish] = imageAsset;
+      const { user } = authenticate();
+      const image = await imageCreation.asset(id, user.id, signal);
+      if (!publish && method === "GET") {
+        res.writeHead(200, { "Content-Type": image.media_type, "Content-Length": image.bytes.length,
+          "Content-Disposition": "inline", "Cache-Control": "private, no-store" });
+        return res.end(image.bytes);
+      }
+      if (publish && method === "POST") {
+        const input = await body(z.strictObject({ roomId: z.uuid(), clientId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/), baseId: z.uuid().nullable().optional() }));
+        const scopeRoom = image.session_id;
+        if (scopeRoom !== input.roomId && rooms.workbenchRoom(scopeRoom, user.id) !== input.roomId) fail("forbidden");
+        const currentImage = await imageCreation.asset(id, user.id, signal);
+        if (input.baseId !== undefined && input.baseId !== currentImage.baseVersionId) fail("invalid_input", "请按图片生成时的固定基线分享。");
+        const result = await content.publishImage(input.roomId, user, currentImage, { ...input, baseId: currentImage.baseVersionId });
+        return json(res, result.duplicate ? 200 : 201, { id: result.id });
+      }
+      fail("not_found");
     }
     const fileId = path.match(/^\/api\/files\/([^/]+)$/)?.[1];
     if (fileId && method === "GET") return files.read(req, res, fileId, authenticate);

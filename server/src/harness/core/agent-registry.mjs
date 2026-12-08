@@ -19,7 +19,7 @@ export function builtInAgent(kind) {
 export function defineAgent(kind, { instructions, model, tools, skills, skillRevisions, configRevision }) {
   const { permissions, ...builtin } = builtInAgent(kind);
   return AgentDefinition.parse({ ...builtin, systemPrompt: instructions,
-    model: kind === "image" ? { ...model, profile: imageProfile } : model,
+    model: kind === "image" ? { ...model, profile: model.profile ?? imageProfile } : model,
     tools, skills, ...(skillRevisions && { skillRevisions }), ...(configRevision && { configRevision }),
   });
 }

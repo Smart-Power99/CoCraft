@@ -427,7 +427,18 @@ export type InvitePreview = {
   roomId: string | null;
 };
 
+export type GeneratedImage = { id: string; baseVersionId: string | null; url: string; mediaType: ImageMediaType; width: number; height: number };
+export type ImageRequest = { prompt: string; referenceIds: string[]; size?: string; count: number };
+export type ImageQuota = { used: number; limit: number; resetsAt: string };
+export type ImageConfiguration = { modelId: string; maxCount: number; edit: boolean; sizes: string[]; quota: ImageQuota };
 export type RunSnapshot = {
+  imageQuota?: ImageQuota;
+  imageUsage?: { requested: number; generated: number; costStatus: "unknown" };
+  imageGeneration?: boolean;
+  imageResults?: GeneratedImage[];
+  imageStatus?: string;
+  billingNotice?: string;
+  error?: { code: string; message: string };
   runId: string;
   aiMessageId: string;
   messageId: string;

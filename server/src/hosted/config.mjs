@@ -31,6 +31,11 @@ const environment = common.extend({
   COCRAFT_SETUP_CODE: z.string().trim().default(""),
   COCRAFT_DEFAULT_GATEWAY_URL: z.string().trim().default(""),
   COCRAFT_DEFAULT_GATEWAY_KEY: z.string().trim().default(""),
+  COCRAFT_IMAGE_MODEL: z.string().trim().max(180).default(""),
+  COCRAFT_IMAGE_MAX_COUNT: integer(1, 1, 4),
+  COCRAFT_IMAGE_EDIT: flag(false),
+  COCRAFT_IMAGE_ASYNC_JOBS: flag(false),
+  COCRAFT_IMAGE_SIZES: z.string().default("1024x1024"),
   COCRAFT_DEFAULT_CHAT_MODEL: z.string().trim().default(""),
   COCRAFT_DEFAULT_REASONING_EFFORTS: z.string().transform(value => value.split(",").map(level => level.trim()).filter(Boolean))
     .pipe(reasoningEfforts).default([]),
@@ -141,6 +146,11 @@ export function readConfig(env = process.env) {
   try { new Intl.DateTimeFormat("en", { timeZone }); }
   catch { throw new Error("COCRAFT_TIMEZONE 需要有效的时区，例如 Asia/Shanghai"); }
   return {
+    image: vars.COCRAFT_IMAGE_MODEL ? {
+      modelId: vars.COCRAFT_IMAGE_MODEL, maxCount: vars.COCRAFT_IMAGE_MAX_COUNT,
+      edit: vars.COCRAFT_IMAGE_EDIT, asyncJobs: vars.COCRAFT_IMAGE_ASYNC_JOBS,
+      sizes: z.array(z.string().regex(/^\d{2,5}x\d{2,5}$/)).min(1).max(12).parse(vars.COCRAFT_IMAGE_SIZES.split(",").map(v => v.trim())),
+    } : null,
     harnessEnabled: harness,
     harnessRoomOperations: vars.COCRAFT_HARNESS_ROOM_OPERATIONS,
     host: vars.HOST,

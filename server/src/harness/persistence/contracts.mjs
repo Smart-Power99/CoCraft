@@ -21,6 +21,7 @@ export const CommitEntities = z.strictObject({
   approval: Approval.optional(),
   approvalContinuation: Id.optional(),
   inputContinuation: Id.optional(),
+  externalContinuation: Id.optional(),
 }).refine(value => !(value.toolCall && (value.step || value.abandonedTools))
   && !(value.approval && (value.step || value.toolCall || value.abandonedTools || value.approvalContinuation || value.inputContinuation))
   && !(value.approvalContinuation && value.inputContinuation),

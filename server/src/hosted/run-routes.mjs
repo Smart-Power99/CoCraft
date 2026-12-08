@@ -35,7 +35,7 @@ function eventView(event) {
     type: Object.keys(payload).length ? event.type : "cursor", payload };
 }
 
-export function createRunRoutes({ db, config, rooms, messages, ai, signal }) {
+export function createRunRoutes({ imageCreation, db, config, rooms, messages, ai, signal }) {
   const connections = new Map();
   return async function route({ path, url, req, res, body, authenticate }) {
     if (!config.harnessEnabled) fail("not_found");
@@ -57,7 +57,16 @@ export function createRunRoutes({ db, config, rooms, messages, ai, signal }) {
     }
     const view = ({ run, message, user }, includeTools = false) => {
       const notice = user.id === run.actorId && ai.contextNotice(run);
-      return { ...runView(db, run, message, includeTools && user.id === run.actorId), ...(notice && { contextNotice: notice }) };
+      const imageJobs = imageCreation?.jobsForRun(run.id, user.id) ?? [];
+      return { ...runView(db, run, message, includeTools && user.id === run.actorId),
+        ...(run.definition.kind === "image" && { imageGeneration: true }),
+        ...(imageJobs.length && { imageResults: imageJobs.flatMap(job => job.state === "completed" ? imageCreation.result(job.tool_call_id).modelContent.images : []),
+          imageStatus: imageJobs.some(job => job.cancel_requested) ? "cancel-requested" : imageJobs.at(-1).state,
+          imageQuota: imageCreation.quota(user.id),
+          imageUsage: { requested: imageJobs.reduce((sum, job) => sum + JSON.parse(job.result).count, 0),
+            generated: imageJobs.reduce((sum, job) => sum + (job.state === "completed" ? imageCreation.result(job.tool_call_id).modelContent.images.length : 0), 0),
+            costStatus: "unknown" },
+          billingNotice: "图片请求可能产生供应商费用；取消不保证退费。" }), ...(notice && { contextNotice: notice }) };
     };
     function privateRunRepository(runId) {
       return createSQLiteRepositories(db, { authorize: request => {
@@ -177,7 +186,12 @@ export function createRunRoutes({ db, config, rooms, messages, ai, signal }) {
         // Re-evaluate auth and CAS on every retry. Cancellation never claims a worker lease.
         for (let n = 0; n < 16; n++) {
           const { run, user, message } = access(runId, true);
+          if (!terminal.has(run.status)) imageCreation?.cancel(run.id, run.actorId);
           if (terminal.has(run.status) || run.status === "CANCELLING") return json(res, 202, { run: view(access(runId)) });
+          if (run.suspension?.reason === "external" && imageCreation?.cancel(run.id, run.actorId)) {
+            return json(res, 202, { run: view(access(runId)), cancellationPending: true,
+              notice: "已请求取消，供应商结果仍需核实，费用可能无法撤回。" });
+          }
           if (run.suspension?.reason === "approval" && run.input.scope.visibility === "private") {
             const repo = privateRunRepository(runId);
             const { approvalId } = run.suspension;

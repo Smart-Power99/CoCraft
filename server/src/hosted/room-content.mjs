@@ -85,8 +85,12 @@ function workAttribution(origin, author) {
   return origin === "auto" ? { origin, author: autoAuthor } : { origin: "manual", author };
 }
 
-export function createRoomContent({ db, rooms, messages, events, ai, tasks, storage, artifactWrites }) {
+export function createRoomContent({ db, imageCreation, rooms, messages, events, ai, tasks, storage, artifactWrites }) {
   const artifacts = createRoomArtifacts(db, storage);
+  db.exec(`CREATE TABLE IF NOT EXISTS room_image_links (
+    asset_id TEXT NOT NULL, room_id TEXT NOT NULL REFERENCES rooms(id),
+    version_id TEXT PRIMARY KEY REFERENCES messages(id)
+  ) STRICT`);
   const takeSubmission = rateLimit(20, 60_000);
   const takeEdit = rateLimit(500, 60_000);
   const liveEdits = createLiveEdits(db, events);
@@ -282,13 +286,13 @@ export function createRoomContent({ db, rooms, messages, events, ai, tasks, stor
     WHERE id=? AND room_id=? AND uploader_id=? AND message_id IS NOT NULL AND state='ready'`);
 
   async function publishVersion(room, user, { clientId, text, baseId, fallbackTitle, draftFingerprint, aiAssisted,
-    source = "member", runId, access, checkTarget, images }) {
+    source = "member", runId, access, checkTarget, image, images }) {
     const duplicate = duplicateVersion(room, user, clientId, draftFingerprint);
     if (duplicate) return { id: duplicate, duplicate: true };
     checkTarget?.();
     takeSubmission(`${user.id}:${room.id}`);
     const artifact = artifactWrites ? await artifacts.store({ roomId: room.id, ownerId: user.id,
-      requestId: `${clientId}:${draftFingerprint}`, source, runId, text,
+      requestId: `${clientId}:${draftFingerprint}`, source, runId, text, ...(image && { bytes: image.bytes, mimeType: image.media_type }),
       changeSummary: baseId ? changedLines(work(room.id, baseId).text, text) : null }) : null;
     const outcome = transaction(db, () => {
       requireWriter(access ? access().room : rooms.requireMember(room.id, user.id));
@@ -312,6 +316,7 @@ export function createRoomContent({ db, rooms, messages, events, ai, tasks, stor
         text, replyTo: trigger.id,
       });
       if (artifact) artifacts.link(version.id, artifact);
+      if (image) db.prepare("INSERT INTO room_image_links(asset_id,room_id,version_id) VALUES (?,?,?)").run(image.id, room.id, version.id);
       const artifactEvent = artifact && artifactEventMessage(room, user, version, artifact);
       const announcement = messages.add(room.id, {
         kind: "system", authorId: user.id, event: "work.submitted", replyTo: version.id, data: { title },
@@ -328,7 +333,7 @@ export function createRoomContent({ db, rooms, messages, events, ai, tasks, stor
     return outcome;
   }
 
-  function publishDraft(room, user, input, access) {
+  async function publishDraft(room, user, input, access) {
     const { clientId, draftId } = input;
     const chat = rooms.getWorkbench(room.id, user.id);
     if (!chat) fail("not_found", "请先打开你的工作区");
@@ -344,7 +349,14 @@ export function createRoomContent({ db, rooms, messages, events, ai, tasks, stor
     const fingerprint = [draftId, baseId, text];
     if (input.imageIds?.length) fingerprint.push(input.imageIds);
     const draftFingerprint = tokenHash(JSON.stringify(fingerprint));
-    return publishVersion(room, user, { clientId, text, baseId, fallbackTitle, draftFingerprint, access,
+    let image;
+    if (text.includes("/api/image-assets/")) {
+      const assetId = /^!\[[^\]]*\]\(\/api\/image-assets\/([a-f0-9-]{36})\)$/.exec(text.trim())?.[1];
+      if (!artifactWrites || !imageCreation || !assetId) fail("invalid_input", "请在图片结果中逐张分享到房间。");
+      image = await imageCreation.asset(assetId, user.id);
+      if (image.session_id !== chat.id && !db.prepare("SELECT 1 FROM room_image_links WHERE asset_id=? AND room_id=?").get(assetId, room.id)) fail("forbidden");
+    }
+    return publishVersion(room, user, { clientId, text, baseId, fallbackTitle, draftFingerprint, access, image,
       images: { chatId: chat.id, ids: input.imageIds ?? [] },
       aiAssisted: Boolean(draft), source: draft ? "workspace_draft" : "member", runId: run?.id });
   }
@@ -783,7 +795,17 @@ export function createRoomContent({ db, rooms, messages, events, ai, tasks, stor
       changeSummary: baseId ? changedLines(work(version.roomId, baseId).text, text) : null };
   }
 
-  return { serve, liveEdits, adoptedVersions: roomId => adopted.all(roomId),
+  return { serve, liveEdits,
+    async publishImage(roomId, user, image, { clientId, baseId = null }) {
+      if (!artifactWrites) fail("not_found");
+      const room = rooms.requireMember(roomId, user.id);
+      requireWriter(room);
+      if (baseId) work(roomId, baseId);
+      const text = `![生成图片](/api/image-assets/${image.id})`;
+      return publishVersion(room, user, { clientId, text, image, baseId, fallbackTitle: "图片作品",
+        draftFingerprint: tokenHash(JSON.stringify([image.id, baseId])), aiAssisted: true, source: "workspace_draft", runId: image.runId,
+        checkTarget() { if (baseId) work(roomId, baseId); } });
+    }, adoptedVersions: roomId => adopted.all(roomId),
     downloadSharedArtifact(token, res) {
       const artifact = artifacts.findShared(token);
       if (!artifact) fail("not_found", "分享链接无效或已撤销");

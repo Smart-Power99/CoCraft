@@ -24,7 +24,7 @@ export function assertRunStatusTransition(current, next) {
   if (!Object.values(runTransitions[current.status]).includes(next.status)
     || (current.status === "CANCELLING" && next.status === "FAILED" && next.error?.code !== "cancellation_failed")
     || (current.status === "CANCELLING" && next.status === "SUSPENDED" && next.suspension?.reason !== "external")
-    || (current.status === "SUSPENDED" && current.suspension?.toolCallId && next.status === "CANCELLED")) {
+    || (current.status === "SUSPENDED" && current.suspension?.toolCallId && current.suspension.reason !== "external" && next.status === "CANCELLED")) {
     throw new HarnessError("invalid_transition", { traceId: current.traceId });
   }
 }
@@ -98,7 +98,12 @@ export function transitionRun(current, command, context) {
   command = parse(RunCommand, command, run.traceId);
   context = parse(RunTransitionContext, context, run.traceId);
   checkVersion(run, command, context.now, run.traceId);
-  if (command.type === "cancel" && run.suspension?.reason === "external" && run.suspension.toolCallId) throw new HarnessError("resume_not_ready");
+  if (command.type === "cancel" && run.suspension?.reason === "external" && run.suspension.toolCallId) {
+    const proof = context.evidence;
+    if (proof?.reason !== "external" || proof.runId !== run.id
+      || proof.suspensionId !== run.suspension.id || proof.jobId !== run.suspension.jobId
+      || proof.toolCallId !== run.suspension.toolCallId) throw new HarnessError("resume_not_ready");
+  }
   let status = runTransitions[run.status][command.type];
   if (!status) throw new HarnessError("invalid_transition", { traceId: run.traceId });
   let failure = command.type === "fail" ? command.code : null;

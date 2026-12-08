@@ -298,7 +298,7 @@ export async function* executeSkillLoop(input, options, policy) {
         }
         return executor.rehydrate(name, args, { ...context, toolCallId: tool.id });
       };
-      const retained = !tool.errorCode && scopedTool && registered.risk === "read" && !liveResults.has(tool.id)
+      const retained = !tool.errorCode && scopedTool && !liveResults.has(tool.id)
         && scopedTool.bind(args, policy.approvals.scope) !== null ? policy.retainedResult?.(tool.id) : undefined;
       if (retained !== undefined && registered.approvalRequired
         && (await approvalProof(scopedTool, args, { ...context, toolCallId: tool.id }, await policy.approvals.get(tool.id))) !== "approved") {
@@ -462,7 +462,7 @@ export async function* executeSkillLoop(input, options, policy) {
             inspect(modelValue);
             const resultRef = await digest(modelValue);
             const errorCode = value.error?.code;
-            const retainedPayload = value.status === "completed" && approvalTools.has(id) && estimateText(modelValue) > 180
+            const retainedPayload = value.status === "completed" && approvalTools.has(id) && (definition.risk !== "read" || estimateText(modelValue) > 180)
               ? policy.retainResult?.(tool.id, modelValue) : undefined;
             await advanceTool(tool, { status: "completed", resultRef, ...(errorCode && { errorCode }) },
               { type: value.status === "denied" ? "deny" : errorCode ? "fail" : "complete",

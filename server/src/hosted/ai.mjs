@@ -1,3 +1,4 @@
+import { imageInput } from "../harness/tools/image-tools.mjs";
 import { skillInstructions } from "../harness/skills/options.mjs";
 import { executionMetrics } from "./execution-metrics.mjs";
 import { reportedUsage } from "../harness/models/ai-sdk-adapter.mjs";
@@ -67,9 +68,10 @@ export const postInput = z.object({
   requireTools: z.boolean().optional(),
   baseVersionId: z.uuid().optional(),
   quotedVersionId: z.uuid().optional(),
+  image: imageInput.optional(),
 });
 
-export function createAi({ db, config, rooms, messages, models, events, skills, storage, notifyAuto, readRunFile, readWorkVersion, readContextWorks, readTaskMemory, stageRunArtifact, linkRunArtifact,
+export function createAi({ db, config, imageCreation, rooms, messages, models, events, skills, storage, notifyAuto, readRunFile, readWorkVersion, readContextWorks, readTaskMemory, stageRunArtifact, linkRunArtifact,
   readContextFacts, compareRoomContext, approvalTools, approvalTtlMs, toolsForScope, skillLibrary, agentSettings, agentHooks }) {
   const active = new Map();
   const activeByRoom = new Map();
@@ -230,7 +232,7 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
     readRecentWorks: roomId => recentWorks.all(roomId),
   });
   const runtime = config.harnessEnabled
-    ? createHostedRuntime({ db, config, rooms, messages, models, events, skills, storage, prompt, legacyCount, readRunFile, readWorkVersion,
+    ? createHostedRuntime({ db, config, imageCreation, rooms, messages, models, events, skills, storage, prompt, legacyCount, readRunFile, readWorkVersion,
       readContextWorks, readTaskMemory, stageRunArtifact, linkRunArtifact, readContextFacts, approvalTools, approvalTtlMs, toolsForScope, agentHooks }) : null;
   const useRuntime = (room, trigger) => Boolean(runtime && (trigger.purpose
     ? config.harnessRoomOperations && !room.private_chat && ["operation", "notes"].includes(trigger.purpose)
@@ -533,7 +535,11 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
     if (trigger?.kind !== "user") fail("not_found");
     const groupAi = !room.private_chat && (!trigger.purpose || trigger.data?.groupAi === true);
     const reservation = db.prepare("SELECT user_id AS userId, day FROM ai_pending_usage WHERE message_id=? AND user_id=?").get(record.id, user.id);
-    const settings = restore.action === "finalize" ? { groupAi, skill: record.skill }
+    const imageReady = trigger.data?.imageRequest && (restore.action === "finalize"
+      || restore.checkpoint.execution.loop.tools.length && restore.checkpoint.execution.loop.tools.every(tool => tool.status === "completed"));
+    if (trigger.data?.imageRequest && !imageReady && (!config.harnessRoomOperations || !config.image || !config.defaultGateway)) throw new HarnessError("resume_not_ready");
+    const settings = imageReady ? { skill: "none", chatModel: restore.run.definition.model.modelId, profile: restore.run.definition.model.profile, usage: reservation }
+      : trigger.data?.imageRequest ? { ...imageCreation.settings(user), usage: reservation } : restore.action === "finalize" ? { groupAi, skill: record.skill }
       : verifyReply(room, user, record.skill, groupAi, restore.run.agentVersion >= 5 ? undefined : trigger.data?.reasoningEffort, true,
         { reservation, agentVersion: restore.run.agentVersion, skillRevisions: restore.run.definition.skillRevisions }, true,
         { purpose: trigger.purpose });
@@ -580,6 +586,10 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
       const record = messages.get(message.room_id, message.id);
       if (!record) continue;
       let saved = persistedOutput(db, record);
+      if (runtime && saved?.run?.suspension?.reason === "external") {
+        await runtime.reconcileImage(saved.run);
+        saved = persistedOutput(db, record);
+      }
       if (runtime && saved?.run?.suspension?.reason === "approval") {
         await runtime.advanceApproval(saved.run);
         saved = persistedOutput(db, record);
@@ -658,7 +668,7 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
     post(room, user, input, { purpose, sourceId, baseId, proposal, queue = false, editMessageId } = {}) {
       requireWriter(room);
       const existing = messages.existing(room.id, user.id, input.clientId);
-      const text = input.text.trim();
+      const text = (input.image?.prompt ?? input.text).trim();
       const attachments = input.attachments ?? [];
       const effort = input.reasoningEffort;
       if (input.parentId !== undefined && !room.model_chat) fail("invalid_input");
@@ -672,6 +682,7 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
         if (existing.data?.quotedVersion?.id !== input.quotedVersionId || (input.quotedVersionId && existing.text !== text)) {
           fail("invalid_input", "这次提交编号已被使用");
         }
+        if (JSON.stringify(input.image) !== JSON.stringify(existing.data?.imageRequest)) fail("invalid_input", "这次提交编号已被使用");
         if (harnessReply.get(existing.id) && (text !== existing.text
           || (room.private_chat && input.skill !== undefined && input.skill !== existing.skill))) {
           fail("invalid_input", "这次提交编号已被使用");
@@ -692,7 +703,13 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
       if (Array.from(text).length > 4000) fail("invalid_input", "消息正文最多 4000 个字符");
       if (!text && !attachments.length) fail("invalid_input", "请输入消息正文或添加图片");
       if (mentioned && !text.replace(mention, "$1").trim()) fail("invalid_input", "请在 @CoCraft AI 后输入问题");
-      const askAi = Boolean(purpose || room.private_chat || input.askAi || mentioned);
+      if (input.image) {
+        if (!config.harnessRoomOperations || !room.private_chat) fail("invalid_input", "请在私人对话或工作区生成图片，再明确分享到房间。");
+        if (attachments.length || purpose) fail("invalid_input");
+        if (!imageCreation) fail("model_incompatible", "管理员尚未配置图片模型。");
+        imageCreation.validate(input.image, { sessionId: room.id, actorId: user.id });
+      }
+      const askAi = Boolean(input.image || purpose || room.private_chat || input.askAi || mentioned);
       const groupAi = Boolean(proposal || (!room.private_chat && !purpose));
       const useHarness = useRuntime(room, { text, purpose });
       if ((input.modelId || input.requireTools) && (!useHarness || !room.private_chat)) fail("invalid_input");
@@ -712,7 +729,7 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
         if (proposal && messages.get(room.id, proposal.id).data.approval) return {};
         const head = room.model_chat ? messages.modelState(room.id).head : null;
         if (input.parentId !== undefined && input.parentId !== head) fail("branch_changed");
-        const settings = askAi ? verifyReply(room, user, skill, groupAi, effort, queue, undefined, useHarness, {
+        const settings = input.image ? { ...imageCreation.settings(user), usage: models.sharedUsage(user) } : askAi ? verifyReply(room, user, skill, groupAi, effort, queue, undefined, useHarness, {
           selected: input.modelId, vision: attachments.length > 0, purpose,
           tools: input.requireTools || !["auto", "none"].includes(skill) && !groupAi,
         }) : null;
@@ -730,6 +747,7 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
         }
         const quotedVersion = input.quotedVersionId && readWorkVersion(room.id, user.id, input.quotedVersionId);
         const data = { ...(quotedVersion && { quotedVersion: { id: quotedVersion.versionId, title: quotedVersion.title } }),
+          ...(input.image && { imageRequest: input.image }),
           ...(input.modelId && { requestedModel: input.modelId }), ...(input.requireTools && { requireTools: true }),
           ...(input.baseVersionId && { [room.private_chat ? "workspaceBaseId" : "workVersionId"]: input.baseVersionId }),
           ...(edit ? { editedMessageId: edit.id, editedFrom: edit.data?.editedFrom ?? edit.id, editHead: head } : {}),
@@ -784,7 +802,8 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
       job.stoppedBy = user.id;
       if (job.harness) {
         try {
-          await job.admission.promise;
+          const runId = await job.admission.promise;
+          imageCreation?.cancel(runId, message.author.id);
           await job.cancel();
         }
         catch (error) {
@@ -802,10 +821,11 @@ export function createAi({ db, config, rooms, messages, models, events, skills, 
       const trigger = messages.get(room.id, message.replyTo);
       if (trigger?.kind !== "user") fail("cannot_retry");
       const isAutomatic = message.data?.automatic === true;
+      if (trigger.data?.imageRequest && (!config.harnessRoomOperations || !imageCreation)) fail("cannot_retry", "图片功能当前未启用。");
       const retryOf = runtime && message.data?.execution === "harness" ? persistedOutput(db, message)?.run : null;
       if (retryOf && !["COMPLETED", "FAILED", "CANCELLED"].includes(retryOf.status)) fail("cannot_retry");
       const { assistant, settings } = transaction(db, () => {
-        const settings = verifyReply(room, user, message.skill ?? "auto",
+        const settings = trigger.data?.imageRequest ? { ...imageCreation.settings(user), usage: models.sharedUsage(user) } : verifyReply(room, user, message.skill ?? "auto",
           (!room.private_chat && !trigger.purpose) || trigger.data?.groupAi === true, trigger.data?.reasoningEffort,
           false, undefined, !isAutomatic && useRuntime(room, trigger), {
             selected: trigger.data?.requestedModel, vision: trigger.attachments.length > 0,

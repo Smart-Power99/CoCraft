@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { loadSkills } from "../shared/skills.mjs";
 import { migrateHarness } from "../harness/persistence/migrations.mjs";
 import { roomTools } from "../harness/tools/room-tools.mjs";
+import { createImageCreation } from "./image-creation.mjs";
 import { createAi } from "./ai.mjs";
 import { createAuth } from "./auth.mjs";
 import { createAutoSummary } from "./auto-summary.mjs";
@@ -52,10 +53,13 @@ export async function startHosted(config, log = console.log, capabilities = {}) 
     const skillLibrary = config.harnessEnabled ? createSkillLibrary(db, rooms, skills) : null;
     mcp = config.harnessEnabled ? createHostedMcp({ db, config, rooms, signal, network: capabilities.mcpNetwork }) : null;
     files = createFileRoutes({ db, config, storage, rooms, signal });
+    const imageCreation = (config.harnessEnabled && config.image)
+      || db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='image_assets'").get()
+      ? createImageCreation({ db, config, rooms, storage, signal }) : null;
     const invites = createInvites(db, config, auth, rooms);
     events = createEvents(messages, auth);
     autoSummary = createAutoSummary({ db, config, messages, models, events });
-    ai = createAi({ db, config, rooms, messages, models, events, skills, storage, notifyAuto: autoSummary.notify,
+    ai = createAi({ db, config, imageCreation, rooms, messages, models, events, skills, storage, notifyAuto: autoSummary.notify,
       readRunFile: files.readForRun, readWorkVersion: (...args) => content.readVersionForMember(...args), approvalTools: capabilities.approvalTools,
       readContextWorks: (...args) => content.readContextWorks(...args),
       stageRunArtifact: (...args) => content.stageRunArtifact(...args),
@@ -65,15 +69,15 @@ export async function startHosted(config, log = console.log, capabilities = {}) 
       readTaskMemory: contextData?.memory,
       agentSettings, agentHooks: capabilities.agentHooks,
       approvalTtlMs: capabilities.approvalTtlMs, skillLibrary,
-      toolsForScope: scope => [...(scope.visibility === "private" ? mcp?.snapshot(scope) ?? [] : []), ...roomTools(content),
+      toolsForScope: scope => [...(scope.visibility === "private" ? mcp?.snapshot(scope) ?? [] : []), ...roomTools(content), ...(imageCreation?.tools(scope) ?? []),
         ...(capabilities.toolsForScope?.(scope) ?? [])] });
     const roomJournal = config.harnessEnabled ? createRoomJournal(db) : null;
     let roomTasks = null;
-    content = createRoomContent({ db, rooms, messages, events, ai, storage,
+    content = createRoomContent({ db, imageCreation, rooms, messages, events, ai, storage,
       artifactWrites: config.harnessRoomOperations, tasks: { list: roomId => roomTasks.list(roomId) } });
     if (config.harnessEnabled) roomTasks = createRoomTasks({ db, rooms, messages, events, works: content });
     await ai.recover();
-    const route = createRoutes({ db, auth, models, skills, skillLibrary, mcp, rooms, invites, messages, events, ai, content, files, config, signal, autoSummary, roomJournal, roomTasks, contextData, agentSettings });
+    const route = createRoutes({ imageCreation, db, auth, models, skills, skillLibrary, mcp, rooms, invites, messages, events, ai, content, files, config, signal, autoSummary, roomJournal, roomTasks, contextData, agentSettings });
     const server = createServer((req, res) => {
       const handling = route(req, res).catch(error => sendError(res, error));
       pending.add(handling);

@@ -6,6 +6,7 @@ import { formatErrorMessage } from "../lib/validation";
 import { useRoom } from "../state/useRoom";
 import { useApp } from "../state/AppContext";
 import { Dialog } from "./RoomDialog";
+import { ImageCreation } from "./ImageCreation";
 import { Composer } from "./Composer";
 import { WorkPreview } from "./WorkPreview";
 import { Timeline } from "./Timeline";
@@ -224,6 +225,8 @@ function WorkbenchThread({ initialDraft, chatId, roomId, me, skills, isDesktop, 
     <div className="studio-bench-body has-draft" data-mobile-pane={isDesktop ? undefined : mobilePane}>
     <div className="studio-agent-thread">
       {chat.runApi && <TaskMemoryControl sessionId={chatId} />}
+      {chat.runApi && canWrite && <ImageCreation sessionId={chatId} roomId={roomId} baseId={baseId || null} baseText={selectedBase?.text}
+        onPublished={onPublished} />}
       {chat.connectionStatus === "reconnecting" && <p className="status-banner status-banner--warn" role="status">个人对话正在重连…</p>}
       {replyError && <p className="status-banner status-banner--warn" role="alert">{replyError}</p>}
       {chat.stopError && <p className="status-banner status-banner--warn" role="alert">{chat.stopError}</p>}
