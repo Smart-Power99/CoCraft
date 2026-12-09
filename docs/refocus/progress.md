@@ -100,9 +100,22 @@ node scripts/validate-m1-chat-ui.mjs /tmp/cocraft-m5r-hosted
 - 样例截图均使用隔离本机模拟服务。[桌面共用输入与生图](screenshots/phase-c/workbench-image-composer-1440.png) · [390px 个人 Agent 图片回复](screenshots/phase-c/personal-image-reply-390.png) · [320px 房间工作区图片回复](screenshots/phase-c/workbench-image-reply-320.png)
 - Gate C 通过本机技术验收。真实网关、实体移动设备、真人试用和发布按后续阶段验收。Phase B 和 C 当前保留在本地工作区，GitHub 已合并到 Phase A。
 
+## Phase D 核心产品路径（M5R-14～20）
+
+| 编号 | 状态 | 说明 |
+| --- | --- | --- |
+| M5R-14 | DONE | 新首页：一个输入框开始创造，创建/加入改为弹窗，继续最近房间；首发消息读取不删除、发送后清除，失败时放回输入框。 |
+| M5R-15 | DONE | Room 默认双栏（作品 + 房间聊天），无常驻第三栏；成员/邀请在顶栏。 |
+| M5R-16 | DONE | 私人创作改为作品区头部入口，进入后铺满页面，返回不取消任务，公共交流按需召回。「更多」菜单项打开弹窗后焦点回到「更多」按钮。 |
+| M5R-17/18/19 | 沿用既有实现，已回归 | 分享为候选、固定版本引用、创造历史、候选对比、采用与 CAS/冲突提示、任务/目标/审批入口均在原有代码上，由完整浏览器链路覆盖；本轮只调整入口位置（收进「更多」），未重写业务。 |
+| M5R-20 | DONE（本机） | 360/390/768/1024/1440px 的首页、房间、私人创作无横向溢出且可退出；320px、离线、权限拒绝（viewer）沿用既有检查。 |
+
+验证：完整 Hosted 链路（见上文命令）**100 项 / 113 张截图**通过；`HARNESS_ENABLED=0` 旧链路 14 项通过；图片流程 11 项通过。验证脚本已按新界面更新（首页弹窗、「更多」菜单、私人创作入口）。截图：[首页 1440](screenshots/phase-d/home-1440.png) · [首页 360](screenshots/phase-d/home-360.png) · [房间 768](screenshots/phase-d/room-768.png) · [私人创作 1440](screenshots/phase-d/private-1440.png) · [私人创作 360](screenshots/phase-d/private-360.png)。
+
+Gate D 本机技术验收通过。**剩余**：真实网关、实体设备软键盘、真人试用、生产发布留在 Phase E；M5R-17～19 没有新增业务能力，两个独立成员的互相接续由既有 multiplayer/version 检查覆盖，未新写首页起点的专门双会话脚本。
+
 ## 后续批次
 
 | 阶段 | 编号 | 状态 | 进入条件 |
 | --- | --- | --- | --- |
-| D 共创路径 | M5R-14～20 | NOT_STARTED | Gate C，按 [迁移顺序](audit.md#可回退的迁移顺序) 完成并验证。 |
 | E 产品与发布 | M5R-21～26 | NOT_STARTED | Gate D，真人和真实网关分别具备条件。 |

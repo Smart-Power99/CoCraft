@@ -40,7 +40,7 @@ import { RoomWorkbench } from "./RoomWorkbench";
 import { TaskSummary } from "./RoomTasks";
 import { WorkPreview } from "./WorkPreview";
 
-type WorkspaceMode = "closed" | "drawer" | "full";
+type WorkspaceMode = "closed" | "full";
 
 type RoomStudioProps = {
   roomId: string;
@@ -116,6 +116,13 @@ export function RoomStudio({
   const [editError, setEditError] = useState("");
   const [notice, setNotice] = useState("");
   const workspaceTrigger = useRef<HTMLButtonElement>(null);
+  const moreMenu = useRef<HTMLDetailsElement>(null);
+  const closeMore = () => {
+    const menu = moreMenu.current;
+    if (!menu) return;
+    menu.open = false;
+    menu.querySelector("summary")?.focus();
+  };
   const chatToggle = useRef<HTMLButtonElement>(null);
   const full = workspace === "full";
   const showStage = !full && (isDesktop || mobilePane === "stage");
@@ -281,15 +288,6 @@ export function RoomStudio({
     requestAnimationFrame(() => workspaceTrigger.current?.focus());
   }
 
-  function toggleFull() {
-    if (full) setWorkspace("drawer");
-    else {
-      setFloatingChat(isDesktop);
-      setWorkspace("full");
-      if (isDesktop) onChatVisible();
-    }
-  }
-
   function openChat() {
     if (full) setFloatingChat(true);
     else {
@@ -315,8 +313,8 @@ export function RoomStudio({
         setPrivateBase(await api.getWork(roomId, work.id, new AbortController().signal));
       }
       setMobilePane("stage");
-      setWorkspace(isDesktop ? "drawer" : "full");
-      requestAnimationFrame(() => workspaceTrigger.current?.focus());
+      setWorkspace("full");
+      setFloatingChat(false);
     } catch (cause) {
       setEditError(formatErrorMessage(cause));
     } finally {
@@ -385,30 +383,33 @@ export function RoomStudio({
             )}
           </div>
           <div className="studio-stage-actions">
-            <button type="button" onClick={() => open({ view: "candidates" })}>候选列表</button>
-            <button type="button" onClick={() => open({ view: "favorites" })}>我的收藏</button>
-            <button type="button" onClick={() => open({ view: "notes" })}>聊天笔记</button>
-            <button type="button" aria-pressed={operationsOpen}
-              onClick={() => setOperationsOpen(value => !value)}>{operationsOpen ? "返回作品" : "操作记录"}</button>
+            {canWrite && <button ref={workspaceTrigger} type="button" className="btn btn--secondary btn--compact studio-enter-private"
+              aria-controls="studio-bench" aria-expanded={workspace !== "closed"}
+              onClick={() => { setFloatingChat(false); setWorkspace("full"); }}>{privateBase ? "继续私人创作" : "私人创作"}</button>}
+            <details className="studio-more" ref={moreMenu}>
+              <summary aria-label="更多房间内容">更多</summary>
+              <div className="studio-more__list" role="menu">
+                {canWrite && <button type="button" role="menuitem" onClick={() => { closeMore(); open({ view: "start", text: "" }); }}>发起共创</button>}
+                {canWrite && activeWork && <button type="button" role="menuitem" disabled={working || activeLocked}
+                  aria-label={`直接编辑 ${activeWork.title}`} onClick={() => { closeMore(); void edit(activeWork, true); }}>直接编辑当前作品</button>}
+                <button type="button" role="menuitem" onClick={() => { closeMore(); open({ view: "candidates" }); }}>候选方案</button>
+                <button type="button" role="menuitem" onClick={() => { closeMore(); open({ view: "favorites" }); }}>我的收藏</button>
+                <button type="button" role="menuitem" onClick={() => { closeMore(); open({ view: "notes" }); }}>聊天笔记</button>
+                <button type="button" role="menuitem" onClick={() => { closeMore(); open({ view: "progress" }); }}>大家做了什么</button>
+                {managedTools && <button type="button" role="menuitem" onClick={() => { closeMore(); open({ view: "tasks" }); }}>协作任务</button>}
+                {managedTools && stage?.goal && (isOwner || stage.goal.revision > 0) && <button type="button" role="menuitem"
+                  onClick={() => { closeMore(); open({ view: "goal" }); }}>{isOwner ? "编辑共同目标" : "目标记录"}</button>}
+                <button type="button" role="menuitem" aria-pressed={operationsOpen}
+                  onClick={() => { closeMore(); setOperationsOpen(value => !value); }}>{operationsOpen ? "返回作品" : "操作记录"}</button>
+              </div>
+            </details>
           </div>
         </header>
         {!operationsOpen && showEditingAutoBanner && workspace === "closed" && <AutoEditingBanner />}
         {!operationsOpen && <div className="studio-stage-scroll">
-          {managedTools && <div className="studio-stage-status studio-goal">
-            {stage?.goal?.text && <h3>共同目标</h3>}
-            {stage?.goal?.text && <p className="room-goal-text">{stage.goal.text}</p>}
-            <div className="studio-goal__actions">
-              {stage?.goal && (isOwner || stage.goal.revision > 0) &&
-                <button type="button" className="btn-link" onClick={() => open({ view: "goal" })}>
-                  {isOwner ? stage.goal.text ? "编辑目标" : "添加目标" : "目标记录"}
-                </button>}
-              {stage?.tasks && (canWrite || stage.tasks.length > 0) &&
-                <button type="button" className="btn-link" onClick={() => open({ view: "tasks" })}>
-                  {stage.tasks.length ? "全部任务" : "新建任务"}
-                </button>}
-              <button type="button" className="btn-link" onClick={() => open({ view: "progress" })}>看看别人做了什么</button>
-            </div>
-            {stage?.tasks && <TaskSummary tasks={stage.tasks} open={open} />}
+          {managedTools && (stage?.goal?.text || (stage?.tasks && stage.tasks.length > 0)) && <div className="studio-stage-status studio-goal">
+            {stage?.goal?.text && <p className="room-goal-text"><span>共同目标</span>{stage.goal.text}</p>}
+            {stage?.tasks && stage.tasks.length > 0 && <TaskSummary tasks={stage.tasks} open={open} />}
           </div>}
           {error && <p className="room-create__err studio-stage-status" role="alert">{error}{" "}
             <button type="button" className="btn-link" onClick={() => setRefresh(value => value + 1)}>重试</button>
@@ -447,38 +448,27 @@ export function RoomStudio({
               ) : null
             ) : activeWork ? (
               <div className="stage-sheet-wrap">
-                {(tabWorks.length > 1 || canWrite) && (
+                {tabWorks.length > 1 && (
                   <div className="stage-work-bar">
-                    {tabWorks.length > 1 ? (
-                      <div className="stage-work-tabs" role="tablist" aria-label="切换房间作品">
-                        {tabWorks.map((item) => {
-                          const selected = item.rootId === activeWork.rootId;
-                          const itemAutoActive = isAutoActive && auto.likely && auto.workId === item.id;
-                          return (
-                            <button
-                              key={item.rootId}
-                              type="button"
-                              role="tab"
-                              aria-selected={selected}
-                              className={`stage-work-tab${selected ? " is-active" : ""}`}
-                              onClick={() => setSelectedRootId(item.rootId)}
-                            >
-                              {itemAutoActive && <span className="stage-work-tab__dot" aria-hidden="true" />}
-                              <span>{item.title}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    ) : <span />}
-                    {canWrite && (
-                      <button
-                        type="button"
-                        className="btn btn--secondary btn--compact"
-                        onClick={() => open({ view: "start", text: "" })}
-                      >
-                        发起共创
-                      </button>
-                    )}
+                    <div className="stage-work-tabs" role="tablist" aria-label="切换房间作品">
+                      {tabWorks.map((item) => {
+                        const selected = item.rootId === activeWork.rootId;
+                        const itemAutoActive = isAutoActive && auto.likely && auto.workId === item.id;
+                        return (
+                          <button
+                            key={item.rootId}
+                            type="button"
+                            role="tab"
+                            aria-selected={selected}
+                            className={`stage-work-tab${selected ? " is-active" : ""}`}
+                            onClick={() => setSelectedRootId(item.rootId)}
+                          >
+                            {itemAutoActive && <span className="stage-work-tab__dot" aria-hidden="true" />}
+                            <span>{item.title}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
 
@@ -538,33 +528,22 @@ export function RoomStudio({
                       <div className="stage-sheet__actions">
                         <button
                           type="button"
-                          className="btn-link btn-link--compact"
+                          className="btn btn--secondary btn--compact"
                           aria-label={`查看作品版本 ${activeWork.title}`}
                           onClick={() => open({ view: "work", id: activeWork.id })}
                         >
-                          查看版本{activeWork.versionCount ? `（${activeWork.versionCount}）` : ""}
+                          创造历史{activeWork.versionCount ? `（${activeWork.versionCount}）` : ""}
                         </button>
                         {canWrite && (
-                          <>
-                            <button
-                              type="button"
-                              className="btn-link btn-link--compact"
-                              disabled={working}
-                              aria-label={`私下修改 ${activeWork.title}`}
-                              onClick={() => void edit(activeWork, false)}
-                            >
-                              私下修改
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-link btn-link--compact"
-                              disabled={working || activeLocked}
-                              aria-label={`直接编辑 ${activeWork.title}`}
-                              onClick={() => void edit(activeWork, true)}
-                            >
-                              直接编辑
-                            </button>
-                          </>
+                          <button
+                            type="button"
+                            className="btn btn--primary btn--compact"
+                            disabled={working}
+                            aria-label={`私下修改 ${activeWork.title}`}
+                            onClick={() => void edit(activeWork, false)}
+                          >
+                            在此基础上创造
+                          </button>
                         )}
                       </div>
                     </div>
@@ -702,28 +681,24 @@ export function RoomStudio({
         </header>
         {chat}
       </section>
-      {showStage && workspace === "drawer" && <PanelResizeHandle label="调整我的工作区高度"
-        controls="studio-bench" axis="y" sizeProperty="--studio-bench-size" fromEnd />}
-      <section id="studio-bench" className="studio-bench" aria-labelledby="studio-bench-title" hidden={!full && !showStage}>
+      <section id="studio-bench" className="studio-bench" aria-labelledby="studio-bench-title" hidden={!full}>
         <header className="studio-panel-head studio-bench-head">
           <div className="studio-bench-heading">
-            <h2 id="studio-bench-title">
-              <button ref={workspaceTrigger} type="button" className="studio-bench-toggle"
-                aria-controls="studio-bench-content" aria-expanded={workspace !== "closed"}
-                onClick={() => workspace === "closed" ? setWorkspace(isDesktop ? "drawer" : "full") : collapseWorkspace()}>
-                <span className="studio-bench-chevron" aria-hidden="true" />
-                {direct && workspace !== "closed" ? "直接编辑" : "我的工作区"}
-              </button>
-            </h2>
-            {workspace !== "closed" && <span className="studio-private">{direct ? "房间成员实时可见" :
-              <><span className="studio-lock" aria-hidden="true" />仅自己可见</>}</span>}
+            <button type="button" className="icon-btn studio-bench-back" aria-label="返回房间" onClick={collapseWorkspace}>
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <path d="M12.5 4.5 7 10l5.5 5.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+            <div className="studio-bench-titles">
+              <h2 id="studio-bench-title">{roomName} / {direct ? "直接编辑" : "私人创作"}</h2>
+              <span className="studio-private">{direct ? "房间成员实时可见" :
+                <><span className="studio-lock" aria-hidden="true" />仅自己可见{privateBase ? ` · 基于「${privateBase.title}」` : ""}</>}</span>
+            </div>
           </div>
-          {workspace !== "closed" && <div className="studio-bench-window">
-            {full && !showChat && <button ref={chatToggle} type="button" className="btn btn--secondary btn--compact"
-              aria-controls="studio-chat" onClick={openChat}>显示聊天</button>}
-            <button type="button" className="btn btn--secondary btn--compact"
-              onClick={toggleFull}>{full ? "还原抽屉" : "全屏"}</button>
-          </div>}
+          <div className="studio-bench-window">
+            {!showChat && <button ref={chatToggle} type="button" className="btn btn--secondary btn--compact"
+              aria-controls="studio-chat" onClick={openChat}>公共交流</button>}
+          </div>
         </header>
         <div id="studio-bench-content" className="studio-bench-content" hidden={workspace === "closed"}>
           {showEditingAutoBanner && <AutoEditingBanner />}

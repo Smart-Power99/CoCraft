@@ -43,19 +43,19 @@ export async function validateM5Final({ app, owner, upstream, send, evaluate, un
     await resize(320);
     await layout("M5.6 320px boot failure keeps the title, explanation and recovery inside the paper surface");
     await screenshot("m56-320-boot-failure");
-    await click("重试"); await until('document.querySelector(".room-home")', "boot retry reaches home");
+    await click("重试"); await until('document.querySelector(".home")', "boot retry reaches home");
     faults.set("/api/rooms", 1); await go("/");
-    await until('document.querySelector(".room-home .request-error")', "room list failure visible");
-    assert.ok(!await evaluate('document.querySelector(".room-home").textContent.includes("还没有房间。新建一个")'));
+    await until('document.querySelector(".home .request-error")', "room list failure visible");
+    assert.ok(!await evaluate('document.querySelector(".home").textContent.includes("还没有造物间。创建一个")'));
     await resize(320); await pause(200);
     await layout("M5.6 320px room list failure keeps recovery and never becomes a false empty state");
     await screenshot("m56-320-list-failure"); await click("重新读取房间列表");
-    await until('Array.from(document.querySelectorAll(".room-row__name")).some(el=>el.textContent==="已有房间应保留")', "room list retry recovers real records");
+    await until('Array.from(document.querySelectorAll(".home-room__name")).some(el=>el.textContent.includes("已有房间应保留"))', "room list retry recovers real records");
 
     // G5-1: use the ordinary home example, create a room and deliver its first actual file.
     await resize(1440); await pause(150);
-    await evaluate(`document.querySelector('.room-home__examples').open=true`); await click("一起做网站");
-    await fill("#new-room-name", "首件网页验收"); await click("创建");
+    await click("创建造物间"); await click("一起做网站");
+    await fill(".home-dialog__form input", "首件网页验收"); await click("创建");
     await until('document.querySelector(".studio-stage-head")', "room created from home");
     const room = await evaluate('location.pathname.replace(/^\\/rooms\\//,"/api/rooms/")');
     await click("发起共创");
@@ -89,9 +89,30 @@ export async function validateM5Final({ app, owner, upstream, send, evaluate, un
     await screenshot("m56-desktop-first-artifact"); await click("关闭");
     report.checks.push({ label: "G5-1 home example reaches a real HTML preview, saved file, download and explicit adoption without tool configuration" });
 
+    // M5R-20: home, room and private creation across the required widths.
+    const roomUrl = await evaluate("location.pathname");
+    for (const width of [360, 390, 768, 1024, 1440]) {
+      await resize(width); await pause(200);
+      const fits = `document.documentElement.scrollWidth<=innerWidth+1`;
+      await go("/"); await until('document.querySelector("#home-idea")', `home renders at ${width}px`);
+      assert.ok(await evaluate(fits), `home overflows at ${width}px`);
+      await screenshot(`m5r20-home-${width}`);
+      await go(roomUrl); await until('document.querySelector(".studio-enter-private, .studio-tabs")', `room renders at ${width}px`);
+      assert.ok(await evaluate(fits), `room overflows at ${width}px`);
+      await screenshot(`m5r20-room-${width}`);
+      await evaluate('document.querySelector(".studio-enter-private")?.click()');
+      await until('!document.querySelector("#studio-bench").hidden', `private creation opens at ${width}px`);
+      assert.ok(await evaluate(fits), `private creation overflows at ${width}px`);
+      await screenshot(`m5r20-private-${width}`);
+      await click("返回房间");
+      await until('document.querySelector("#studio-bench").hidden', `private creation exits at ${width}px`);
+    }
+    report.checks.push({ label: "M5R-20 home, room and private creation fit 360/390/768/1024/1440px and exit back to the room" });
+
     for (const width of [1440, 320]) {
       await resize(width); await pause(200);
       await send("Page.bringToFront");
+      await evaluate(`(() => { const s = document.querySelector(".studio-more summary"); if (s && !s.parentElement.open) s.click(); })()`);
       await until('Array.from(document.querySelectorAll("button")).some(el=>el.getClientRects().length&&el.textContent==="发起共创")', "keyboard trigger");
       await evaluate(`Array.from(document.querySelectorAll('button')).find(el=>el.getClientRects().length&&el.textContent==='发起共创').focus()`);
       await key("Enter"); await until('document.querySelector("dialog[open]")?.contains(document.activeElement)', "native dialog owns focus");
@@ -105,7 +126,7 @@ export async function validateM5Final({ app, owner, upstream, send, evaluate, un
       await evaluate(`document.querySelector('dialog[open] button').focus()`);
       await layout(`M5.6 ${width}px native dialog opens by keyboard and blocks background control focus`);
       await screenshot(`m56-keyboard-${width}`); await key("Escape");
-      await until('!document.querySelector("dialog[open]") && document.activeElement?.textContent==="发起共创"', "Escape restores the real opener");
+      await until('!document.querySelector("dialog[open]") && document.activeElement?.matches(".studio-more summary")', "Escape restores the real opener");
     }
     await network(true);
     await until('document.querySelector(".studio-live[data-connected=false]")', "real network loss marked");
@@ -115,7 +136,7 @@ export async function validateM5Final({ app, owner, upstream, send, evaluate, un
     report.checks.push({ label: "M5.6 actual offline/online transitions reattach the persistent Room stream and preserve adoption" });
     faults.set("/api/image-config", 1); await go(room.slice(4));
     await until('document.querySelector(".studio-stage-head")', "room reopens before image capability check");
-    await click("我的工作区");
+    await evaluate('document.querySelector(".studio-enter-private").click()');
     faults.set("/api/skills", 1);
     await click("开始创作");
     await click("与 AI 对话");

@@ -55,7 +55,7 @@ export async function validateVersionWorkflow({ app, owner, upstream, send, eval
   const head = await publish("ui-version-merge-head", "# 合并文章\n\n共同文", base);
   assert.equal((await adopt(app, room, owner, head)).status, 204);
   await resize(1440); await navigate();
-  await click("看看别人做了什么");
+  await evaluate(`(() => { const s = document.querySelector(".studio-more summary"); if (s && !s.parentElement.open) s.click(); })()`); await click("大家做了什么");
   await until('document.querySelector("dialog[aria-label=房间进展]")', "ordinary language contribution entry");
   await screenshot("m551-desktop-contributions"); await click("关闭");
   // Open the exact old candidate through the shared work's immutable version history.

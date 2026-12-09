@@ -231,8 +231,8 @@ try {
   await app.call(`/api/rooms/${shared.id}/workbench`, "POST", {}, owner.cookie);
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await send("Page.navigate", { url: app.address + `/rooms/${shared.id}` });
-  await until('document.querySelector(".studio-bench-toggle")', "shared room workbench");
-  await click("我的工作区");
+  await until('document.querySelector(".studio-enter-private, #studio-bench:not([hidden])")', "shared room workbench");
+  await evaluate('document.querySelector(".studio-enter-private").click()');
   await until('document.querySelector(".studio-agent-thread .composer__textarea")', "private workbench composer");
   await evaluate(`(() => {const el=document.querySelector('.studio-agent-thread .composer__textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,'仅在工作区讨论的草稿');el.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   await evaluate(`document.querySelector('.studio-agent-thread .composer__send').click()`);
@@ -242,8 +242,8 @@ try {
     await until('document.querySelector(".studio-agent-thread .ai-block")?.textContent.includes("工作区的私人回复。")', "workbench sees committed prefix");
     const requests = upstream.requestCount;
     await send("Page.reload");
-    await until('document.querySelector(".studio-bench-toggle")', "room returns after active workbench reload");
-    if (!await evaluate('document.querySelector(".studio-bench-toggle")?.getAttribute("aria-expanded") === "true"')) await click("我的工作区");
+    await until('document.querySelector(".studio-enter-private, #studio-bench:not([hidden])")', "room returns after active workbench reload");
+    if (!await evaluate('!document.querySelector("#studio-bench").hidden')) await evaluate('document.querySelector(".studio-enter-private").click()');
     await until('document.querySelector("#studio-bench-content:not([hidden]) .ai-block[data-reply-state=generating]")?.textContent.includes("工作区的私人回复。")',
       "active workbench restores durable prefix");
     bench.write("刷新后的内容。");
@@ -255,7 +255,6 @@ try {
   if (process.env.COCRAFT_TEST_M2_UI === "1") {
     assert.match(await evaluate('document.querySelector(".studio-agent-thread .ai-block")?.textContent'), /工作区的私人回复。刷新后的内容。/);
   }
-  await click("全屏");
   await screenshot("desktop-private-workbench");
   report.checks.push({ label: "private workbench uses shared assistant-ui projection and original draft surface" });
   if ((process.env.HARNESS_ENABLED ?? "1") === "1") {
@@ -301,7 +300,8 @@ try {
     await until('document.querySelector("dialog[open] .md-body")?.textContent.includes("第一版正文")', "chat reference opens v1 after v2 adoption");
     await click("关闭"); await screenshot("r2-chat-version-reference");
     report.checks.push({label: "R2 candidate discussion points to original version after shared head changes and reload"});
-    await click("候选列表");
+    await evaluate(`(() => { const s = document.querySelector(".studio-more summary"); if (s && !s.parentElement.open) s.click(); })()`);
+    await click("候选方案");
     await until('document.querySelector(".candidate-list")?.textContent.includes("已采用")', "candidate review list");
     await screenshot("r2-candidates-desktop"); await click("关闭");
     await click("查看作品版本 修订稿");
@@ -351,7 +351,7 @@ try {
     assert.match(await assertCandidate(firstVersion), /第一版正文/);
     await send("Emulation.setDeviceMetricsOverride", { width: 320, height: 700, deviceScaleFactor: 1, mobile: false });
     await until('document.querySelector("nav[aria-label=房间分区], nav[aria-label=私人工作区分区]")', "mobile room");
-    if (await evaluate('document.querySelector(".studio-bench-toggle")?.getAttribute("aria-expanded") === "false"')) await click("我的工作区");
+    if (await evaluate('document.querySelector("#studio-bench").hidden')) await evaluate('document.querySelector(".studio-enter-private").click()');
     await click("我的草稿");
     await until('Array.from(document.querySelectorAll("button")).some(el => el.textContent === "从空白开始" && el.getClientRects().length)', "mobile saved draft restored");
     // A native confirmation protects the existing draft. Accept this specific dialog.
@@ -377,7 +377,8 @@ try {
     await until('document.querySelector("dialog[open] .md-body")?.textContent.includes("第一版正文")', "mobile fixed-version preview");
     await click("关闭"); await screenshot("r2-chat-version-320");
     assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll(".candidate-card")].every(el => el.getBoundingClientRect().right <= innerWidth + 1)'));
-    await click("作品"); await click("候选列表");
+    await click("作品"); await evaluate(`(() => { const s = document.querySelector(".studio-more summary"); if (s && !s.parentElement.open) s.click(); })()`);
+    await click("候选方案");
     await until('document.querySelector(".candidate-list")?.textContent.includes("撤回候选")', "submitter can withdraw at 320px");
     assert.equal(await evaluate('document.querySelector(".candidate-list").textContent.includes("标为未采用")'), false);
     ws.addEventListener("message", confirmBlank);
@@ -392,7 +393,8 @@ try {
     const rival = await postWork("chrome-rival-candidate", "# 先采用的版本\n已采用正文", secondVersion);
     await openActor(owner, lineageRoom.slice(4));
     await until('document.querySelector(".studio-stage-actions")', "owner review room loaded");
-    await click("候选列表");
+    await evaluate(`(() => { const s = document.querySelector(".studio-more summary"); if (s && !s.parentElement.open) s.click(); })()`);
+    await click("候选方案");
     await until('document.querySelector(".candidate-list")?.textContent.includes("待审版本")', "owner sees review queue");
     await click("待审版本");
     await until('Array.from(document.querySelectorAll("dialog button")).some(el => el.textContent === "用这个版本")', "owner sees adoption action");
@@ -415,7 +417,8 @@ try {
     await until('document.querySelector("dialog h3")?.textContent === "先采用的版本"', "current adopted version opens");
     await send("Emulation.setDeviceMetricsOverride", { width: 320, height: 700, deviceScaleFactor: 1, mobile: false });
     await until('document.querySelector("nav[aria-label=房间分区]") && document.querySelector(".studio-stage-actions")', "mobile owner room");
-    await click("候选列表");
+    await evaluate(`(() => { const s = document.querySelector(".studio-more summary"); if (s && !s.parentElement.open) s.click(); })()`);
+    await click("候选方案");
     await until('document.querySelector(".candidate-list")?.textContent.includes("待审版本")', "mobile review queue");
     await click("待审版本");
     await until('Array.from(document.querySelectorAll("dialog button")).some(el => el.textContent === "替换为这个版本")', "mobile stale replacement action");
@@ -868,9 +871,9 @@ try {
     report.checks.push({ label: "M4 task memory save and clear, long text fits 320px" });
 
     await send("Page.navigate", { url: app.address + `/rooms/${shared.id}` });
-    await until('Array.from(document.querySelectorAll("button")).some(el => el.getClientRects().length && el.textContent === "看看别人做了什么")',
-      "M4 Room progress action");
-    await click("看看别人做了什么");
+    await until('document.querySelector(".studio-more summary")', "M4 Room progress action");
+    await evaluate(`(() => { const s = document.querySelector(".studio-more summary"); if (s && !s.parentElement.open) s.click(); })()`);
+    await evaluate(`(() => { const s = document.querySelector(".studio-more summary"); if (s && !s.parentElement.open) s.click(); })()`); await click("大家做了什么");
     await until('document.querySelector("dialog[aria-label=房间进展]") && !document.querySelector("dialog[aria-label=房间进展] .loading-line")',
       "M4 Room progress loads");
     assert.ok(await evaluate('document.querySelector("dialog[aria-label=房间进展]").getBoundingClientRect().right <= innerWidth + 1'));
@@ -883,11 +886,11 @@ try {
     await send("Network.setCookie", { name: owner.cookie.slice(0, cookieAt), value: owner.cookie.slice(cookieAt + 1), url: app.address });
     await resize(1440, 900);
     await send("Page.navigate", { url: app.address + "/" });
-    await until('document.querySelector(".room-home .room-create > button")', "M5 create room entry");
-    await evaluate('document.querySelector(".room-home .room-create > button").click()');
-    await until('document.querySelector(".room-create__form textarea")', "M5 optional goal");
-    await fill("#new-room-name", "城市导览验收");
-    await fill(".room-create__form textarea", "制作一份能在手机上浏览的城市导览");
+    await until('Array.from(document.querySelectorAll(".home button")).some(el => el.textContent === "创建造物间")', "M5 create room entry");
+    await click("创建造物间");
+    await until('document.querySelector(".home-dialog__form textarea")', "M5 optional goal");
+    await fill(".home-dialog__form input", "城市导览验收");
+    await fill(".home-dialog__form textarea", "制作一份能在手机上浏览的城市导览");
     await click("创建");
     await until('location.pathname.startsWith("/rooms/") && document.querySelector(".studio-goal .room-goal-text")?.textContent.includes("城市导览")',
       "M5 goal appears on room entry");
@@ -898,7 +901,7 @@ try {
     assert.equal((await app.call(roomPath + "/confirmations", "POST", { messageId: work.data.id, expectedHeadVersionId: null, clientId: "chrome-m5-adopt-root" }, owner.cookie)).status, 204);
     await until('document.querySelector("#studio-stage")?.textContent.includes("导览初版")', "M5 adopted work in the same room");
     await screenshot("m5-desktop-room-goal");
-    await click("编辑目标");
+    await evaluate(`(() => { const s = document.querySelector(".studio-more summary"); if (s && !s.parentElement.open) s.click(); })()`); await click("编辑共同目标");
     const goalField = 'dialog[aria-label="共同目标"] textarea';
     await until(`document.querySelector(${JSON.stringify(goalField)})?.value.includes("城市导览")`, "M5 editor loads saved goal");
     const longGoal = "保留旧城入口与路线说明。".repeat(29);
@@ -944,7 +947,7 @@ try {
     await pause(150);
     assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'));
     await screenshot("m5-narrow-room-goal");
-    await click("编辑目标");
+    await evaluate(`(() => { const s = document.querySelector(".studio-more summary"); if (s && !s.parentElement.open) s.click(); })()`); await click("编辑共同目标");
     await until('document.querySelector("dialog[aria-label=共同目标] summary")', "M5 history available in narrow goal editor");
     await evaluate('document.querySelector("dialog[aria-label=共同目标] summary").click()');
     await until('document.querySelector(".room-goal-history")?.textContent.includes("补上步行路线")', "M5 prior revisions visible");
@@ -953,7 +956,7 @@ try {
     report.checks.push({ label: "M5 room creation, goal conflict and saved revision history on desktop and 320px" });
 
     await click("关闭");
-    await click("新建任务");
+    await evaluate(`(() => { const s = document.querySelector(".studio-more summary"); if (s && !s.parentElement.open) s.click(); })()`); await click("协作任务");
     const taskForm = 'dialog[aria-label="任务"] .room-task-form';
     await until(`document.querySelector(${JSON.stringify(taskForm)})`, "M5 task form");
     const taskTitle = "确认导览开放时间";
@@ -1047,7 +1050,7 @@ try {
       await screenshot("m5-desktop-structured-room-candidate");
       report.checks.push({ label: "M5 structured Room suggestion waits for confirmation and publishes only a candidate" });
     }
-    await click("看看别人做了什么");
+    await evaluate(`(() => { const s = document.querySelector(".studio-more summary"); if (s && !s.parentElement.open) s.click(); })()`); await click("大家做了什么");
     await until('document.querySelector("dialog[aria-label=房间进展]")?.textContent.includes("周末还需要验证一次。")',
       "M5 recent activity in room progress");
     assert.ok(await evaluate(`document.querySelector("dialog[aria-label=房间进展]").textContent.includes(${JSON.stringify(taskTitle)})`));
@@ -1058,32 +1061,31 @@ try {
     await resize(1440, 900);
 
     await send("Page.navigate", { url: app.address + "/" });
-    await until('document.querySelector(".room-home a[href*=\'task=\']")', "M5 home lists the member's task");
+    await until('document.querySelector(".home a[href*=\'task=\']")', "M5 home lists the member's task");
     await screenshot("m5-desktop-home");
-    await evaluate('document.querySelector(".room-home a[href*=\'task=\']").click()');
+    await evaluate('document.querySelector(".home a[href*=\'task=\']").click()');
     await until(`document.querySelector(".room-task__title")?.textContent === ${JSON.stringify(taskTitle)}`, "M5 home deep link opens task");
     await send("Page.navigate", { url: app.address + "/" });
     await resize(320, 720);
-    await until('document.querySelector(".mobile-rooms-page .room-home a[href*=\'task=\']")', "M5 mobile home");
+    await until('document.querySelector(".mobile-rooms-page .home a[href*=\'task=\']")', "M5 mobile home");
     assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'));
     await screenshot("m5-narrow-home");
-    await evaluate('document.querySelector(".room-home summary").click()');
+    await click("加入房间");
     const joinInvite = await createInvite(app, roomPath, owner);
-    await fill(".room-home details input", joinInvite.path);
+    await fill(".home-dialog__form input", joinInvite.path);
     await click("打开邀请");
     await until('location.pathname.startsWith("/invite/")', "M5 existing invitation flow opens");
     report.checks.push({ label: "M5 home shows participating tasks, opens their details and opens a real invitation on desktop and 320px" });
 
     await send("Page.navigate", { url: app.address + "/" });
-    await until('document.querySelector(".room-home__examples summary")', "M5 home examples");
-    await evaluate('document.querySelector(".room-home__examples summary").click()');
+    await click("创建造物间");
     await click("一起做网站");
-    await until('document.querySelector(".room-create__form textarea")?.value.includes("活动网站")', "M5 selected room example fills in the goal");
-    assert.equal(await evaluate('document.querySelector("#new-room-name").value'), "一起做网站");
+    await until('document.querySelector(".home-dialog__form textarea")?.value.includes("活动网站")', "M5 selected room example fills in the goal");
+    assert.equal(await evaluate('document.querySelector(".home-dialog__form input").value'), "一起做网站");
     await click("取消");
     const callsBeforeStarter = upstream.requestCount;
     await click("起草一份文档");
-    await until('document.querySelector(".composer__textarea")?.value.includes("Markdown 活动方案")', "M5 personal starter fills Composer");
+    await until('document.querySelector("#home-idea")?.value.includes("Markdown 活动方案")', "M5 personal starter fills Composer");
     assert.equal(upstream.requestCount, callsBeforeStarter, "Opening a starter does not submit the prompt");
     report.checks.push({ label: "M5 a room example pre-fills its goal and a personal starter opens an editable prompt" });
 
@@ -1091,9 +1093,9 @@ try {
     const cookieOffset = viewer.cookie.indexOf("=");
     await send("Network.setCookie", { name: viewer.cookie.slice(0, cookieOffset), value: viewer.cookie.slice(cookieOffset + 1), url: app.address });
     await send("Page.navigate", { url: app.address + roomPath.slice(4) });
-    await until('Array.from(document.querySelectorAll(".studio-goal button")).some(el => el.textContent === "目标记录")', "M5 viewer goal history");
-    assert.equal(await evaluate('Array.from(document.querySelectorAll(".studio-goal button")).some(el => el.textContent === "编辑目标")'), false);
-    await click("目标记录");
+    await until('Array.from(document.querySelectorAll(".studio-more [role=menuitem]")).some(el => el.textContent === "目标记录")', "M5 viewer goal history");
+    assert.equal(await evaluate('Array.from(document.querySelectorAll(".studio-more [role=menuitem]")).some(el => el.textContent === "编辑共同目标")'), false);
+    await evaluate(`(() => { const s = document.querySelector(".studio-more summary"); if (s && !s.parentElement.open) s.click(); })()`); await click("目标记录");
     await until('document.querySelector("dialog[aria-label=共同目标] .room-goal-text")?.textContent.includes("保留旧城入口")', "M5 viewer can read goal");
     assert.equal(await evaluate(`Boolean(document.querySelector(${JSON.stringify(goalField)}))`), false);
     report.checks.push({ label: "M5 invited viewer reads shared goal with no editor affordance" });
@@ -1186,8 +1188,8 @@ try {
       "R1 saves the private draft");
     const beforeContribution = await app.call(roomPath + "/stage", "GET", undefined, owner.cookie);
     await send("Page.reload");
-    await until('document.querySelector(".studio-bench-toggle")', "R1 room reloads after saving");
-    if (!await evaluate('document.querySelector(".studio-bench-toggle").getAttribute("aria-expanded") === "true"')) await click("我的工作区");
+    await until('document.querySelector(".studio-enter-private, #studio-bench:not([hidden])")', "R1 room reloads after saving");
+    if (!await evaluate('!document.querySelector("#studio-bench").hidden')) await evaluate('document.querySelector(".studio-enter-private").click()');
     await until('document.querySelector(".studio-draft")?.textContent.includes("保存后再贡献的新内容。")', "R1 restores the saved private draft");
     assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'));
     await screenshot("m5-narrow-restored-private-draft");

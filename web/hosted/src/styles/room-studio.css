@@ -78,10 +78,6 @@
   padding: var(--studio-pad-top) var(--studio-inset) var(--studio-pad-bottom);
 }
 
-.studio-grid.is-workspace-drawer {
-  grid-template-rows: minmax(0, 1fr) var(--studio-row-handle) var(--studio-bench-height);
-}
-
 .studio-grid > .panel-resize[aria-orientation="vertical"] {
   grid-column: 2;
   grid-row: 1 / -1;
@@ -125,10 +121,6 @@
 
 .studio-grid:not(.is-workspace-full) > .studio-bench {
   box-shadow: none;
-}
-
-.studio-grid.is-workspace-closed > .studio-bench {
-  border-block-start: 1px solid var(--line);
 }
 
 .studio-grid.is-workspace-full {
@@ -184,37 +176,12 @@
   justify-content: space-between;
 }
 
-.studio-bench-toggle {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-height: 44px;
-  padding: 0 4px;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
+.studio-bench-back {
+  flex: none;
 }
 
-.studio-bench-chevron {
-  width: 8px;
-  height: 8px;
-  border: solid currentColor;
-  border-width: 0 2px 2px 0;
-  transform: rotate(-45deg);
-}
-
-.studio-bench-toggle[aria-expanded="true"] .studio-bench-chevron {
-  transform: translateY(-2px) rotate(45deg);
-}
-
-.is-workspace-closed :is(.studio-bench-heading, #studio-bench-title, .studio-bench-toggle) {
-  width: 100%;
-}
-
-.is-workspace-closed .studio-bench-head::after {
-  display: none;
+.studio-enter-private {
+  white-space: nowrap;
 }
 
 .studio-stage-head {
