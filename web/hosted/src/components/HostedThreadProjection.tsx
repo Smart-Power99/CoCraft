@@ -1,6 +1,5 @@
-import { ComposerPrimitive, useAui, useAuiState, AssistantRuntimeProvider, ThreadPrimitive, useExternalStoreRuntime } from "@assistant-ui/react";
-import { useCallback, useEffect, useMemo, useRef, type ReactNode, type SetStateAction } from "react";
-import { ComposerContent, type ComposerInputProps, type ComposerProps } from "./Composer";
+import { AssistantRuntimeProvider, ThreadPrimitive, useExternalStoreRuntime } from "@assistant-ui/react";
+import { useMemo, type ReactNode } from "react";
 import type { Message } from "../api/types";
 import { toAssistantMessage } from "../state/chat-projection";
 
@@ -24,25 +23,4 @@ export function HostedThreadMessages({ messages, children }: {
     const text = message.content.filter(part => part.type === "text").map(part => part.text).join("");
     return children({ ...record.message, text }, record.index);
   }}</ThreadPrimitive.Messages>;
-}
-
-function AgentInput(props: ComposerInputProps) {
-  return <ComposerPrimitive.Input {...props} submitMode="none" cancelOnEscape={false}
-    addAttachmentOnPaste={false} autoFocus={false} />;
-}
-
-export function AgentComposer(props: ComposerProps) {
-  const aui = useAui();
-  const text = useAuiState(state => state.composer.text);
-  const initialText = useRef(props.initialText);
-  useEffect(() => {
-    if (!initialText.current) return;
-    aui.composer().setText(initialText.current);
-    initialText.current = undefined;
-  }, [aui]);
-  const setText = useCallback((next: SetStateAction<string>) => {
-    const composer = aui.composer();
-    composer.setText(typeof next === "function" ? next(composer.getState().text) : next);
-  }, [aui]);
-  return <ComposerContent {...props} text={text} setText={setText} AgentInput={AgentInput} />;
 }

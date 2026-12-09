@@ -1,6 +1,7 @@
 // Invoked from validate-m1-chat-ui.mjs; real accounts, isolated Chrome contexts and Hosted SSE.
 import assert from "node:assert/strict";
 import { adopt, createInvite, createRoom, register } from "../server/test/hosted-helpers.mjs";
+import { installComposerShim } from "./composer-shim.mjs";
 
 export async function validateMultiplayer({ app, owner, upstream, send, evaluate, until, click, screenshot, report, sessionId, useSession }) {
   const original = sessionId;
@@ -19,7 +20,7 @@ export async function validateMultiplayer({ app, owner, upstream, send, evaluate
     const target = await send("Target.createTarget", { url: "about:blank", browserContextId }, null);
     const session = (await send("Target.attachToTarget", { targetId: target.targetId, flatten: true }, null)).sessionId;
     useSession(session);
-    await send("Runtime.enable"); await send("Page.enable"); await send("Network.enable");
+    await send("Runtime.enable"); await send("Page.enable"); await installComposerShim(send); await send("Network.enable");
     const cookieAt = actor.cookie.indexOf("=");
     await send("Network.setCookie", { name: actor.cookie.slice(0, cookieAt), value: actor.cookie.slice(cookieAt + 1), url: app.address });
     await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });

@@ -12,6 +12,7 @@ import { validateWebDocs } from "./validate-m5-web-doc-ui.mjs";
 import { validateMultiplayer } from "./validate-m5-multiplayer-ui.mjs";
 import { validateVersionWorkflow } from "./validate-m5-version-ui.mjs";
 import { validateM5Final } from "./validate-m5-final-ui.mjs";
+import { installComposerShim } from "./composer-shim.mjs";
 
 const output = resolve(process.argv[2] ?? join(tmpdir(), "cocraft-m1-chat-ui"));
 await mkdir(output, { recursive: true });
@@ -78,7 +79,7 @@ try {
   });
   const target = await send("Target.createTarget", { url: "about:blank" }, undefined);
   sessionId = (await send("Target.attachToTarget", { targetId: target.targetId, flatten: true }, undefined)).sessionId;
-  await send("Runtime.enable"); await send("Page.enable"); await send("Network.enable");
+  await send("Runtime.enable"); await send("Page.enable"); await installComposerShim(send); await send("Network.enable");
   const evaluate = async expression => {
     const result = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
@@ -235,6 +236,7 @@ try {
   await evaluate('document.querySelector(".studio-enter-private").click()');
   await until('document.querySelector(".studio-agent-thread .composer__textarea")', "private workbench composer");
   await evaluate(`(() => {const el=document.querySelector('.studio-agent-thread .composer__textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,'仅在工作区讨论的草稿');el.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  await until('document.querySelector(".studio-agent-thread .composer__send:not(:disabled)")', "send enabled");
   await evaluate(`document.querySelector('.studio-agent-thread .composer__send').click()`);
   const bench = await upstream.next();
   bench.write("工作区的私人回复。");
@@ -269,7 +271,7 @@ try {
       const target = await send("Target.createTarget", { url: "about:blank", browserContextId: context.browserContextId }, null);
       sessionId = (await send("Target.attachToTarget", { targetId: target.targetId, flatten: true }, null)).sessionId;
       contexts.set(sessionId, context.browserContextId);
-      await send("Runtime.enable"); await send("Page.enable"); await send("Network.enable");
+      await send("Runtime.enable"); await send("Page.enable"); await installComposerShim(send); await send("Network.enable");
       const cookieAt = actor.cookie.indexOf("=");
       await send("Network.setCookie", { name: actor.cookie.slice(0,cookieAt), value: actor.cookie.slice(cookieAt+1), url: app.address });
       await send("Page.navigate", { url: app.address + path });
@@ -337,6 +339,7 @@ try {
       const files = new DataTransfer(); files.items.add(new File([Uint8Array.from(atob(${JSON.stringify(picture.toString("base64"))}), c => c.charCodeAt(0))],"配图.png",{type:"image/png"}));
       picker.files = files.files; picker.dispatchEvent(new Event("change",{bubbles:true})); })()`);
     await until('document.querySelector(".studio-agent-thread .composer-thumb:not(.is-busy):not(.is-error)")', "private photo uploaded");
+    await until('document.querySelector(".studio-agent-thread .composer__send:not(:disabled)")', "send enabled");
     await evaluate('document.querySelector(".studio-agent-thread .composer__send").click()');
     const imageReply = await upstream.next(); imageReply.write("收到配图。"); imageReply.done();
     await click("分享为候选");
@@ -1013,6 +1016,7 @@ try {
     })()`);
     await until('document.querySelector("#studio-chat .composer-thumb:not(.is-busy):not(.is-error)")', "M5 attached image uploaded");
     await screenshot("m5-narrow-reference-composer");
+    await until('document.querySelector("#studio-chat .composer__send:not(:disabled)")', "send enabled");
     await evaluate('document.querySelector("#studio-chat .composer__send").click()');
     const review = await upstream.next();
     assert.match(JSON.stringify(review.body.messages), /亲子路线和夜间开放时间/);

@@ -8,6 +8,7 @@ import { join, resolve } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { hosted, createRoom } from "../server/test/hosted-helpers.mjs";
 import { imageGateway } from "../server/test/image-upstream.mjs";
+import { installComposerShim } from "./composer-shim.mjs";
 
 const output = resolve(process.argv[2] ?? join(tmpdir(), "cocraft-m53-images-ui"));
 await mkdir(output, { recursive: true });
@@ -54,7 +55,7 @@ try {
   });
   const target = await send("Target.createTarget", { url: "about:blank" }, undefined);
   sessionId = (await send("Target.attachToTarget", { targetId: target.targetId, flatten: true }, undefined)).sessionId;
-  await send("Runtime.enable"); await send("Page.enable"); await send("Network.enable");
+  await send("Runtime.enable"); await send("Page.enable"); await installComposerShim(send); await send("Network.enable");
   const evaluate = async expression => {
     const result = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
@@ -83,7 +84,7 @@ try {
         .filter(el=>el.getClientRects().length).map(el=>el.getBoundingClientRect().toJSON())})`);
     assert.ok(result.doc <= result.width + 1, `${label}: page overflow`);
     assert.ok(result.controls.every(box=>box.x>=-1 && box.right<=result.width+1), `${label}: image control bounds`);
-    assert.equal(await evaluate(`Array.from(document.querySelectorAll('.studio-agent-thread .composer textarea'))
+    assert.equal(await evaluate(`Array.from(document.querySelectorAll('.studio-agent-thread [data-motion-component="deep-agent-composer"]'))
       .filter(el=>el.getClientRects().length).length`), 1, `${label}: exactly one composer input`);
     assert.ok(await evaluate(`(() => {
       const root = document.querySelector('.studio-agent-thread');
@@ -96,10 +97,9 @@ try {
 
   await until('document.querySelector(".studio-enter-private, #studio-bench:not([hidden])")', "room loaded");
   await evaluate('document.querySelector(".studio-enter-private").click()');
-  const attachment = '.studio-agent-thread .composer-attachment-menu';
   const composer = '.studio-agent-thread .composer__textarea';
-  const openAttachment = () => evaluate(`document.querySelector('${attachment} > summary').click()`);
-  await until(`document.querySelector('${attachment} > summary')`, "single attachment entry enabled");
+  const openAttachment = async () => {};
+  await until(`document.querySelector('${composer}')`, "shared composer and attachment entry ready");
   const attachFile = () => evaluate(`(() => {
     const input = document.querySelector('.studio-agent-thread .composer input[type=file]');
     const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jqnQAAAAASUVORK5CYII=';
@@ -107,20 +107,16 @@ try {
     transfer.items.add(new File([Uint8Array.from(atob(png), byte => byte.charCodeAt(0))], 'reference.png', {type:'image/png'}));
     input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));
   })()`);
-  await openAttachment();
-  await until(`document.querySelector('${attachment}[open]').textContent.includes('上传图片')`, "normal upload uses attachment entry");
   await attachFile();
-  await until('document.querySelector(".studio-agent-thread .composer-attachments img") && !document.querySelector(".studio-agent-thread .composer-thumb__progress,.studio-agent-thread .composer-thumb__error-mask")', "normal attachment uploaded");
+  await until('document.querySelector(".studio-agent-thread .composer-attachments img") && !document.querySelector(".studio-agent-thread .composer-thumb__progress")', "normal attachment uploaded");
   await click("创作图片");
   await until(`document.querySelector('${composer}').placeholder.includes("图片")`, "image mode uses the conversation input");
-  await openAttachment();
-  await until(`document.querySelector('${attachment}[open]').textContent.includes('添加参考图')`, "reference upload uses the same entry");
   await attachFile();
   await until('document.querySelector(".studio-image__references li")', "reference uploaded");
   await click("移除参考图 1");
   await click("返回对话");
   await until('document.querySelector(".studio-agent-thread .composer-attachments img")', "normal attachment retained");
-  await click("移除第 1 张图片");
+  await click("移除图片：图片 1");
   await openAttachment();
   await click("创作图片");
   const imagePrompt = text => evaluate(`(() => {const el=document.querySelector('${composer}');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,${JSON.stringify(text)});el.dispatchEvent(new Event('input',{bubbles:true}));})()`);
@@ -154,7 +150,7 @@ try {
   assert.equal(upstream.requests.length,2);
   assert.match(upstream.requests[1].path,/edits$/);
   await click("分享到房间");
-  await until('document.querySelector(".studio-agent-thread .timeline")?.textContent.includes("已分享到房间")', "explicit candidate sharing");
+  await until('document.querySelector(".toast-stack")?.textContent.includes("已分享到房间")', "explicit candidate sharing");
   const stage=(await app.call(roomPath+"/stage","GET",undefined,owner.cookie)).data;
   assert.equal(stage.works.length,1); assert.equal(stage.works[0].adopted,false);
   report.checks.push({label:"preview, reference edit and explicit candidate publication"});
@@ -234,8 +230,7 @@ try {
   const personal = (await app.call("/api/me/chats", "POST", {}, owner.cookie)).data.chat;
   await send("Emulation.setDeviceMetricsOverride", {width:390,height:844,deviceScaleFactor:1,mobile:true});
   await send("Page.navigate", { url: app.address + "/chats/" + personal.id });
-  await until('document.querySelector(".model-dialogue .composer-attachment-menu summary")', "personal attachment entry");
-  await evaluate('document.querySelector(".model-dialogue .composer-attachment-menu summary").click()');
+  await until('document.querySelector(".model-dialogue .composer__textarea")', "personal composer");
   await click("创作图片");
   await evaluate(`(() => {
     const input = document.querySelector('.model-dialogue .composer__textarea');
@@ -249,10 +244,9 @@ try {
   assert.equal(await evaluate('document.querySelectorAll(".model-dialogue .timeline .work-media").length'), 0);
   assert.ok(await evaluate(`(() => {
     const button = document.querySelector('.model-dialogue .composer__send--image');
-    const text = button.firstElementChild.getBoundingClientRect();
     const box = button.getBoundingClientRect();
-    return text.x >= box.x && text.right <= box.right && box.right <= innerWidth;
-  })()`), "personal image send label fits its button at 390px");
+    return box.width > 0 && box.right <= innerWidth && button.getAttribute("aria-label") === "生成图片";
+  })()`), "personal image send button fits at 390px and names the image action");
   report.checks.push({ label: "personal Agent shares attachment entry and displays an authorized private image without a room publication target" });
   assert.deepEqual(report.exceptions,[]);
   await writeFile(join(output,"report.json"),JSON.stringify(report,null,2));
