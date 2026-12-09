@@ -121,7 +121,7 @@ flowchart TD
 | 执行事件 | Event Engine | 自研 | V0.1 |
 | 会话管理 | Session Manager | 自研 | V0.1 |
 | 工具注册 | Tool Registry | 自研 | V0.1 |
-| 工具协议 | MCP 官方 TypeScript SDK（POC 对比 `@earendil-works/pi-mcp`） | 开源复用 | V0.1 |
+| 工具协议 | `@earendil-works/pi-mcp`（MCP 客户端） | 开源复用 | V0.1 |
 | 上下文构建 | Context Engine，经 `transformContext` / `convertToLlm` 接入 | 自研 | V0.1 |
 | 权限策略 | Policy Engine，经 `beforeToolCall` 拦截 | 自研；V0.1 仅工具白名单 | V0.1 |
 | 上下文压缩 | Context Compaction | 自研，参考 pi-coding-agent 实现 | 按需 |
@@ -137,11 +137,12 @@ flowchart TD
 - `pi-agent-core` 只提供执行循环、工具执行、事件和扩展钩子，包括 `transformContext`、`beforeToolCall` / `afterToolCall` 和 steering / follow-up。上下文压缩、技能加载、会话持久化和模型注册都在 `pi-coding-agent` 中。本项目不引入 coding-agent，这些能力需要自研，可按 MIT 许可参考其实现。
 - 模型和工具循环只由 `pi-agent-core` 负责。Harness 负责 Run 生命周期、持久化、权限和事件投影，不在外层再套一个多步循环。
 - 工具参数 schema 使用 TypeBox 1.x。Pi 直接接受 TypeBox 1.x 的 schema，因此 API 校验与工具定义共用同一套协议。
+- MCP 客户端选用 `pi-mcp` 而非官方 SDK：CoCraft 只需要客户端能力，官方 SDK 会额外引入 express、hono、zod 等 17 个依赖；`pi-mcp` 只有 2 个依赖，直接产出 pi-ai 的内容格式，并提供工具命名、输入 schema 规范化和输出截断。
 
 核心开源项目：
 
 - [Pi](https://github.com/earendil-works/pi)（MIT）：复用 `@earendil-works/pi-ai` 和 `@earendil-works/pi-agent-core`，不引入完整的 Coding Agent。
-- [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk)
+- [pi-mcp](https://github.com/earendil-works/pi/tree/main/packages/mcp)（MIT）：MCP 客户端，支持 stdio 和 Streamable HTTP。
 - [Agent Skills](https://agentskills.io/)
 - [OpenAI Agents SDK](https://github.com/openai/openai-agents-js)（架构参考）
 - [Deep Agents](https://github.com/langchain-ai/deepagents)（架构参考）
@@ -197,6 +198,7 @@ Sandbox 落地前，Agent 不提供 shell、代码执行或任意文件写入类
 | 日志框架 | Pino | V0.1 |
 | 单元测试 | Vitest | V0.1 |
 | 接口测试 | Fastify `inject()` | V0.1 |
+| 测试数据库 | PGlite（内存 PostgreSQL，与生产共用迁移） | V0.1 |
 | 容器化与编排 | Docker + Docker Compose | V0.1 |
 | AI 调用追踪 | Langfuse | 按需 |
 | 异常监控 | Sentry | 按需 |
@@ -246,18 +248,18 @@ V0.1 依靠 Pino 结构化日志和 PostgreSQL 中的 Run 事件完成观测。�
 
 以下是首期建设清单，而非要求一次完成全部长期规划。
 
-- [ ] TypeScript + Node.js 24 LTS — 基础开发环境
-- [ ] pnpm + Turborepo — Monorepo 工程
+- [x] TypeScript + Node.js 24 LTS — 基础开发环境
+- [x] pnpm + Turborepo — Monorepo 工程
 - [ ] ESLint + Prettier + GitHub Actions — 代码规范与持续集成
-- [ ] Pi AI — 统一模型调用
-- [ ] Pi Agent Core — Agent 执行循环
-- [ ] TypeBox — 核心协议与数据校验
-- [ ] Fastify — API 服务与 OpenAPI 文档
-- [ ] PostgreSQL + Drizzle — 会话、Run 与事件持久化
-- [ ] MCP SDK — 工具协议接入
-- [ ] SSE — 事件流式输出
-- [ ] Pino — 运行日志
-- [ ] Vitest — 核心能力测试
+- [x] Pi AI — 统一模型调用
+- [x] Pi Agent Core — Agent 执行循环
+- [x] TypeBox — 核心协议与数据校验
+- [x] Fastify — API 服务与 OpenAPI 文档
+- [x] PostgreSQL + Drizzle — 会话、Run 与事件持久化
+- [x] pi-mcp — 工具协议接入
+- [x] SSE — 事件流式输出
+- [x] Pino — 运行日志
+- [x] Vitest — 核心能力测试
 - [ ] Docker Compose — 基础环境部署（PostgreSQL + API）
 
 ### V0.1 完成标准
@@ -269,6 +271,8 @@ V0.1 依靠 Pino 结构化日志和 PostgreSQL 中的 Run 事件完成观测。�
 3. 支持取消。取消、模型错误和工具错误都以明确的终态结束，不显示为成功。
 4. 切换模型供应商不需要修改 Harness 代码，至少用两家供应商验证。
 5. 以上路径都有 Vitest 自动化测试，模型调用使用 pi-ai 的 `fauxProvider()`。
+
+当前进度（2026-12-09）：第 1、2、3、5 条已由自动化测试覆盖，并用真实进程、`pg` 驱动和 stdio MCP 服务做过冒烟。第 4 条的代码路径已经就绪：切换模型只需改配置，测试中用两个 faux 模型验证过；用两家真实供应商的验证尚未进行，需要提供 API Key。
 
 ### V0.1 安全边界
 

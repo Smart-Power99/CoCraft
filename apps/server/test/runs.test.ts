@@ -1,0 +1,255 @@
+import type { Run, SessionMessage } from "@cocraft/protocol";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { describe, expect, it } from "vitest";
+import { expectContiguous, parseSse, setup } from "./helpers.ts";
+
+const LONG_TEXT = Array.from({ length: 200 }, (_, i) => `word${i}`).join(" ");
+
+describe("run lifecycle", () => {
+  it("runs an MCP tool call end to end and persists the transcript", async () => {
+    const t = await setup({ mcp: true });
+    const toolName = t.mcp.tools[0]!.name;
+    expect(toolName).toBe("mcp__echo__echo");
+    t.faux.setResponses([
+      fauxAssistantMessage(fauxToolCall(toolName, { text: "hi" }), { stopReason: "toolUse" }),
+      fauxAssistantMessage("The tool said: echo: hi"),
+    ]);
+
+    const sessionId = await t.createSession();
+    const response = await t.startRun(sessionId, { input: "Please echo hi" });
+    expect(response.statusCode).toBe(202);
+    const created = response.json() as Run;
+    expect(created).toMatchObject({ status: "running", model: "faux/alpha", sessionId });
+
+    const run = await t.finishedRun(created.id);
+    expect(run).toMatchObject({ status: "succeeded", error: null });
+    expect(run.finishedAt).not.toBeNull();
+
+    const events = await t.store.listEvents(run.id, 0);
+    expect(expectContiguous(events)).toBe(true);
+    expect(events[0]).toMatchObject({ type: "run.started", data: { model: "faux/alpha" } });
+    expect(events.at(-1)).toMatchObject({ type: "run.completed", data: { status: "succeeded" } });
+    expect(events.find((e) => e.type === "tool.started")).toMatchObject({
+      data: { toolName, arguments: { text: "hi" } },
+    });
+    expect(events.find((e) => e.type === "tool.completed")).toMatchObject({
+      data: { toolName, text: "echo: hi", isError: false },
+    });
+    const deltas = events.filter((e) => e.type === "message.delta");
+    expect(deltas.map((e) => (e.data as { text: string }).text).join("")).toBe(
+      "The tool said: echo: hi",
+    );
+
+    const messages = await t.app.inject({ method: "GET", url: `/sessions/${sessionId}/messages` });
+    const list = (messages.json() as { messages: SessionMessage[] }).messages;
+    expect(list.map((m) => m.role)).toEqual(["user", "assistant", "toolResult", "assistant"]);
+    expect(list[2]).toMatchObject({ role: "toolResult", toolName, text: "echo: hi" });
+    expect(list[3]).toMatchObject({ role: "assistant", text: "The tool said: echo: hi" });
+    expect(t.errors).toEqual([]);
+  });
+
+  it("continues a session with its history and switches models by name only", async () => {
+    const t = await setup();
+    let seenRoles: string[] = [];
+    t.faux.setResponses([
+      fauxAssistantMessage("first answer"),
+      (context) => {
+        seenRoles = context.messages.map((m) => m.role);
+        return fauxAssistantMessage("second answer");
+      },
+    ]);
+    const sessionId = await t.createSession();
+    const first = (await t.startRun(sessionId, { input: "one" })).json() as Run;
+    await t.finishedRun(first.id);
+
+    const second = (
+      await t.startRun(sessionId, { input: "two", model: "faux/beta" })
+    ).json() as Run;
+    expect(second.model).toBe("faux/beta");
+    expect((await t.finishedRun(second.id)).status).toBe("succeeded");
+    expect(seenRoles.filter((role) => role !== "system")).toEqual(["user", "assistant", "user"]);
+
+    const stored = await t.store.listMessages(sessionId);
+    const last = stored.at(-1)!.message;
+    expect(last).toMatchObject({ role: "assistant", provider: "faux", model: "beta" });
+  });
+
+  it("cancels a running run", async () => {
+    const t = await setup({ tokensPerSecond: 20 });
+    t.faux.setResponses([fauxAssistantMessage(LONG_TEXT)]);
+    const sessionId = await t.createSession();
+    const run = (await t.startRun(sessionId, { input: "talk a lot" })).json() as Run;
+
+    const cancel = await t.app.inject({ method: "POST", url: `/runs/${run.id}/cancel` });
+    expect(cancel.statusCode).toBe(202);
+    expect(await t.finishedRun(run.id)).toMatchObject({ status: "cancelled", error: null });
+    const events = await t.store.listEvents(run.id, 0);
+    expect(events.at(-1)).toMatchObject({ type: "run.completed", data: { status: "cancelled" } });
+
+    const again = await t.app.inject({ method: "POST", url: `/runs/${run.id}/cancel` });
+    expect(again.statusCode).toBe(409);
+    expect(again.json()).toMatchObject({ error: { code: "run_not_active" } });
+  });
+
+  it("cancels mid-stream and keeps the partial answer", async () => {
+    const t = await setup({ tokensPerSecond: 50 });
+    t.faux.setResponses([fauxAssistantMessage(LONG_TEXT)]);
+    const sessionId = await t.createSession();
+    const run = (await t.startRun(sessionId, { input: "talk a lot" })).json() as Run;
+    const firstDelta = new Promise<void>((resolve) => {
+      const off = t.runs.subscribe(run.id, (event) => {
+        if (event.type === "message.delta") {
+          off();
+          resolve();
+        }
+      });
+    });
+    await firstDelta;
+    t.runs.cancel(run.id);
+    expect((await t.finishedRun(run.id)).status).toBe("cancelled");
+    const stored = await t.store.listMessages(sessionId);
+    expect(stored.map((m) => m.message.role)).toEqual(["user", "assistant"]);
+    expect(stored[1]!.message).toMatchObject({ stopReason: "aborted" });
+  });
+
+  it("fails visibly when the model errors", async () => {
+    const t = await setup();
+    // No scripted response: the faux provider answers with an error message.
+    const sessionId = await t.createSession();
+    const run = (await t.startRun(sessionId, { input: "hello" })).json() as Run;
+    const finished = await t.finishedRun(run.id);
+    expect(finished.status).toBe("failed");
+    expect(finished.error).toMatchObject({ code: "model_error" });
+    expect(finished.error!.message).toContain("No more faux responses");
+  });
+
+  it("allows one running run per session", async () => {
+    const t = await setup({ tokensPerSecond: 20 });
+    t.faux.setResponses([fauxAssistantMessage(LONG_TEXT)]);
+    const sessionId = await t.createSession();
+    const run = (await t.startRun(sessionId, { input: "first" })).json() as Run;
+    const second = await t.startRun(sessionId, { input: "second" });
+    expect(second.statusCode).toBe(409);
+    expect(second.json()).toMatchObject({ error: { code: "session_busy" } });
+    t.runs.cancel(run.id);
+    await t.finishedRun(run.id);
+  });
+
+  it("rejects unknown models, unknown sessions and malformed ids", async () => {
+    const t = await setup();
+    const sessionId = await t.createSession();
+    const unknownModel = await t.startRun(sessionId, { input: "x", model: "faux/gamma" });
+    expect(unknownModel.statusCode).toBe(400);
+    expect(unknownModel.json()).toMatchObject({ error: { code: "unknown_model" } });
+
+    const missing = await t.startRun("00000000-0000-4000-8000-000000000000", { input: "x" });
+    expect(missing.statusCode).toBe(404);
+    expect(missing.json()).toMatchObject({ error: { code: "session_not_found" } });
+
+    const malformed = await t.app.inject({ method: "GET", url: "/runs/not-a-uuid" });
+    expect(malformed.statusCode).toBe(400);
+    expect(malformed.json()).toMatchObject({ error: { code: "invalid_request" } });
+
+    const empty = await t.startRun(sessionId, { input: "" });
+    expect(empty.statusCode).toBe(400);
+  });
+
+  it("marks runs left running by a previous process as interrupted", async () => {
+    const t = await setup();
+    const sessionId = await t.createSession();
+    const orphan = await t.store.createRun({ sessionId, model: "faux/alpha" });
+    await t.store.appendEvent({
+      runId: orphan.id,
+      seq: 1,
+      type: "run.started",
+      data: { model: "faux/alpha" },
+      createdAt: new Date().toISOString(),
+    });
+
+    expect(await t.runs.recoverInterruptedRuns()).toEqual([orphan.id]);
+    expect(await t.store.getRun(orphan.id)).toMatchObject({
+      status: "failed",
+      error: { code: "interrupted" },
+    });
+    const events = await t.store.listEvents(orphan.id, 0);
+    expect(events.map((e) => e.seq)).toEqual([1, 2]);
+    expect(events[1]).toMatchObject({ type: "run.completed", data: { status: "failed" } });
+  });
+
+  it("fails active runs as interrupted on shutdown", async () => {
+    const t = await setup({ tokensPerSecond: 20 });
+    t.faux.setResponses([fauxAssistantMessage(LONG_TEXT)]);
+    const sessionId = await t.createSession();
+    const run = (await t.startRun(sessionId, { input: "talk" })).json() as Run;
+    await t.runs.shutdown();
+    expect(await t.store.getRun(run.id)).toMatchObject({
+      status: "failed",
+      error: { code: "interrupted" },
+    });
+  });
+});
+
+describe("run event stream", () => {
+  it("replays committed events after a sequence number", async () => {
+    const t = await setup();
+    t.faux.setResponses([fauxAssistantMessage("hello there")]);
+    const sessionId = await t.createSession();
+    const run = (await t.startRun(sessionId, { input: "hi" })).json() as Run;
+    await t.finishedRun(run.id);
+    const all = await t.store.listEvents(run.id, 0);
+
+    const replay = await t.app.inject({ method: "GET", url: `/runs/${run.id}/events?after=2` });
+    expect(replay.headers["content-type"]).toContain("text/event-stream");
+    const events = parseSse(replay.payload);
+    expect(events).toEqual(all.slice(2));
+
+    const resumed = await t.app.inject({
+      method: "GET",
+      url: `/runs/${run.id}/events`,
+      headers: { "last-event-id": String(all.length - 1) },
+    });
+    expect(parseSse(resumed.payload)).toEqual(all.slice(-1));
+  });
+
+  it("streams live events in order until the run completes", async () => {
+    const t = await setup({ tokensPerSecond: 200 });
+    t.faux.setResponses([fauxAssistantMessage(LONG_TEXT.slice(0, 300))]);
+    const sessionId = await t.createSession();
+    const address = await t.app.listen({ host: "127.0.0.1", port: 0 });
+    const run = (await t.startRun(sessionId, { input: "hi" })).json() as Run;
+
+    const response = await fetch(`${address}/runs/${run.id}/events`);
+    const events = parseSse(await response.text());
+    expect(expectContiguous(events)).toBe(true);
+    expect(events.at(-1)).toMatchObject({ type: "run.completed", data: { status: "succeeded" } });
+    expect(events.filter((e) => e.type === "message.delta").length).toBeGreaterThan(1);
+    expect(events).toEqual(await t.store.listEvents(run.id, 0));
+  });
+
+  it("returns 404 for unknown runs", async () => {
+    const t = await setup();
+    const response = await t.app.inject({
+      method: "GET",
+      url: "/runs/00000000-0000-4000-8000-000000000000/events",
+    });
+    expect(response.statusCode).toBe(404);
+  });
+});
+
+describe("api surface", () => {
+  it("publishes an OpenAPI document generated from the route schemas", async () => {
+    const t = await setup();
+    const doc = (await t.app.inject({ method: "GET", url: "/openapi.json" })).json() as {
+      paths: Record<string, unknown>;
+    };
+    expect(Object.keys(doc.paths)).toEqual(
+      expect.arrayContaining(["/sessions", "/sessions/{sessionId}/runs", "/runs/{runId}/events"]),
+    );
+  });
+
+  it("lists enabled models", async () => {
+    const t = await setup();
+    const response = await t.app.inject({ method: "GET", url: "/models" });
+    expect(response.json()).toEqual({ default: "faux/alpha", models: ["faux/alpha", "faux/beta"] });
+  });
+});

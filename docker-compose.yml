@@ -1,0 +1,43 @@
+# Local and intranet deployment. The database password is for local use only.
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: cocraft
+      POSTGRES_PASSWORD: cocraft
+      POSTGRES_DB: cocraft
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "cocraft"]
+      interval: 2s
+      retries: 30
+
+  server:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://cocraft:cocraft@postgres:5432/cocraft
+      COCRAFT_CONFIG: /app/cocraft.config.json
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - ./cocraft.config.json:/app/cocraft.config.json:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))",
+        ]
+      interval: 2s
+      retries: 30
+
+volumes:
+  pgdata:

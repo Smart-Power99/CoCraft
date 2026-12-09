@@ -1,0 +1,30 @@
+{
+  "name": "@cocraft/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/main.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "db:generate": "drizzle-kit generate"
+  },
+  "dependencies": {
+    "@cocraft/harness": "workspace:*",
+    "@cocraft/protocol": "workspace:*",
+    "@earendil-works/pi-ai": "1.8.0",
+    "@fastify/swagger": "9.9.6",
+    "@fastify/type-provider-typebox": "6.3.1",
+    "drizzle-orm": "0.45.4",
+    "fastify": "5.12.8",
+    "pg": "8.23.1",
+    "pino": "10.4.0",
+    "typebox": "1.4.8"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-agent-core": "1.8.0",
+    "@electric-sql/pglite": "0.6.1",
+    "@types/pg": "8.23.1",
+    "drizzle-kit": "0.31.11"
+  }
+}

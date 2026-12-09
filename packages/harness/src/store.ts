@@ -1,0 +1,35 @@
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import type { Run, RunError, RunEvent, RunStatus } from "@cocraft/protocol";
+
+export interface StoredMessage {
+  id: string;
+  runId: string;
+  message: AgentMessage;
+  createdAt: Date;
+}
+
+/**
+ * Persistence port of the Harness. Implementations must make each method atomic and
+ * raise SessionNotFoundError / SessionBusyError from createRun.
+ */
+export interface HarnessStore {
+  /** Create a running run. At most one run per session may be running. */
+  createRun(input: { sessionId: string; model: string }): Promise<Run>;
+  getRun(runId: string): Promise<Run | null>;
+  listMessages(sessionId: string): Promise<StoredMessage[]>;
+  appendMessage(input: { sessionId: string; runId: string; message: AgentMessage }): Promise<void>;
+  appendEvent(event: RunEvent): Promise<void>;
+  listEvents(runId: string, afterSeq: number): Promise<RunEvent[]>;
+  /** Set the terminal status and append the final `run.completed` event in one transaction. */
+  completeRun(input: {
+    runId: string;
+    status: Exclude<RunStatus, "running">;
+    error: RunError | null;
+    event: RunEvent;
+  }): Promise<void>;
+  /**
+   * Fail every run still marked running, each with a final `run.completed` event.
+   * Only valid while no process is executing runs (single-instance startup).
+   */
+  failInterruptedRuns(): Promise<string[]>;
+}

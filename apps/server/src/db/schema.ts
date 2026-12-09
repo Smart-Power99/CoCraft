@@ -1,0 +1,79 @@
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import type { RunError, RunEvent } from "@cocraft/protocol";
+import { sql } from "drizzle-orm";
+import {
+  bigint,
+  check,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
+
+export const sessions = pgTable("sessions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  title: text("title"),
+  createdAt: createdAt(),
+});
+
+export const runs = pgTable(
+  "runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    sessionId: uuid("session_id")
+      .notNull()
+      .references(() => sessions.id),
+    status: text("status", { enum: ["running", "succeeded", "failed", "cancelled"] }).notNull(),
+    model: text("model").notNull(),
+    error: jsonb("error").$type<RunError>(),
+    createdAt: createdAt(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (table) => [
+    index("runs_session_id_idx").on(table.sessionId),
+    uniqueIndex("runs_one_running_per_session")
+      .on(table.sessionId)
+      .where(sql`${table.status} = 'running'`),
+    check(
+      "runs_status_check",
+      sql`${table.status} in ('running', 'succeeded', 'failed', 'cancelled')`,
+    ),
+  ],
+);
+
+export const sessionMessages = pgTable(
+  "session_messages",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    sessionId: uuid("session_id")
+      .notNull()
+      .references(() => sessions.id),
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => runs.id),
+    message: jsonb("message").$type<AgentMessage>().notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [index("session_messages_session_id_idx").on(table.sessionId, table.id)],
+);
+
+export const runEvents = pgTable(
+  "run_events",
+  {
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => runs.id),
+    seq: integer("seq").notNull(),
+    type: text("type").$type<RunEvent["type"]>().notNull(),
+    data: jsonb("data").$type<RunEvent["data"]>().notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [primaryKey({ columns: [table.runId, table.seq] })],
+);

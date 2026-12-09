@@ -1,0 +1,56 @@
+import { fileURLToPath } from "node:url";
+import { connectMcpServers, createModelGateway, RunManager } from "@cocraft/harness";
+import { drizzle } from "drizzle-orm/node-postgres";
+import { migrate } from "drizzle-orm/node-postgres/migrator";
+import pg from "pg";
+import { pino } from "pino";
+import { buildApp } from "./app.ts";
+import { loadConfig, readEnv } from "./config.ts";
+import * as schema from "./db/schema.ts";
+import { PostgresStore } from "./db/store.ts";
+
+const env = readEnv(process.env);
+const logger = pino({ level: env.logLevel });
+const config = await loadConfig(env.configPath);
+
+const pool = new pg.Pool({ connectionString: env.databaseUrl });
+const db = drizzle(pool, { schema });
+await migrate(db, { migrationsFolder: fileURLToPath(new URL("../drizzle", import.meta.url)) });
+
+const store = new PostgresStore(db);
+const gateway = createModelGateway(config);
+const mcp = await connectMcpServers(config.mcpServers ?? {}, {
+  env: process.env,
+  onStderr: (server, chunk) => logger.debug({ server }, chunk.trimEnd()),
+});
+const runs = new RunManager({
+  store,
+  gateway,
+  tools: mcp.tools,
+  systemPrompt: config.systemPrompt,
+  onError: (err, context) => logger.error({ err, ...context }, "run error"),
+});
+
+const interrupted = await runs.recoverInterruptedRuns();
+if (interrupted.length > 0)
+  logger.warn({ runIds: interrupted }, "marked interrupted runs as failed");
+
+const app = await buildApp({ store, runs, gateway, logger });
+await app.listen({ host: env.host, port: env.port });
+logger.info(
+  { models: gateway.list(), tools: mcp.tools.map((tool) => tool.name) },
+  "cocraft server ready",
+);
+
+let stopping = false;
+const stop = async (signal: string) => {
+  if (stopping) return;
+  stopping = true;
+  logger.info({ signal }, "shutting down");
+  await runs.shutdown();
+  await app.close();
+  await mcp.close();
+  await pool.end();
+};
+process.once("SIGINT", () => void stop("SIGINT"));
+process.once("SIGTERM", () => void stop("SIGTERM"));

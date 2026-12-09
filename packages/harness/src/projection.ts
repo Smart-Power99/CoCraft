@@ -1,0 +1,54 @@
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import type { SessionMessage, ToolCallSummary } from "@cocraft/protocol";
+import type { StoredMessage } from "./store.ts";
+
+type ContentPart = { type: string; text?: string };
+
+/** Concatenate the text parts of a message or tool result; other parts are not public text. */
+export function textOf(content: string | readonly ContentPart[] | undefined): string {
+  if (typeof content === "string") return content;
+  if (!content) return "";
+  return content
+    .filter((part) => part.type === "text" && typeof part.text === "string")
+    .map((part) => part.text)
+    .join("");
+}
+
+export function toolCallsOf(message: AgentMessage): ToolCallSummary[] {
+  if (message.role !== "assistant") return [];
+  return message.content
+    .filter((part) => part.type === "toolCall")
+    .map((part) => ({ id: part.id, name: part.name, arguments: part.arguments }));
+}
+
+export function isConversationMessage(message: AgentMessage): boolean {
+  return message.role === "user" || message.role === "assistant" || message.role === "toolResult";
+}
+
+export function toSessionMessage(stored: StoredMessage): SessionMessage {
+  const { message } = stored;
+  const base = { id: stored.id, runId: stored.runId, createdAt: stored.createdAt.toISOString() };
+  switch (message.role) {
+    case "user":
+      return { ...base, role: "user", text: textOf(message.content) };
+    case "assistant":
+      return {
+        ...base,
+        role: "assistant",
+        text: textOf(message.content),
+        toolCalls: toolCallsOf(message),
+        stopReason: message.stopReason,
+      };
+    case "toolResult":
+      return {
+        ...base,
+        role: "toolResult",
+        toolCallId: message.toolCallId,
+        toolName: message.toolName,
+        text: textOf(message.content),
+        isError: message.isError,
+      };
+    default:
+      throw new Error(`Stored message ${stored.id} has unsupported role ${message.role}`);
+  }
+}

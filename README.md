@@ -47,6 +47,10 @@
 
 能力、工具与智能体保持开放、可扩展、可组合，谁都能添砖加瓦，拓宽共同创造的边界。
 
+## 开发
+
+设计理念与技术选型见 [FOUNDATION.md](docs/architecture/FOUNDATION.md)，本地运行、配置和 API 见 [开发指南](docs/development.md)。
+
 ---
 
 <div align="center">

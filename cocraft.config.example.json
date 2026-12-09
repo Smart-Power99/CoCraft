@@ -1,0 +1,6 @@
+{
+  "systemPrompt": "You are CoCraft, an AI collaborator. Be concise and accurate.",
+  "defaultModel": "deepseek/deepseek-flash",
+  "models": ["deepseek/deepseek-flash", "anthropic/claude-haiku-5-5"],
+  "mcpServers": {}
+}

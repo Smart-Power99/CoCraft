@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: cp cocraft.config.example.json cocraft.config.json
+      - run: docker compose up --build --detach --wait
+      - run: curl -fsS http://127.0.0.1:3000/health
+      - run: |
+          session=$(curl -fsS -X POST http://127.0.0.1:3000/sessions -H 'content-type: application/json' -d '{}')
+          echo "$session" | grep -q '"id"'
+      - if: failure()
+        run: docker compose logs
+      - if: always()
+        run: docker compose down --volumes
