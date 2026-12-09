@@ -250,7 +250,7 @@ V0.1 依靠 Pino 结构化日志和 PostgreSQL 中的 Run 事件完成观测。�
 
 - [x] TypeScript + Node.js 24 LTS — 基础开发环境
 - [x] pnpm + Turborepo — Monorepo 工程
-- [ ] ESLint + Prettier + GitHub Actions — 代码规范与持续集成
+- [x] ESLint + Prettier + GitHub Actions — 代码规范与持续集成
 - [x] Pi AI — 统一模型调用
 - [x] Pi Agent Core — Agent 执行循环
 - [x] TypeBox — 核心协议与数据校验
@@ -260,7 +260,7 @@ V0.1 依靠 Pino 结构化日志和 PostgreSQL 中的 Run 事件完成观测。�
 - [x] SSE — 事件流式输出
 - [x] Pino — 运行日志
 - [x] Vitest — 核心能力测试
-- [ ] Docker Compose — 基础环境部署（PostgreSQL + API）
+- [x] Docker Compose — 基础环境部署（PostgreSQL + API）
 
 ### V0.1 完成标准
 
@@ -272,7 +272,7 @@ V0.1 依靠 Pino 结构化日志和 PostgreSQL 中的 Run 事件完成观测。�
 4. 切换模型供应商不需要修改 Harness 代码，至少用两家供应商验证。
 5. 以上路径都有 Vitest 自动化测试，模型调用使用 pi-ai 的 `fauxProvider()`。
 
-当前进度（2026-12-09）：第 1、2、3、5 条已由自动化测试覆盖，并用真实进程、`pg` 驱动和 stdio MCP 服务做过冒烟。第 4 条的代码路径已经就绪：切换模型只需改配置，测试中用两个 faux 模型验证过；用两家真实供应商的验证尚未进行，需要提供 API Key。
+当前进度（2026-12-09）：第 1、2、3、5 条已由自动化测试覆盖，并用真实进程、`pg` 驱动和 stdio MCP 服务做过冒烟；CI 中以 Docker Compose 启动 PostgreSQL 17 和服务并通过健康检查。第 4 条的代码路径已经就绪：切换模型只需改配置，测试中用两个 faux 模型验证过；用两家真实供应商的验证尚未进行，需要提供 API Key。
 
 ### V0.1 安全边界
 
