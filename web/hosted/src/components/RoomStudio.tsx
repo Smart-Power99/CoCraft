@@ -39,6 +39,7 @@ import { useApp } from "../state/AppContext";
 import { RoomWorkbench } from "./RoomWorkbench";
 import { TaskSummary } from "./RoomTasks";
 import { WorkPreview } from "./WorkPreview";
+import { toast } from "./toast/toast";
 
 type WorkspaceMode = "closed" | "full";
 
@@ -114,7 +115,6 @@ export function RoomStudio({
   const [privateBase, setPrivateBase] = useState<RoomWork | null>(null);
   const [working, setWorking] = useState(false);
   const [editError, setEditError] = useState("");
-  const [notice, setNotice] = useState("");
   const workspaceTrigger = useRef<HTMLButtonElement>(null);
   const moreMenu = useRef<HTMLDetailsElement>(null);
   const closeMore = () => {
@@ -299,7 +299,6 @@ export function RoomStudio({
 
   async function edit(work: Pick<StageWork, "id">, publicly: boolean) {
     setEditError("");
-    setNotice("");
     if (direct) {
       setEditError("请先结束当前的直接编辑。");
       return;
@@ -416,7 +415,6 @@ export function RoomStudio({
           </p>}
           {!stage && !error && <p className="loading-line studio-stage-status">读取作品…</p>}
           {editError && <p className="room-create__err studio-stage-status" role="alert">{editError}</p>}
-          {notice && <p className="studio-stage-status" role="status">{notice}</p>}
           {stage && <>
             {(stage.pending.length > 0 || activeRuns.length > 0) && <div className="studio-stage-activity" role="status">
               {stage.pending.filter(operation => !activeRuns.some(run => run.aiMessageId === operation.id)).map(operation => <span key={operation.id}><span className="studio-activity-dot" aria-hidden="true" />
@@ -708,7 +706,7 @@ export function RoomStudio({
           </div>
           {direct && <LiveWorkEditor key={direct.id} roomId={roomId} session={direct} canWrite={canWrite}
             onEnd={() => { setDirect(null); collapseWorkspace(); }} onPublished={() => {
-              setNotice("已发布新版本，等待采用。");
+              toast.success("已发布新版本", { body: "等待采用" });
               setDirect(null);
               setRefresh(value => value + 1);
               setMobilePane("stage");

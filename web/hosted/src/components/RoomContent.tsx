@@ -16,6 +16,7 @@ import { WorkVersionComparison } from "./WorkVersionComparison";
 import { WorkMergeReview } from "./WorkMergeReview";
 import { RoomGoalEditor } from "./RoomGoalEditor";
 import { TaskBoard, TaskDetail, TaskLinkPicker, taskStatusLabels } from "./RoomTasks";
+import { toast } from "./toast/toast";
 
 export type RoomSurface =
   | { view: "notes" | "favorites" | "progress" | "goal" | "tasks" | "candidates" }
@@ -497,19 +498,19 @@ export function RoomContent({ roomId, memberId, operationsOpen, surface, open, o
               const url = new URL(result.url, window.location.href).href;
               setPublicShareUrl(url);
               await navigator.clipboard.writeText(url);
-              setNotice("公开链接已复制，之前的链接已失效");
+              toast.success("公开链接已复制", { body: "之前的链接已失效" });
             })}>{workNow.artifact.publiclyShared ? "生成新公开链接" : "创建公开链接"}</button>}
           {canWrite && workNow.artifact?.publiclyShared && <button type="button" className="btn btn--danger-outline btn--compact" disabled={busy}
             onClick={() => void run(async () => {
               await api.revokeWorkShare(roomId, workNow.id);
               setPublicShareUrl(undefined);
-              setNotice("公开链接已撤销");
+              toast.success("公开链接已撤销");
             })}>撤销公开链接</button>}
           {publicShareUrl && <a href={publicShareUrl} target="_blank" rel="noreferrer">打开公开链接</a>}
           <button type="button" className="btn btn--ghost btn--compact" disabled={busy}
             onClick={() => void run(async () => {
               await navigator.clipboard.writeText(workNow.text);
-              setNotice("已复制作品内容");
+              toast.success("已复制作品内容");
             })}>复制内容</button>
           {canWrite && <button type="button" className="btn btn--secondary btn--compact"
             onClick={() => { close(); onPrivateWork(workNow.id); }}>从这版私下继续</button>}

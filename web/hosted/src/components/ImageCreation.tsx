@@ -5,6 +5,7 @@ import { generateClientId } from "../lib/id";
 import { formatErrorMessage } from "../lib/validation";
 import { ArtifactRenderer } from "./WorkPreview";
 import { RequestError } from "./RequestError";
+import { toast } from "./toast/toast";
 
 const terminal = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
 
@@ -26,7 +27,6 @@ export function useImageCreation({ enabled, sessionId, roomId, baseId, baseText,
   const [focusRequest, requestFocus] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
   const [readAttempt, setReadAttempt] = useState(0);
   const requestId = useRef<string | undefined>(undefined);
   const publishIds = useRef(new Map<string, string>());
@@ -70,7 +70,7 @@ export function useImageCreation({ enabled, sessionId, roomId, baseId, baseText,
   async function perform(action: () => Promise<void>) {
     if (busyRef.current) return false;
     busyRef.current = true;
-    setBusy(true); setError(""); setNotice("");
+    setBusy(true); setError("");
     try { await action(); setReadAttempt(value => value + 1); return true; }
     catch (cause) { setError(formatErrorMessage(cause)); return false; }
     finally { busyRef.current = false; setBusy(false); }
@@ -157,7 +157,7 @@ export function useImageCreation({ enabled, sessionId, roomId, baseId, baseText,
               let clientId = publishIds.current.get(key);
               if (!clientId) { clientId = generateClientId(); publishIds.current.set(key, clientId); }
               await api.publishImage(image.id, { roomId, clientId, baseId: image.baseVersionId });
-              setNotice("已分享到房间，作为待采用候选。"); onPublished?.();
+              toast.success("已分享到房间", { body: "作为待采用候选" }); onPublished?.();
             })}>分享到房间</button>}
           </div></figcaption>
         </figure>)}
@@ -166,7 +166,6 @@ export function useImageCreation({ enabled, sessionId, roomId, baseId, baseText,
   }
   const status = enabled && config && <>
     {!open && feedback}
-    {notice && <p role="status">{notice}</p>}
     {runsLoading && <p className="loading-line" role="status">读取图片任务…</p>}
   </>;
   return { available: enabled && !!config, open, setOpen, busy, active, references, focusRequest,

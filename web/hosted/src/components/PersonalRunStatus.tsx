@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
+import { ThinkingOrb } from "thinking-orbs";
 import { replyLabels, type ReplyState } from "../state/chat-projection";
-
-const cells = Array.from({ length: 9 }, (_, index) => index);
 
 export function PersonalRunStatus({ createdAt, thinking, state }: { createdAt: string; thinking: boolean; state: ReplyState }) {
   const [elapsed, setElapsed] = useState(0);
@@ -16,13 +15,9 @@ export function PersonalRunStatus({ createdAt, thinking, state }: { createdAt: s
 
   return (
     <p className="personal-run" role="status">
-      {thinking ? (
-        <span className="personal-run__pencil" aria-hidden="true" />
-      ) : (
-        <span className="personal-run__loader" aria-hidden="true">
-          {cells.map(cell => <span key={cell} />)}
-        </span>
-      )}
+      <span className="personal-run__orb" aria-hidden="true">
+        <ThinkingOrb state={thinking ? "working" : "connecting"} size={20} theme="auto" />
+      </span>
       <span>{state === "generating" ? thinking ? "正在思考" : "正在生成，等待模型响应" : replyLabels[state]}</span>
       <span className="personal-run__elapsed" aria-live="off">{elapsed} 秒</span>
     </p>

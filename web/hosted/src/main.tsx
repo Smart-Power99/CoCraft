@@ -15,12 +15,14 @@ import "./styles/chat-polish.css";
 import "./styles/model-dialogue.css";
 import "./styles/home.css";
 import { App } from "./App";
+import { ToastStack } from "./components/toast/ToastStack";
 
 const root = document.getElementById("root");
 if (root) {
   createRoot(root).render(
     <StrictMode>
       <App />
+      <ToastStack />
     </StrictMode>,
   );
 }
