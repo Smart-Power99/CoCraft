@@ -1,0 +1,52 @@
+/* LeiBox 输入框（shadow DOM）的主题映射，以及它外围旧输入区外壳的收敛。 */
+.lb-composer {
+  --theme-bg: var(--surface);
+  --theme-fg: var(--foreground);
+  --theme-border: var(--border);
+  --theme-text-secondary: var(--muted-foreground);
+  --theme-sidebar: var(--surface-raised);
+  --theme-elevated: var(--surface);
+  --theme-hover: color-mix(in srgb, var(--foreground) 6%, transparent);
+  --theme-primary: var(--foreground);
+  --theme-accent: var(--accent);
+  --ui-font: inherit;
+  width: 100%;
+  min-width: 0;
+  /* 组件异步挂载，先占住卡片高度，避免对话列表的底部锚点被推动 */
+  min-height: 132px;
+}
+
+/* 旧外壳的顶线、底色与内边距交给输入卡片自己表达 */
+.composer:has(.lb-composer) {
+  background: none;
+  border: 0;
+}
+
+.composer:has(.lb-composer)::before { display: none; }
+
+.composer:has(.lb-composer) .composer__inner { gap: 6px; }
+
+.composer__toolbar--lb {
+  height: auto;
+  min-height: 0;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.composer__toolbar--lb .ask-ai-toggle {
+  min-height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--foreground) 6%, var(--surface));
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.composer__toolbar--lb .ask-ai-toggle:is([aria-pressed="true"], [aria-expanded="true"]) {
+  background: var(--accent-tint);
+  color: var(--foreground);
+}
+
+.composer__toolbar--lb .composer__counter { margin-inline-start: auto; }
