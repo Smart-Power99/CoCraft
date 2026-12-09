@@ -1135,7 +1135,7 @@ try {
     report.checks.push({ label: "M5 HTML artifact preview strips active code and network links inside a sandboxed frame with restrictive CSP" });
     await evaluate('Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async text => { window.__copiedArtifact = text; }, readText: async () => window.__copiedArtifact ?? "" } })');
     await click("复制内容");
-    await until('document.querySelector("dialog[aria-label=作品版本]")?.textContent.includes("已复制作品内容")',
+    await until('document.querySelector(".toast-stack")?.textContent.includes("已复制作品内容")',
       "M5 Artifact content copied");
     assert.equal(await evaluate("navigator.clipboard.readText()"), unsafeHtml);
     await click("创建公开链接");

@@ -111,7 +111,7 @@
   color: var(--dialogue-muted);
 }
 
-.model-dialogue :is(.personal-run__pencil, .personal-run__writing > span) {
+.model-dialogue .personal-run__writing > span {
   width: 7px;
   height: 7px;
   border-radius: 50%;

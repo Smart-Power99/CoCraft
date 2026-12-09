@@ -14,10 +14,13 @@
     "@assistant-ui/ai-sdk": "0.0.16",
     "@assistant-ui/react": "0.15.32",
     "ai": "7.0.163",
+    "framer-motion": "12.43.0",
+    "lucide-react": "1.43.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-markdown": "10.1.0",
-    "remark-gfm": "4.0.1"
+    "remark-gfm": "4.0.1",
+    "thinking-orbs": "0.3.2"
   },
   "devDependencies": {
     "@types/react": "19.3.0",
