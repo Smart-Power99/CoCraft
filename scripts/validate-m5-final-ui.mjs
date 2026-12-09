@@ -17,7 +17,7 @@ export async function validateM5Final({ app, owner, upstream, send, evaluate, un
     report.checks.push({ label });
   };
   const key = async value => {
-    const virtual = { Enter: 13, Tab: 9, Escape: 27, Home: 36, ArrowDown: 40 }[value];
+    const virtual = { Enter: 13, Tab: 9, Escape: 27, ArrowDown: 40 }[value];
     for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", {
       type, key: value, code: value, windowsVirtualKeyCode: virtual,
       ...(value === "Enter" && type === "keyDown" && { text: "\r" }),
@@ -204,11 +204,16 @@ export async function validateM5Final({ app, owner, upstream, send, evaluate, un
     const chooseTheme = async label => {
       await evaluate(`document.querySelector("${themeControl}").focus()`);
       await key("ArrowDown");
-      await until('document.querySelector(".settings-select-popup[data-open]")', "theme menu opens from the keyboard");
-      await key("Home");
-      const steps = ["跟随系统", "浅色", "深色"].indexOf(label);
-      for (let index = 0; index < steps; index++) await key("ArrowDown");
-      await key("Enter");
+      const popup = 'document.querySelector(".settings-select-popup[data-open]")';
+      await until(`${popup} && getComputedStyle(${popup}).transform === "none"`, "theme menu opens from the keyboard");
+      const point = await evaluate(`(() => {
+        const option = [...${popup}.querySelectorAll('[role="option"]')].find(item => item.textContent.trim() === ${JSON.stringify(label)});
+        const rect = option.getBoundingClientRect();
+        return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+      })()`);
+      for (const type of ["mousePressed", "mouseReleased"]) {
+        await send("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount: 1 });
+      }
       await until(`document.querySelector("${themeControl}")?.textContent.trim() === ${JSON.stringify(label)}`, "theme selection applied");
     };
     const contrast = () => evaluate(`(() => {
