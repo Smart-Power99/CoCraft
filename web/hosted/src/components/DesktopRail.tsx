@@ -1,4 +1,3 @@
-import { useCallback, useState } from "react";
 import type { Me } from "../api/types";
 import { navigate } from "../lib/router";
 import { Avatar } from "./Avatar";
@@ -10,7 +9,6 @@ type DesktopRailProps = {
   me: Me;
   collapsed: boolean;
   onToggle: () => void;
-  onExpand: () => void;
   activeRoomId: string | null;
   activeChatId: string | null;
   isSettings: boolean;
@@ -20,22 +18,11 @@ export function DesktopRail({
   me,
   collapsed,
   onToggle,
-  onExpand,
   activeRoomId,
   activeChatId,
   isSettings,
 }: DesktopRailProps) {
-  const [pendingCreate, setPendingCreate] = useState(false);
   const { tooltip, hide: hideTooltip, bind: bindTooltip } = useRailTooltip(collapsed);
-
-  const handleRequestExpandCreate = useCallback(() => {
-    setPendingCreate(true);
-    onExpand();
-  }, [onExpand]);
-
-  const handleCreateHandled = useCallback(() => {
-    setPendingCreate(false);
-  }, []);
 
   return (
     <aside id="desktop-room-rail" className={`rail${collapsed ? " is-collapsed" : ""}`} aria-label="房间导航">
@@ -99,14 +86,7 @@ export function DesktopRail({
       </div>
 
       <div id="rail-room-list" className="rail__body">
-        <RoomList
-          activeRoomId={activeRoomId}
-          activeChatId={activeChatId}
-          collapsed={collapsed}
-          autoOpenCreate={pendingCreate}
-          onAutoOpenCreateHandled={handleCreateHandled}
-          onRequestExpandCreate={handleRequestExpandCreate}
-        />
+        <RoomList activeRoomId={activeRoomId} activeChatId={activeChatId} collapsed={collapsed} />
       </div>
 
       <div className="rail__foot">

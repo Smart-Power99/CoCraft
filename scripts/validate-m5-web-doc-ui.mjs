@@ -120,7 +120,7 @@ export async function validateWebDocs({ app, owner, upstream, send, evaluate, un
   await click("关闭");
   await call(room + "/workbench", "POST", {});
   await call(room + "/workbench/draft", "PUT", { text: "```html\n<h1>未完成<script>alert(1)", baseId: null, revision: 0 });
-  await navigate(); await click("我的工作区");
+  await navigate(); await evaluate('document.querySelector(".studio-enter-private").click()');
   await until('document.querySelector(".studio-draft")?.textContent.includes("内容尚未完成")', "M5.4 incomplete HTML source fallback");
   assert.equal(await evaluate('document.querySelectorAll(".studio-draft iframe").length'), 0);
   await layout("M5.4 incomplete HTML stays escaped source inside the 320px private workspace");

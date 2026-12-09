@@ -12,6 +12,7 @@ import { RoomStudio } from "../components/RoomStudio";
 import { RoomPanel } from "../components/RoomPanel";
 import { Timeline } from "../components/Timeline";
 import { TaskMemoryControl } from "../components/TaskMemoryControl";
+import { clearHomeDraft, peekHomeDraft } from "../lib/homeDraft";
 import { navigate } from "../lib/router";
 import { formatErrorMessage } from "../lib/validation";
 import { useConfirmations } from "../state/useConfirmations";
@@ -222,6 +223,23 @@ export function RoomPage({
   }
 
   const privateChat = Boolean(room?.privateChat);
+
+  // 首页输入的想法在对话就绪后发出一次；失败时原文回到输入框，错误可见。
+  const homeDraftSent = useRef(false);
+  const [restoredDraft, setRestoredDraft] = useState<string>();
+  useEffect(() => {
+    if (homeDraftSent.current || loading || revoked || !privateChat || !role || role === "viewer") return;
+    const text = peekHomeDraft(roomId);
+    if (!text) return;
+    homeDraftSent.current = true;
+    void sendMessage(text, true, null).then(result => {
+      clearHomeDraft(roomId);
+      if (result.ok || result.networkError) return;
+      setRestoredDraft(text);
+      setRetryNotice(formatErrorMessage(result.error));
+    });
+  }, [loading, privateChat, revoked, role, roomId, sendMessage]);
+
   const image = useImageCreation({ enabled: privateChat && runApi && role !== "viewer" && !revoked,
     sessionId: roomId, activeRuns, baseId: null });
   if (!me) return null;
@@ -338,6 +356,7 @@ export function RoomPage({
       />
 
       <Composer
+        key={restoredDraft ?? "composer"}
         me={me}
         role={role}
         skills={skills}
@@ -345,7 +364,7 @@ export function RoomPage({
         roomId={room.id}
         privateChat={privateChat}
         modelDialogue={modelDialogue}
-        initialText={initialPrompt}
+        initialText={restoredDraft ?? initialPrompt}
         image={privateChat ? image : undefined}
         streamingAiMessages={streamingAiMessages}
         aiConcurrency={room.aiConcurrency}

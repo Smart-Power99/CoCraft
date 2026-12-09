@@ -13,6 +13,7 @@ import "./styles/auto-summary.css";
 import "./styles/images.css";
 import "./styles/chat-polish.css";
 import "./styles/model-dialogue.css";
+import "./styles/home.css";
 import { App } from "./App";
 
 const root = document.getElementById("root");

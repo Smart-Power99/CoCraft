@@ -1,17 +1,35 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api } from "../api/client";
-import type { MyBuildTask } from "../api/types";
-import { RoomList } from "../components/RoomList";
+import { isApiError, type MyBuildTask } from "../api/types";
+import { Dialog } from "../components/RoomDialog";
+import { RequestError } from "../components/RequestError";
 import { taskStatusLabels } from "../components/RoomTasks";
+import { getAvatarBucket, getRoomInitial } from "../lib/avatar";
+import { stashHomeDraft } from "../lib/homeDraft";
 import { navigate } from "../lib/router";
-import { formatErrorMessage } from "../lib/validation";
+import { starterPrompts, type StarterPrompt } from "../lib/starterPrompts";
+import { formatRoomListTime } from "../lib/time";
+import { formatErrorMessage, validateRoomName } from "../lib/validation";
+import { useApp } from "../state/AppContext";
+
+const MAX_IDEA = 4000;
+const roomExamples = [
+  { name: "一起做网站", goal: "做一个手机上易读的活动网站，补齐时间、路线和报名方式。" },
+  { name: "共创绘本", goal: "写一个四页的绘本故事，一起决定角色、情节和每页画面。" },
+  { name: "共同制作活动方案", goal: "定下活动流程、预算和分工，整理成一份可以执行的方案。" },
+];
 
 export function RoomHome() {
-  const [invite, setInvite] = useState("");
-  const [inviteError, setInviteError] = useState("");
+  const { me, rooms, roomsLoaded, roomsLoading, roomsError, refreshRooms, handleUnauthenticated, managedTools } = useApp();
+  const [idea, setIdea] = useState("");
+  const [starting, setStarting] = useState(false);
+  const [startError, setStartError] = useState("");
+  const [dialog, setDialog] = useState<"create" | "join" | null>(null);
   const [tasks, setTasks] = useState<MyBuildTask[]>();
   const [taskError, setTaskError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const composing = useRef(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -22,43 +40,187 @@ export function RoomHome() {
     return () => controller.abort();
   }, [attempt]);
 
-  function openInvite(event: FormEvent) {
+  useEffect(() => {
+    const el = field.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, 56), 200)}px`;
+  }, [idea]);
+
+  const trimmed = idea.trim();
+  const canStart = trimmed.length > 0 && trimmed.length <= MAX_IDEA && !starting;
+  const noModel = Boolean(me && !me.model.defaultAvailable && me.model.source !== "own");
+
+  async function start() {
+    if (!canStart) return;
+    setStarting(true);
+    setStartError("");
+    try {
+      const { chat } = await api.createChat();
+      stashHomeDraft(chat.id, trimmed);
+      setIdea("");
+      navigate(`/chats/${encodeURIComponent(chat.id)}`);
+    } catch (error) {
+      if (isApiError(error) && error.status === 401) handleUnauthenticated(true);
+      else setStartError(formatErrorMessage(error));
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  const recent = rooms.slice(0, 6);
+  return <div className="home">
+    <section className="home__hero" aria-labelledby="home-title">
+      <h1 id="home-title">一起创造点什么？</h1>
+      <p className="home__lead">从一个想法开始，让想象成为现实。</p>
+      <form className="home-composer" onSubmit={event => { event.preventDefault(); void start(); }}>
+        <label className="sr-only" htmlFor="home-idea">描述你的想象</label>
+        <textarea id="home-idea" ref={field} rows={1} maxLength={MAX_IDEA} value={idea} disabled={starting}
+          placeholder="描述你的想象…" onChange={event => { setIdea(event.target.value); setStartError(""); }}
+          onCompositionStart={() => { composing.current = true; }}
+          onCompositionEnd={() => { composing.current = false; }}
+          onKeyDown={event => {
+            if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || composing.current) return;
+            event.preventDefault();
+            void start();
+          }} />
+        <div className="home-composer__bar">
+          <span className="home-composer__scope">仅自己可见 · 想好了再分享</span>
+          <button type="submit" className="home-composer__send" disabled={!canStart} aria-label={starting ? "正在开始" : "开始创造"}>
+            <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+              <path d="M9 14.5V3.8M4.4 8.2 9 3.6l4.6 4.6" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+        </div>
+      </form>
+      {startError && <p className="home__error" role="alert">{startError}</p>}
+      {noModel && <p className="home__notice" role="status">站点还没有配置默认模型。
+        <button type="button" className="btn-link" onClick={() => navigate("/settings?section=models")}>去模型设置</button></p>}
+      {managedTools && <div className="home__starters" role="group" aria-label="灵感">
+        {(Object.keys(starterPrompts) as StarterPrompt[]).map(key => <button type="button" key={key}
+          onClick={() => { setIdea(starterPrompts[key].prompt); field.current?.focus(); }}>{starterPrompts[key].label}</button>)}
+      </div>}
+      <div className="home__entry">
+        <button type="button" className="btn" onClick={() => setDialog("create")}>创建造物间</button>
+        <button type="button" className="btn" onClick={() => setDialog("join")}>加入房间</button>
+      </div>
+    </section>
+
+    {tasks && tasks.length > 0 && <section className="home-section" aria-labelledby="home-tasks">
+      <header><h2 id="home-tasks">我参与的任务</h2></header>
+      <ul className="home-tasks">{tasks.map(task => {
+        const href = `/rooms/${encodeURIComponent(task.roomId)}?task=${encodeURIComponent(task.id)}`;
+        return <li key={task.id}><a href={href} onClick={event => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          navigate(href);
+        }}><strong>{task.title}</strong><span>{task.roomName} · {taskStatusLabels[task.status]}</span></a></li>;
+      })}</ul>
+    </section>}
+    {taskError && <RequestError message={taskError} retryLabel="重新读取任务" onRetry={() => setAttempt(value => value + 1)} />}
+
+    <section className="home-section" aria-labelledby="home-recent">
+      <header><h2 id="home-recent">继续创造</h2></header>
+      {roomsError && <RequestError message={roomsError} retryLabel="重新读取房间列表" onRetry={() => void refreshRooms()} />}
+      {!roomsLoaded && roomsLoading ? <p className="loading-line" role="status">加载中…</p>
+        : recent.length === 0 && !roomsError ? <p className="home__empty">还没有造物间。创建一个，再把邀请链接发给想一起创造的人。</p>
+        : <ul className="home-rooms">{recent.map(room => {
+          const href = `/rooms/${encodeURIComponent(room.id)}`;
+          const last = room.lastMessage;
+          const preview = !last ? "还没有消息" : last.kind === "system" || last.authorName === null ? last.preview
+            : `${last.kind === "ai" ? "AI" : last.authorName}：${last.preview}`;
+          return <li key={room.id}><a href={href} className="home-room" onClick={event => {
+            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            navigate(href);
+          }}>
+            <span className={`home-room__tile avatar--c${getAvatarBucket(room.id || room.name)}`} aria-hidden="true">{getRoomInitial(room.name)}</span>
+            <span className="home-room__body">
+              <span className="home-room__name">{room.name}{room.unread && <i className="unread-dot" aria-label="有未读消息" />}</span>
+              <span className="home-room__meta">{room.memberCount} 位共同创造者{room.role === "viewer" ? " · 只读" : ""} · {formatRoomListTime(last?.createdAt ?? room.updatedAt)}</span>
+              <span className="home-room__preview">{preview}</span>
+            </span>
+          </a></li>;
+        })}</ul>}
+    </section>
+
+    {dialog === "create" && <CreateRoomDialog managedTools={managedTools} onClose={() => setDialog(null)} />}
+    {dialog === "join" && <JoinRoomDialog onClose={() => setDialog(null)} />}
+  </div>;
+}
+
+function CreateRoomDialog({ managedTools, onClose }: { managedTools: boolean; onClose: () => void }) {
+  const { refreshRooms, handleUnauthenticated } = useApp();
+  const [name, setName] = useState("");
+  const [goal, setGoal] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const invalid = validateRoomName(name);
+    if (invalid) { setError(invalid); return; }
+    setBusy(true);
+    setError("");
+    try {
+      const { room } = await api.createRoom(name.trim(), managedTools ? goal.trim() || undefined : undefined);
+      await refreshRooms();
+      onClose();
+      navigate(`/rooms/${encodeURIComponent(room.id)}`);
+    } catch (cause) {
+      if (isApiError(cause) && cause.status === 401) handleUnauthenticated(true);
+      else setError(formatErrorMessage(cause));
+      setBusy(false);
+    }
+  }
+
+  return <Dialog title="创建造物间" className="home-dialog" onClose={() => { if (!busy) onClose(); }}>
+    <form className="home-dialog__form" onSubmit={event => void submit(event)}>
+      <label className="field"><span className="field__label">房间名</span>
+        <input className="input" autoFocus maxLength={40} value={name} placeholder="比如：未来城市计划"
+          onChange={event => { setName(event.target.value); setError(""); }} /></label>
+      {managedTools && <label className="field"><span className="field__label">共同目标（可选）</span>
+        <textarea className="input" rows={3} maxLength={500} value={goal} onChange={event => setGoal(event.target.value)} /></label>}
+      {managedTools && <div className="home-dialog__chips" role="group" aria-label="示例">
+        {roomExamples.map(example => <button type="button" key={example.name}
+          onClick={() => { setName(example.name); setGoal(example.goal); setError(""); }}>{example.name}</button>)}
+      </div>}
+      {error && <p className="room-create__err" role="alert">{error}</p>}
+      <div className="home-dialog__actions">
+        <button type="button" className="btn" disabled={busy} onClick={onClose}>取消</button>
+        <button type="submit" className="btn btn--primary" disabled={busy || !name.trim()}>{busy ? "创建中…" : "创建"}</button>
+      </div>
+    </form>
+  </Dialog>;
+}
+
+function JoinRoomDialog({ onClose }: { onClose: () => void }) {
+  const [invite, setInvite] = useState("");
+  const [error, setError] = useState("");
+
+  function open(event: FormEvent) {
     event.preventDefault();
     try {
       const url = new URL(invite.trim(), window.location.origin);
       if (url.origin === window.location.origin && /^\/invite\/[A-Za-z0-9_-]+\/?$/.test(url.pathname)) {
+        onClose();
         navigate(url.pathname);
         return;
       }
-    } catch { /* Malformed URLs get the same inline error as other invalid invitations. */ }
-    setInviteError("请输入此站点的房间邀请链接。");
+    } catch { /* 格式错误与其他无效邀请使用同一条内联提示。 */ }
+    setError("请输入此站点的房间邀请链接。");
   }
 
-  return <div className="room-home">
-    <h1>造物间</h1>
-    <details>
-      <summary>加入房间</summary>
-      <form className="room-content-form" onSubmit={openInvite}>
-        <label>邀请链接<input className="input" required value={invite}
-          onChange={event => { setInvite(event.target.value); setInviteError(""); }} /></label>
-        {inviteError && <p className="room-create__err" role="alert">{inviteError}</p>}
-        <button type="submit" className="btn btn--secondary btn--compact">打开邀请</button>
-      </form>
-    </details>
-    <RoomList activeRoomId={null} homeTasks={<section className="room-home__tasks" aria-labelledby="my-build-tasks">
-      <h2 id="my-build-tasks">我参与的任务</h2>
-      {taskError ? <p className="room-create__err" role="alert">{taskError}{" "}
-        <button type="button" className="btn-link" onClick={() => setAttempt(value => value + 1)}>重试</button>
-      </p> : !tasks ? <p className="loading-line" role="status">读取任务…</p> : tasks.length === 0
-        ? <p className="empty-list-copy">你还没有参与中的任务。</p>
-        : <ul className="notes-confirmed-list">{tasks.map(task => {
-          const href = `/rooms/${encodeURIComponent(task.roomId)}?task=${encodeURIComponent(task.id)}`;
-          return <li key={task.id}><a href={href} className="btn-link notes-confirmed-item__link" onClick={event => {
-            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-            event.preventDefault();
-            navigate(href);
-          }}>{task.title}</a><span className="notes-confirmed-item__meta">{task.roomName} · {taskStatusLabels[task.status]}</span></li>;
-        })}</ul>}
-    </section>} />
-  </div>;
+  return <Dialog title="加入房间" className="home-dialog" onClose={onClose}>
+    <form className="home-dialog__form" onSubmit={open}>
+      <label className="field"><span className="field__label">邀请链接</span>
+        <input className="input" autoFocus required value={invite} placeholder="粘贴朋友发来的邀请链接"
+          onChange={event => { setInvite(event.target.value); setError(""); }} /></label>
+      {error && <p className="room-create__err" role="alert">{error}</p>}
+      <div className="home-dialog__actions">
+        <button type="button" className="btn" onClick={onClose}>取消</button>
+        <button type="submit" className="btn btn--primary">打开邀请</button>
+      </div>
+    </form>
+  </Dialog>;
 }

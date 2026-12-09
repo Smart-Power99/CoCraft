@@ -94,8 +94,8 @@ try {
     report.checks.push({ label, ...result });
   };
 
-  await until('document.querySelector(".studio-bench-toggle")', "room loaded");
-  await click("我的工作区");
+  await until('document.querySelector(".studio-enter-private, #studio-bench:not([hidden])")', "room loaded");
+  await evaluate('document.querySelector(".studio-enter-private").click()');
   const attachment = '.studio-agent-thread .composer-attachment-menu';
   const composer = '.studio-agent-thread .composer__textarea';
   const openAttachment = () => evaluate(`document.querySelector('${attachment} > summary').click()`);
@@ -137,8 +137,8 @@ try {
   assert.ok(replayed, "authorized SSE replays the external wait"); await sse.close();
   report.checks.push({label:"real HTTP/SSE replays suspended image Run"});
   await send("Page.reload");
-  await until('document.querySelector(".studio-bench-toggle")', "reloaded room");
-  if (!await evaluate('document.querySelector(".studio-bench-toggle").getAttribute("aria-expanded")==="true"')) await click("我的工作区");
+  await until('document.querySelector(".studio-enter-private, #studio-bench:not([hidden])")', "reloaded room");
+  if (!await evaluate('!document.querySelector("#studio-bench").hidden')) await evaluate('document.querySelector(".studio-enter-private").click()');
   await until('document.querySelector(".studio-agent-thread .timeline")?.textContent.includes("等待图片结果")', "same waiting task after reload");
   assert.equal(upstream.requests.length,1);
   upstream.complete();
@@ -161,8 +161,8 @@ try {
   for (const width of [390,320]) {
     await send("Emulation.setDeviceMetricsOverride",{width,height:844,deviceScaleFactor:1,mobile:true});
     await pause(200);
-    await until('document.querySelector(".studio-bench-toggle")', "mobile room");
-    if (!await evaluate('document.querySelector(".studio-bench-toggle").getAttribute("aria-expanded")==="true"')) await click("我的工作区");
+    await until('document.querySelector(".studio-enter-private, #studio-bench:not([hidden])")', "mobile room");
+    if (!await evaluate('!document.querySelector("#studio-bench").hidden')) await evaluate('document.querySelector(".studio-enter-private").click()');
     await until('Array.from(document.querySelectorAll("button")).some(el=>el.textContent==="与 AI 对话" && el.getClientRects().length)',"mobile workspace tabs");
     await click("与 AI 对话");
     await until('document.querySelectorAll(".studio-image__result figure").length===2', "mobile results restored");
@@ -201,7 +201,8 @@ try {
   const { data: candidate } = await app.call(roomPath + "/works/" + published.data.id, "GET", undefined, owner.cookie);
   await send("Page.reload");
   await until('document.querySelector(".studio-tabs")', "room after fixed-base publication");
-  await click("候选列表");
+  await evaluate('document.querySelector(".studio-more summary").click()');
+  await click("候选方案");
   await until(`Array.from(document.querySelectorAll("dialog[open] button")).some(el=>el.textContent.trim()===${JSON.stringify(candidate.title)})`, "fixed-base candidate");
   await click(candidate.title);
   await until('document.querySelector("dialog[open] .work-versions")', "both saved versions");

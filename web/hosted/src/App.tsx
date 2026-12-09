@@ -4,7 +4,6 @@ import { BrandMark } from "./components/BrandMark";
 import { DesktopRail } from "./components/DesktopRail";
 import { MobileRoomDrawer } from "./components/MobileRoomDrawer";
 import { PanelResizeHandle } from "./components/PanelResizeHandle";
-import { RoomList } from "./components/RoomList";
 import { RequestError } from "./components/RequestError";
 import { useRailCollapsed } from "./lib/railState";
 import { currentPathWithSearch, navigate, useRoute } from "./lib/router";
@@ -93,18 +92,6 @@ function AppShell() {
         <p className="loading-line">加载中…</p>
       </main>
     );
-  } else if (managedTools && route.name === "rooms") {
-    content = (
-      <div className="mobile-rooms-page room-home-page">
-        <header className="topbar">
-          <BrandMark />
-          <button type="button" className="icon-btn" aria-label={`打开设置（${me.name}）`} onClick={() => navigate("/settings")}>
-            <Avatar userId={me.id} name={me.name} />
-          </button>
-        </header>
-        <main><RoomHome /></main>
-      </div>
-    );
   } else if (isDesktop) {
     const activeRoomId = route.name === "room" ? route.roomId : null;
     const activeChatId = route.name === "chat" ? route.roomId : null;
@@ -117,7 +104,6 @@ function AppShell() {
           me={me}
           collapsed={rail.collapsed}
           onToggle={rail.toggle}
-          onExpand={rail.expand}
           activeRoomId={activeRoomId}
           activeChatId={activeChatId}
           isSettings={route.name === "settings"}
@@ -134,7 +120,7 @@ function AppShell() {
           ) : route.name === "settings" ? (
             <SettingsPage section={route.section} isDesktop />
           ) : (
-            <div className="shell-empty">选一个房间，或新建一个</div>
+            <RoomHome />
           )}
         </main>
       </div>
@@ -191,7 +177,7 @@ function AppShell() {
       content = <SettingsPage section={route.section} isDesktop={false} />;
     } else {
       content = (
-        <div className="mobile-rooms-page">
+        <div className="mobile-rooms-page room-home-page">
           <header className="topbar">
             <BrandMark />
             <button
@@ -204,7 +190,7 @@ function AppShell() {
             </button>
           </header>
           <main>
-            <RoomList activeRoomId={null} />
+            <RoomHome />
           </main>
         </div>
       );
