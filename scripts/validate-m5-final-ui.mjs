@@ -191,7 +191,7 @@ export async function validateM5Final({ app, owner, upstream, send, evaluate, un
     await until('document.querySelector("#settings-mcp .request-error")', "integration load failure visible");
     assert.ok(await evaluate(`Array.from(document.querySelectorAll('#settings-mcp button')).find(el=>el.textContent.includes('添加连接')).disabled`));
     await screenshot("m56-320-connections-error"); await click("重试");
-    await until('document.querySelector("#settings-mcp")?.textContent.includes("此范围还没有外部工具连接")', "integration retry reaches real empty state");
+    await until('document.querySelector("#settings-mcp")?.textContent.includes("此范围还没有连接")', "integration retry reaches real empty state");
     await layout("M5.6 320px external connection loading errors recover and guard stale edits");
     const { nodes } = await send("Accessibility.getFullAXTree");
     const controls = nodes.filter(node => !node.ignored && ["button", "textbox", "combobox"].includes(node.role?.value));
