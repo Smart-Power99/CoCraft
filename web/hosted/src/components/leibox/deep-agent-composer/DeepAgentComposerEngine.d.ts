@@ -7,7 +7,7 @@ export type DeepAgentComposerOptions = MotionOptions & {
   busy?: boolean; stopping?: boolean; onStop?: () => void; onPermissionChange?: (permission: string) => void;
   onSubmit?: (message: { text: string }) => void;
   /** 宿主受控文本；设置后引擎不再保留自己的草稿。 */
-  text?: string; onTextChange?: (text: string) => void; placeholder?: string;
+  text?: string; onTextChange?: (text: string) => void; placeholder?: string; maxLength?: number;
   attachments?: HostAttachment[]; onFiles?: (files: File[], source: string) => void;
   onPaste?: (event: ClipboardEvent) => void; onRemoveAttachment?: (id: string) => void;
   enterSends?: boolean; hidePermission?: boolean; hideContext?: boolean; hideAttach?: boolean; attachDisabled?: boolean;

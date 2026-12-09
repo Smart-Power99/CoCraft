@@ -11,7 +11,6 @@ type DesktopRailProps = {
   onToggle: () => void;
   activeRoomId: string | null;
   activeChatId: string | null;
-  isSettings: boolean;
 };
 
 export function DesktopRail({
@@ -20,7 +19,6 @@ export function DesktopRail({
   onToggle,
   activeRoomId,
   activeChatId,
-  isSettings,
 }: DesktopRailProps) {
   const { tooltip, hide: hideTooltip, bind: bindTooltip } = useRailTooltip(collapsed);
 
@@ -106,9 +104,8 @@ export function DesktopRail({
             </button>
             <button
               type="button"
-              className={`rail-mini-btn rail-mini-btn--settings${isSettings ? " is-active-nav" : ""}`}
+              className="rail-mini-btn rail-mini-btn--settings"
               aria-label="设置"
-              aria-current={isSettings ? "page" : undefined}
               onClick={() => {
                 hideTooltip();
                 navigate("/settings");
@@ -134,8 +131,7 @@ export function DesktopRail({
             </div>
             <button
               type="button"
-              className={`btn btn--ghost btn--compact${isSettings ? " is-active-nav" : ""}`}
-              aria-current={isSettings ? "page" : undefined}
+              className="btn btn--ghost btn--compact"
               onClick={() => navigate("/settings")}
             >
               设置

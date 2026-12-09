@@ -1,17 +1,31 @@
-// 首页输入先落在 sessionStorage，再进入新建的个人对话：正文不进 URL，刷新也不丢。
-const key = (chatId: string) => `cocraft:home-draft:${chatId}`;
+import { reasoningEffortLabels, type ReasoningEffort } from "../api/types";
 
-export function stashHomeDraft(chatId: string, text: string): void {
+type HomeDraft = { text: string; reasoningEffort?: ReasoningEffort };
+
+// 草稿与首条消息配置保存在当前标签页，正文不放入 URL。
+const key = (chatId: string) => `cocraft:home-draft:v2:${chatId}`;
+const legacyKey = (chatId: string) => `cocraft:home-draft:${chatId}`;
+
+export function stashHomeDraft(chatId: string, draft: HomeDraft): void {
   try {
-    window.sessionStorage.setItem(key(chatId), text);
+    window.sessionStorage.setItem(key(chatId), JSON.stringify(draft));
   } catch {
-    // 存储被禁用时直接进入空对话，用户可重新输入。
+    // 存储可能被浏览器禁用。
   }
 }
 
-export function peekHomeDraft(chatId: string): string | undefined {
+export function peekHomeDraft(chatId: string): HomeDraft | undefined {
   try {
-    return window.sessionStorage.getItem(key(chatId)) || undefined;
+    const stored = window.sessionStorage.getItem(key(chatId));
+    if (!stored) {
+      const text = window.sessionStorage.getItem(legacyKey(chatId));
+      return text ? { text } : undefined;
+    }
+    const draft = JSON.parse(stored);
+    if (typeof draft?.text !== "string" || !draft.text) return undefined;
+    const reasoningEffort = typeof draft.reasoningEffort === "string" && Object.hasOwn(reasoningEffortLabels, draft.reasoningEffort)
+      ? draft.reasoningEffort as ReasoningEffort : undefined;
+    return { text: draft.text, reasoningEffort };
   } catch {
     return undefined;
   }
@@ -20,7 +34,8 @@ export function peekHomeDraft(chatId: string): string | undefined {
 export function clearHomeDraft(chatId: string): void {
   try {
     window.sessionStorage.removeItem(key(chatId));
+    window.sessionStorage.removeItem(legacyKey(chatId));
   } catch {
-    // 无需处理：存储不可用时本来就没有暂存。
+    // 存储不可用时没有可清理的草稿。
   }
 }

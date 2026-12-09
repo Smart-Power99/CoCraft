@@ -229,13 +229,13 @@ export function RoomPage({
   const [restoredDraft, setRestoredDraft] = useState<string>();
   useEffect(() => {
     if (homeDraftSent.current || loading || revoked || !privateChat || !role || role === "viewer") return;
-    const text = peekHomeDraft(roomId);
-    if (!text) return;
+    const draft = peekHomeDraft(roomId);
+    if (!draft) return;
     homeDraftSent.current = true;
-    void sendMessage(text, true, null).then(result => {
+    void sendMessage(draft.text, true, null, draft.reasoningEffort).then(result => {
       clearHomeDraft(roomId);
       if (result.ok || result.networkError) return;
-      setRestoredDraft(text);
+      setRestoredDraft(draft.text);
       setRetryNotice(formatErrorMessage(result.error));
     });
   }, [loading, privateChat, revoked, role, roomId, sendMessage]);
