@@ -29,7 +29,8 @@ function AppShell() {
       isDesktop &&
       route.name !== "setup" &&
       route.name !== "login" &&
-      route.name !== "invite",
+      route.name !== "invite" &&
+      route.name !== "settings",
   );
   const rail = useRailCollapsed(inDesktopShell);
 
@@ -92,6 +93,8 @@ function AppShell() {
         <p className="loading-line">加载中…</p>
       </main>
     );
+  } else if (route.name === "settings") {
+    content = <SettingsPage section={route.section} />;
   } else if (isDesktop) {
     const activeRoomId = route.name === "room" ? route.roomId : null;
     const activeChatId = route.name === "chat" ? route.roomId : null;
@@ -106,7 +109,6 @@ function AppShell() {
           onToggle={rail.toggle}
           activeRoomId={activeRoomId}
           activeChatId={activeChatId}
-          isSettings={route.name === "settings"}
         />
         {isStudioRoute && !rail.collapsed && <PanelResizeHandle label="调整房间栏宽度"
           controls="desktop-room-rail" axis="x" sizeProperty="--room-rail-size" />}
@@ -117,8 +119,6 @@ function AppShell() {
           ) : route.name === "chat" ? (
             <RoomPage key={route.roomId} roomId={route.roomId} isDesktop modelDialogue
               initialPrompt={managedTools && route.starter ? starterPrompts[route.starter].prompt : undefined} />
-          ) : route.name === "settings" ? (
-            <SettingsPage section={route.section} isDesktop />
           ) : (
             <RoomHome />
           )}
@@ -173,8 +173,6 @@ function AppShell() {
           />
         </>
       );
-    } else if (route.name === "settings") {
-      content = <SettingsPage section={route.section} isDesktop={false} />;
     } else {
       content = (
         <div className="mobile-rooms-page room-home-page">

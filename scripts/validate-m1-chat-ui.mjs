@@ -767,34 +767,35 @@ try {
 
       await send("Page.navigate", { url: app.address + "/settings" });
       await until('document.querySelector("#choose-mcp")', "Hosted 1 settings tabs");
-      await click("技能");
-      await until('document.querySelector("#settings-skills input[type=file]")', "skill package form");
+      await evaluate('document.querySelector("#choose-skills").click()');
+      await click("安装技能");
+      await until('document.querySelector("dialog[open] input[type=file]")', "skill package form");
       const skillFile = join(output, "m3-browser-SKILL.md");
       await writeFile(skillFile, "---\nname: browser-skill\ndescription: 用于验收的文档技能\nmetadata:\n  display-name: 浏览器技能\n  version: '1.0'\n---\n只总结已验证的验收结果。\n");
       const { root } = await send("DOM.getDocument");
       const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector: "input[name=document]" });
       await send("DOM.setFileInputFiles", { nodeId, files: [skillFile] });
-      await click("安装技能");
-      await until('document.querySelector("button") && Array.from(document.querySelectorAll("#settings-skills .settings-list strong")).some(el => el.textContent === "浏览器技能")',
-        "skill package installed in browser");
+      await evaluate('document.querySelector("#settings-skill-upload").requestSubmit()');
+      const packageRow = `[...document.querySelectorAll('[aria-labelledby="settings-packages"] .settings-list .settings-row')]
+        .find(row => row.querySelector("strong").textContent === "浏览器技能")`;
+      await until(packageRow, "skill package installed in browser");
       const settingsFit = 'document.querySelector(".settings-inner").getBoundingClientRect().right <= innerWidth && document.documentElement.scrollWidth <= innerWidth';
       await until(settingsFit, "M3 Skill management 320 layout");
       await screenshot("m3-narrow-skill-settings");
-      await click("停用");
-      await until('Array.from(document.querySelectorAll("#settings-skills button")).some(button => button.textContent === "启用")',
-        "managed package disabled");
-      await click("启用");
-      await until('Array.from(document.querySelectorAll("#settings-skills button")).some(button => button.textContent === "停用")',
-        "managed package enabled again");
+      const packageSwitch = `(${packageRow}).querySelector('[role="switch"]')`;
+      await evaluate(`${packageSwitch}.click()`);
+      await until(`${packageSwitch}.getAttribute("aria-checked") === "false" && !${packageSwitch}.disabled`, "managed package disabled");
+      await evaluate(`${packageSwitch}.click()`);
+      await until(`${packageSwitch}.getAttribute("aria-checked") === "true" && !${packageSwitch}.disabled`, "managed package enabled again");
+      await evaluate(`(${packageRow}).querySelector(".settings-row-link").click()`);
       await click("卸载"); await click("确认卸载");
-      await until('!Array.from(document.querySelectorAll("#settings-skills .settings-list strong")).some(el => el.textContent === "浏览器技能")',
-        "managed skill uninstalled");
+      await until(`!(${packageRow})`, "managed skill uninstalled");
       report.checks.push({ label: "M3 skill settings imports a local document, disables, enables and uninstalls it at 320px" });
 
-      await click("全部设置"); await until('document.querySelector("#choose-mcp")', "settings directory"); await click("外部工具连接");
-      await until('document.querySelector("#settings-mcp input[name=endpoint]")', "MCP settings form");
-      const enterEndpoint = 'document.querySelector("#settings-mcp input[name=endpoint]").value = "https://localhost/mcp"';
-      await evaluate(enterEndpoint);
+      await send("Page.navigate", { url: app.address + "/settings?section=mcp" });
+      await click("添加连接");
+      await until('document.querySelector("dialog[open] input[name=endpoint]")', "MCP settings form");
+      await fill('dialog[open] input[name="endpoint"]', "https://localhost/mcp");
       await click("保存连接");
       await until('document.querySelector("#settings-mcp [role=alert]")?.textContent.includes("未获部署允许")',
         "MCP settings shows a blocked destination");
@@ -816,36 +817,31 @@ try {
     })()`);
     await send("Network.setCookie", { name: owner.cookie.slice(0, cookieAt), value: owner.cookie.slice(cookieAt + 1), url: app.address });
     await changeViewport(320, 720);
-    await send("Page.navigate", { url: app.address + "/settings" });
-    await until('document.querySelector("#choose-agents")', "M4 Agent settings nav");
-    await click("个人助手");
-    await until('document.querySelector("#settings-agents textarea")', "M4 Agent settings form");
-    await setTextarea("#settings-agents textarea", "测试范围内按固定指令回答");
+    await send("Page.navigate", { url: app.address + "/settings?section=agents" });
+    await until('document.querySelector("#settings-security .settings-agent textarea")', "M4 Agent settings form");
+    await setTextarea("#settings-security .settings-agent textarea", "测试范围内按固定指令回答");
     await click("保存");
-    await until('document.querySelector("#settings-agents [role=status]")?.textContent === "已保存"', "M4 settings persisted");
+    await until('document.querySelector("#settings-security .settings-agent [role=status]")?.textContent === "已保存"', "M4 settings persisted");
     const fit = 'document.documentElement.scrollWidth <= innerWidth && document.body.scrollWidth <= innerWidth';
     await until(fit, "M4 Agent 320px");
     await screenshot("m4-narrow-agent-settings");
     await changeViewport(1440, 900);
     await until(`innerWidth === 1440 && (${fit})`, "M4 Agent desktop");
     await pause(150);
-    await until('document.querySelector("#settings-agents textarea")?.value.includes("测试范围内按固定指令回答")',
+    await until('document.querySelector("#settings-security .settings-agent textarea")?.value.includes("测试范围内按固定指令回答")',
       "M4 Agent settings persisted across desktop remount");
     await screenshot("m4-desktop-agent-settings");
     report.checks.push({ label: "M4 Agent settings save and fit desktop and 320px" });
 
-    await click("全部设置"); await until('document.querySelector("#choose-room-agent")', "settings directory"); await click("房间 AI");
-    await until('document.querySelector("#settings-room-agent details summary")', "M4 Room Agent advanced settings");
-    await evaluate('document.querySelector("#settings-room-agent details summary").click()');
+    await send("Page.navigate", { url: app.address + "/settings?section=room-agent" });
+    const advanced = 'document.querySelector("#settings-security .settings-agent .settings-connection > summary")';
+    await until(advanced, "M4 Room Agent advanced settings");
+    await evaluate(`${advanced}.click()`);
     await until('document.querySelector("#agent-context-window").getClientRects().length', "M4 Room capability controls");
     await changeViewport(320, 720);
     await until(`innerWidth === 320 && (${fit})`, "M4 Room Agent settings 320px");
     await pause(150);
-    await until('document.querySelector("#settings-room-agent details summary").getClientRects().length', "M4 Room settings after resize");
-    await evaluate(`(() => {
-      const summary = document.querySelector("#settings-room-agent details summary");
-      if (!summary.parentElement.open) summary.click();
-    })()`);
+    await until(`${advanced}.getClientRects().length`, "M4 Room settings after resize");
     const roomWindow = 'document.querySelector("#agent-context-window")';
     await until(`${roomWindow}.getClientRects().length && ${roomWindow}.getBoundingClientRect().right <= innerWidth`,
       "M4 Room context window remains visible and inside viewport");
@@ -1089,7 +1085,7 @@ try {
     await click("取消");
     const callsBeforeStarter = upstream.requestCount;
     await click("起草一份文档");
-    await until('document.querySelector("#home-idea")?.value.includes("Markdown 活动方案")', "M5 personal starter fills Composer");
+    await until('document.querySelector(".home-composer .composer__textarea")?.value.includes("Markdown 活动方案")', "M5 personal starter fills Composer");
     assert.equal(upstream.requestCount, callsBeforeStarter, "Opening a starter does not submit the prompt");
     report.checks.push({ label: "M5 a room example pre-fills its goal and a personal starter opens an editable prompt" });
 

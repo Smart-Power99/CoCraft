@@ -17,7 +17,7 @@ export async function validateM5Final({ app, owner, upstream, send, evaluate, un
     report.checks.push({ label });
   };
   const key = async value => {
-    const virtual = { Enter: 13, Tab: 9, Escape: 27 }[value];
+    const virtual = { Enter: 13, Tab: 9, Escape: 27, ArrowDown: 40 }[value];
     for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", {
       type, key: value, code: value, windowsVirtualKeyCode: virtual,
       ...(value === "Enter" && type === "keyDown" && { text: "\r" }),
@@ -94,7 +94,7 @@ export async function validateM5Final({ app, owner, upstream, send, evaluate, un
     for (const width of [360, 390, 768, 1024, 1440]) {
       await resize(width); await pause(200);
       const fits = `document.documentElement.scrollWidth<=innerWidth+1`;
-      await go("/"); await until('document.querySelector("#home-idea")', `home renders at ${width}px`);
+      await go("/"); await until('document.querySelector(".home-composer .composer__textarea")', `home renders at ${width}px`);
       assert.ok(await evaluate(fits), `home overflows at ${width}px`);
       await screenshot(`m5r20-home-${width}`);
       await go(roomUrl); await until('document.querySelector(".studio-enter-private, .studio-tabs")', `room renders at ${width}px`);
@@ -183,15 +183,15 @@ export async function validateM5Final({ app, owner, upstream, send, evaluate, un
     assert.ok(await evaluate('matchMedia("(prefers-reduced-motion: reduce)").matches'));
     report.checks.push({ label: "M5.6 reduced motion retains real pending, denied, completed and terminal task feedback" });
     faults.set("/api/skill-packages/personal", 1); await go("/settings?section=skills");
-    await click("重新读取已安装技能");
+    await click("重试");
     await until('document.querySelector("#settings-skills")?.textContent.includes("此范围还没有安装技能")', "skill load failure retries into a genuine empty state");
     await layout("M5.6 320px skill loading errors recover without masquerading as an empty catalog");
     await screenshot("m56-320-skills-recovered");
     faults.set("/api/mcp/servers", 1); await go("/settings?section=mcp");
     await until('document.querySelector("#settings-mcp .request-error")', "integration load failure visible");
-    assert.ok(await evaluate(`Array.from(document.querySelectorAll('#settings-mcp button')).find(el=>el.textContent==='保存连接').disabled`));
-    await screenshot("m56-320-connections-error"); await click("重新读取外部工具连接");
-    await until('document.querySelector("#settings-mcp")?.textContent.includes("此范围还没有外部工具连接")', "integration retry reaches real empty state");
+    assert.ok(await evaluate(`Array.from(document.querySelectorAll('#settings-mcp button')).find(el=>el.textContent.includes('添加连接')).disabled`));
+    await screenshot("m56-320-connections-error"); await click("重试");
+    await until('document.querySelector("#settings-mcp")?.textContent.includes("此范围还没有连接")', "integration retry reaches real empty state");
     await layout("M5.6 320px external connection loading errors recover and guard stale edits");
     const { nodes } = await send("Accessibility.getFullAXTree");
     const controls = nodes.filter(node => !node.ignored && ["button", "textbox", "combobox"].includes(node.role?.value));
@@ -200,7 +200,22 @@ export async function validateM5Final({ app, owner, upstream, send, evaluate, un
     report.checks.push({ label: "M5.6 Chrome accessibility tree exposes names for visible settings controls", controls: controls.length });
     const systemScheme = value => send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value }] });
     const themed = value => until(`document.documentElement.dataset.scheme === ${JSON.stringify(value)}`, `theme ${value}`);
-    const themeControl = "#settings-appearance select";
+    const themeControl = "#settings-theme";
+    const chooseTheme = async label => {
+      await evaluate(`document.querySelector("${themeControl}").focus()`);
+      await key("ArrowDown");
+      const popup = 'document.querySelector(".settings-select-popup[data-open]")';
+      await until(`${popup} && getComputedStyle(${popup}).transform === "none"`, "theme menu opens from the keyboard");
+      const point = await evaluate(`(() => {
+        const option = [...${popup}.querySelectorAll('[role="option"]')].find(item => item.textContent.trim() === ${JSON.stringify(label)});
+        const rect = option.getBoundingClientRect();
+        return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+      })()`);
+      for (const type of ["mousePressed", "mouseReleased"]) {
+        await send("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount: 1 });
+      }
+      await until(`document.querySelector("${themeControl}")?.textContent.trim() === ${JSON.stringify(label)}`, "theme selection applied");
+    };
     const contrast = () => evaluate(`(() => {
       const style = getComputedStyle(document.documentElement);
       const luminance = name => style.getPropertyValue(name).trim().slice(1).match(/../g)
@@ -217,21 +232,21 @@ export async function validateM5Final({ app, owner, upstream, send, evaluate, un
     })()`);
     await systemScheme("light");
     await go("/settings?section=appearance");
-    await until(`document.querySelector("${themeControl}")?.value === "system"`, "appearance settings");
+    await until(`document.querySelector("${themeControl}")?.textContent.trim() === "跟随系统"`, "appearance settings");
     await themed("light");
     const light = await contrast();
     await resize(1440);
-    await until('document.querySelector(".rail")?.getBoundingClientRect().width >= 240', "desktop navigation settles");
+    await until('document.querySelector(".settings-navigation")?.getBoundingClientRect().width >= 192', "desktop navigation settles");
     await screenshot("m5r-light-appearance-1440");
     await systemScheme("dark");
     await themed("dark");
     const dark = await contrast();
     assert.ok([...light, ...dark].every(item => item.ratio >= item.minimum), JSON.stringify({ light, dark }));
-    await fill(themeControl, "light"); await themed("light");
+    await chooseTheme("浅色"); await themed("light");
     await send("Page.reload");
-    await until(`document.querySelector("${themeControl}")?.value === "light"`, "light choice survives refresh");
+    await until(`document.querySelector("${themeControl}")?.textContent.trim() === "浅色"`, "light choice survives refresh");
     await themed("light");
-    await fill(themeControl, "dark"); await themed("dark");
+    await chooseTheme("深色"); await themed("dark");
     await resize(390);
     await screenshot("m5r-dark-appearance-390");
     await go(room.slice(4));
@@ -245,9 +260,9 @@ export async function validateM5Final({ app, owner, upstream, send, evaluate, un
       if (width === 390 || width === 1440) await screenshot(`m5r-dark-room-${width}`);
     }
     await go("/settings?section=appearance");
-    await until(`document.querySelector("${themeControl}")?.value === "dark"`, "dark preference persisted across navigation");
+    await until(`document.querySelector("${themeControl}")?.textContent.trim() === "深色"`, "dark preference persisted across navigation");
     await systemScheme("light"); await themed("dark");
-    await fill(themeControl, "system"); await themed("light");
+    await chooseTheme("跟随系统"); await themed("light");
     report.checks.push({ label: "M5R appearance switches, persists, follows system and meets text/control contrast", light, dark });
     assert.equal(upstream.requestCount - initialRequests, 5, "one artifact and two human-in-the-loop requests, with exactly one continuation each");
   } finally {

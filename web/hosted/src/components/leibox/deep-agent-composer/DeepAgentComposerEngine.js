@@ -14,6 +14,7 @@ import * as external10 from "@radix-ui/react-slider";
 import * as external11 from "react-circular-progressbar";
 import * as external12 from "clsx";
 import * as external13 from "tailwind-merge";
+import { generateClientId } from "../../../lib/id";
 
 // src/lib/DeepAgent/original-host.mjs
 import { createElement } from "react";
@@ -105,7 +106,7 @@ function mountOriginalDeepAgent(target, initial, variant, css, tokens, dictionar
     browser.dispatchEvent(new Event(bridge.event));
   };
   const bridge = {
-    event: "deep-agent-component:" + crypto.randomUUID(),
+    event: "deep-agent-component:" + generateClientId(),
     portals,
     settings,
     get options() {
@@ -4258,6 +4259,7 @@ function mountDeepAgentComposer(target, options = {}) {
                       maxHeight: `${textareaMaxHeight}px`
                     },
                     placeholder: editorPlaceholder,
+                    maxLength: __deepAgentBridge.options.maxLength,
                     value: draftValue,
                     onChange: handleEditorChange,
                     onPaste,

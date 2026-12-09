@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import type { AgentPermission, AgentSettings, Me } from "../api/types";
 import { formatErrorMessage } from "../lib/validation";
+import { SettingsSelect } from "./SettingsSelect";
 
 const permissionLabels: Record<AgentPermission, string> = {
   skills: "使用技能", resources: "读取授权资源", input: "请求补充信息", integrations: "调用已授权连接及房间工具",
@@ -51,11 +52,10 @@ export function PersonalAgentSettings({ model }: { model: Me["model"] }) {
   return <form className="settings-card settings-agent" onSubmit={event => { event.preventDefault(); void save(); }}>
     <div className="field">
       <label className="field__label" htmlFor="personal-agent-kind">使用场景</label>
-      <select className="input" id="personal-agent-kind" value={kind} disabled={busy}
-        onChange={event => setKind(event.target.value === "workspace" ? "workspace" : "chat")}>
-        <option value="chat">个人对话</option>
-        <option value="workspace">个人工作区</option>
-      </select>
+      <SettingsSelect id="personal-agent-kind" value={kind} disabled={busy} onChange={setKind} options={[
+        { value: "chat", label: "个人对话" },
+        { value: "workspace", label: "个人工作区" },
+      ]} />
     </div>
     {draft ? <fieldset className="settings-agent__section settings-agent__controls" disabled={busy}>
       <label className="field">
@@ -63,14 +63,16 @@ export function PersonalAgentSettings({ model }: { model: Me["model"] }) {
         <textarea className="input" rows={4} maxLength={4000} value={draft.instructions}
           onChange={event => setDraft({ ...draft, instructions: event.target.value })} />
       </label>
-      {(models.length > 0 || draft.modelId) && <label className="field">
-        <span className="field__label">模型</span>
-        <select className="input" value={draft.modelId ?? ""} onChange={event => setDraft({ ...draft, modelId: event.target.value || null })}>
-          <option value="">随模型设置</option>
-          {draft.modelId && !models.includes(draft.modelId) && <option value={draft.modelId} disabled>{draft.modelId}</option>}
-          {models.map(id => <option key={id} value={id}>{id}</option>)}
-        </select>
-      </label>}
+      {(models.length > 0 || draft.modelId) && <div className="field">
+        <label className="field__label" htmlFor="personal-agent-model">模型</label>
+        <SettingsSelect id="personal-agent-model" value={draft.modelId ?? ""} disabled={busy}
+          onChange={value => setDraft({ ...draft, modelId: value || null })} options={[
+            { value: "", label: "随模型设置" },
+            ...(draft.modelId && !models.includes(draft.modelId)
+              ? [{ value: draft.modelId, label: draft.modelId, disabled: true }] : []),
+            ...models.map(id => ({ value: id, label: id })),
+          ]} />
+      </div>}
       <details className="settings-connection">
         <summary>权限与输出限制</summary>
         <label className="field">

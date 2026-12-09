@@ -15,6 +15,7 @@ import "./styles/chat-polish.css";
 import "./styles/model-dialogue.css";
 import "./styles/home.css";
 import "./styles/leibox-composer.css";
+import "./styles/settings.css";
 import { App } from "./App";
 import { ToastStack } from "./components/toast/ToastStack";
 

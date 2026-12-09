@@ -1033,23 +1033,6 @@ textarea.studio-work-editor {
   font-weight: 700;
 }
 
-.settings-book { background: var(--background); }
-.settings-book .settings-inner { max-width: 680px; }
-.settings-book .settings-scroll { padding: clamp(20px, 4vw, 48px) clamp(16px, 4vw, 40px); }
-.settings-book-head { display: grid; justify-items: start; gap: 12px; margin-bottom: 24px; }
-.settings-book-head .settings-heading { margin: 0; }
-.settings-directory { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
-.settings-directory h2 { margin: 0 0 4px; font-size: 14px; color: var(--muted-foreground); }
-.settings-directory button { display: flex; align-items: center; gap: 12px; min-height: 48px; width: 100%; padding: 8px 4px; color: var(--foreground); background: transparent; border: 0; border-bottom: 1px solid var(--surface-raised); text-align: start; }
-.settings-directory button:hover { background: var(--surface); }
-.settings-directory button small { margin-inline-start: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); }
-.settings-directory button > span:first-child { flex-shrink: 0; }
-.settings-directory button > span:last-child { color: var(--muted-foreground); }
-.settings-book .settings-card { background: transparent; box-shadow: none; padding: 16px 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; }
-.settings-book .settings-card::before, .settings-book .settings-card::after { content: none; }
-.settings-disclosure > summary { cursor: pointer; font-weight: 600; padding-block: 4px; }
-.settings-disclosure[open] > summary { margin-bottom: 16px; }
-
 .settings-content:not([hidden]) {
   gap: 16px;
 }

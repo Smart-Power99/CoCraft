@@ -2,18 +2,18 @@ import { useEffect, useState } from "react";
 
 const DESKTOP_QUERY = "(min-width: 1024px)";
 
-export function useIsDesktop(): boolean {
+export function useIsDesktop(query = DESKTOP_QUERY): boolean {
   const [isDesktop, setIsDesktop] = useState<boolean>(() =>
-    typeof window !== "undefined" ? window.matchMedia(DESKTOP_QUERY).matches : false,
+    typeof window !== "undefined" ? window.matchMedia(query).matches : false,
   );
 
   useEffect(() => {
-    const mql = window.matchMedia(DESKTOP_QUERY);
+    const mql = window.matchMedia(query);
     const update = () => setIsDesktop(mql.matches);
     update();
     mql.addEventListener("change", update);
     return () => mql.removeEventListener("change", update);
-  }, []);
+  }, [query]);
 
   return isDesktop;
 }

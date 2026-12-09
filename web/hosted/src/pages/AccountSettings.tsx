@@ -1,213 +1,156 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
+import { getThemePreference, setThemePreference, subscribeToTheme } from "../../../shared/theme";
 import { api } from "../api/client";
 import { isApiError } from "../api/types";
+import { Avatar } from "../components/Avatar";
 import { formatErrorMessage, validateNickname, validatePassword } from "../lib/validation";
 import { useApp } from "../state/AppContext";
+import { SettingsDialog, SettingsFeedback, type SettingsMessage } from "./SettingsControls";
+import { SettingsSelect } from "./SettingsSelect";
 
 export function AccountSettings() {
   const { me, setMe, handleUnauthenticated, logout } = useApp();
-  // Nickname
+  const theme = useSyncExternalStore(subscribeToTheme, getThemePreference);
   const [nickname, setNickname] = useState(me?.name ?? "");
-  const [nickBusy, setNickBusy] = useState(false);
-  const [nickMsg, setNickMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
-
-  // Password
-  const [currentPassword, setCurrentPassword] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [passBusy, setPassBusy] = useState(false);
-  const [passMsg, setPassMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
-
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<SettingsMessage>();
   const [loggingOut, setLoggingOut] = useState(false);
 
-  useEffect(() => {
-    if (me) setNickname(me.name);
-  }, [me?.name]);
+  useEffect(() => setNickname(me?.name ?? ""), [me?.name]);
 
-  async function handleSaveNickname(e: FormEvent) {
-    e.preventDefault();
-    setNickMsg(null);
-    const err = validateNickname(nickname);
-    if (err) {
-      setNickMsg({ kind: "err", text: err });
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setFeedback(undefined);
+    const validationError = validateNickname(nickname);
+    if (validationError) {
+      setFeedback({ error: true, text: validationError });
       return;
     }
-    setNickBusy(true);
+    setBusy(true);
     try {
-      const res = await api.updateNickname(nickname.normalize("NFKC").trim());
-      setMe(res.me);
-      setNickMsg({ kind: "ok", text: "已保存。" });
-    } catch (apiErr) {
-      if (isApiError(apiErr) && apiErr.status === 401) {
-        handleUnauthenticated(true);
-        return;
-      }
-      if (isApiError(apiErr) && apiErr.code === "nickname_taken") {
-        setNickMsg({
-          kind: "err",
-          text: apiErr.message || "这个昵称已经有人用了，换一个吧。",
-        });
-      } else {
-        setNickMsg({ kind: "err", text: formatErrorMessage(apiErr) });
-      }
+      const { me: updated } = await api.updateNickname(nickname.normalize("NFKC").trim());
+      setMe(updated);
+      setFeedback({ error: false, text: "昵称已保存。" });
+    } catch (error) {
+      if (isApiError(error) && error.status === 401) handleUnauthenticated(true);
+      else setFeedback({ error: true, text: formatErrorMessage(error) });
     } finally {
-      setNickBusy(false);
+      setBusy(false);
     }
   }
 
-  async function handleSavePassword(e: FormEvent) {
-    e.preventDefault();
-    setPassMsg(null);
-    if (!currentPassword) {
-      setPassMsg({ kind: "err", text: "请输入当前密码。" });
-      return;
-    }
-    const err = validatePassword(newPassword);
-    if (err) {
-      setPassMsg({ kind: "err", text: err });
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setPassMsg({ kind: "err", text: "两次输入的新密码不一致，请重新确认。" });
-      return;
-    }
-    setPassBusy(true);
-    try {
-      await api.updatePassword({ currentPassword, newPassword });
-      setCurrentPassword("");
-      setNewPassword("");
-      setConfirmPassword("");
-      setPassMsg({ kind: "ok", text: "已修改。其他设备需要重新登录。" });
-    } catch (apiErr) {
-      if (isApiError(apiErr) && apiErr.status === 401) {
-        handleUnauthenticated(true);
-        return;
-      }
-      setPassMsg({ kind: "err", text: formatErrorMessage(apiErr) });
-    } finally {
-      setPassBusy(false);
-    }
-  }
-
-  async function handleLogout() {
-    setLoggingOut(true);
-    await logout({ redirectToLogin: true });
-  }
-
-  return (
-    <>
-      <section className="settings-card" aria-labelledby="sec-nickname">
-        <h2 id="sec-nickname" className="settings-card__title">
-          昵称
-        </h2>
-        <form className="form-stack" onSubmit={handleSaveNickname} noValidate>
-          <div className="field">
-            <label className="field__label" htmlFor="set-nickname">
-              显示昵称
-            </label>
-            <div className="inline-field">
-              <input
-                id="set-nickname"
-                className="input"
-                type="text"
-                maxLength={20}
-                value={nickname}
-                onChange={(e) => setNickname(e.target.value)}
-              />
-              <button
-                type="submit"
-                className="btn btn--primary"
-                disabled={nickBusy || !nickname.trim()}
-              >
-                {nickBusy ? "保存中…" : "保存"}
-              </button>
-            </div>
-            <p className="field__hint">登录时也用这个昵称。</p>
-          </div>
-          {nickMsg ? (
-            <div
-              className={`alert ${nickMsg.kind === "ok" ? "alert--ok" : "alert--danger"}`}
-              role={nickMsg.kind === "err" ? "alert" : "status"}
-            >
-              {nickMsg.text}
-            </div>
-          ) : null}
-        </form>
-      </section>
-
-      <details className="settings-card settings-disclosure">
-        <summary>修改密码</summary>
-        <form className="form-stack" onSubmit={handleSavePassword} noValidate>
-          <div className="field">
-            <label className="field__label" htmlFor="set-cur-pass">
-              当前密码
-            </label>
-            <input
-              id="set-cur-pass"
-              className="input"
-              type="password"
-              autoComplete="current-password"
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-            />
-          </div>
-
-          <div className="field">
-            <label className="field__label" htmlFor="set-new-pass">
-              新密码
-            </label>
-            <input
-              id="set-new-pass"
-              className="input"
-              type="password"
-              autoComplete="new-password"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-            />
-            <p className="field__hint">至少 8 位</p>
-          </div>
-
-          <div className="field">
-            <label className="field__label" htmlFor="set-confirm-pass">
-              确认新密码
-            </label>
-            <input
-              id="set-confirm-pass"
-              className="input"
-              type="password"
-              autoComplete="new-password"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-            />
-          </div>
-
-          {passMsg ? (
-            <div
-              className={`alert ${passMsg.kind === "ok" ? "alert--ok" : "alert--danger"}`}
-              role={passMsg.kind === "err" ? "alert" : "status"}
-            >
-              {passMsg.text}
-            </div>
-          ) : null}
-
-          <div>
-            <button type="submit" className="btn btn--primary" disabled={passBusy}>
-              {passBusy ? "修改中…" : "修改密码"}
+  return <>
+    <section className="settings-card" aria-labelledby="settings-profile">
+      <h2 id="settings-profile" className="settings-card__title">个人资料</h2>
+      <form onSubmit={save} noValidate>
+        <div className="settings-row settings-row--field">
+          <label className="settings-identity" htmlFor="set-nickname">
+            {me && <Avatar userId={me.id} name={me.name} />}
+            <span><strong>昵称</strong><span className="field__hint">用于登录和房间显示</span></span>
+          </label>
+          <div className="inline-field">
+            <input id="set-nickname" className="input" maxLength={20} autoComplete="username" value={nickname}
+              disabled={busy} onChange={event => { setNickname(event.target.value); setFeedback(undefined); }} />
+            <button className="btn btn--secondary" disabled={busy || !nickname.trim() || nickname.normalize("NFKC").trim() === me?.name}>
+              {busy ? "保存中…" : "保存"}
             </button>
           </div>
-        </form>
-      </details>
-
-      <div className="settings-card">
-        <button
-          type="button"
-          className="btn btn--danger-outline"
-          disabled={loggingOut}
-          onClick={() => void handleLogout()}
-        >
+        </div>
+        <SettingsFeedback message={feedback} />
+      </form>
+    </section>
+    <section className="settings-card" aria-labelledby="settings-appearance">
+      <h2 id="settings-appearance" className="settings-card__title">外观</h2>
+      <div className="theme-field">
+        <label htmlFor="settings-theme">颜色主题</label>
+        <SettingsSelect id="settings-theme" value={theme} onChange={setThemePreference} options={[
+          { value: "system", label: "跟随系统" },
+          { value: "light", label: "浅色" },
+          { value: "dark", label: "深色" },
+        ]} />
+      </div>
+    </section>
+    <section className="settings-card" aria-labelledby="settings-session">
+      <h2 id="settings-session" className="settings-card__title">当前会话</h2>
+      <div className="settings-row">
+        <strong>退出当前设备</strong>
+        <button type="button" className="btn btn--secondary" disabled={loggingOut}
+          onClick={async () => { setLoggingOut(true); await logout({ redirectToLogin: true }); }}>
           {loggingOut ? "正在退出…" : "退出登录"}
         </button>
       </div>
-    </>
-  );
+    </section>
+  </>;
+}
+
+export function SecuritySettings() {
+  const { handleUnauthenticated } = useApp();
+  const [editing, setEditing] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<SettingsMessage>();
+  const [saved, setSaved] = useState(false);
+
+  function close() {
+    setEditing(false);
+    setCurrentPassword("");
+    setNewPassword("");
+    setConfirmPassword("");
+    setFeedback(undefined);
+  }
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setFeedback(undefined);
+    const error = !currentPassword ? "请输入当前密码。" : validatePassword(newPassword)
+      || (newPassword !== confirmPassword ? "两次输入的新密码不一致。" : null);
+    if (error) {
+      setFeedback({ error: true, text: error });
+      return;
+    }
+    setBusy(true);
+    try {
+      await api.updatePassword({ currentPassword, newPassword });
+      close();
+      setSaved(true);
+    } catch (error) {
+      if (isApiError(error) && error.status === 401) handleUnauthenticated(true);
+      else setFeedback({ error: true, text: formatErrorMessage(error) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section className="settings-card" aria-labelledby="settings-login">
+    <h2 id="settings-login" className="settings-card__title">登录与会话</h2>
+    <div className="settings-row">
+      <span><strong>密码</strong><span className="field__hint">修改后，其他设备需要重新登录。</span></span>
+      <button type="button" className="btn btn--secondary" onClick={() => { setSaved(false); setEditing(true); }}>修改密码</button>
+    </div>
+    {saved && <SettingsFeedback message={{ error: false, text: "密码已修改。" }} />}
+    {editing && <SettingsDialog title="修改密码" dirty={!!(currentPassword || newPassword || confirmPassword)} busy={busy} onClose={close}
+      actions={<button type="submit" form="settings-password" className="btn btn--primary" disabled={busy}>{busy ? "修改中…" : "保存密码"}</button>}>
+      <form id="settings-password" className="settings-form" onSubmit={save} noValidate>
+        <label className="field">
+          <span className="field__label">当前密码</span>
+          <input className="input" type="password" autoComplete="current-password" data-settings-autofocus value={currentPassword}
+            disabled={busy} onChange={event => setCurrentPassword(event.target.value)} />
+        </label>
+        <label className="field">
+          <span className="field__label">新密码</span>
+          <input className="input" type="password" autoComplete="new-password" minLength={8} value={newPassword}
+            disabled={busy} onChange={event => setNewPassword(event.target.value)} />
+          <span className="field__hint">至少 8 位</span>
+        </label>
+        <label className="field">
+          <span className="field__label">确认新密码</span>
+          <input className="input" type="password" autoComplete="new-password" value={confirmPassword}
+            disabled={busy} onChange={event => setConfirmPassword(event.target.value)} />
+        </label>
+        <SettingsFeedback message={feedback} />
+      </form>
+    </SettingsDialog>}
+  </section>;
 }

@@ -3,6 +3,7 @@ import { api } from "../api/client";
 import { isApiError, type RoomAgentConfig, type UpdateRoomAgent } from "../api/types";
 import { formatErrorMessage } from "../lib/validation";
 import { useApp } from "../state/AppContext";
+import { SettingsSelect } from "./SettingsSelect";
 
 export function RoomAgentSettings() {
   const { skills, skillsFailed, handleUnauthenticated } = useApp();
@@ -75,11 +76,10 @@ export function RoomAgentSettings() {
         </div>
         <div className="field">
           <label className="field__label" htmlFor="agent-source">模型来源</label>
-          <select className="input" id="agent-source" value={draft.source}
-            onChange={event => change({ source: event.target.value === "custom" ? "custom" : "default" })}>
-            <option value="default">平台模型</option>
-            <option value="custom">自定义模型</option>
-          </select>
+          <SettingsSelect id="agent-source" value={draft.source} disabled={saving} onChange={source => change({ source })} options={[
+            { value: "default", label: "平台模型" },
+            { value: "custom", label: "自定义模型" },
+          ]} />
           {!custom && <p className="field__hint">{draft.platformModel || "平台模型尚未配置，请选择自定义模型。"}</p>}
         </div>
         {custom && <>
@@ -129,15 +129,15 @@ export function RoomAgentSettings() {
                 placeholder="自动" value={draft.contextWindow ?? ""}
                 onChange={event => change({ contextWindow: event.target.value ? event.target.valueAsNumber : null })} />
             </div>
-            {(["vision", "tools"] as const).map(capability => <label className="field" key={capability}>
-              <span className="field__label">{capability === "vision" ? "图片理解" : "工具调用"}</span>
-              <select className="input" value={draft[capability]?.toString() ?? ""}
-                onChange={event => change({ [capability]: event.target.value ? event.target.value === "true" : undefined })}>
-                <option value="">随网关设置</option>
-                <option value="true">支持</option>
-                <option value="false">关闭</option>
-              </select>
-            </label>)}
+            {(["vision", "tools"] as const).map(capability => <div className="field" key={capability}>
+              <label className="field__label" htmlFor={`agent-capability-${capability}`}>{capability === "vision" ? "图片理解" : "工具调用"}</label>
+              <SettingsSelect id={`agent-capability-${capability}`} value={draft[capability]?.toString() ?? ""}
+                disabled={saving} onChange={value => change({ [capability]: value ? value === "true" : undefined })} options={[
+                  { value: "", label: "随网关设置" },
+                  { value: "true", label: "支持" },
+                  { value: "false", label: "关闭" },
+                ]} />
+            </div>)}
           </div>
         </details>
       </fieldset>
@@ -147,19 +147,18 @@ export function RoomAgentSettings() {
         <div className={draft.replyMode === "automatic" ? "settings-agent__parameters" : undefined}>
           <div className="field">
             <label className="field__label" htmlFor="agent-mode">回复方式</label>
-            <select className="input" id="agent-mode" value={draft.replyMode}
-              onChange={event => {
-                const replyMode = event.target.value === "mention" ? "mention" : "automatic";
+            <SettingsSelect id="agent-mode" value={draft.replyMode} disabled={saving}
+              onChange={replyMode => {
                 const cooldown = draft.cooldownSeconds;
                 change({
                   replyMode,
                   ...(replyMode === "mention" && !(Number.isInteger(cooldown) && cooldown >= 10 && cooldown <= 600)
                     ? { cooldownSeconds: 30 } : {}),
                 });
-              }}>
-              <option value="automatic">主动参与，也响应 @</option>
-              <option value="mention">仅响应 @</option>
-            </select>
+              }} options={[
+                { value: "automatic", label: "主动参与，也响应 @" },
+                { value: "mention", label: "仅响应 @" },
+              ]} />
           </div>
           {draft.replyMode === "automatic" && <div className="field">
             <label className="field__label" htmlFor="agent-cooldown">主动回复间隔（秒）</label>

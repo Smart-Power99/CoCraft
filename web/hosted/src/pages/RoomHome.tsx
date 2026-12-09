@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api } from "../api/client";
-import { isApiError, type MyBuildTask } from "../api/types";
+import { isApiError, reasoningEffortLabels, type MyBuildTask, type ReasoningEffort } from "../api/types";
+import { LeiBoxComposer, type LeiBoxComposerHandle } from "../components/leibox/LeiBoxComposer";
 import { Dialog } from "../components/RoomDialog";
 import { RequestError } from "../components/RequestError";
 import { taskStatusLabels } from "../components/RoomTasks";
@@ -9,6 +10,7 @@ import { stashHomeDraft } from "../lib/homeDraft";
 import { navigate } from "../lib/router";
 import { starterPrompts, type StarterPrompt } from "../lib/starterPrompts";
 import { formatRoomListTime } from "../lib/time";
+import { useIsDesktop } from "../lib/viewport";
 import { formatErrorMessage, validateRoomName } from "../lib/validation";
 import { useApp } from "../state/AppContext";
 
@@ -23,13 +25,15 @@ export function RoomHome() {
   const { me, rooms, roomsLoaded, roomsLoading, roomsError, refreshRooms, handleUnauthenticated, managedTools } = useApp();
   const [idea, setIdea] = useState("");
   const [starting, setStarting] = useState(false);
+  const [effortSelection, setEffortSelection] = useState<{ model: string; level: ReasoningEffort }>();
   const [startError, setStartError] = useState("");
   const [dialog, setDialog] = useState<"create" | "join" | null>(null);
   const [tasks, setTasks] = useState<MyBuildTask[]>();
   const [taskError, setTaskError] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const field = useRef<HTMLTextAreaElement>(null);
-  const composing = useRef(false);
+  const composer = useRef<LeiBoxComposerHandle>(null);
+  const startingRef = useRef(false);
+  const isDesktop = useIsDesktop();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -40,30 +44,33 @@ export function RoomHome() {
     return () => controller.abort();
   }, [attempt]);
 
-  useEffect(() => {
-    const el = field.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(Math.max(el.scrollHeight, 56), 200)}px`;
-  }, [idea]);
+  const model = me?.model;
+  const noModel = Boolean(model && !model.defaultAvailable && model.source !== "own");
+  const modelKey = model?.source === "own" ? `${model.own?.baseURL}\n${model.own?.chatModel}` : model?.source ?? "";
+  const modelName = model?.source === "own" ? model.own?.chatModel ?? "我的模型" : "默认模型";
+  const reasoningEfforts = model?.reasoningEfforts ?? [];
+  const effort = effortSelection && effortSelection.model === modelKey && reasoningEfforts.includes(effortSelection.level)
+    ? effortSelection.level : undefined;
+  const effortOptions = reasoningEfforts.length
+    ? [{ value: "", label: "默认" }, ...reasoningEfforts.map(level => ({ value: level, label: reasoningEffortLabels[level] }))]
+    : undefined;
 
-  const trimmed = idea.trim();
-  const canStart = trimmed.length > 0 && trimmed.length <= MAX_IDEA && !starting;
-  const noModel = Boolean(me && !me.model.defaultAvailable && me.model.source !== "own");
-
-  async function start() {
-    if (!canStart) return;
+  async function start(text: string) {
+    const trimmed = text.trim();
+    if (!trimmed || trimmed.length > MAX_IDEA || startingRef.current) return;
+    startingRef.current = true;
     setStarting(true);
     setStartError("");
     try {
       const { chat } = await api.createChat();
-      stashHomeDraft(chat.id, trimmed);
+      stashHomeDraft(chat.id, { text: trimmed, reasoningEffort: effort });
       setIdea("");
       navigate(`/chats/${encodeURIComponent(chat.id)}`);
     } catch (error) {
       if (isApiError(error) && error.status === 401) handleUnauthenticated(true);
       else setStartError(formatErrorMessage(error));
     } finally {
+      startingRef.current = false;
       setStarting(false);
     }
   }
@@ -73,32 +80,39 @@ export function RoomHome() {
     <section className="home__hero" aria-labelledby="home-title">
       <h1 id="home-title">一起创造点什么？</h1>
       <p className="home__lead">从一个想法开始，让想象成为现实。</p>
-      <form className="home-composer" onSubmit={event => { event.preventDefault(); void start(); }}>
-        <label className="sr-only" htmlFor="home-idea">描述你的想象</label>
-        <textarea id="home-idea" ref={field} rows={1} maxLength={MAX_IDEA} value={idea} disabled={starting}
-          placeholder="描述你的想象…" onChange={event => { setIdea(event.target.value); setStartError(""); }}
-          onCompositionStart={() => { composing.current = true; }}
-          onCompositionEnd={() => { composing.current = false; }}
-          onKeyDown={event => {
-            if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || composing.current) return;
-            event.preventDefault();
-            void start();
-          }} />
-        <div className="home-composer__bar">
-          <span className="home-composer__scope">仅自己可见 · 想好了再分享</span>
-          <button type="submit" className="home-composer__send" disabled={!canStart} aria-label={starting ? "正在开始" : "开始创造"}>
-            <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
-              <path d="M9 14.5V3.8M4.4 8.2 9 3.6l4.6 4.6" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </button>
-        </div>
-      </form>
+      <div className="home-composer">
+        <LeiBoxComposer handle={composer} options={{
+          text: idea,
+          onTextChange: next => { setIdea(next.slice(0, MAX_IDEA)); setStartError(""); },
+          maxLength: MAX_IDEA,
+          placeholder: "描述你的想象…",
+          sendLabel: "开始创造",
+          stopLabel: "正在创建对话",
+          onSubmit: ({ text }) => { void start(text); },
+          busy: starting,
+          stopping: starting,
+          disabled: starting,
+          enterSends: isDesktop,
+          hidePermission: true,
+          hideContext: true,
+          hideAttach: true,
+          hideModelSelector: !effortOptions,
+          efforts: effortOptions,
+          models: [modelName],
+          selectedModel: modelName,
+          value: effort ?? "",
+          onValueChange: level => setEffortSelection(level ? { model: modelKey, level: level as ReasoningEffort } : undefined),
+        }} />
+        <p className="home-composer__scope" role={starting ? "status" : undefined}>
+          {starting ? "正在创建对话…" : "仅自己可见"}
+        </p>
+      </div>
       {startError && <p className="home__error" role="alert">{startError}</p>}
       {noModel && <p className="home__notice" role="status">站点还没有配置默认模型。
         <button type="button" className="btn-link" onClick={() => navigate("/settings?section=models")}>去模型设置</button></p>}
       {managedTools && <div className="home__starters" role="group" aria-label="灵感">
         {(Object.keys(starterPrompts) as StarterPrompt[]).map(key => <button type="button" key={key}
-          onClick={() => { setIdea(starterPrompts[key].prompt); field.current?.focus(); }}>{starterPrompts[key].label}</button>)}
+          disabled={starting} onClick={() => { setIdea(starterPrompts[key].prompt); setStartError(""); composer.current?.focus(); }}>{starterPrompts[key].label}</button>)}
       </div>}
       <div className="home__entry">
         <button type="button" className="btn" onClick={() => setDialog("create")}>创建造物间</button>
