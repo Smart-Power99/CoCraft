@@ -57,12 +57,12 @@ export async function setup(
   const errors: unknown[] = [];
   const runs = new RunManager({
     store,
-    gateway,
+    gateway: () => gateway,
     tools: mcp.tools,
     systemPrompt: "You are a test assistant.",
     onError: (error) => errors.push(error),
   });
-  const app = await buildApp({ store, runs, gateway, heartbeatMs: 20 });
+  const app = await buildApp({ store, runs, gateway: () => gateway, heartbeatMs: 20 });
   cleanups.push(async () => {
     await runs.shutdown();
     await app.close();

@@ -1,0 +1,247 @@
+import type { Session } from "@cocraft/protocol";
+import { Dialog } from "@base-ui/react/dialog";
+import { Menu } from "@base-ui/react/menu";
+import { ArrowLeftToLine, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
+import { useState, type FormEvent } from "react";
+import { cx } from "../ui.tsx";
+import { Wordmark } from "./Header.tsx";
+
+const DAY = 86_400_000;
+
+function groupSessions(sessions: Session[]): { label: string; items: Session[] }[] {
+  const startOfToday = new Date().setHours(0, 0, 0, 0);
+  const groups = [
+    { label: "今天", items: [] as Session[] },
+    { label: "昨天", items: [] as Session[] },
+    { label: "最近 7 天", items: [] as Session[] },
+    { label: "更早", items: [] as Session[] },
+  ];
+  for (const session of sessions) {
+    const at = Date.parse(session.updatedAt);
+    const group =
+      at >= startOfToday ? 0 : at >= startOfToday - DAY ? 1 : at >= startOfToday - 6 * DAY ? 2 : 3;
+    groups[group]!.items.push(session);
+  }
+  return groups.filter((group) => group.items.length > 0);
+}
+
+const menuItem =
+  "flex h-9 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-sm outline-none select-none data-[highlighted]:bg-hover";
+
+function SessionRow({
+  session,
+  active,
+  onOpen,
+  onRename,
+  onDelete,
+}: {
+  session: Session;
+  active: boolean;
+  onOpen: () => void;
+  onRename: (title: string) => Promise<void>;
+  onDelete: () => Promise<void>;
+}) {
+  const [mode, setMode] = useState<"view" | "rename" | "confirm">("view");
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const title = session.title ?? "新对话";
+
+  const rename = async (event: FormEvent) => {
+    event.preventDefault();
+    const value = draft.trim();
+    if (!value || value === session.title) return setMode("view");
+    setBusy(true);
+    try {
+      await onRename(value);
+      setMode("view");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (mode === "rename") {
+    return (
+      <form onSubmit={(event) => void rename(event)} className="px-1">
+        <input
+          autoFocus
+          value={draft}
+          maxLength={200}
+          disabled={busy}
+          aria-label="对话名称"
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={(event) => void rename(event)}
+          onKeyDown={(event) =>
+            event.key === "Escape" && (event.stopPropagation(), setMode("view"))
+          }
+          className="h-10 w-full rounded-full bg-panel px-3.5 text-sm text-fg ring-2 ring-accent outline-none"
+        />
+      </form>
+    );
+  }
+
+  if (mode === "confirm") {
+    return (
+      <div className="rise-in flex items-center gap-2 rounded-2xl bg-danger-soft py-1.5 pr-1.5 pl-3.5 text-sm text-danger">
+        <span className="min-w-0 flex-1 truncate">删除「{title}」？</span>
+        <button
+          type="button"
+          onClick={() => setMode("view")}
+          className="h-8 cursor-pointer rounded-full px-3 text-fg transition-colors hover:bg-hover"
+        >
+          取消
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            void onDelete().finally(() => setBusy(false));
+          }}
+          className="h-8 cursor-pointer rounded-full bg-danger px-3 font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50 dark:text-[#1c1b19]"
+        >
+          删除
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={cx(
+        "group relative flex items-center rounded-full transition-colors",
+        active ? "bg-accent-soft text-fg" : "hover:bg-hover",
+      )}
+    >
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-current={active ? "page" : undefined}
+        className="h-10 min-w-0 flex-1 cursor-pointer truncate rounded-full pr-10 pl-4 text-left text-sm"
+      >
+        {title}
+      </button>
+      <Menu.Root>
+        <Menu.Trigger
+          aria-label={`${title} 的更多操作`}
+          className="absolute right-1 flex size-8 cursor-pointer items-center justify-center rounded-full text-muted opacity-0 transition-[opacity,background-color] group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-hover data-[popup-open]:opacity-100 [@media(hover:none)]:opacity-100"
+        >
+          <MoreHorizontal className="size-4" aria-hidden="true" />
+        </Menu.Trigger>
+        <Menu.Portal>
+          <Menu.Positioner side="bottom" align="end" sideOffset={4} className="z-[70]">
+            <Menu.Popup className="genie-popup w-36 rounded-xl bg-panel p-1 shadow-lift ring-1 ring-line">
+              <Menu.Item
+                className={menuItem}
+                onClick={() => {
+                  setDraft(session.title ?? "");
+                  setMode("rename");
+                }}
+              >
+                <Pencil className="size-4 text-muted" aria-hidden="true" />
+                重命名
+              </Menu.Item>
+              <Menu.Item className={cx(menuItem, "text-danger")} onClick={() => setMode("confirm")}>
+                <Trash2 className="size-4" aria-hidden="true" />
+                删除
+              </Menu.Item>
+            </Menu.Popup>
+          </Menu.Positioner>
+        </Menu.Portal>
+      </Menu.Root>
+    </div>
+  );
+}
+
+export function SessionDrawer({
+  open,
+  onOpenChange,
+  sessions,
+  loadError,
+  activeId,
+  onOpen,
+  onNewChat,
+  onRename,
+  onDelete,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  sessions: Session[] | null;
+  loadError: string | null;
+  activeId: string | null;
+  onOpen: (id: string) => void;
+  onNewChat: () => void;
+  onRename: (id: string, title: string) => Promise<void>;
+  onDelete: (id: string) => Promise<void>;
+}) {
+  const groups = sessions ? groupSessions(sessions) : [];
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Backdrop className="fixed inset-0 z-40 bg-[#1c1b19]/20 transition-opacity duration-300 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0 dark:bg-black/50" />
+        <Dialog.Popup className="fixed inset-y-0 left-0 z-50 flex w-[300px] max-w-[86vw] flex-col bg-sidebar shadow-lift transition-transform duration-300 ease-[cubic-bezier(0.2,0,0,1)] outline-none data-[ending-style]:-translate-x-full data-[starting-style]:-translate-x-full">
+          <div className="flex h-16 shrink-0 items-center justify-between pr-2 pl-4">
+            <Dialog.Title className="text-[24px] leading-none text-fg">
+              <Wordmark />
+              <span className="sr-only">历史会话</span>
+            </Dialog.Title>
+            <Dialog.Close
+              aria-label="收起历史会话"
+              className="inline-flex size-10 cursor-pointer items-center justify-center rounded-full text-muted transition-[background-color,color,transform] duration-150 hover:bg-hover hover:text-fg active:scale-95"
+            >
+              <ArrowLeftToLine className="size-[18px]" aria-hidden="true" />
+            </Dialog.Close>
+          </div>
+          <div className="px-3 pb-3">
+            <button
+              type="button"
+              onClick={onNewChat}
+              className="flex h-11 w-full cursor-pointer items-center gap-2.5 rounded-full bg-panel px-4 text-sm font-medium text-fg shadow-soft ring-1 ring-line transition-[transform,box-shadow] duration-150 hover:-translate-y-px hover:shadow-lift active:translate-y-0 active:scale-[0.98]"
+            >
+              <Plus className="size-[18px] text-accent" aria-hidden="true" />
+              新对话
+            </button>
+          </div>
+          <nav aria-label="最近对话" className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
+            {loadError && <p className="px-3 py-2 text-sm text-danger">{loadError}</p>}
+            {sessions && sessions.length === 0 && (
+              <p className="px-3 py-6 text-center text-sm leading-6 text-faint">
+                还没有对话。
+                <br />
+                发出第一条消息后会出现在这里。
+              </p>
+            )}
+            {!sessions && !loadError && (
+              <div className="space-y-2 px-1 pt-2" aria-hidden="true">
+                {[72, 56, 64].map((width) => (
+                  <div
+                    key={width}
+                    className="h-9 animate-pulse rounded-full bg-hover"
+                    style={{ width: `${width}%` }}
+                  />
+                ))}
+              </div>
+            )}
+            {groups.map((group) => (
+              <section key={group.label} className="mt-3 first:mt-0">
+                <h2 className="px-4 pt-1 pb-1.5 text-xs font-medium text-faint">{group.label}</h2>
+                <ul className="space-y-0.5">
+                  {group.items.map((session) => (
+                    <li key={session.id}>
+                      <SessionRow
+                        session={session}
+                        active={session.id === activeId}
+                        onOpen={() => onOpen(session.id)}
+                        onRename={(title) => onRename(session.id, title)}
+                        onDelete={() => onDelete(session.id)}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))}
+          </nav>
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}

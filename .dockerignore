@@ -4,3 +4,5 @@
 .env
 .env.*
 cocraft.config.json
+
+**/dist

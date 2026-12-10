@@ -1,10 +1,10 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { Run, RunError, RunEvent, RunStatus } from "@cocraft/protocol";
+import type { Run, RunError, RunEvent, RunStatus, SkillId } from "@cocraft/protocol";
 
 export interface StoredMessage {
   id: string;
   runId: string;
-  message: AgentMessage;
+  message: AgentMessage & { skillId?: SkillId };
   createdAt: Date;
 }
 
@@ -25,7 +25,11 @@ export interface HarnessStore {
   createRun(input: { sessionId: string; model: string }): Promise<Run>;
   getRun(runId: string): Promise<Run | null>;
   listMessages(sessionId: string): Promise<StoredMessage[]>;
-  appendMessage(input: { sessionId: string; runId: string; message: AgentMessage }): Promise<void>;
+  appendMessage(input: {
+    sessionId: string;
+    runId: string;
+    message: StoredMessage["message"];
+  }): Promise<void>;
   appendEvent(event: RunEvent): Promise<void>;
   listEvents(runId: string, afterSeq: number): Promise<RunEvent[]>;
   /** Commit the terminal state and its next event atomically, or return the already committed event. */

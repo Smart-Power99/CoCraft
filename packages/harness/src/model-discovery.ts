@@ -27,7 +27,7 @@ export async function discoverProviderModels(
 ): Promise<DiscoveredModel[]> {
   const anthropic = provider.api === "anthropic-messages";
   const url = new URL(`${provider.baseUrl}${anthropic ? "/v1" : ""}/models`);
-  const key = provider.apiKeyEnv ? process.env[provider.apiKeyEnv] : undefined;
+  const key = provider.apiKey ?? (provider.apiKeyEnv ? process.env[provider.apiKeyEnv] : undefined);
   if (provider.apiKeyEnv && !key) throw new ProviderError("Provider API key is not configured");
   const headers = new Headers({ accept: "application/json" });
   if (anthropic) {
@@ -60,11 +60,25 @@ export async function discoverProviderModels(
       if (!isRecord(entry) || typeof entry.id !== "string" || !entry.id) {
         throw new ProviderError("Provider model directory returned an invalid model");
       }
+      const declaredOutput =
+        entry.output_modalities ??
+        (isRecord(entry.architecture) ? entry.architecture.output_modalities : undefined);
+      const outputModalities = Array.isArray(declaredOutput)
+        ? declaredOutput.filter(
+            (mode): mode is string => typeof mode === "string" && mode.length <= 32,
+          )
+        : [];
       models.set(entry.id, {
+        ...(outputModalities.length ? { outputModalities } : {}),
         id: entry.id,
-        name: typeof entry.display_name === "string" ? entry.display_name : undefined,
+        name:
+          typeof entry.display_name === "string"
+            ? entry.display_name
+            : typeof entry.name === "string"
+              ? entry.name
+              : undefined,
         contextWindow: positiveInteger(entry.max_input_tokens),
-        maxTokens: positiveInteger(entry.max_tokens),
+        maxTokens: positiveInteger(entry.max_output_tokens) ?? positiveInteger(entry.max_tokens),
       });
     }
     if (!anthropic || page.has_more !== true) return [...models.values()];

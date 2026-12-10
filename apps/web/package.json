@@ -1,0 +1,40 @@
+{
+  "name": "@cocraft/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@base-ui/react": "1.8.0",
+    "@cocraft/protocol": "workspace:*",
+    "@fortawesome/fontawesome-svg-core": "6.7.2",
+    "@fortawesome/free-solid-svg-icons": "6.7.2",
+    "@fortawesome/react-fontawesome": "0.2.6",
+    "@radix-ui/react-slider": "1.4.7",
+    "clsx": "2.1.1",
+    "deep-agent-base-ui": "npm:@base-ui/react@1.8.0",
+    "deep-agent-lucide": "npm:lucide-react@1.43.0",
+    "gsap": "3.12.7",
+    "highlight.js": "11.11.1",
+    "lucide-react": "1.89.0",
+    "react": "19.3.1",
+    "react-circular-progressbar": "2.2.0",
+    "react-dom": "19.3.1",
+    "react-markdown": "10.1.0",
+    "rehype-highlight": "7.0.2",
+    "remark-gfm": "4.0.1",
+    "tailwind-merge": "3.7.3",
+    "thinking-orbs": "0.3.2"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.4",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "tailwindcss": "4.3.4",
+    "vite": "8.4.2"
+  }
+}

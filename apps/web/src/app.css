@@ -1,0 +1,587 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Paper, ink and one orange. Every color in the UI comes from these tokens. */
+:root {
+  --bg: #f6f5f1;
+  --grid: rgb(40 36 28 / 0.055);
+  --sidebar: #fbfaf7;
+  --bubble: #eceae3;
+  --fg: #1c1b19;
+  --muted: #55524b;
+  --faint: #8a867d;
+  --accent: #e8551c;
+  --on-accent: #ffffff;
+  --accent-soft: #fde7dc;
+  --ink: #22304a;
+  --on-ink: #ffffff;
+  --hover: rgb(40 36 28 / 0.06);
+  --press: rgb(40 36 28 / 0.1);
+  --line: #e2dfd6;
+  --chip: #efede6;
+  --panel: #ffffff;
+  --danger: #b3261e;
+  --danger-soft: #fbe9e7;
+  --shadow: 0 1px 2px rgb(40 36 28 / 0.06), 0 6px 18px rgb(40 36 28 / 0.06);
+  --shadow-lift: 0 2px 6px rgb(40 36 28 / 0.08), 0 14px 32px rgb(40 36 28 / 0.1);
+  --spark-a: #e8551c;
+  --spark-b: #f29a3a;
+  --spark-c: #22304a;
+  --code-bg: #1e1f20;
+  --code-head: #2a2b2e;
+  --code-fg: #e3e3e3;
+  color-scheme: light;
+}
+
+:root.dark {
+  --bg: #151412;
+  --grid: rgb(255 250 240 / 0.04);
+  --sidebar: #1b1a17;
+  --bubble: #2a2925;
+  --fg: #ecebe6;
+  --muted: #bdb8ad;
+  --faint: #8c877c;
+  --accent: #ff7a42;
+  --on-accent: #1a0e07;
+  --accent-soft: #4a2414;
+  --ink: #d9dfeb;
+  --on-ink: #151412;
+  --hover: rgb(255 250 240 / 0.07);
+  --press: rgb(255 250 240 / 0.11);
+  --line: #34322d;
+  --chip: #24231f;
+  --panel: #1f1e1b;
+  --danger: #f2b8b5;
+  --danger-soft: #4a1c18;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 6px 18px rgb(0 0 0 / 0.3);
+  --shadow-lift: 0 2px 6px rgb(0 0 0 / 0.45), 0 14px 32px rgb(0 0 0 / 0.4);
+  --spark-a: #ff7a42;
+  --spark-b: #f6b25a;
+  --spark-c: #d9dfeb;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-sidebar: var(--sidebar);
+  --color-bubble: var(--bubble);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-on-accent: var(--on-accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-ink: var(--ink);
+  --color-on-ink: var(--on-ink);
+  --color-hover: var(--hover);
+  --color-press: var(--press);
+  --color-line: var(--line);
+  --color-chip: var(--chip);
+  --color-panel: var(--panel);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-code: var(--code-bg);
+  --color-code-head: var(--code-head);
+  --color-code-fg: var(--code-fg);
+  --shadow-soft: var(--shadow);
+  --shadow-lift: var(--shadow-lift);
+  --font-sans:
+    ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --font-serif: "Didot", "Bodoni 72", "Bodoni MT", Georgia, "Times New Roman", "Songti SC", serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Soft scrollbars for every scroll area. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 30%, transparent) transparent;
+}
+
+.workbench-column {
+  width: min(100% - 2rem, 46rem);
+  margin-inline: auto;
+}
+
+.workbench-thread {
+  width: min(100% - 2.75rem, 43rem);
+}
+
+.workbench-home {
+  width: min(100% - 2rem, 52.5rem);
+}
+
+/* Keep the paper grid behind the title and fade it into the reading surface. */
+.paper-grid {
+  background-image:
+    linear-gradient(var(--grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+  background-size: 24px 24px;
+  background-position: center top;
+  mask-image: radial-gradient(ellipse 66% 72% at 50% 28%, #000 15%, transparent 78%);
+}
+
+/* The composer travels between the welcome center and the bottom dock. */
+.composer-dock {
+  view-transition-name: composer;
+}
+
+::view-transition-group(composer) {
+  animation-duration: 360ms;
+  animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* LeiBox composer (shadow DOM). The engine writes its default palette inline on the
+   surface element, so the theme mapping has to win with !important. */
+.lb-composer {
+  width: 100%;
+  min-width: 0;
+  min-height: 116px;
+}
+
+.lb-composer [data-motion-surface] {
+  --theme-bg: var(--panel) !important;
+  --theme-fg: var(--fg) !important;
+  --theme-border: var(--line) !important;
+  --theme-text-secondary: var(--muted) !important;
+  --theme-sidebar: var(--sidebar) !important;
+  --theme-elevated: var(--panel) !important;
+  --theme-hover: var(--hover) !important;
+  --theme-primary: var(--fg) !important;
+  --theme-accent: var(--accent) !important;
+  --ui-font: var(--font-sans) !important;
+  --composer-shadow: var(--shadow);
+  --composer-border: var(--line);
+}
+
+/* Retain a visible focus cue when focus is inside the editor's shadow root. */
+.lb-composer:focus-within [data-motion-surface] {
+  --composer-shadow: var(--shadow-lift);
+  --composer-border: var(--faint);
+}
+
+/* ---------- Markdown ---------- */
+.md {
+  font-size: 15px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.md > :first-child {
+  margin-top: 0;
+}
+
+.md > :last-child {
+  margin-bottom: 0;
+}
+
+.md p,
+.md ul,
+.md ol,
+.md blockquote,
+.md .md-table,
+.md .code-card {
+  margin: 0 0 0.75rem;
+}
+
+.md h1,
+.md h2,
+.md h3,
+.md h4 {
+  margin: 1.5rem 0 0.75rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.md h1 {
+  font-size: 1.25rem;
+}
+
+.md h2 {
+  font-size: 1.15rem;
+}
+
+.md h3 {
+  font-size: 1.125rem;
+}
+
+.md h4 {
+  font-size: 1rem;
+}
+
+.md ul,
+.md ol {
+  padding-left: 1.5rem;
+}
+
+.md ul {
+  list-style: disc;
+}
+
+.md ol {
+  list-style: decimal;
+}
+
+.md li {
+  margin: 0.25rem 0;
+}
+
+.md li > ul,
+.md li > ol {
+  margin: 0.25rem 0;
+}
+
+.md strong {
+  font-weight: 600;
+}
+
+.md a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.md blockquote {
+  padding: 0.25rem 0 0.25rem 1rem;
+  border-left: 3px solid var(--line);
+  color: var(--muted);
+}
+
+.md hr {
+  margin: 1.5rem 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.md :not(pre) > code {
+  padding: 0.1rem 0.35rem;
+  border-radius: 6px;
+  background: var(--chip);
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+}
+
+:root:not(.dark) .md :not(pre) > code {
+  background: var(--bubble);
+}
+
+.md .md-table {
+  overflow-x: auto;
+  border-radius: 12px;
+  background: var(--sidebar);
+}
+
+.md table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+}
+
+.md th,
+.md td {
+  padding: 0.6rem 0.9rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.md th {
+  font-weight: 600;
+}
+
+.md tbody tr {
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--muted) 14%, transparent);
+}
+
+/* Code card scroll area */
+.code-scroll {
+  scrollbar-color: rgb(227 227 227 / 0.25) transparent;
+}
+
+.code-scroll::-webkit-scrollbar {
+  height: 8px;
+}
+
+.code-scroll::-webkit-scrollbar-thumb {
+  border-radius: 8px;
+  background: rgb(227 227 227 / 0.2);
+}
+
+/* highlight.js tokens, tuned for the dark code card in both themes */
+.hljs-comment,
+.hljs-quote {
+  color: #8e918f;
+  font-style: italic;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-section,
+.hljs-doctag {
+  color: #c58af9;
+}
+
+.hljs-string,
+.hljs-regexp,
+.hljs-addition,
+.hljs-attribute,
+.hljs-meta .hljs-string {
+  color: #81c995;
+}
+
+.hljs-number,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-variable,
+.hljs-template-variable {
+  color: #fcad70;
+}
+
+.hljs-title,
+.hljs-title.function_,
+.hljs-name {
+  color: #8ab4f8;
+}
+
+.hljs-type,
+.hljs-built_in,
+.hljs-class .hljs-title,
+.hljs-title.class_ {
+  color: #78d9ec;
+}
+
+.hljs-attr,
+.hljs-property,
+.hljs-params {
+  color: #e3e3e3;
+}
+
+.hljs-meta,
+.hljs-tag {
+  color: #a8c7fa;
+}
+
+.hljs-deletion {
+  color: #f28b82;
+}
+
+.hljs-emphasis {
+  font-style: italic;
+}
+
+.hljs-strong {
+  font-weight: 600;
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+.rise-in {
+  animation: rise-in 320ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}
+
+/* ---------- Collage headline ---------- */
+.collage-letter {
+  position: relative;
+  display: inline-block;
+  margin: 0 -0.01em;
+  padding: 0.06em 0.09em 0.02em;
+  font-weight: 800;
+  box-shadow:
+    0 1px 1px rgb(28 27 25 / 0.18),
+    0 6px 14px -8px rgb(28 27 25 / 0.35);
+  clip-path: polygon(
+    2% 4%,
+    30% 0,
+    62% 3%,
+    98% 0,
+    100% 38%,
+    97% 70%,
+    100% 97%,
+    64% 100%,
+    33% 97%,
+    0 100%,
+    3% 66%,
+    0 30%
+  );
+  animation: scrap-in 520ms cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+}
+
+/* Newsprint grain on every scrap */
+.collage-letter::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(0deg, rgb(0 0 0 / 0.045) 0 1px, transparent 1px 3px);
+  mix-blend-mode: multiply;
+}
+
+.dark .collage-letter {
+  box-shadow:
+    0 0 0 1px rgb(255 250 240 / 0.08),
+    0 6px 14px -8px rgb(0 0 0 / 0.6);
+}
+
+@keyframes scrap-in {
+  from {
+    opacity: 0;
+    translate: 0 -0.35em;
+    scale: 1.08;
+  }
+}
+
+/* Menu items show focus with their highlighted surface instead of an outline. */
+[role="menuitem"]:focus-visible,
+[role="menuitemradio"]:focus-visible {
+  outline: none;
+}
+
+/* The panel grows from the anchor, and pulls back into it when dismissed. */
+.genie-popup {
+  --genie-origin: var(--transform-origin, top);
+  --genie-tilt: -12deg;
+  transform-origin: var(--genie-origin);
+  transform: perspective(540px) rotateX(0) scale(1);
+  clip-path: inset(-1.5rem round 16px);
+  transition:
+    transform 240ms cubic-bezier(0.18, 0.85, 0.32, 1.12),
+    clip-path 230ms cubic-bezier(0.2, 0.72, 0.25, 1),
+    opacity 150ms ease;
+}
+
+.genie-popup[data-side="top"] {
+  --genie-tilt: 12deg;
+  --genie-inset: 100% 32% 0;
+}
+
+.genie-popup[data-starting-style],
+.genie-popup[data-ending-style] {
+  transform: perspective(540px) rotateX(var(--genie-tilt)) scale(0.82, 0.66);
+  clip-path: inset(var(--genie-inset, 0 32% 100%) round 999px);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.genie-popup[data-ending-style] {
+  transition-duration: 150ms;
+  transition-timing-function: cubic-bezier(0.4, 0, 0.8, 0.35);
+}
+
+.genie-field-trigger {
+  display: flex;
+  width: 100%;
+  min-height: 2.75rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  padding-inline: 0.875rem;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 0.875rem;
+  text-align: left;
+}
+
+.genie-field-trigger:disabled {
+  opacity: 0.6;
+}
+
+.genie-field-trigger:not(:disabled):hover,
+.genie-field-trigger[data-popup-open] {
+  border-color: var(--faint);
+}
+
+.genie-field-positioner,
+.genie-toolbar-positioner {
+  z-index: 75;
+  width: min(var(--anchor-width), var(--available-width));
+}
+
+.genie-toolbar-positioner {
+  width: min(15rem, var(--available-width));
+}
+
+.genie-options {
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: var(--panel);
+  color: var(--fg);
+  box-shadow: var(--shadow-lift);
+}
+
+.genie-options-list {
+  max-height: min(18rem, var(--available-height) - 2px);
+  overflow: auto;
+  padding: 0.25rem;
+}
+
+.genie-option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 1rem;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.5rem;
+  border-radius: 0.625rem;
+  padding: 0.375rem 0.625rem;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.genie-option[data-highlighted] {
+  background: var(--hover);
+}
+
+.model-form .genie-field-trigger {
+  min-height: 2.25rem;
+  border-radius: 0.5rem;
+  padding-inline: 0.75rem;
+  font-size: 0.8125rem;
+}

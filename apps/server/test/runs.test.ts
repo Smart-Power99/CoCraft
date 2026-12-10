@@ -1,6 +1,14 @@
-import type { Run, SessionMessage } from "@cocraft/protocol";
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { textOf } from "@cocraft/harness";
+import type { Run, Session, SessionMessage } from "@cocraft/protocol";
+import {
+  fauxAssistantMessage,
+  fauxText,
+  fauxThinking,
+  fauxToolCall,
+  type TranscriptContext,
+} from "@earendil-works/pi-ai";
 import { describe, expect, it, vi } from "vitest";
+import { buildApp } from "../src/app.ts";
 import { expectContiguous, parseSse, setup } from "./helpers.ts";
 
 const LONG_TEXT = Array.from({ length: 200 }, (_, i) => `word${i}`).join(" ");
@@ -28,6 +36,9 @@ describe("run lifecycle", () => {
     const events = await t.store.listEvents(run.id, 0);
     expect(expectContiguous(events)).toBe(true);
     expect(events[0]).toMatchObject({ type: "run.started", data: { model: "faux/alpha" } });
+    expect(
+      events.filter((event) => event.type.startsWith("step.")).map((event) => event.type),
+    ).toEqual(["step.started", "step.completed", "step.started", "step.completed"]);
     expect(events.at(-1)).toMatchObject({ type: "run.completed", data: { status: "succeeded" } });
     expect(events.find((e) => e.type === "tool.started")).toMatchObject({
       data: { toolName, arguments: { text: "hi" } },
@@ -46,6 +57,46 @@ describe("run lifecycle", () => {
     expect(list[2]).toMatchObject({ role: "toolResult", toolName, text: "echo: hi" });
     expect(list[3]).toMatchObject({ role: "assistant", text: "The tool said: echo: hi" });
     expect(t.errors).toEqual([]);
+  });
+
+  it("lists built-in skills and applies the selected skill to one run", async () => {
+    const t = await setup();
+    const catalog = await t.app.inject({ method: "GET", url: "/skills" });
+    expect(catalog.json().skills).toHaveLength(4);
+    expect(catalog.body).not.toContain("instructions");
+    const id = await t.createSession();
+    expect(
+      (
+        await t.app.inject({
+          method: "POST",
+          url: "/sessions/" + id + "/runs",
+          payload: { input: "draft", skillId: "unknown" },
+        })
+      ).statusCode,
+    ).toBe(400);
+    const prompts: string[] = [];
+    const collect = ({ messages }: TranscriptContext) => {
+      const prompt = messages.find((message) => message.role === "system");
+      prompts.push(textOf(prompt?.content));
+      return fauxAssistantMessage("done");
+    };
+    t.faux.setResponses([collect, collect]);
+    for (const input of [{ input: "first", skillId: "brainstorm" as const }, { input: "second" }]) {
+      const response = await t.startRun(id, input);
+      expect(response.statusCode).toBe(202);
+      expect((await t.finishedRun((response.json() as Run).id)).status).toBe("succeeded");
+    }
+    expect(prompts).toEqual([
+      expect.stringContaining("本轮已选择的技能：头脑风暴"),
+      "You are a test assistant.",
+    ]);
+    const transcript = await t.app.inject({ url: "/sessions/" + id + "/messages" });
+    const users = (transcript.json().messages as SessionMessage[]).filter(
+      (message) => message.role === "user",
+    );
+    expect(users[0]).toMatchObject({ text: "first", skillId: "brainstorm" });
+    expect(users[1]).toMatchObject({ text: "second" });
+    expect(users[1]).not.toHaveProperty("skillId");
   });
 
   it("persists both parallel tool completions with unique sequence numbers", async () => {
@@ -394,6 +445,81 @@ describe("run event stream", () => {
   });
 });
 
+describe("conversations", () => {
+  it("streams reasoning before the answer and keeps it in the transcript", async () => {
+    const t = await setup();
+    t.faux.setResponses([fauxAssistantMessage([fauxThinking("先拆解问题"), fauxText("这是回答")])]);
+    const sessionId = await t.createSession();
+    const run = (await t.startRun(sessionId, { input: "问一个问题" })).json() as Run;
+    expect((await t.finishedRun(run.id)).status).toBe("succeeded");
+
+    const events = await t.store.listEvents(run.id, 0);
+    const types = events.map((event) => event.type);
+    expect(types.indexOf("thinking.delta")).toBeGreaterThan(0);
+    expect(types.indexOf("thinking.delta")).toBeLessThan(types.indexOf("message.delta"));
+    const thinking = events.filter((event) => event.type === "thinking.delta");
+    expect(thinking.map((event) => (event.data as { text: string }).text).join("")).toBe(
+      "先拆解问题",
+    );
+
+    const messages = await t.app.inject({ url: `/sessions/${sessionId}/messages` });
+    expect((messages.json() as { messages: SessionMessage[] }).messages[1]).toMatchObject({
+      role: "assistant",
+      text: "这是回答",
+      thinking: "先拆解问题",
+    });
+  });
+
+  it("titles, lists, renames and deletes sessions", async () => {
+    const t = await setup();
+    t.faux.setResponses([fauxAssistantMessage("一"), fauxAssistantMessage("二")]);
+    const older = await t.createSession();
+    const newer = await t.createSession();
+    const run = (await t.startRun(older, { input: "  帮我写一首\n关于秋天的诗" })).json() as Run;
+    await t.finishedRun(run.id);
+
+    const listed = (await t.app.inject({ url: "/sessions" })).json() as { sessions: Session[] };
+    expect(listed.sessions.map((session) => session.id)).toEqual([older, newer]);
+    expect(listed.sessions[0]).toMatchObject({ title: "帮我写一首" });
+    expect(listed.sessions[1]).toMatchObject({ title: null });
+    expect(Date.parse(listed.sessions[0]!.updatedAt)).toBeGreaterThanOrEqual(
+      Date.parse(listed.sessions[0]!.createdAt),
+    );
+
+    const renamed = await t.app.inject({
+      method: "PATCH",
+      url: `/sessions/${older}`,
+      payload: { title: "秋天的诗" },
+    });
+    expect(renamed.json()).toMatchObject({ id: older, title: "秋天的诗" });
+    const second = (await t.startRun(older, { input: "再来一首" })).json() as Run;
+    await t.finishedRun(second.id);
+    expect(((await t.app.inject({ url: `/sessions/${older}` })).json() as Session).title).toBe(
+      "秋天的诗",
+    );
+
+    expect((await t.app.inject({ method: "DELETE", url: `/sessions/${older}` })).statusCode).toBe(
+      204,
+    );
+    expect((await t.app.inject({ url: `/sessions/${older}` })).statusCode).toBe(404);
+    expect((await t.app.inject({ url: `/runs/${run.id}` })).statusCode).toBe(404);
+    expect((await t.app.inject({ method: "DELETE", url: `/sessions/${older}` })).statusCode).toBe(
+      404,
+    );
+  });
+
+  it("refuses to delete a session while it is running", async () => {
+    const t = await setup({ tokensPerSecond: 5 });
+    t.faux.setResponses([fauxAssistantMessage(LONG_TEXT)]);
+    const sessionId = await t.createSession();
+    const run = (await t.startRun(sessionId, { input: "long" })).json() as Run;
+    const response = await t.app.inject({ method: "DELETE", url: `/sessions/${sessionId}` });
+    expect(response.statusCode).toBe(409);
+    t.runs.cancel(run.id);
+    await t.finishedRun(run.id);
+  });
+});
+
 describe("api surface", () => {
   it("publishes an OpenAPI document generated from the route schemas", async () => {
     const t = await setup();
@@ -403,6 +529,23 @@ describe("api surface", () => {
     expect(Object.keys(doc.paths)).toEqual(
       expect.arrayContaining(["/sessions", "/sessions/{sessionId}/runs", "/runs/{runId}/events"]),
     );
+  });
+
+  it("lists the tools discovered from MCP servers", async () => {
+    const t = await setup({ mcp: true });
+    const app = await buildApp({
+      store: t.store,
+      runs: t.runs,
+      gateway: () => {
+        throw new Error("unused");
+      },
+      tools: t.mcp.tools,
+    });
+    const response = await app.inject({ url: "/tools" });
+    expect(response.json()).toMatchObject({
+      tools: [{ name: "mcp__echo__echo", server: "echo" }],
+    });
+    await app.close();
   });
 
   it("lists enabled models", async () => {

@@ -13,15 +13,17 @@ import type {
   RunEvent,
   RunEventData,
   RunEventType,
+  SkillId,
 } from "@cocraft/protocol";
 import { RunServiceUnavailableError } from "./errors.ts";
 import type { ModelGateway } from "./model-gateway.ts";
 import { isConversationMessage, textOf, toolCallsOf } from "./projection.ts";
+import { configuredSkillPrompt } from "./skills.ts";
 import type { HarnessStore, RunCompletion } from "./store.ts";
 
 export interface RunManagerOptions {
   store: HarnessStore;
-  gateway: ModelGateway;
+  gateway: () => ModelGateway;
   tools: AgentTool[];
   systemPrompt: string;
   onError?: (error: unknown, context: { runId: string }) => void;
@@ -70,7 +72,8 @@ export class RunManager {
   }
 
   private async admit(input: CreateRunBody & { sessionId: string }): Promise<Run> {
-    const { key, model, options } = this.options.gateway.resolve(input.model, input.options);
+    const gateway = this.options.gateway();
+    const { key, model, options } = gateway.resolve(input.model, input.options);
     const previous = this.pendingCompletions.get(input.sessionId);
     if (previous && !(await this.persistCompletion(input.sessionId, previous))) {
       throw new RunServiceUnavailableError(
@@ -81,13 +84,13 @@ export class RunManager {
     const run = await this.options.store.createRun({ sessionId: input.sessionId, model: key });
     const agent = new Agent({
       initialState: {
-        systemPrompt: this.options.systemPrompt,
+        systemPrompt: configuredSkillPrompt(this.options.systemPrompt, input.skillId),
         model,
         tools: this.options.tools,
         thinkingLevel: options.thinkingLevel,
       },
       streamFn: (model, context, streamOptions) =>
-        this.options.gateway.streamFn(model, context, {
+        gateway.streamFn(model, context, {
           ...streamOptions,
           maxTokens: options.maxTokens,
         }),
@@ -100,7 +103,7 @@ export class RunManager {
       settling: false,
     };
     this.active.set(run.id, active);
-    active.done = this.execute(run, active, input.input, options).finally(() => {
+    active.done = this.execute(run, active, input.input, options, input.skillId).finally(() => {
       this.active.delete(run.id);
       this.listeners.delete(run.id);
     });
@@ -164,6 +167,7 @@ export class RunManager {
     active: ActiveRun,
     input: string,
     options: ModelRunOptions,
+    skillId: SkillId | undefined,
   ): Promise<void> {
     const { store } = this.options;
     let lastSeq = 0;
@@ -189,12 +193,17 @@ export class RunManager {
         ...(Object.keys(options).length > 0 ? { options } : {}),
       });
       const history = await store.listMessages(run.sessionId);
-      active.agent.state.messages = history.map((stored) => stored.message);
+      // Pi seeds the system prompt in the first message; retain it when restoring chat history.
+      active.agent.state.messages = [
+        ...active.agent.state.messages,
+        ...history.map((stored) => stored.message),
+      ];
+      const historySize = active.agent.state.messages.length;
       active.agent.subscribe((event) => {
         // Parallel tool completions share this queue before allocating a sequence number.
         agentEvents = agentEvents.then(async () => {
           if (event.type === "tool_execution_end" && event.isError) toolFailed = true;
-          await this.handleAgentEvent(run, event, emit);
+          await this.handleAgentEvent(run, event, emit, skillId);
         });
         return agentEvents;
       });
@@ -206,7 +215,7 @@ export class RunManager {
         // Pi can surface a listener rejection as an assistant error. Check the original queue.
         await agentEvents;
         outcome = classifyOutcome(
-          active.agent.state.messages.slice(history.length),
+          active.agent.state.messages.slice(historySize),
           active.stop,
           toolFailed,
         );
@@ -248,11 +257,20 @@ export class RunManager {
     run: Run,
     event: AgentEvent,
     emit: <T extends RunEventType>(type: T, data: RunEventData<T>) => Promise<void>,
+    skillId: SkillId | undefined,
   ): Promise<void> {
     switch (event.type) {
+      case "turn_start":
+        await emit("step.started", {});
+        return;
+      case "turn_end":
+        await emit("step.completed", {});
+        return;
       case "message_update":
         if (event.assistantMessageEvent.type === "text_delta") {
           await emit("message.delta", { text: event.assistantMessageEvent.delta });
+        } else if (event.assistantMessageEvent.type === "thinking_delta") {
+          await emit("thinking.delta", { text: event.assistantMessageEvent.delta });
         }
         return;
       case "message_end": {
@@ -261,7 +279,7 @@ export class RunManager {
         await this.options.store.appendMessage({
           sessionId: run.sessionId,
           runId: run.id,
-          message,
+          message: message.role === "user" && skillId ? { ...message, skillId } : message,
         });
         if (message.role === "assistant") {
           await emit("message.completed", {
@@ -285,12 +303,18 @@ export class RunManager {
           arguments: event.args,
         });
         return;
+      case "tool_execution_update": {
+        const text = textOf(event.partialResult?.content);
+        if (text) await emit("tool.updated", { toolCallId: event.toolCallId, text });
+        return;
+      }
       case "tool_execution_end":
         await emit("tool.completed", {
           toolCallId: event.toolCallId,
           toolName: event.toolName,
           text: textOf(event.result?.content),
           isError: event.isError,
+          ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
         });
         return;
       default:

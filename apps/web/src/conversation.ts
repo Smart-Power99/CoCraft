@@ -1,0 +1,277 @@
+import type { RunEvent, SessionMessage, SkillId } from "@cocraft/protocol";
+
+export interface ToolStep {
+  id: string;
+  name: string;
+  args: unknown;
+  result?: string;
+  isError?: boolean;
+  durationMs?: number;
+  done: boolean;
+}
+
+export type Block = { kind: "text"; text: string } | { kind: "tool"; tool: ToolStep };
+export type ReplyState = "waiting" | "streaming" | "succeeded" | "failed" | "cancelled" | "lost";
+
+export interface UserTurn {
+  kind: "user";
+  id: string;
+  runId?: string;
+  skillId?: SkillId;
+  text: string;
+}
+
+export interface AgentStep {
+  blocks: Block[];
+  thinking: string;
+  thinkingStartedAt?: number;
+  thinkingMs?: number;
+  textOpen: boolean;
+  done: boolean;
+}
+
+export interface AssistantTurn {
+  kind: "assistant";
+  id: string;
+  runId: string;
+  steps: AgentStep[];
+  state: ReplyState;
+  error?: string;
+  lastSeq: number;
+  stopping?: boolean;
+}
+
+export type Turn = UserTurn | AssistantTurn;
+
+const newStep = (): AgentStep => ({ blocks: [], thinking: "", textOpen: false, done: false });
+
+export function emptyReply(runId: string): AssistantTurn {
+  return {
+    kind: "assistant",
+    id: "reply-" + runId,
+    runId,
+    steps: [],
+    state: "waiting",
+    lastSeq: 0,
+  };
+}
+
+export function isLive(turn: AssistantTurn): boolean {
+  return turn.state === "waiting" || turn.state === "streaming";
+}
+
+export function replyText(turn: AssistantTurn): string {
+  return turn.steps
+    .flatMap((step) => step.blocks)
+    .flatMap((block) => (block.kind === "text" ? [block.text.trim()] : []))
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+function updateTool(step: AgentStep, id: string, patch: Partial<ToolStep>): AgentStep {
+  return {
+    ...step,
+    blocks: step.blocks.map((block) =>
+      block.kind === "tool" && block.tool.id === id
+        ? { kind: "tool", tool: { ...block.tool, ...patch } }
+        : block,
+    ),
+  };
+}
+
+/** Fold Pi's ordered events. Older streams without step markers use the same blocks. */
+export function applyEvent(turn: AssistantTurn, event: RunEvent): AssistantTurn {
+  if (event.seq <= turn.lastSeq) return turn;
+  const next = { ...turn, lastSeq: event.seq };
+  if (event.type === "run.started") return next;
+  if (event.type === "step.started") return { ...next, steps: [...turn.steps, newStep()] };
+
+  const current = turn.steps.at(-1);
+  if (!current && event.type === "run.completed") {
+    return {
+      ...next,
+      stopping: false,
+      state: finalState(event.data.status),
+      error: event.data.error
+        ? errorMessage(event.data.error.code, event.data.error.message)
+        : undefined,
+    };
+  }
+  const step = { ...(current ?? newStep()) };
+  const at = Date.parse(event.createdAt);
+  const endThinking = () => {
+    if (step.thinkingStartedAt !== undefined && step.thinkingMs === undefined) {
+      step.thinkingMs = Math.max(0, at - step.thinkingStartedAt);
+    }
+  };
+
+  switch (event.type) {
+    case "thinking.delta":
+      next.state = "streaming";
+      step.thinking += event.data.text;
+      step.thinkingStartedAt ??= at;
+      break;
+    case "message.delta": {
+      next.state = "streaming";
+      endThinking();
+      const last = step.blocks.at(-1);
+      step.blocks =
+        step.textOpen && last?.kind === "text"
+          ? [...step.blocks.slice(0, -1), { kind: "text", text: last.text + event.data.text }]
+          : [...step.blocks, { kind: "text", text: event.data.text }];
+      step.textOpen = true;
+      break;
+    }
+    case "message.completed":
+      endThinking();
+      step.textOpen = false;
+      break;
+    case "tool.started":
+      next.state = "streaming";
+      endThinking();
+      step.textOpen = false;
+      step.blocks = [
+        ...step.blocks,
+        {
+          kind: "tool",
+          tool: {
+            id: event.data.toolCallId,
+            name: event.data.toolName,
+            args: event.data.arguments,
+            done: false,
+          },
+        },
+      ];
+      break;
+    case "tool.updated":
+      step.blocks = updateTool(step, event.data.toolCallId, { result: event.data.text }).blocks;
+      break;
+    case "tool.completed":
+      step.blocks = updateTool(step, event.data.toolCallId, {
+        result: event.data.text,
+        isError: event.data.isError,
+        durationMs: event.data.durationMs,
+        done: true,
+      }).blocks;
+      break;
+    case "step.completed":
+      endThinking();
+      step.textOpen = false;
+      step.done = true;
+      break;
+    case "run.completed":
+      endThinking();
+      step.textOpen = false;
+      step.done = true;
+      next.stopping = false;
+      next.state = finalState(event.data.status);
+      next.error = event.data.error
+        ? errorMessage(event.data.error.code, event.data.error.message)
+        : undefined;
+      break;
+  }
+  return { ...next, steps: [...turn.steps.slice(0, -1), step] };
+}
+
+function finalState(status: "running" | "succeeded" | "failed" | "cancelled"): ReplyState {
+  return status === "running" ? "streaming" : status;
+}
+
+function errorMessage(code: string, message: string): string {
+  switch (code) {
+    case "model_error":
+      return `模型请求失败：${message}`;
+    case "tool_error":
+      return "工具调用失败，回复可能不完整。";
+    case "interrupted":
+      return "服务在生成过程中重启，这次回复被中断。";
+    default:
+      return "生成过程中出现内部错误。";
+  }
+}
+
+/** Each stored assistant message begins one Pi model step. Tool results attach by ID. */
+export function turnsFromMessages(messages: SessionMessage[]): Turn[] {
+  const turns: Turn[] = [];
+  const replies = new Map<string, AssistantTurn>();
+  for (const message of messages) {
+    if (message.role === "user") {
+      turns.push({
+        kind: "user",
+        id: message.id,
+        runId: message.runId,
+        text: message.text,
+        skillId: message.skillId,
+      });
+      continue;
+    }
+    let reply = replies.get(message.runId);
+    if (!reply) {
+      reply = { ...emptyReply(message.runId), state: "succeeded" };
+      replies.set(message.runId, reply);
+      turns.push(reply);
+    }
+    if (message.role === "assistant") {
+      const step = { ...newStep(), done: true, thinking: message.thinking };
+      if (message.text) step.blocks.push({ kind: "text", text: message.text });
+      for (const call of message.toolCalls) {
+        step.blocks.push({
+          kind: "tool",
+          tool: { id: call.id, name: call.name, args: call.arguments, done: false },
+        });
+      }
+      reply.steps.push(step);
+      if (message.stopReason === "error") {
+        reply.state = "failed";
+        reply.error = "模型请求失败。";
+      } else if (message.stopReason === "aborted") {
+        reply.state = "cancelled";
+      }
+    } else {
+      reply.steps = reply.steps.map((step) =>
+        updateTool(step, message.toolCallId, {
+          result: message.text,
+          isError: message.isError,
+          done: true,
+        }),
+      );
+    }
+  }
+  return turns;
+}
+
+export function replyStatus(turn: AssistantTurn) {
+  if (turn.stopping) return "正在停止";
+  const step = turn.steps.at(-1);
+  if (!step) return "正在连接模型";
+  if (step.blocks.some((block) => block.kind === "tool" && !block.tool.done)) return "正在调用工具";
+  if (step.textOpen) return "正在生成回答";
+  if (step.thinking && step.thinkingMs === undefined && !step.done) return "正在思考";
+  return "等待模型响应";
+}
+
+/* ---------- Attachments (text files inlined into the prompt) ---------- */
+
+export interface Attachment {
+  name: string;
+  content: string;
+}
+
+const ATTACHMENT = /\n*<attachment name="([^"]*)">\n([\s\S]*?)\n<\/attachment>/g;
+
+export function composeInput(text: string, attachments: Attachment[]): string {
+  const files = attachments.map(
+    (file) =>
+      `<attachment name="${file.name.replaceAll('"', "'")}">\n${file.content}\n</attachment>`,
+  );
+  return [text.trim(), ...files].filter(Boolean).join("\n\n");
+}
+
+export function splitInput(input: string): { text: string; files: Attachment[] } {
+  const files: Attachment[] = [];
+  const text = input.replace(ATTACHMENT, (_match, name: string, content: string) => {
+    files.push({ name, content });
+    return "";
+  });
+  return { text: text.trim(), files };
+}

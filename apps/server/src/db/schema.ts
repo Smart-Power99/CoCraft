@@ -1,5 +1,5 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { RunError, RunEvent } from "@cocraft/protocol";
+import type { ModelApi, ManagedModel, RunError, RunEvent } from "@cocraft/protocol";
 import { sql } from "drizzle-orm";
 import {
   bigint,
@@ -77,3 +77,11 @@ export const runEvents = pgTable(
   },
   (table) => [primaryKey({ columns: [table.runId, table.seq] })],
 );
+
+export const modelConnections = pgTable("model_connections", {
+  id: text("id").primaryKey(),
+  api: text("api").$type<ModelApi>().notNull(),
+  baseUrl: text("base_url").notNull(),
+  model: jsonb("model").$type<ManagedModel | ManagedModel[]>().notNull(),
+  sealedKey: text("sealed_key"),
+});

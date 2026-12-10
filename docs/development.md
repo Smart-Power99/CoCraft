@@ -71,6 +71,22 @@ DATABASE_URL=postgres://... pnpm --filter @cocraft/server start
 | `GET /health`                   | 健康检查                                                  |
 | `GET /openapi.json`             | 由路由 schema 生成的 OpenAPI 文档                          |
 
+## 浏览器工作台
+
+先运行 `pnpm --filter @cocraft/web build`，再启动服务。工作台地址为 `/workbench/`。Docker Compose 构建会自动打包工作台。前端独立开发用 `pnpm --filter @cocraft/web dev`，默认代理至本机 API 的 3000 端口，可通过 `COCRAFT_API_ORIGIN` 指定其他地址。
+
+对话调试使用已有的会话、Run、SSE 和取消接口。会话 ID 保存在页面 URL 中。Pi Agent 的每轮开始和结束、模型可见思考、工具进度及结果通过 SSE 展示，刷新后从会话轨迹恢复步骤。
+
+浏览器中的模型设置使用 `COCRAFT_MODEL_SECRET` 加密保存 API Key。该值为 32 字节的 base64url 字符串，可用 `node -p 'require("node:crypto").randomBytes(32).toString("base64url")'` 生成。测试站的模型设置无需管理员令牌。
+
+设置页按连接填写协议、Base URL 和 API Key，支持获取目录、手填模型 ID、流式探测、设置默认值和保存。浏览器配置的模型在保存后即时加入调试下拉列表。已保存的密钥用服务端密钥加密写入 PostgreSQL，设置 API 只返回密钥是否存在。保留原密钥的编辑必须使用同一协议和 Base URL。保留应用的加密密钥以便升级或还原 PostgreSQL 数据。
+
+自定义模型的「最大输出 Token」按供应商的输出上限填写。「默认输出 Token」留空时，每次运行使用 4096 或更低的模型输出上限。联通测试使用相同的默认输出设置。
+
+同一 API 连接可添加多个对话或生图模型，协议、Base URL 和密钥由组内模型共用。暂停是按模型生效。模型目录在原 ID 输入框内筛选，对话和生图模型分别进入对应的选择器。生图支持 OpenAI 兼容同步接口及 ModelScope 异步任务，生成图像在独立窗口预览和保存。
+
+输入框和技能设置可选择写代码、总结文档、头脑风暴或翻译润色。技能仅作用于下一条消息，历史中保留所选技能以便重试。
+
 ## 检查
 
 ```bash
