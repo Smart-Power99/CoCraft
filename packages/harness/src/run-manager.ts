@@ -6,6 +6,8 @@ import {
 } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type {
+  CreateRunBody,
+  ModelRunOptions,
   Run,
   RunError,
   RunEvent,
@@ -51,17 +53,26 @@ export class RunManager {
   }
 
   /** Create a run and start executing it in the background. */
-  async startRun(input: { sessionId: string; input: string; model?: string }): Promise<Run> {
-    const { key, model } = this.options.gateway.resolve(input.model);
+  async startRun(input: CreateRunBody & { sessionId: string }): Promise<Run> {
+    const { key, model, options } = this.options.gateway.resolve(input.model, input.options);
     const run = await this.options.store.createRun({ sessionId: input.sessionId, model: key });
     const agent = new Agent({
-      initialState: { systemPrompt: this.options.systemPrompt, model, tools: this.options.tools },
-      streamFn: this.options.gateway.streamFn,
+      initialState: {
+        systemPrompt: this.options.systemPrompt,
+        model,
+        tools: this.options.tools,
+        thinkingLevel: options.thinkingLevel,
+      },
+      streamFn: (model, context, streamOptions) =>
+        this.options.gateway.streamFn(model, context, {
+          ...streamOptions,
+          maxTokens: options.maxTokens,
+        }),
       sessionId: run.sessionId,
     });
     const active: ActiveRun = { agent, stop: null, done: Promise.resolve() };
     this.active.set(run.id, active);
-    active.done = this.execute(run, active, input.input).finally(() => {
+    active.done = this.execute(run, active, input.input, options).finally(() => {
       this.active.delete(run.id);
       this.listeners.delete(run.id);
     });
@@ -114,9 +125,16 @@ export class RunManager {
     await Promise.allSettled([...this.active.values()].map((active) => active.done));
   }
 
-  private async execute(run: Run, active: ActiveRun, input: string): Promise<void> {
+  private async execute(
+    run: Run,
+    active: ActiveRun,
+    input: string,
+    options: ModelRunOptions,
+  ): Promise<void> {
     const { store } = this.options;
     let lastSeq = 0;
+    let agentEvents = Promise.resolve();
+    let toolFailed = false;
     const emit = async <T extends RunEventType>(type: T, data: RunEventData<T>) => {
       const event = {
         runId: run.id,
@@ -132,28 +150,40 @@ export class RunManager {
 
     let outcome: Outcome;
     try {
-      await emit("run.started", { model: run.model });
+      await emit("run.started", {
+        model: run.model,
+        ...(Object.keys(options).length > 0 ? { options } : {}),
+      });
       const history = await store.listMessages(run.sessionId);
       active.agent.state.messages = history.map((stored) => stored.message);
-      active.agent.subscribe(async (event) => {
-        await this.handleAgentEvent(run, event, emit);
+      active.agent.subscribe((event) => {
+        // Parallel tool completions share this queue before allocating a sequence number.
+        agentEvents = agentEvents.then(async () => {
+          if (event.type === "tool_execution_end" && event.isError) toolFailed = true;
+          await this.handleAgentEvent(run, event, emit);
+        });
+        return agentEvents;
       });
       if (active.stop) {
         // Stopped before the loop started: abort() had nothing to abort yet.
         outcome = stoppedOutcome(active.stop);
       } else {
         await active.agent.prompt(input);
-        outcome = classifyOutcome(active.agent.state.messages, active.stop);
+        // Pi can surface a listener rejection as an assistant error. Check the original queue.
+        await agentEvents;
+        outcome = classifyOutcome(
+          active.agent.state.messages.slice(history.length),
+          active.stop,
+          toolFailed,
+        );
       }
     } catch (error) {
+      await Promise.allSettled([agentEvents]);
       this.options.onError?.(error, { runId: run.id });
-      outcome =
-        active.stop === "cancel"
-          ? { status: "cancelled", error: null }
-          : {
-              status: "failed",
-              error: { code: "internal_error", message: "Run failed unexpectedly" },
-            };
+      outcome = {
+        status: "failed",
+        error: { code: "internal_error", message: "Run failed unexpectedly" },
+      };
     }
 
     const final: RunEvent = {
@@ -240,7 +270,11 @@ function stoppedOutcome(stop: StopRequest): Outcome {
     : { status: "cancelled", error: null };
 }
 
-function classifyOutcome(messages: readonly AgentMessage[], stop: StopRequest | null): Outcome {
+function classifyOutcome(
+  messages: readonly AgentMessage[],
+  stop: StopRequest | null,
+  toolFailed: boolean,
+): Outcome {
   const last = [...messages].reverse().find((m): m is AssistantMessage => m.role === "assistant");
   if (!last) {
     return {
@@ -254,6 +288,9 @@ function classifyOutcome(messages: readonly AgentMessage[], stop: StopRequest | 
       status: "failed",
       error: { code: "model_error", message: last.errorMessage ?? "Model request failed" },
     };
+  }
+  if (toolFailed) {
+    return { status: "failed", error: { code: "tool_error", message: "A tool call failed" } };
   }
   return { status: "succeeded", error: null };
 }

@@ -137,7 +137,7 @@ flowchart TD
 - `pi-agent-core` 只提供执行循环、工具执行、事件和扩展钩子，包括 `transformContext`、`beforeToolCall` / `afterToolCall` 和 steering / follow-up。上下文压缩、技能加载、会话持久化和模型注册都在 `pi-coding-agent` 中。本项目不引入 coding-agent，这些能力需要自研，可按 MIT 许可参考其实现。
 - 模型和工具循环只由 `pi-agent-core` 负责。Harness 负责 Run 生命周期、持久化、权限和事件投影，不在外层再套一个多步循环。
 - 工具参数 schema 使用 TypeBox 1.x。Pi 直接接受 TypeBox 1.x 的 schema，因此 API 校验与工具定义共用同一套协议。
-- MCP 客户端选用 `pi-mcp` 而非官方 SDK：CoCraft 只需要客户端能力，官方 SDK 会额外引入 express、hono、zod 等 17 个依赖；`pi-mcp` 只有 2 个依赖，直接产出 pi-ai 的内容格式，并提供工具命名、输入 schema 规范化和输出截断。
+- MCP 客户端沿用 `pi-mcp`：它直接产出 pi-ai 的内容格式，并提供工具命名、输入 schema 规范化和输出截断。官方 TypeScript SDK v2 已拆出 [`@modelcontextprotocol/client`](https://github.com/modelcontextprotocol/typescript-sdk#packages)，可在需要更广的远程协议兼容时比较。
 
 核心开源项目：
 

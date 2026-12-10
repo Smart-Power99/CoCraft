@@ -27,7 +27,7 @@ services:
     volumes:
       - ./cocraft.config.json:/app/cocraft.config.json:ro
     ports:
-      - "127.0.0.1:3000:3000"
+      - "${COCRAFT_BIND_HOST:-127.0.0.1}:${COCRAFT_PORT:-3000}:3000"
     healthcheck:
       test:
         [

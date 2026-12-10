@@ -1,21 +1,32 @@
+import type { DiscoveredModel, ModelApi, ModelRunOptions, ThinkingLevel } from "@cocraft/protocol";
 import {
   createModels,
   createProvider,
   envApiKeyAuth,
+  getSupportedThinkingLevels,
+  normalizeContext,
   type Api,
   type Model,
   type Models,
   type Provider,
 } from "@earendil-works/pi-ai";
+import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
-import { ConfigError, UnknownModelError } from "./errors.ts";
+import {
+  ConfigError,
+  InvalidModelOptionsError,
+  ProviderError,
+  UnknownModelError,
+  UnknownProviderError,
+} from "./errors.ts";
+import { discoverProviderModels, normalizeProviderUrl } from "./model-discovery.ts";
 
-/** An OpenAI-compatible endpoint (LiteLLM, vLLM, an intranet gateway, ...). */
 export interface CustomProviderConfig {
   id: string;
-  api: "openai-completions";
+  api: ModelApi;
   baseUrl: string;
   /** Environment variable holding the API key. Omit for keyless endpoints. */
   apiKeyEnv?: string;
@@ -25,7 +36,10 @@ export interface CustomProviderConfig {
     contextWindow: number;
     maxTokens: number;
     reasoning?: boolean;
+    adaptiveThinking?: boolean;
+    thinkingLevelMap?: Partial<Record<ThinkingLevel, string | null>>;
     input?: ("text" | "image")[];
+    defaults?: ModelRunOptions;
   }[];
 }
 
@@ -36,34 +50,85 @@ export interface ModelGatewayConfig {
   providers?: CustomProviderConfig[];
 }
 
-export interface ResolvedModel {
-  key: string;
+interface EnabledModel {
   model: Model<Api>;
+  defaults: ModelRunOptions;
 }
 
-/**
- * Thin layer over pi-ai: which models are enabled and how a run names them.
- * Provider wire protocols and credential resolution stay in pi-ai.
- */
+export interface ResolvedModel extends EnabledModel {
+  key: string;
+  options: ModelRunOptions;
+}
+
+/** CoCraft owns model selection and defaults. Pi owns the wire protocols. */
 export class ModelGateway {
   readonly streamFn: StreamFn;
   readonly defaultModel: string;
-  private readonly enabled: ReadonlyMap<string, Model<Api>>;
+  private readonly enabled: ReadonlyMap<string, EnabledModel>;
+  private readonly providers: ReadonlyMap<string, CustomProviderConfig>;
 
-  constructor(enabled: ReadonlyMap<string, Model<Api>>, defaultModel: string, models: Models) {
+  constructor(
+    enabled: ReadonlyMap<string, EnabledModel>,
+    defaultModel: string,
+    models: Models,
+    providers: ReadonlyMap<string, CustomProviderConfig>,
+  ) {
     this.enabled = enabled;
     this.defaultModel = defaultModel;
     this.streamFn = models.streamSimple.bind(models);
+    this.providers = providers;
   }
 
-  resolve(key: string = this.defaultModel): ResolvedModel {
-    const model = this.enabled.get(key);
-    if (!model) throw new UnknownModelError(key);
-    return { key, model };
+  resolve(key: string = this.defaultModel, overrides?: ModelRunOptions): ResolvedModel {
+    const enabled = this.enabled.get(key);
+    if (!enabled) throw new UnknownModelError(key);
+    const options = { ...enabled.defaults, ...overrides };
+    validateOptions(enabled.model, options);
+    return { key, ...enabled, options };
   }
 
   list(): string[] {
     return [...this.enabled.keys()];
+  }
+
+  listProfiles() {
+    return [...this.enabled].map(([key, { model, defaults }]) => ({
+      key,
+      name: model.name,
+      api: model.api,
+      maxTokens: model.maxTokens,
+      thinkingLevels: getSupportedThinkingLevels(model),
+      defaults,
+    }));
+  }
+
+  discover(providerId: string): Promise<DiscoveredModel[]> {
+    const provider = this.providers.get(providerId);
+    if (!provider) throw new UnknownProviderError(providerId);
+    return discoverProviderModels(provider);
+  }
+
+  async test(key: string): Promise<void> {
+    const { model, options } = this.resolve(key);
+    const timeout = AbortSignal.timeout(15_000);
+    const stream = await this.streamFn(
+      model,
+      normalizeContext({
+        messages: [{ role: "user", content: "Reply with OK.", timestamp: Date.now() }],
+      }),
+      {
+        signal: timeout,
+        maxTokens: Math.min(options.maxTokens ?? model.maxTokens, 256),
+        reasoning: options.thinkingLevel === "off" ? undefined : options.thinkingLevel,
+      },
+    );
+    const response = await stream.result();
+    if (response.stopReason === "error" || response.stopReason === "aborted") {
+      throw new ProviderError("Model test failed. Check the connection and model settings.");
+    }
+    if (!response.content.some((part) => part.type === "text" && part.text.trim().length > 0)) {
+      throw new ProviderError("Model test returned no text.");
+    }
   }
 }
 
@@ -72,46 +137,110 @@ export function createModelGateway(
   options: { extraProviders?: Provider[] } = {},
 ): ModelGateway {
   const models = createModels();
+  const providers = new Map<string, CustomProviderConfig>();
   for (const provider of builtinProviders()) models.setProvider(provider);
-  for (const provider of config.providers ?? []) models.setProvider(customProvider(provider));
+  for (const entry of config.providers ?? []) {
+    if (providers.has(entry.id)) throw new ConfigError(`Duplicate provider "${entry.id}"`);
+    const provider = { ...entry, baseUrl: normalizeProviderUrl(entry.api, entry.baseUrl) };
+    providers.set(entry.id, provider);
+    models.setProvider(customProvider(provider, models));
+  }
   for (const provider of options.extraProviders ?? []) models.setProvider(provider);
 
-  const enabled = new Map<string, Model<Api>>();
+  const enabled = new Map<string, EnabledModel>();
   for (const key of config.models) {
     const slash = key.indexOf("/");
     if (slash <= 0 || slash === key.length - 1) {
       throw new ConfigError(`Model "${key}" must be written as provider/modelId`);
     }
-    const model = models.getModel(key.slice(0, slash), key.slice(slash + 1));
+    const providerId = key.slice(0, slash);
+    const modelId = key.slice(slash + 1);
+    const model = models.getModel(providerId, modelId);
     if (!model) throw new ConfigError(`Model "${key}" is not known to any configured provider`);
-    enabled.set(key, model);
+    const defaults =
+      providers.get(providerId)?.models.find((entry) => entry.id === modelId)?.defaults ?? {};
+    try {
+      validateOptions(model, defaults);
+    } catch (error) {
+      throw new ConfigError(`Invalid defaults for model "${key}": ${(error as Error).message}`);
+    }
+    enabled.set(key, { model, defaults });
   }
   if (!enabled.has(config.defaultModel)) {
     throw new ConfigError(`defaultModel "${config.defaultModel}" must be listed in models`);
   }
-  return new ModelGateway(enabled, config.defaultModel, models);
+  return new ModelGateway(enabled, config.defaultModel, models, providers);
 }
 
-function customProvider(config: CustomProviderConfig): Provider {
+function validateOptions(model: Model<Api>, options: ModelRunOptions): void {
+  if (
+    options.thinkingLevel !== undefined &&
+    !getSupportedThinkingLevels(model).includes(options.thinkingLevel)
+  ) {
+    throw new InvalidModelOptionsError(
+      `Thinking level "${options.thinkingLevel}" is unsupported for this model`,
+    );
+  }
+  if (
+    options.maxTokens !== undefined &&
+    (!Number.isInteger(options.maxTokens) ||
+      options.maxTokens < 1 ||
+      options.maxTokens > model.maxTokens)
+  ) {
+    throw new InvalidModelOptionsError(`maxTokens must be between 1 and ${model.maxTokens}`);
+  }
+}
+
+function customProvider(config: CustomProviderConfig, models: Models): Provider {
   const auth = config.apiKeyEnv
     ? envApiKeyAuth(`${config.id} API key`, [config.apiKeyEnv])
-    : { name: config.id, resolve: async () => ({ auth: {} }) };
-  return createProvider<"openai-completions">({
+    : {
+        name: config.id,
+        // The SDKs require a key at construction. Null headers suppress it on keyless requests.
+        resolve: async () => ({
+          auth: { apiKey: "keyless", headers: { authorization: null, "x-api-key": null } },
+        }),
+      };
+  const api = {
+    "openai-completions": openAICompletionsApi(),
+    "openai-responses": openAIResponsesApi(),
+    "anthropic-messages": anthropicMessagesApi(),
+  };
+  return createProvider<ModelApi>({
     id: config.id,
     baseUrl: config.baseUrl,
     auth: { apiKey: auth },
-    models: config.models.map((model) => ({
-      id: model.id,
-      name: model.name ?? model.id,
-      api: "openai-completions",
-      provider: config.id,
-      baseUrl: config.baseUrl,
-      reasoning: model.reasoning ?? false,
-      input: model.input ?? ["text"],
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      contextWindow: model.contextWindow,
-      maxTokens: model.maxTokens,
-    })),
-    api: openAICompletionsApi(),
+    models: config.models.map((model) => {
+      const knownAnthropicModel =
+        config.api === "anthropic-messages" ? models.getModel("anthropic", model.id) : undefined;
+      const compat = knownAnthropicModel?.compat;
+      const adaptiveThinking =
+        model.adaptiveThinking ??
+        (compat && "forceAdaptiveThinking" in compat ? compat.forceAdaptiveThinking : undefined);
+      if (model.adaptiveThinking !== undefined && config.api !== "anthropic-messages") {
+        throw new ConfigError("adaptiveThinking is only supported by Anthropic Messages");
+      }
+      return {
+        id: model.id,
+        name: model.name ?? model.id,
+        api: config.api,
+        provider: config.id,
+        baseUrl: config.baseUrl,
+        reasoning:
+          model.reasoning ??
+          (adaptiveThinking === true ||
+            model.thinkingLevelMap !== undefined ||
+            knownAnthropicModel?.reasoning === true),
+        thinkingLevelMap: model.thinkingLevelMap ?? knownAnthropicModel?.thinkingLevelMap,
+        ...(adaptiveThinking === undefined
+          ? {}
+          : { compat: { forceAdaptiveThinking: adaptiveThinking } }),
+        input: model.input ?? ["text"],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: model.contextWindow,
+        maxTokens: model.maxTokens,
+      };
+    }),
+    api,
   });
 }

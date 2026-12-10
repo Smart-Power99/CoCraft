@@ -12,6 +12,7 @@ export const TERMINAL_RUN_STATUSES: readonly RunStatus[] = ["succeeded", "failed
 
 export const RunErrorCode = Type.Union([
   Type.Literal("model_error"),
+  Type.Literal("tool_error"),
   Type.Literal("interrupted"),
   Type.Literal("internal_error"),
 ]);
@@ -29,6 +30,41 @@ export const Session = Type.Object({
   createdAt: Type.String(),
 });
 export type Session = Static<typeof Session>;
+
+export const ThinkingLevel = Type.Union([
+  Type.Literal("off"),
+  Type.Literal("minimal"),
+  Type.Literal("low"),
+  Type.Literal("medium"),
+  Type.Literal("high"),
+  Type.Literal("xhigh"),
+  Type.Literal("max"),
+]);
+export type ThinkingLevel = Static<typeof ThinkingLevel>;
+
+export const ModelRunOptions = Type.Object(
+  {
+    thinkingLevel: Type.Optional(ThinkingLevel),
+    maxTokens: Type.Optional(Type.Integer({ minimum: 1 })),
+  },
+  { additionalProperties: false },
+);
+export type ModelRunOptions = Static<typeof ModelRunOptions>;
+
+export const ModelApi = Type.Union([
+  Type.Literal("openai-completions"),
+  Type.Literal("openai-responses"),
+  Type.Literal("anthropic-messages"),
+]);
+export type ModelApi = Static<typeof ModelApi>;
+
+export const DiscoveredModel = Type.Object({
+  id: Type.String(),
+  name: Type.Optional(Type.String()),
+  contextWindow: Type.Optional(Type.Integer({ minimum: 1 })),
+  maxTokens: Type.Optional(Type.Integer({ minimum: 1 })),
+});
+export type DiscoveredModel = Static<typeof DiscoveredModel>;
 
 export const Run = Type.Object({
   id: Type.String(),
@@ -101,7 +137,10 @@ const event = <T extends string, D extends Type.TSchema>(type: T, data: D) =>
  * so clients resume a stream from the last `seq` they saw. `run.completed` is always last.
  */
 export const RunEvent = Type.Union([
-  event("run.started", Type.Object({ model: Type.String() })),
+  event(
+    "run.started",
+    Type.Object({ model: Type.String(), options: Type.Optional(ModelRunOptions) }),
+  ),
   event("message.delta", Type.Object({ text: Type.String() })),
   event(
     "message.completed",
@@ -149,6 +188,7 @@ export type CreateSessionBody = Static<typeof CreateSessionBody>;
 export const CreateRunBody = Type.Object({
   input: Type.String({ minLength: 1 }),
   model: Type.Optional(Type.String({ minLength: 1 })),
+  options: Type.Optional(ModelRunOptions),
 });
 export type CreateRunBody = Static<typeof CreateRunBody>;
 

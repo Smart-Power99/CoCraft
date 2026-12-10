@@ -1,6 +1,6 @@
 import type { Run, SessionMessage } from "@cocraft/protocol";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { expectContiguous, parseSse, setup } from "./helpers.ts";
 
 const LONG_TEXT = Array.from({ length: 200 }, (_, i) => `word${i}`).join(" ");
@@ -46,6 +46,72 @@ describe("run lifecycle", () => {
     expect(list[2]).toMatchObject({ role: "toolResult", toolName, text: "echo: hi" });
     expect(list[3]).toMatchObject({ role: "assistant", text: "The tool said: echo: hi" });
     expect(t.errors).toEqual([]);
+  });
+
+  it("persists both parallel tool completions with unique sequence numbers", async () => {
+    const t = await setup({ mcp: true });
+    const toolName = t.mcp.tools[0]!.name;
+    t.faux.setResponses([
+      fauxAssistantMessage(
+        [fauxToolCall(toolName, { text: "first" }), fauxToolCall(toolName, { text: "second" })],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("both done"),
+    ]);
+    const sessionId = await t.createSession();
+    const run = (await t.startRun(sessionId, { input: "run both" })).json() as Run;
+    expect((await t.finishedRun(run.id)).status).toBe("succeeded");
+    const events = await t.store.listEvents(run.id, 0);
+    expect(expectContiguous(events)).toBe(true);
+    expect(
+      events
+        .filter((event) => event.type === "tool.completed")
+        .map((event) => event.data.text)
+        .sort(),
+    ).toEqual(["echo: first", "echo: second"]);
+    expect(events.at(-1)).toMatchObject({ type: "run.completed" });
+  });
+
+  it("marks an MCP tool error as a failed run even when the model replies", async () => {
+    const t = await setup({ mcp: true });
+    t.faux.setResponses([
+      fauxAssistantMessage(fauxToolCall(t.mcp.tools[0]!.name, { text: "fail" }), {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage("the tool failed"),
+    ]);
+    const sessionId = await t.createSession();
+    const run = (await t.startRun(sessionId, { input: "try a tool" })).json() as Run;
+    expect(await t.finishedRun(run.id)).toMatchObject({
+      status: "failed",
+      error: { code: "tool_error" },
+    });
+    const events = await t.store.listEvents(run.id, 0);
+    expect(events.find((event) => event.type === "tool.completed")?.data).toMatchObject({
+      isError: true,
+    });
+    expect(events.at(-1)).toMatchObject({ type: "run.completed", data: { status: "failed" } });
+  });
+
+  it("does not report a database write rejection as a provider failure", async () => {
+    const t = await setup();
+    const appendEvent = t.store.appendEvent.bind(t.store);
+    vi.spyOn(t.store, "appendEvent").mockImplementation(async (event) => {
+      if (event.type === "message.completed") throw new Error("private database detail");
+      await appendEvent(event);
+    });
+    t.faux.setResponses([fauxAssistantMessage("hello")]);
+    const sessionId = await t.createSession();
+    const run = (await t.startRun(sessionId, { input: "hi" })).json() as Run;
+    expect(await t.finishedRun(run.id)).toMatchObject({
+      status: "failed",
+      error: { code: "internal_error", message: "Run failed unexpectedly" },
+    });
+    const events = await t.store.listEvents(run.id, 0);
+    expect(expectContiguous(events)).toBe(true);
+    expect(events.at(-1)).toMatchObject({ type: "run.completed", data: { status: "failed" } });
+    expect(JSON.stringify(events)).not.toContain("private database detail");
+    expect(t.errors).toHaveLength(1);
   });
 
   it("continues a session with its history and switches models by name only", async () => {
@@ -250,6 +316,10 @@ describe("api surface", () => {
   it("lists enabled models", async () => {
     const t = await setup();
     const response = await t.app.inject({ method: "GET", url: "/models" });
-    expect(response.json()).toEqual({ default: "faux/alpha", models: ["faux/alpha", "faux/beta"] });
+    expect(response.json()).toMatchObject({
+      default: "faux/alpha",
+      models: ["faux/alpha", "faux/beta"],
+      profiles: [{ key: "faux/alpha", thinkingLevels: ["off"] }, { key: "faux/beta" }],
+    });
   });
 });

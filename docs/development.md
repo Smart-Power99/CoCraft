@@ -21,15 +21,28 @@ export DEEPSEEK_API_KEY=...                          # 供应商密钥只通过�
 DATABASE_URL=postgres://... pnpm --filter @cocraft/server start
 ```
 
-服务启动时自动执行数据库迁移，并把上次进程遗留的运行中 Run 标记为 `interrupted`。也可以用 `docker compose up --build` 同时启动 PostgreSQL 和服务，端口只绑定在本机 `127.0.0.1:3000`。
+服务启动时自动执行数据库迁移，并把上次进程遗留的运行中 Run 标记为 `interrupted`。也可以用 `docker compose up --build` 同时启动 PostgreSQL 和服务，默认绑定 `127.0.0.1:3000`。内网测试可在 `.env` 中设置 `COCRAFT_BIND_HOST` 和 `COCRAFT_PORT`。当前服务只支持单实例，API 仅供受信网络使用。
 
 环境变量：`DATABASE_URL`（必填）、`HOST`（默认 `127.0.0.1`）、`PORT`（默认 `3000`）、`COCRAFT_CONFIG`（默认 `cocraft.config.json`）、`LOG_LEVEL`（默认 `info`）。
 
 ## 配置文件
 
 - `models`：启用的模型，写作 `provider/modelId`，只有列出的模型能被 Run 使用；`defaultModel` 必须在其中。
-- `providers`：OpenAI 兼容端点（如内网 LiteLLM），字段为 `id`、`api: "openai-completions"`、`baseUrl`、`apiKeyEnv` 和 `models`。
+- `providers`：自定义模型连接，每项配置 `id`、`api`、`baseUrl`、`apiKeyEnv` 和 `models`。`apiKeyEnv` 填环境变量名，Key 只放在服务进程环境。免 Key 网关可省略该字段。
 - `mcpServers`：与其他 MCP 客户端相同的格式，支持 stdio（`command`）和 Streamable HTTP（`url`）。`env` 和 `headers` 中的 `${VAR}` 从环境变量读取，缺失时启动失败。
+
+### 接入自定义模型
+
+| API | `api` | 官方 Base URL |
+| --- | --- | --- |
+| OpenAI Chat Completions | `openai-completions` | `https://api.openai.com/v1` |
+| OpenAI Responses | `openai-responses` | `https://api.openai.com/v1` |
+| Anthropic Messages | `anthropic-messages` | `https://api.anthropic.com` |
+
+1. 在现有配置中添加连接。可先设置连接内的 `models: []`，重启后调用 `GET /providers/:providerId/models` 获取目录。兼容网关可以保留自己的 Base URL 路径前缀。网关未提供目录时，从供应商文档获取模型 ID 并手动填写。
+2. 在该连接的 `models` 中配置 `id`、`contextWindow` 和 `maxTokens`，再把 `连接 ID/模型 ID` 加入顶层 `models`。已有模型可用 `reasoning` 声明思考能力，或用 `thinkingLevelMap` 映射兼容网关的具体档位（`null` 表示不支持）。Anthropic 自定义模型需要时可用 `adaptiveThinking` 指定是否采用自适应思考。
+3. 模型配置可用 `defaults: { "thinkingLevel": "low", "maxTokens": 4096 }` 设置默认值。客户端可在创建 Run 的 `options` 中覆盖这两项，服务按模型校验并在 `run.started` 中记录采用的设置。Anthropic 旧版预算思考由 Pi 额外计算思考 token，需结合模型上限理解 `maxTokens`。
+4. 用 `POST /models/test` 和 `{"model":"连接 ID/模型 ID"}` 发送短流式探测。该操作会实际调用所选模型。目录探测只访问连接中配置的地址。
 
 ## API
 
@@ -37,11 +50,14 @@ DATABASE_URL=postgres://... pnpm --filter @cocraft/server start
 | ------------------------------- | ---------------------------------------------------------- |
 | `POST /sessions`                | 创建会话                                                   |
 | `GET /sessions/:id/messages`    | 会话消息（不含模型思考内容）                               |
-| `POST /sessions/:id/runs`       | 发起一次 Run，body 为 `{ input, model? }`；同一会话同时只能有一个运行中的 Run |
+| `POST /sessions/:id/runs`       | 发起一次 Run，body 为 `{ input, model?, options? }`；同一会话同时只能有一个运行中的 Run |
 | `GET /runs/:id`                 | Run 状态                                                   |
 | `GET /runs/:id/events`          | SSE 事件流；用 `?after=` 或 `Last-Event-ID` 从指定序号续读 |
 | `POST /runs/:id/cancel`         | 取消运行中的 Run                                           |
-| `GET /models`、`GET /health`    | 已启用模型、健康检查                                       |
+| `GET /models`                   | 已启用模型和每个模型的能力、默认参数                           |
+| `GET /providers/:providerId/models` | 获取自定义连接的供应商模型目录                            |
+| `POST /models/test`             | 对已启用模型发起短流式探测                                  |
+| `GET /health`                   | 健康检查                                                  |
 | `GET /openapi.json`             | 由路由 schema 生成的 OpenAPI 文档                          |
 
 ## 检查

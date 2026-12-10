@@ -1,6 +1,12 @@
 import { fileURLToPath } from "node:url";
-import { connectMcpServers, createModelGateway, RunManager, type McpTools } from "@cocraft/harness";
-import type { Run, RunEvent } from "@cocraft/protocol";
+import {
+  connectMcpServers,
+  createModelGateway,
+  RunManager,
+  type McpTools,
+  type ModelGatewayConfig,
+} from "@cocraft/harness";
+import type { CreateRunBody, Run, RunEvent } from "@cocraft/protocol";
 import { PGlite } from "@electric-sql/pglite";
 import { fauxProvider } from "@earendil-works/pi-ai";
 import { drizzle } from "drizzle-orm/pglite";
@@ -20,7 +26,9 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-export async function setup(options: { tokensPerSecond?: number; mcp?: boolean } = {}) {
+export async function setup(
+  options: { tokensPerSecond?: number; mcp?: boolean; models?: ModelGatewayConfig } = {},
+) {
   const client = new PGlite();
   const db = drizzle(client, { schema });
   await migrate(db, { migrationsFolder });
@@ -31,7 +39,7 @@ export async function setup(options: { tokensPerSecond?: number; mcp?: boolean }
     ...(options.tokensPerSecond ? { tokensPerSecond: options.tokensPerSecond } : {}),
   });
   const gateway = createModelGateway(
-    { models: ["faux/alpha", "faux/beta"], defaultModel: "faux/alpha" },
+    options.models ?? { models: ["faux/alpha", "faux/beta"], defaultModel: "faux/alpha" },
     { extraProviders: [faux.provider] },
   );
   const mcp: McpTools = options.mcp
@@ -60,7 +68,7 @@ export async function setup(options: { tokensPerSecond?: number; mcp?: boolean }
     const response = await app.inject({ method: "POST", url: "/sessions", payload: {} });
     return (response.json() as { id: string }).id;
   };
-  const startRun = async (sessionId: string, payload: { input: string; model?: string }) =>
+  const startRun = async (sessionId: string, payload: CreateRunBody) =>
     app.inject({ method: "POST", url: `/sessions/${sessionId}/runs`, payload });
   const finishedRun = async (runId: string) => {
     await runs.waitForRun(runId);
