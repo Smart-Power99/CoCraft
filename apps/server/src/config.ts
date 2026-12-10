@@ -1,14 +1,15 @@
 import { readFile } from "node:fs/promises";
 import { ConfigError } from "@cocraft/harness";
+import { ModelApi, ModelRunOptions, ThinkingLevel } from "@cocraft/protocol";
 import Type, { type Static } from "typebox";
 import Value from "typebox/value";
 
 const CustomProvider = Type.Object(
   {
     id: Type.String({ pattern: "^[a-z0-9][a-z0-9-]*$" }),
-    api: Type.Literal("openai-completions"),
+    api: ModelApi,
     baseUrl: Type.String({ minLength: 1 }),
-    apiKeyEnv: Type.Optional(Type.String({ minLength: 1 })),
+    apiKeyEnv: Type.Optional(Type.String({ pattern: "^[A-Za-z_][A-Za-z0-9_]*$" })),
     models: Type.Array(
       Type.Object(
         {
@@ -17,13 +18,19 @@ const CustomProvider = Type.Object(
           contextWindow: Type.Integer({ minimum: 1 }),
           maxTokens: Type.Integer({ minimum: 1 }),
           reasoning: Type.Optional(Type.Boolean()),
+          adaptiveThinking: Type.Optional(Type.Boolean()),
+          thinkingLevelMap: Type.Optional(
+            Type.Partial(
+              Type.Record(ThinkingLevel, Type.Union([Type.String({ minLength: 1 }), Type.Null()])),
+            ),
+          ),
+          defaults: Type.Optional(ModelRunOptions),
           input: Type.Optional(
             Type.Array(Type.Union([Type.Literal("text"), Type.Literal("image")])),
           ),
         },
         { additionalProperties: false },
       ),
-      { minItems: 1 },
     ),
   },
   { additionalProperties: false },

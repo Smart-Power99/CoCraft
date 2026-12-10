@@ -44,3 +44,27 @@ export class RunNotActiveError extends HarnessError {
     super("run_not_active", `Run ${runId} is not running`);
   }
 }
+
+export class InvalidModelOptionsError extends HarnessError {
+  constructor(message: string) {
+    super("invalid_model_options", message);
+  }
+}
+
+export class UnknownProviderError extends HarnessError {
+  constructor(id: string) {
+    super("unknown_provider", `Provider "${id}" is not configured`);
+  }
+}
+
+export class ProviderError extends HarnessError {
+  constructor(message: string) {
+    super("provider_error", message);
+  }
+}
+
+export class RunServiceUnavailableError extends HarnessError {
+  constructor(message: string) {
+    super("run_service_unavailable", message);
+  }
+}

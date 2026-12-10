@@ -25,6 +25,7 @@ const handlers = {
   }),
   "tools/call": (params) => ({
     content: [{ type: "text", text: `echo: ${params.arguments.text}` }],
+    isError: params.arguments.text === "fail",
   }),
 };
 

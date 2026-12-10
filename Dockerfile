@@ -10,6 +10,7 @@ RUN pnpm install --frozen-lockfile --prod --filter @cocraft/server...
 
 COPY packages packages
 COPY apps/server apps/server
+RUN chmod -R a+rX packages apps
 
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000
 EXPOSE 3000

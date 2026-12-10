@@ -13,7 +13,8 @@ const env = readEnv(process.env);
 const logger = pino({ level: env.logLevel });
 const config = await loadConfig(env.configPath);
 
-const pool = new pg.Pool({ connectionString: env.databaseUrl });
+const pool = new pg.Pool({ connectionString: env.databaseUrl, connectionTimeoutMillis: 5_000 });
+pool.on("error", (error) => logger.error({ err: error }, "idle PostgreSQL connection lost"));
 const db = drizzle(pool, { schema });
 await migrate(db, { migrationsFolder: fileURLToPath(new URL("../drizzle", import.meta.url)) });
 
@@ -22,6 +23,7 @@ const gateway = createModelGateway(config);
 const mcp = await connectMcpServers(config.mcpServers ?? {}, {
   env: process.env,
   onStderr: (server, chunk) => logger.debug({ server }, chunk.trimEnd()),
+  onDisconnect: (server, reason) => logger.warn({ server, reason }, "remote MCP connection lost"),
 });
 const runs = new RunManager({
   store,

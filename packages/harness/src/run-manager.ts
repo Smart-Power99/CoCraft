@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import {
   Agent,
   type AgentEvent,
@@ -6,16 +7,17 @@ import {
 } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type {
+  CreateRunBody,
+  ModelRunOptions,
   Run,
-  RunError,
   RunEvent,
   RunEventData,
   RunEventType,
-  RunStatus,
 } from "@cocraft/protocol";
+import { RunServiceUnavailableError } from "./errors.ts";
 import type { ModelGateway } from "./model-gateway.ts";
 import { isConversationMessage, textOf, toolCallsOf } from "./projection.ts";
-import type { HarnessStore } from "./store.ts";
+import type { HarnessStore, RunCompletion } from "./store.ts";
 
 export interface RunManagerOptions {
   store: HarnessStore;
@@ -28,12 +30,13 @@ export interface RunManagerOptions {
 export type RunEventListener = (event: RunEvent) => void;
 
 type StopRequest = "cancel" | "shutdown";
-type Outcome = { status: Exclude<RunStatus, "running">; error: RunError | null };
+type Outcome = Omit<RunCompletion, "runId">;
 
 interface ActiveRun {
   agent: Agent;
   stop: StopRequest | null;
   done: Promise<void>;
+  settling: boolean;
 }
 
 /**
@@ -43,6 +46,9 @@ interface ActiveRun {
 export class RunManager {
   private readonly active = new Map<string, ActiveRun>();
   private readonly listeners = new Map<string, Set<RunEventListener>>();
+  private readonly admissions = new Set<Promise<Run>>();
+  private readonly pendingCompletions = new Map<string, RunCompletion>();
+  private closing?: Promise<void>;
 
   private readonly options: RunManagerOptions;
 
@@ -51,17 +57,50 @@ export class RunManager {
   }
 
   /** Create a run and start executing it in the background. */
-  async startRun(input: { sessionId: string; input: string; model?: string }): Promise<Run> {
-    const { key, model } = this.options.gateway.resolve(input.model);
+  async startRun(input: CreateRunBody & { sessionId: string }): Promise<Run> {
+    if (this.closing) throw new RunServiceUnavailableError("Server is shutting down");
+
+    const admission = this.admit(input);
+    this.admissions.add(admission);
+    try {
+      return await admission;
+    } finally {
+      this.admissions.delete(admission);
+    }
+  }
+
+  private async admit(input: CreateRunBody & { sessionId: string }): Promise<Run> {
+    const { key, model, options } = this.options.gateway.resolve(input.model, input.options);
+    const previous = this.pendingCompletions.get(input.sessionId);
+    if (previous && !(await this.persistCompletion(input.sessionId, previous))) {
+      throw new RunServiceUnavailableError(
+        "The previous run is waiting for its final state to be saved",
+      );
+    }
+
     const run = await this.options.store.createRun({ sessionId: input.sessionId, model: key });
     const agent = new Agent({
-      initialState: { systemPrompt: this.options.systemPrompt, model, tools: this.options.tools },
-      streamFn: this.options.gateway.streamFn,
+      initialState: {
+        systemPrompt: this.options.systemPrompt,
+        model,
+        tools: this.options.tools,
+        thinkingLevel: options.thinkingLevel,
+      },
+      streamFn: (model, context, streamOptions) =>
+        this.options.gateway.streamFn(model, context, {
+          ...streamOptions,
+          maxTokens: options.maxTokens,
+        }),
       sessionId: run.sessionId,
     });
-    const active: ActiveRun = { agent, stop: null, done: Promise.resolve() };
+    const active: ActiveRun = {
+      agent,
+      stop: this.closing ? "shutdown" : null,
+      done: Promise.resolve(),
+      settling: false,
+    };
     this.active.set(run.id, active);
-    active.done = this.execute(run, active, input.input).finally(() => {
+    active.done = this.execute(run, active, input.input, options).finally(() => {
       this.active.delete(run.id);
       this.listeners.delete(run.id);
     });
@@ -71,7 +110,7 @@ export class RunManager {
   /** Request cancellation. Returns false when the run is not executing in this process. */
   cancel(runId: string): boolean {
     const active = this.active.get(runId);
-    if (!active) return false;
+    if (!active || active.settling) return false;
     active.stop ??= "cancel";
     active.agent.abort();
     return true;
@@ -95,7 +134,7 @@ export class RunManager {
     };
   }
 
-  /** Resolves once the run has reached a terminal state (or immediately if not active). */
+  /** Wait for local execution and its immediate terminal-write attempts. */
   async waitForRun(runId: string): Promise<void> {
     await this.active.get(runId)?.done;
   }
@@ -105,18 +144,31 @@ export class RunManager {
     return this.options.store.failInterruptedRuns();
   }
 
-  /** Abort every active run; they end as failed/interrupted. */
-  async shutdown(): Promise<void> {
+  /** Stop admission, abort running work, and wait for requests already creating a run. */
+  shutdown(): Promise<void> {
+    return (this.closing ??= this.stopRuns());
+  }
+
+  private async stopRuns(): Promise<void> {
     for (const active of this.active.values()) {
+      if (active.settling) continue;
       active.stop ??= "shutdown";
       active.agent.abort();
     }
+    await Promise.allSettled(this.admissions);
     await Promise.allSettled([...this.active.values()].map((active) => active.done));
   }
 
-  private async execute(run: Run, active: ActiveRun, input: string): Promise<void> {
+  private async execute(
+    run: Run,
+    active: ActiveRun,
+    input: string,
+    options: ModelRunOptions,
+  ): Promise<void> {
     const { store } = this.options;
     let lastSeq = 0;
+    let agentEvents = Promise.resolve();
+    let toolFailed = false;
     const emit = async <T extends RunEventType>(type: T, data: RunEventData<T>) => {
       const event = {
         runId: run.id,
@@ -132,43 +184,63 @@ export class RunManager {
 
     let outcome: Outcome;
     try {
-      await emit("run.started", { model: run.model });
+      await emit("run.started", {
+        model: run.model,
+        ...(Object.keys(options).length > 0 ? { options } : {}),
+      });
       const history = await store.listMessages(run.sessionId);
       active.agent.state.messages = history.map((stored) => stored.message);
-      active.agent.subscribe(async (event) => {
-        await this.handleAgentEvent(run, event, emit);
+      active.agent.subscribe((event) => {
+        // Parallel tool completions share this queue before allocating a sequence number.
+        agentEvents = agentEvents.then(async () => {
+          if (event.type === "tool_execution_end" && event.isError) toolFailed = true;
+          await this.handleAgentEvent(run, event, emit);
+        });
+        return agentEvents;
       });
       if (active.stop) {
         // Stopped before the loop started: abort() had nothing to abort yet.
         outcome = stoppedOutcome(active.stop);
       } else {
         await active.agent.prompt(input);
-        outcome = classifyOutcome(active.agent.state.messages, active.stop);
+        // Pi can surface a listener rejection as an assistant error. Check the original queue.
+        await agentEvents;
+        outcome = classifyOutcome(
+          active.agent.state.messages.slice(history.length),
+          active.stop,
+          toolFailed,
+        );
       }
     } catch (error) {
+      await Promise.allSettled([agentEvents]);
       this.options.onError?.(error, { runId: run.id });
-      outcome =
-        active.stop === "cancel"
-          ? { status: "cancelled", error: null }
-          : {
-              status: "failed",
-              error: { code: "internal_error", message: "Run failed unexpectedly" },
-            };
+      outcome = {
+        status: "failed",
+        error: { code: "internal_error", message: "Run failed unexpectedly" },
+      };
     }
 
-    const final: RunEvent = {
-      runId: run.id,
-      seq: lastSeq + 1,
-      type: "run.completed",
-      data: { status: outcome.status, error: outcome.error },
-      createdAt: new Date().toISOString(),
-    };
+    active.settling = true;
+    const completion = { runId: run.id, ...outcome };
+    this.pendingCompletions.set(run.sessionId, completion);
+    for (const waitMs of [0, 25, 100]) {
+      if (waitMs) await delay(waitMs);
+      if (await this.persistCompletion(run.sessionId, completion)) break;
+    }
+  }
+
+  private async persistCompletion(sessionId: string, completion: RunCompletion): Promise<boolean> {
+    if (this.pendingCompletions.get(sessionId) !== completion) return true;
     try {
-      await store.completeRun({ runId: run.id, ...outcome, event: final });
-      this.publish(final);
+      const event = await this.options.store.completeRun(completion);
+      if (this.pendingCompletions.get(sessionId) === completion) {
+        this.pendingCompletions.delete(sessionId);
+        this.publish(event);
+      }
+      return true;
     } catch (error) {
-      // The run stays "running" in storage; startup recovery marks it interrupted.
-      this.options.onError?.(error, { runId: run.id });
+      this.options.onError?.(error, { runId: completion.runId });
+      return false;
     }
   }
 
@@ -227,7 +299,15 @@ export class RunManager {
   }
 
   private publish(event: RunEvent): void {
-    for (const listener of this.listeners.get(event.runId) ?? []) listener(event);
+    const listeners = this.listeners.get(event.runId);
+    for (const listener of listeners ?? []) {
+      try {
+        listener(event);
+      } catch (error) {
+        listeners?.delete(listener);
+        this.options.onError?.(error, { runId: event.runId });
+      }
+    }
   }
 }
 
@@ -240,7 +320,12 @@ function stoppedOutcome(stop: StopRequest): Outcome {
     : { status: "cancelled", error: null };
 }
 
-function classifyOutcome(messages: readonly AgentMessage[], stop: StopRequest | null): Outcome {
+function classifyOutcome(
+  messages: readonly AgentMessage[],
+  stop: StopRequest | null,
+  toolFailed: boolean,
+): Outcome {
+  if (stop) return stoppedOutcome(stop);
   const last = [...messages].reverse().find((m): m is AssistantMessage => m.role === "assistant");
   if (!last) {
     return {
@@ -248,12 +333,15 @@ function classifyOutcome(messages: readonly AgentMessage[], stop: StopRequest | 
       error: { code: "internal_error", message: "Model produced no response" },
     };
   }
-  if (last.stopReason === "aborted") return stoppedOutcome(stop ?? "cancel");
+  if (last.stopReason === "aborted") return stoppedOutcome("cancel");
   if (last.stopReason === "error") {
     return {
       status: "failed",
       error: { code: "model_error", message: last.errorMessage ?? "Model request failed" },
     };
+  }
+  if (toolFailed) {
+    return { status: "failed", error: { code: "tool_error", message: "A tool call failed" } };
   }
   return { status: "succeeded", error: null };
 }

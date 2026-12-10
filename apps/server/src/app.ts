@@ -13,6 +13,9 @@ import {
   ApiError,
   CreateRunBody,
   CreateSessionBody,
+  DiscoveredModel,
+  ModelRunOptions,
+  ThinkingLevel,
   Run,
   Session,
   SessionMessage,
@@ -35,8 +38,12 @@ const HTTP_STATUS: Record<string, number> = {
   session_not_found: 404,
   run_not_found: 404,
   unknown_model: 400,
+  unknown_provider: 404,
+  invalid_model_options: 400,
+  provider_error: 502,
   session_busy: 409,
   run_not_active: 409,
+  run_service_unavailable: 503,
 };
 
 const Id = Type.String({ format: "uuid" });
@@ -81,11 +88,62 @@ export async function buildApp(deps: AppDeps) {
     {
       schema: {
         response: {
-          200: Type.Object({ default: Type.String(), models: Type.Array(Type.String()) }),
+          200: Type.Object({
+            default: Type.String(),
+            models: Type.Array(Type.String()),
+            profiles: Type.Array(
+              Type.Object({
+                key: Type.String(),
+                name: Type.String(),
+                api: Type.String(),
+                maxTokens: Type.Integer(),
+                thinkingLevels: Type.Array(ThinkingLevel),
+                defaults: ModelRunOptions,
+              }),
+            ),
+          }),
         },
       },
     },
-    async () => ({ default: deps.gateway.defaultModel, models: deps.gateway.list() }),
+    async () => ({
+      default: deps.gateway.defaultModel,
+      models: deps.gateway.list(),
+      profiles: deps.gateway.listProfiles(),
+    }),
+  );
+
+  app.get(
+    "/providers/:providerId/models",
+    {
+      schema: {
+        params: Type.Object({ providerId: Type.String({ pattern: "^[a-z0-9][a-z0-9-]*$" }) }),
+        response: {
+          200: Type.Object({ models: Type.Array(DiscoveredModel) }),
+          ...errors,
+          502: ApiError,
+        },
+      },
+    },
+    async (request) => ({
+      models: await deps.gateway.discover(request.params.providerId),
+    }),
+  );
+
+  app.post(
+    "/models/test",
+    {
+      schema: {
+        body: Type.Object(
+          { model: Type.String({ minLength: 1 }) },
+          { additionalProperties: false },
+        ),
+        response: { 200: Type.Object({ status: Type.Literal("ok") }), ...errors, 502: ApiError },
+      },
+    },
+    async (request) => {
+      await deps.gateway.test(request.body.model);
+      return { status: "ok" as const };
+    },
   );
 
   app.post(
@@ -129,7 +187,7 @@ export async function buildApp(deps: AppDeps) {
       schema: {
         params: Type.Object({ sessionId: Id }),
         body: CreateRunBody,
-        response: { 202: Run, ...errors },
+        response: { 202: Run, ...errors, 503: ApiError },
       },
     },
     async (request, reply) => {
@@ -206,6 +264,11 @@ export async function buildApp(deps: AppDeps) {
       };
       const write = (event: RunEvent) => {
         if (ended || event.seq <= last) return;
+        if (event.seq !== last + 1) {
+          // Reconnect from the last seen ID to replay a write whose acknowledgement was lost.
+          end();
+          return;
+        }
         raw.write(`id: ${event.seq}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
         last = event.seq;
         if (event.type === "run.completed") end();
@@ -215,7 +278,7 @@ export async function buildApp(deps: AppDeps) {
         if (replaying) pending.push(event);
         else write(event);
       });
-      raw.on("close", end);
+      raw.on("close", () => end());
 
       try {
         for (const event of await deps.store.listEvents(runId, last)) write(event);
@@ -225,6 +288,12 @@ export async function buildApp(deps: AppDeps) {
           // Finished while we were replaying: read what was committed after our first read.
           for (const event of await deps.store.listEvents(runId, last)) write(event);
           end();
+        } else if (!ended) {
+          // A permanently failed terminal write must not leave an idle SSE connection.
+          void deps.runs.waitForRun(runId).then(
+            () => end(),
+            () => end(),
+          );
         }
       } catch (error) {
         request.log.error({ err: error, runId }, "event stream failed");

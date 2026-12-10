@@ -2,11 +2,13 @@ import {
   SessionBusyError,
   SessionNotFoundError,
   type HarnessStore,
+  type RunCompletedEvent,
+  type RunCompletion,
   type StoredMessage,
 } from "@cocraft/harness";
-import type { Run, RunError, RunEvent, RunStatus, Session } from "@cocraft/protocol";
+import type { Run, RunEvent, Session } from "@cocraft/protocol";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import { and, asc, eq, gt, max } from "drizzle-orm";
+import { and, asc, desc, eq, gt } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import * as schema from "./schema.ts";
 import { runEvents, runs, sessionMessages, sessions } from "./schema.ts";
@@ -86,32 +88,22 @@ export class PostgresStore implements HarnessStore {
       .from(runEvents)
       .where(and(eq(runEvents.runId, runId), gt(runEvents.seq, afterSeq)))
       .orderBy(asc(runEvents.seq));
-    return rows.map(
-      (row) =>
-        ({
-          runId: row.runId,
-          seq: row.seq,
-          type: row.type,
-          data: row.data,
-          createdAt: row.createdAt.toISOString(),
-        }) as RunEvent,
-    );
+    return rows.map(projectEvent);
   }
 
-  async completeRun(input: {
-    runId: string;
-    status: Exclude<RunStatus, "running">;
-    error: RunError | null;
-    event: RunEvent;
-  }): Promise<void> {
-    await this.db.transaction(async (tx) => {
-      const updated = await tx
-        .update(runs)
-        .set({ status: input.status, error: input.error, finishedAt: new Date() })
-        .where(and(eq(runs.id, input.runId), eq(runs.status, "running")))
-        .returning({ id: runs.id });
-      if (updated.length === 0) throw new Error(`Run ${input.runId} is not running`);
-      await tx.insert(runEvents).values(toEventRow(input.event));
+  async completeRun(input: RunCompletion): Promise<RunCompletedEvent> {
+    return this.db.transaction(async (tx) => {
+      const [run] = await tx
+        .select({ status: runs.status })
+        .from(runs)
+        .where(eq(runs.id, input.runId))
+        .for("update");
+      if (!run) throw new Error(`Run ${input.runId} does not exist`);
+      const last = await lastEvent(tx, input.runId);
+      if (run.status === "running") return writeCompletion(tx, input, last?.seq ?? 0);
+      if (last?.type !== "run.completed")
+        throw new Error(`Run ${input.runId} is missing its terminal event`);
+      return projectEvent(last) as RunCompletedEvent;
     });
   }
 
@@ -122,26 +114,57 @@ export class PostgresStore implements HarnessStore {
         .from(runs)
         .where(eq(runs.status, "running"))
         .for("update");
-      const error: RunError = { code: "interrupted", message: "Server stopped during the run" };
       for (const { id } of running) {
-        const [last] = await tx
-          .select({ seq: max(runEvents.seq) })
-          .from(runEvents)
-          .where(eq(runEvents.runId, id));
-        await tx
-          .update(runs)
-          .set({ status: "failed", error, finishedAt: new Date() })
-          .where(eq(runs.id, id));
-        await tx.insert(runEvents).values({
-          runId: id,
-          seq: (last?.seq ?? 0) + 1,
-          type: "run.completed",
-          data: { status: "failed", error },
-        });
+        const last = await lastEvent(tx, id);
+        await writeCompletion(
+          tx,
+          {
+            runId: id,
+            status: "failed",
+            error: { code: "interrupted", message: "Server stopped during the run" },
+          },
+          last?.seq ?? 0,
+        );
       }
       return running.map((row) => row.id);
     });
   }
+}
+
+async function lastEvent(db: Database, runId: string) {
+  const [last] = await db
+    .select()
+    .from(runEvents)
+    .where(eq(runEvents.runId, runId))
+    .orderBy(desc(runEvents.seq))
+    .limit(1);
+  return last;
+}
+
+/** Caller holds the run row lock. Derive the sequence from durable events, including unacknowledged writes. */
+async function writeCompletion(
+  db: Database,
+  input: RunCompletion,
+  lastSeq: number,
+): Promise<RunCompletedEvent> {
+  const finishedAt = new Date();
+  const event: RunCompletedEvent = {
+    runId: input.runId,
+    seq: lastSeq + 1,
+    type: "run.completed",
+    data: { status: input.status, error: input.error },
+    createdAt: finishedAt.toISOString(),
+  };
+  await db
+    .update(runs)
+    .set({ status: input.status, error: input.error, finishedAt })
+    .where(eq(runs.id, input.runId));
+  await db.insert(runEvents).values(toEventRow(event));
+  return event;
+}
+
+function projectEvent(row: typeof runEvents.$inferSelect): RunEvent {
+  return { ...row, createdAt: row.createdAt.toISOString() } as RunEvent;
 }
 
 function toSession(row: typeof sessions.$inferSelect): Session {
