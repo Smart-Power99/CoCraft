@@ -8,6 +8,14 @@ export interface StoredMessage {
   createdAt: Date;
 }
 
+export interface RunCompletion {
+  runId: string;
+  status: Exclude<RunStatus, "running">;
+  error: RunError | null;
+}
+
+export type RunCompletedEvent = Extract<RunEvent, { type: "run.completed" }>;
+
 /**
  * Persistence port of the Harness. Implementations must make each method atomic and
  * raise SessionNotFoundError / SessionBusyError from createRun.
@@ -20,13 +28,8 @@ export interface HarnessStore {
   appendMessage(input: { sessionId: string; runId: string; message: AgentMessage }): Promise<void>;
   appendEvent(event: RunEvent): Promise<void>;
   listEvents(runId: string, afterSeq: number): Promise<RunEvent[]>;
-  /** Set the terminal status and append the final `run.completed` event in one transaction. */
-  completeRun(input: {
-    runId: string;
-    status: Exclude<RunStatus, "running">;
-    error: RunError | null;
-    event: RunEvent;
-  }): Promise<void>;
+  /** Commit the terminal state and its next event atomically, or return the already committed event. */
+  completeRun(input: RunCompletion): Promise<RunCompletedEvent>;
   /**
    * Fail every run still marked running, each with a final `run.completed` event.
    * Only valid while no process is executing runs (single-instance startup).

@@ -27,7 +27,11 @@ afterEach(async () => {
 });
 
 export async function setup(
-  options: { tokensPerSecond?: number; mcp?: boolean; models?: ModelGatewayConfig } = {},
+  options: {
+    tokensPerSecond?: number;
+    mcp?: boolean | Record<string, unknown>;
+    models?: ModelGatewayConfig;
+  } = {},
 ) {
   const client = new PGlite();
   const db = drizzle(client, { schema });
@@ -44,7 +48,9 @@ export async function setup(
   );
   const mcp: McpTools = options.mcp
     ? await connectMcpServers(
-        { echo: { command: process.execPath, args: [echoServerPath] } },
+        options.mcp === true
+          ? { echo: { command: process.execPath, args: [echoServerPath] } }
+          : options.mcp,
         { env: process.env },
       )
     : { tools: [], close: async () => {} };

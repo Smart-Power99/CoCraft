@@ -114,6 +114,98 @@ describe("run lifecycle", () => {
     expect(t.errors).toHaveLength(1);
   });
 
+  it("completes once when PostgreSQL commits but acknowledgement is lost", async () => {
+    const t = await setup();
+    const complete = t.store.completeRun.bind(t.store);
+    const finish = vi.spyOn(t.store, "completeRun").mockImplementationOnce(async (input) => {
+      await complete(input);
+      throw new Error("connection lost after COMMIT");
+    });
+    t.faux.setResponses([fauxAssistantMessage("done")]);
+    const session = await t.createSession();
+    const run = (await t.startRun(session, { input: "hello" })).json() as Run;
+    const replay = await t.app.inject({ url: `/runs/${run.id}/events` });
+    expect(await t.finishedRun(run.id)).toMatchObject({ status: "succeeded" });
+    expect(finish).toHaveBeenCalledTimes(2);
+    const events = parseSse(replay.body);
+    expect(expectContiguous(events)).toBe(true);
+    expect(events.filter((event) => event.type === "run.completed")).toHaveLength(1);
+    expect(events.at(-1)?.type).toBe("run.completed");
+  });
+
+  it("allocates the terminal sequence after an event that committed without acknowledgement", async () => {
+    const t = await setup();
+    const append = t.store.appendEvent.bind(t.store);
+    vi.spyOn(t.store, "appendEvent").mockImplementation(async (event) => {
+      await append(event);
+      if (event.seq === 2) throw new Error("connection lost after event insert");
+    });
+    t.faux.setResponses([fauxAssistantMessage("done")]);
+    const run = (await t.startRun(await t.createSession(), { input: "hello" })).json() as Run;
+    expect(await t.finishedRun(run.id)).toMatchObject({
+      status: "failed",
+      error: { code: "internal_error" },
+    });
+    const replay = await t.app.inject({ url: `/runs/${run.id}/events?after=1` });
+    const events = parseSse(replay.body);
+    expect(events.map((event) => event.seq)).toEqual([2, 3]);
+    expect(events.at(-1)?.type).toBe("run.completed");
+  });
+
+  it("closes the stream and reconciles an unsaved terminal state on the next admission", async () => {
+    const t = await setup();
+    const complete = t.store.completeRun.bind(t.store);
+    const finish = vi
+      .spyOn(t.store, "completeRun")
+      .mockRejectedValue(new Error("storage unavailable"));
+    t.faux.setResponses([
+      fauxAssistantMessage("first answer"),
+      fauxAssistantMessage("next answer"),
+    ]);
+    const session = await t.createSession();
+    const run = (await t.startRun(session, { input: "first" })).json() as Run;
+    const stalled = await t.app.inject({ url: `/runs/${run.id}/events` });
+    expect(parseSse(stalled.body).some((event) => event.type === "run.completed")).toBe(false);
+    expect(await t.finishedRun(run.id)).toMatchObject({ status: "running" });
+    expect(finish).toHaveBeenCalledTimes(3);
+    expect((await t.startRun(session, { input: "while offline" })).statusCode).toBe(503);
+
+    finish.mockImplementation(complete);
+    const next = await t.startRun(session, { input: "back online" });
+    expect(next.statusCode).toBe(202);
+    expect(await t.finishedRun(next.json().id)).toMatchObject({ status: "succeeded" });
+    expect(await t.store.getRun(run.id)).toMatchObject({ status: "succeeded" });
+    expect(
+      (await t.store.listEvents(run.id, 0)).filter((event) => event.type === "run.completed"),
+    ).toHaveLength(1);
+  });
+
+  it("waits for admissions already writing to PostgreSQL when shutdown begins", async () => {
+    const t = await setup();
+    const create = t.store.createRun.bind(t.store);
+    const started = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    vi.spyOn(t.store, "createRun").mockImplementationOnce(async (input) => {
+      started.resolve();
+      await resume.promise;
+      return create(input);
+    });
+    const session = await t.createSession();
+    const pending = t.startRun(session, { input: "admitted" });
+    await started.promise;
+
+    const shutdown = t.runs.shutdown();
+    expect((await t.startRun(session, { input: "too late" })).statusCode).toBe(503);
+    resume.resolve();
+    const run = (await pending).json() as Run;
+    await shutdown;
+    expect(await t.store.getRun(run.id)).toMatchObject({
+      status: "failed",
+      error: { code: "interrupted" },
+    });
+    expect(await t.store.listMessages(session)).toEqual([]);
+  });
+
   it("continues a session with its history and switches models by name only", async () => {
     const t = await setup();
     let seenRoles: string[] = [];

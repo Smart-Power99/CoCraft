@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import {
   Agent,
   type AgentEvent,
@@ -9,15 +10,14 @@ import type {
   CreateRunBody,
   ModelRunOptions,
   Run,
-  RunError,
   RunEvent,
   RunEventData,
   RunEventType,
-  RunStatus,
 } from "@cocraft/protocol";
+import { RunServiceUnavailableError } from "./errors.ts";
 import type { ModelGateway } from "./model-gateway.ts";
 import { isConversationMessage, textOf, toolCallsOf } from "./projection.ts";
-import type { HarnessStore } from "./store.ts";
+import type { HarnessStore, RunCompletion } from "./store.ts";
 
 export interface RunManagerOptions {
   store: HarnessStore;
@@ -30,12 +30,13 @@ export interface RunManagerOptions {
 export type RunEventListener = (event: RunEvent) => void;
 
 type StopRequest = "cancel" | "shutdown";
-type Outcome = { status: Exclude<RunStatus, "running">; error: RunError | null };
+type Outcome = Omit<RunCompletion, "runId">;
 
 interface ActiveRun {
   agent: Agent;
   stop: StopRequest | null;
   done: Promise<void>;
+  settling: boolean;
 }
 
 /**
@@ -45,6 +46,9 @@ interface ActiveRun {
 export class RunManager {
   private readonly active = new Map<string, ActiveRun>();
   private readonly listeners = new Map<string, Set<RunEventListener>>();
+  private readonly admissions = new Set<Promise<Run>>();
+  private readonly pendingCompletions = new Map<string, RunCompletion>();
+  private closing?: Promise<void>;
 
   private readonly options: RunManagerOptions;
 
@@ -54,7 +58,26 @@ export class RunManager {
 
   /** Create a run and start executing it in the background. */
   async startRun(input: CreateRunBody & { sessionId: string }): Promise<Run> {
+    if (this.closing) throw new RunServiceUnavailableError("Server is shutting down");
+
+    const admission = this.admit(input);
+    this.admissions.add(admission);
+    try {
+      return await admission;
+    } finally {
+      this.admissions.delete(admission);
+    }
+  }
+
+  private async admit(input: CreateRunBody & { sessionId: string }): Promise<Run> {
     const { key, model, options } = this.options.gateway.resolve(input.model, input.options);
+    const previous = this.pendingCompletions.get(input.sessionId);
+    if (previous && !(await this.persistCompletion(input.sessionId, previous))) {
+      throw new RunServiceUnavailableError(
+        "The previous run is waiting for its final state to be saved",
+      );
+    }
+
     const run = await this.options.store.createRun({ sessionId: input.sessionId, model: key });
     const agent = new Agent({
       initialState: {
@@ -70,7 +93,12 @@ export class RunManager {
         }),
       sessionId: run.sessionId,
     });
-    const active: ActiveRun = { agent, stop: null, done: Promise.resolve() };
+    const active: ActiveRun = {
+      agent,
+      stop: this.closing ? "shutdown" : null,
+      done: Promise.resolve(),
+      settling: false,
+    };
     this.active.set(run.id, active);
     active.done = this.execute(run, active, input.input, options).finally(() => {
       this.active.delete(run.id);
@@ -82,7 +110,7 @@ export class RunManager {
   /** Request cancellation. Returns false when the run is not executing in this process. */
   cancel(runId: string): boolean {
     const active = this.active.get(runId);
-    if (!active) return false;
+    if (!active || active.settling) return false;
     active.stop ??= "cancel";
     active.agent.abort();
     return true;
@@ -106,7 +134,7 @@ export class RunManager {
     };
   }
 
-  /** Resolves once the run has reached a terminal state (or immediately if not active). */
+  /** Wait for local execution and its immediate terminal-write attempts. */
   async waitForRun(runId: string): Promise<void> {
     await this.active.get(runId)?.done;
   }
@@ -116,12 +144,18 @@ export class RunManager {
     return this.options.store.failInterruptedRuns();
   }
 
-  /** Abort every active run; they end as failed/interrupted. */
-  async shutdown(): Promise<void> {
+  /** Stop admission, abort running work, and wait for requests already creating a run. */
+  shutdown(): Promise<void> {
+    return (this.closing ??= this.stopRuns());
+  }
+
+  private async stopRuns(): Promise<void> {
     for (const active of this.active.values()) {
+      if (active.settling) continue;
       active.stop ??= "shutdown";
       active.agent.abort();
     }
+    await Promise.allSettled(this.admissions);
     await Promise.allSettled([...this.active.values()].map((active) => active.done));
   }
 
@@ -186,19 +220,27 @@ export class RunManager {
       };
     }
 
-    const final: RunEvent = {
-      runId: run.id,
-      seq: lastSeq + 1,
-      type: "run.completed",
-      data: { status: outcome.status, error: outcome.error },
-      createdAt: new Date().toISOString(),
-    };
+    active.settling = true;
+    const completion = { runId: run.id, ...outcome };
+    this.pendingCompletions.set(run.sessionId, completion);
+    for (const waitMs of [0, 25, 100]) {
+      if (waitMs) await delay(waitMs);
+      if (await this.persistCompletion(run.sessionId, completion)) break;
+    }
+  }
+
+  private async persistCompletion(sessionId: string, completion: RunCompletion): Promise<boolean> {
+    if (this.pendingCompletions.get(sessionId) !== completion) return true;
     try {
-      await store.completeRun({ runId: run.id, ...outcome, event: final });
-      this.publish(final);
+      const event = await this.options.store.completeRun(completion);
+      if (this.pendingCompletions.get(sessionId) === completion) {
+        this.pendingCompletions.delete(sessionId);
+        this.publish(event);
+      }
+      return true;
     } catch (error) {
-      // The run stays "running" in storage; startup recovery marks it interrupted.
-      this.options.onError?.(error, { runId: run.id });
+      this.options.onError?.(error, { runId: completion.runId });
+      return false;
     }
   }
 
@@ -257,7 +299,15 @@ export class RunManager {
   }
 
   private publish(event: RunEvent): void {
-    for (const listener of this.listeners.get(event.runId) ?? []) listener(event);
+    const listeners = this.listeners.get(event.runId);
+    for (const listener of listeners ?? []) {
+      try {
+        listener(event);
+      } catch (error) {
+        listeners?.delete(listener);
+        this.options.onError?.(error, { runId: event.runId });
+      }
+    }
   }
 }
 
@@ -275,6 +325,7 @@ function classifyOutcome(
   stop: StopRequest | null,
   toolFailed: boolean,
 ): Outcome {
+  if (stop) return stoppedOutcome(stop);
   const last = [...messages].reverse().find((m): m is AssistantMessage => m.role === "assistant");
   if (!last) {
     return {
@@ -282,7 +333,7 @@ function classifyOutcome(
       error: { code: "internal_error", message: "Model produced no response" },
     };
   }
-  if (last.stopReason === "aborted") return stoppedOutcome(stop ?? "cancel");
+  if (last.stopReason === "aborted") return stoppedOutcome("cancel");
   if (last.stopReason === "error") {
     return {
       status: "failed",

@@ -44,6 +44,17 @@ DATABASE_URL=postgres://... pnpm --filter @cocraft/server start
 3. 模型配置可用 `defaults: { "thinkingLevel": "low", "maxTokens": 4096 }` 设置默认值。客户端可在创建 Run 的 `options` 中覆盖这两项，服务按模型校验并在 `run.started` 中记录采用的设置。Anthropic 旧版预算思考由 Pi 额外计算思考 token，需结合模型上限理解 `maxTokens`。
 4. 用 `POST /models/test` 和 `{"model":"连接 ID/模型 ID"}` 发送短流式探测。该操作会实际调用所选模型。目录探测只访问连接中配置的地址。
 
+### 远程 MCP
+
+通过 `mcpServers` 配置 Streamable HTTP 端点和认证头，例如 `{"remote":{"url":"https://mcp.example.com/mcp","headers":{"Authorization":"Bearer ${REMOTE_MCP_TOKEN}"}}}`。令牌来自进程环境。填写服务的实际 MCP 端点，请求遇到 HTTP 重定向时会明确失败。可选 `timeout` 以秒为单位，传给 Pi 的请求超时设置。
+
+会话过期或传输断开时，在途调用会明确失败。下一次调用重新连接和发现，沿用启动时允许的工具定义。连接失效的原调用不会被重发。Pi 可以按服务提供的事件 ID 续读同一个请求的响应。远端删除工具或修改参数 schema 后，需要重新加载 CoCraft 配置。
+
+### Run 收尾
+
+一次 Run 的终态和结束事件由 PostgreSQL 同一事务写入。连接短暂中断时会重试终态写入。如果仍失败，服务会关闭 SSE 并在同一会话下一次发起 Run 时重试结算。数据库仍不可用时，新请求收到 503。客户端用最后收到的事件 ID 补读。服务关闭时停止接收新 Run，已受理的工作按中断或既有终态保存。
+
+
 ## API
 
 | 方法与路径                      | 说明                                                       |

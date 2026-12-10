@@ -25,9 +25,41 @@ jobs:
       - run: cp cocraft.config.example.json cocraft.config.json
       - run: docker compose up --build --detach --wait
       - run: curl -fsS http://127.0.0.1:3000/health
-      - run: |
-          session=$(curl -fsS -X POST http://127.0.0.1:3000/sessions -H 'content-type: application/json' -d '{}')
-          echo "$session" | grep -q '"id"'
+      - name: Verify Run completion and replay with PostgreSQL
+        run: |
+          python3 - <<'PYTHON'
+          import json
+          from urllib.request import Request, urlopen
+
+          base = "http://127.0.0.1:3000"
+
+          def request(path, payload=None):
+              req = Request(
+                  base + path,
+                  data=None if payload is None else json.dumps(payload).encode(),
+                  headers={} if payload is None else {"Content-Type": "application/json"},
+              )
+              with urlopen(req, timeout=15) as response:
+                  return response.read().decode()
+
+          def events(path):
+              return [
+                  json.loads(line[6:]) for line in request(path).splitlines()
+                  if line.startswith("data: ")
+              ]
+
+          session_id = json.loads(request("/sessions", {}))["id"]
+          run_id = json.loads(request(f"/sessions/{session_id}/runs", {"input": "hello"}))["id"]
+          route = f"/runs/{run_id}"
+          timeline = events(f"{route}/events")
+          assert [entry["seq"] for entry in timeline] == list(range(1, len(timeline) + 1)), timeline
+          terminal = timeline[-1]
+          assert terminal["type"] == "run.completed", terminal
+          assert terminal["data"]["status"] == "failed", terminal
+          assert terminal["data"]["error"]["code"] == "model_error", terminal
+          assert json.loads(request(route))["error"] == terminal["data"]["error"]
+          assert events(f"{route}/events?after={terminal['seq'] - 1}") == [terminal]
+          PYTHON
       - if: failure()
         run: docker compose logs
       - if: always()

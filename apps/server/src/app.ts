@@ -43,6 +43,7 @@ const HTTP_STATUS: Record<string, number> = {
   provider_error: 502,
   session_busy: 409,
   run_not_active: 409,
+  run_service_unavailable: 503,
 };
 
 const Id = Type.String({ format: "uuid" });
@@ -186,7 +187,7 @@ export async function buildApp(deps: AppDeps) {
       schema: {
         params: Type.Object({ sessionId: Id }),
         body: CreateRunBody,
-        response: { 202: Run, ...errors },
+        response: { 202: Run, ...errors, 503: ApiError },
       },
     },
     async (request, reply) => {
@@ -263,6 +264,11 @@ export async function buildApp(deps: AppDeps) {
       };
       const write = (event: RunEvent) => {
         if (ended || event.seq <= last) return;
+        if (event.seq !== last + 1) {
+          // Reconnect from the last seen ID to replay a write whose acknowledgement was lost.
+          end();
+          return;
+        }
         raw.write(`id: ${event.seq}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
         last = event.seq;
         if (event.type === "run.completed") end();
@@ -272,7 +278,7 @@ export async function buildApp(deps: AppDeps) {
         if (replaying) pending.push(event);
         else write(event);
       });
-      raw.on("close", end);
+      raw.on("close", () => end());
 
       try {
         for (const event of await deps.store.listEvents(runId, last)) write(event);
@@ -282,6 +288,12 @@ export async function buildApp(deps: AppDeps) {
           // Finished while we were replaying: read what was committed after our first read.
           for (const event of await deps.store.listEvents(runId, last)) write(event);
           end();
+        } else if (!ended) {
+          // A permanently failed terminal write must not leave an idle SSE connection.
+          void deps.runs.waitForRun(runId).then(
+            () => end(),
+            () => end(),
+          );
         }
       } catch (error) {
         request.log.error({ err: error, runId }, "event stream failed");

@@ -62,3 +62,9 @@ export class ProviderError extends HarnessError {
     super("provider_error", message);
   }
 }
+
+export class RunServiceUnavailableError extends HarnessError {
+  constructor(message: string) {
+    super("run_service_unavailable", message);
+  }
+}
