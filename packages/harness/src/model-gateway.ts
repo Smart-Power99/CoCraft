@@ -30,6 +30,8 @@ export interface CustomProviderConfig {
   baseUrl: string;
   /** Environment variable holding the API key. Omit for keyless endpoints. */
   apiKeyEnv?: string;
+  /** Runtime-only credential from the managed server settings. */
+  apiKey?: string;
   models: {
     id: string;
     name?: string;
@@ -118,7 +120,7 @@ export class ModelGateway {
       }),
       {
         signal: timeout,
-        maxTokens: Math.min(options.maxTokens ?? model.maxTokens, 256),
+        maxTokens: options.maxTokens ?? Math.min(model.maxTokens, 256),
         reasoning: options.thinkingLevel === "off" ? undefined : options.thinkingLevel,
       },
     );
@@ -157,8 +159,13 @@ export function createModelGateway(
     const modelId = key.slice(slash + 1);
     const model = models.getModel(providerId, modelId);
     if (!model) throw new ConfigError(`Model "${key}" is not known to any configured provider`);
-    const defaults =
-      providers.get(providerId)?.models.find((entry) => entry.id === modelId)?.defaults ?? {};
+    const customModel = providers.get(providerId)?.models.find((entry) => entry.id === modelId);
+    const defaults = customModel
+      ? {
+          ...customModel.defaults,
+          maxTokens: customModel.defaults?.maxTokens ?? Math.min(4096, model.maxTokens),
+        }
+      : {};
     try {
       validateOptions(model, defaults);
     } catch (error) {
@@ -192,15 +199,17 @@ function validateOptions(model: Model<Api>, options: ModelRunOptions): void {
 }
 
 function customProvider(config: CustomProviderConfig, models: Models): Provider {
-  const auth = config.apiKeyEnv
-    ? envApiKeyAuth(`${config.id} API key`, [config.apiKeyEnv])
-    : {
-        name: config.id,
-        // The SDKs require a key at construction. Null headers suppress it on keyless requests.
-        resolve: async () => ({
-          auth: { apiKey: "keyless", headers: { authorization: null, "x-api-key": null } },
-        }),
-      };
+  const auth = config.apiKey
+    ? { name: config.id, resolve: async () => ({ auth: { apiKey: config.apiKey } }) }
+    : config.apiKeyEnv
+      ? envApiKeyAuth(`${config.id} API key`, [config.apiKeyEnv])
+      : {
+          name: config.id,
+          // The SDKs require a key at construction. Null headers suppress it on keyless requests.
+          resolve: async () => ({
+            auth: { apiKey: "keyless", headers: { authorization: null, "x-api-key": null } },
+          }),
+        };
   const api = {
     "openai-completions": openAICompletionsApi(),
     "openai-responses": openAIResponsesApi(),

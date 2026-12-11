@@ -1,0 +1,777 @@
+import type { RunEvent, Session, SkillId, SkillSummary, ThinkingLevel } from "@cocraft/protocol";
+import { Tooltip } from "@base-ui/react/tooltip";
+import { ArrowDown, Code2, FileText, Languages, Lightbulb } from "lucide-react";
+import { flushSync } from "react-dom";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  api,
+  ApiRequestError,
+  availableThinkingLevels,
+  describeError,
+  followRun,
+  type ModelCatalog,
+} from "./api.ts";
+import { Collage } from "./components/Collage.tsx";
+import { Composer, readTextFiles, type DraftFile } from "./components/Composer.tsx";
+import { ImageDialog } from "./components/ImageDialog.tsx";
+import { Header, type SettingsTab, type ThemeChoice } from "./components/Header.tsx";
+import type { LeiBoxComposerHandle } from "./components/leibox/LeiBoxComposer.tsx";
+import { AssistantMessage, UserBubble } from "./components/MessageItem.tsx";
+import { SessionDrawer } from "./components/SessionDrawer.tsx";
+import { SettingsDialog } from "./components/SettingsDialog.tsx";
+import {
+  applyEvent,
+  composeInput,
+  emptyReply,
+  isLive,
+  turnsFromMessages,
+  type AssistantTurn,
+  type Turn,
+  type UserTurn,
+} from "./conversation.ts";
+import { cx, toast, Toasts, useMedia } from "./ui.tsx";
+
+/* ---------- Small persistence helpers (per-viewer conveniences only) ---------- */
+
+function readPref(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writePref(key: string, value: string | null) {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {
+    // Storage blocked: the preference just is not remembered.
+  }
+}
+
+const HOME = import.meta.env.BASE_URL;
+const SESSION_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const sessionFromPath = () => {
+  const path = location.pathname.slice(HOME.length);
+  const id = path.startsWith("c/")
+    ? path.slice(2).replace(/\/$/, "")
+    : new URLSearchParams(location.search).get("session");
+  return id && SESSION_ID.test(id) ? id : null;
+};
+
+/** Run a DOM-changing update inside a view transition when the browser supports it. */
+function transition(update: () => void) {
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!document.startViewTransition || reduce) return update();
+  document.startViewTransition(() => flushSync(update));
+}
+
+/* ---------- Theme ---------- */
+
+function useTheme() {
+  const [choice, setChoice] = useState<ThemeChoice>(() => {
+    const saved = readPref("cocraft.theme");
+    return saved === "light" || saved === "dark" ? saved : "system";
+  });
+  const systemDark = useMedia("(prefers-color-scheme: dark)");
+  const dark = choice === "dark" || (choice === "system" && systemDark);
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle("dark", dark);
+    root.dataset.theme = dark ? "dark" : "light";
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute("content", dark ? "#151412" : "#f6f5f1");
+  }, [dark]);
+  const change = useCallback((next: ThemeChoice) => {
+    setChoice(next);
+    writePref("cocraft.theme", next === "system" ? null : next);
+  }, []);
+  return [choice, change] as const;
+}
+
+/* ---------- Stick-to-bottom scrolling ---------- */
+
+function useStickToBottom(active: boolean) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  const [away, setAway] = useState(false);
+
+  useEffect(() => {
+    const element = scroller.current;
+    const inner = content.current;
+    if (!active || !element || !inner) return;
+    const onScroll = () => {
+      const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
+      stick.current = distance < 48;
+      setAway(distance > 160);
+    };
+    const observer = new ResizeObserver(() => {
+      if (stick.current) element.scrollTop = element.scrollHeight;
+      else onScroll();
+    });
+    element.addEventListener("scroll", onScroll, { passive: true });
+    observer.observe(inner);
+    return () => {
+      element.removeEventListener("scroll", onScroll);
+      observer.disconnect();
+    };
+  }, [active]);
+
+  const toBottom = useCallback((smooth = true) => {
+    const element = scroller.current;
+    if (!element) return;
+    stick.current = true;
+    element.scrollTo({ top: element.scrollHeight, behavior: smooth ? "smooth" : "instant" });
+  }, []);
+
+  return { scroller, content, away, toBottom };
+}
+
+/* ---------- Quick starts ---------- */
+
+const STARTERS: {
+  skillId: SkillId;
+  icon: ReactNode;
+  title: string;
+  hint: string;
+  prompt: string;
+}[] = [
+  {
+    skillId: "write-code",
+    icon: <Code2 className="size-5" aria-hidden="true" />,
+    title: "写代码",
+    hint: "把需求变成代码",
+    prompt: "帮我写一段代码，需求是：",
+  },
+  {
+    skillId: "summarize-document",
+    icon: <FileText className="size-5" aria-hidden="true" />,
+    title: "总结文档",
+    hint: "提炼要点与待办",
+    prompt: "请总结这份文档的要点，并列出需要跟进的事项。",
+  },
+  {
+    skillId: "brainstorm",
+    icon: <Lightbulb className="size-5" aria-hidden="true" />,
+    title: "头脑风暴",
+    hint: "发散更多想法",
+    prompt: "陪我头脑风暴，主题是：",
+  },
+  {
+    skillId: "translate-polish",
+    icon: <Languages className="size-5" aria-hidden="true" />,
+    title: "翻译润色",
+    hint: "中英互译与润色",
+    prompt: "请把下面这段话翻译成英文并润色：\n",
+  },
+];
+
+/* ---------- App ---------- */
+
+type Load = "idle" | "loading" | "missing" | "error";
+
+export function App() {
+  const [theme, setTheme] = useTheme();
+  const isDesktop = useMedia("(min-width: 768px) and (hover: hover)");
+
+  const [catalog, setCatalog] = useState<ModelCatalog | null>(null);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [modelKey, setModelKey] = useState<string>(() => readPref("cocraft.model") ?? "");
+  const [effort, setEffort] = useState<ThinkingLevel | "">("");
+  const selectedProfile = catalog?.profiles.find((profile) => profile.key === modelKey);
+  const effortOptions = availableThinkingLevels(selectedProfile);
+  const defaultEffort = selectedProfile?.defaults.thinkingLevel;
+  const activeEffort =
+    effort && effortOptions.includes(effort)
+      ? effort
+      : defaultEffort && effortOptions.includes(defaultEffort)
+        ? defaultEffort
+        : effortOptions[0];
+  const [skills, setSkills] = useState<SkillSummary[] | null>(null);
+  const [skillsError, setSkillsError] = useState<string | null>(null);
+  const [chosenSkill, setChosenSkill] = useState<SkillId>();
+
+  const [sessions, setSessions] = useState<Session[] | null>(null);
+  const [sessionsError, setSessionsError] = useState<string | null>(null);
+  const [sessionId, setSessionId] = useState<string | null>(sessionFromPath);
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [load, setLoad] = useState<Load>("idle");
+  const [loadError, setLoadError] = useState("");
+
+  const [text, setText] = useState("");
+  const [files, setFiles] = useState<DraftFile[]>([]);
+  const [drawer, setDrawer] = useState(false);
+  const [imageDialog, setImageDialog] = useState(false);
+  const [settings, setSettings] = useState<SettingsTab | null>(null);
+
+  const composer = useRef<LeiBoxComposerHandle>(null);
+  const following = useRef<{ runId: string; close: () => void } | null>(null);
+  const skipLoad = useRef<string | null>(null);
+  const queue = useRef<RunEvent[]>([]);
+  const frame = useRef(0);
+
+  const empty = !sessionId && turns.length === 0;
+  const { scroller, content, away, toBottom } = useStickToBottom(!empty);
+  const live = turns.find(
+    (turn): turn is AssistantTurn => turn.kind === "assistant" && isLive(turn),
+  );
+
+  /* ----- Catalog and sessions ----- */
+
+  const loadCatalog = useCallback(() => {
+    api
+      .models()
+      .then((next) => {
+        setCatalog(next);
+        setCatalogError(null);
+        setModelKey((current) =>
+          next.profiles.some((profile) => profile.key === current) ? current : next.default,
+        );
+      })
+      .catch((error: unknown) => setCatalogError(describeError(error)));
+  }, []);
+
+  const loadSessions = useCallback(() => {
+    api
+      .sessions()
+      .then(({ sessions }) => {
+        setSessions(sessions);
+        setSessionsError(null);
+      })
+      .catch((error: unknown) => setSessionsError(describeError(error)));
+  }, []);
+
+  const loadSkills = useCallback(() => {
+    setSkillsError(null);
+    api
+      .skills()
+      .then((result) => setSkills(result.skills))
+      .catch((error: unknown) => setSkillsError(describeError(error)));
+  }, []);
+
+  useEffect(() => {
+    loadCatalog();
+    loadSessions();
+    loadSkills();
+  }, [loadCatalog, loadSessions, loadSkills]);
+
+  useEffect(() => {
+    if (modelKey) writePref("cocraft.model", modelKey);
+  }, [modelKey]);
+
+  /* ----- Streaming ----- */
+
+  const flush = useCallback(() => {
+    frame.current = 0;
+    const events = queue.current.splice(0);
+    if (events.length === 0) return;
+    const finished = events.some((event) => event.type === "run.completed");
+    setTurns((current) =>
+      current.map((turn) => {
+        if (turn.kind !== "assistant") return turn;
+        let next = turn;
+        for (const event of events) if (event.runId === turn.runId) next = applyEvent(next, event);
+        return next;
+      }),
+    );
+    if (finished) loadSessions();
+  }, [loadSessions]);
+
+  const follow = useCallback(
+    (runId: string, after: number) => {
+      following.current?.close();
+      const close = followRun(runId, after, {
+        onEvent: (event) => {
+          queue.current.push(event);
+          frame.current ||= requestAnimationFrame(flush);
+        },
+        onLost: () => {
+          setTurns((current) =>
+            current.map((turn) =>
+              turn.kind === "assistant" && turn.runId === runId && isLive(turn)
+                ? { ...turn, state: "lost", stopping: false }
+                : turn,
+            ),
+          );
+        },
+      });
+      following.current = { runId, close };
+    },
+    [flush],
+  );
+
+  useEffect(() => () => following.current?.close(), []);
+
+  /* ----- Routing ----- */
+
+  const navigate = useCallback((id: string | null, replace = false) => {
+    const path = id ? HOME + "c/" + id : HOME;
+    if (location.pathname + location.search !== path) {
+      history[replace ? "replaceState" : "pushState"](null, "", path);
+    }
+    setSessionId(id);
+  }, []);
+
+  useEffect(() => {
+    const onPop = () => setSessionId(sessionFromPath());
+    addEventListener("popstate", onPop);
+    return () => removeEventListener("popstate", onPop);
+  }, []);
+
+  useEffect(() => {
+    if (skipLoad.current && skipLoad.current === sessionId) {
+      skipLoad.current = null;
+      return;
+    }
+    following.current?.close();
+    following.current = null;
+    queue.current = [];
+    if (!sessionId) {
+      setTurns([]);
+      setLoad("idle");
+      return;
+    }
+    let cancelled = false;
+    setTurns([]);
+    setLoad("loading");
+    void (async () => {
+      try {
+        const { messages } = await api.messages(sessionId);
+        let next = turnsFromMessages(messages);
+        const lastUser = next.findLast((turn): turn is UserTurn => turn.kind === "user");
+        if (lastUser?.runId) {
+          const run = await api.run(lastUser.runId);
+          const index = next.findIndex(
+            (turn) => turn.kind === "assistant" && turn.runId === run.id,
+          );
+          if (run.status === "running") {
+            next = [...next.filter((_, i) => i !== index), emptyReply(run.id)];
+            if (!cancelled) follow(run.id, 0);
+          } else if (run.status !== "succeeded") {
+            const settled: AssistantTurn = {
+              ...(index >= 0 ? (next[index] as AssistantTurn) : emptyReply(run.id)),
+              state: run.status,
+              ...(run.error ? { error: run.error.message } : {}),
+            };
+            next =
+              index >= 0
+                ? next.map((turn, i) => (i === index ? settled : turn))
+                : [...next, settled];
+          }
+        }
+        if (cancelled) return;
+        setTurns(next);
+        setLoad("idle");
+        requestAnimationFrame(() => toBottom(false));
+      } catch (error) {
+        if (cancelled) return;
+        if (error instanceof ApiRequestError && error.status === 404) setLoad("missing");
+        else {
+          setLoadError(describeError(error));
+          setLoad("error");
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId, follow, toBottom]);
+
+  /* ----- Sending ----- */
+
+  const send = useCallback(
+    async (input: string, skillId?: SkillId) => {
+      if (!input.trim() || live) return;
+      if (!selectedProfile) {
+        toast("error", "还没有可用的对话模型，请先在设置里添加。");
+        return;
+      }
+      const optimistic: UserTurn = {
+        kind: "user",
+        id: `local-${Date.now()}`,
+        text: input,
+        skillId,
+      };
+      const previousText = text;
+      const previousFiles = files;
+      const previousSkill = chosenSkill;
+      transition(() => {
+        setTurns((current) => [...current, optimistic]);
+        setText("");
+        setFiles([]);
+        setChosenSkill(undefined);
+      });
+      requestAnimationFrame(() => toBottom(false));
+      try {
+        let id = sessionId;
+        if (!id) {
+          id = (await api.createSession()).id;
+          skipLoad.current = id;
+          navigate(id);
+        }
+        const run = await api.startRun(id, {
+          input,
+          model: modelKey,
+          ...(activeEffort ? { options: { thinkingLevel: activeEffort } } : {}),
+          ...(skillId ? { skillId } : {}),
+        });
+        setTurns((current) => [
+          ...current.map((turn) => (turn === optimistic ? { ...turn, runId: run.id } : turn)),
+          emptyReply(run.id),
+        ]);
+        follow(run.id, 0);
+        loadSessions();
+      } catch (error) {
+        setTurns((current) => current.filter((turn) => turn !== optimistic));
+        setText(previousText);
+        setFiles(previousFiles);
+        setChosenSkill(previousSkill);
+        toast("error", describeError(error));
+      }
+    },
+    [
+      activeEffort,
+      chosenSkill,
+      files,
+      follow,
+      live,
+      loadSessions,
+      modelKey,
+      navigate,
+      selectedProfile,
+      sessionId,
+      text,
+      toBottom,
+    ],
+  );
+
+  const submit = useCallback(() => {
+    void send(composeInput(text, files), chosenSkill);
+  }, [chosenSkill, files, send, text]);
+
+  const stop = useCallback(() => {
+    if (!live) return;
+    setTurns((current) =>
+      current.map((turn) => (turn === live ? { ...turn, stopping: true } : turn)),
+    );
+    api.cancelRun(live.runId).catch((error: unknown) => {
+      if (error instanceof ApiRequestError && error.code === "run_not_active") return;
+      setTurns((current) =>
+        current.map((turn) =>
+          turn.kind === "assistant" && turn.runId === live.runId
+            ? { ...turn, stopping: false }
+            : turn,
+        ),
+      );
+      toast("error", describeError(error));
+    });
+  }, [live]);
+
+  const inputOf = (runId: string) =>
+    turns.find((turn): turn is UserTurn => turn.kind === "user" && turn.runId === runId);
+
+  const resend = (runId: string) => {
+    const previous = inputOf(runId);
+    if (previous) void send(previous.text, previous.skillId);
+  };
+
+  const addFiles = useCallback(
+    (incoming: File[]) => {
+      void readTextFiles(incoming, files.length).then((read) => {
+        if (read.length) setFiles((current) => [...current, ...read]);
+      });
+    },
+    [files.length],
+  );
+  const removeFile = useCallback(
+    (id: string) => setFiles((current) => current.filter((file) => file.id !== id)),
+    [],
+  );
+  const chooseModel = useCallback((key: string) => {
+    setModelKey(key);
+    setEffort("");
+  }, []);
+
+  const edit = (value: string, skillId?: SkillId) => {
+    setText(value);
+    setChosenSkill(skillId);
+    requestAnimationFrame(() => composer.current?.focus());
+  };
+
+  const newChat = useCallback(() => {
+    setDrawer(false);
+    setText("");
+    setFiles([]);
+    setChosenSkill(undefined);
+    transition(() => navigate(null));
+  }, [navigate]);
+
+  const openSession = (id: string) => {
+    setDrawer(false);
+    if (id !== sessionId) navigate(id);
+  };
+
+  const renameSession = async (id: string, title: string) => {
+    try {
+      const updated = await api.renameSession(id, title);
+      setSessions((current) => current?.map((item) => (item.id === id ? updated : item)) ?? null);
+    } catch (error) {
+      toast("error", describeError(error));
+    }
+  };
+
+  const deleteSession = async (id: string) => {
+    try {
+      await api.deleteSession(id);
+      setSessions((current) => current?.filter((item) => item.id !== id) ?? null);
+      if (id === sessionId) newChat();
+      toast("success", "对话已删除");
+    } catch (error) {
+      toast("error", describeError(error));
+    }
+  };
+
+  const title = sessions?.find((item) => item.id === sessionId)?.title;
+  const profiles = catalog?.profiles ?? [];
+  const imageModels = catalog?.images ?? [];
+  const noModels = catalog !== null && profiles.length === 0;
+
+  useLayoutEffect(() => {
+    document.title = title ? `${title} · CoCraft 造物间` : "CoCraft 造物间";
+  }, [title]);
+
+  /* ----- Render ----- */
+
+  const composerBox = (
+    <Composer
+      handle={composer}
+      text={text}
+      onText={setText}
+      files={files}
+      onFiles={addFiles}
+      onRemoveFile={removeFile}
+      onSubmit={submit}
+      busy={Boolean(live)}
+      stopping={Boolean(live?.stopping)}
+      onStop={stop}
+      profiles={profiles}
+      modelKey={modelKey}
+      onModel={chooseModel}
+      effort={activeEffort ?? ""}
+      onEffort={setEffort}
+      enterSends={isDesktop}
+      skills={skills}
+      skillId={chosenSkill}
+      onSkill={setChosenSkill}
+    />
+  );
+
+  const notice =
+    catalogError || noModels ? (
+      <p
+        role="status"
+        className="mb-3 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-2xl bg-accent-soft px-4 py-2.5 text-center text-sm leading-5 text-fg"
+      >
+        {catalogError ? `模型列表读取失败：${catalogError}` : "还没有可用的对话模型。"}
+        <button
+          type="button"
+          onClick={() => (catalogError ? loadCatalog() : setSettings("models"))}
+          className="cursor-pointer font-medium text-accent underline underline-offset-4"
+        >
+          {catalogError ? "重试" : "去添加模型"}
+        </button>
+      </p>
+    ) : null;
+
+  return (
+    <Tooltip.Provider>
+      <div className="relative flex h-dvh flex-col overflow-hidden bg-bg text-fg">
+        <div
+          aria-hidden="true"
+          className={cx(
+            "paper-grid pointer-events-none absolute inset-x-0 top-0 h-3/4 transition-opacity duration-300",
+            empty ? "opacity-100" : "opacity-0",
+          )}
+        />
+        <Header
+          title={empty ? null : title}
+          onHome={newChat}
+          onHistory={() => {
+            setDrawer(true);
+            loadSessions();
+          }}
+          onNewChat={empty ? undefined : newChat}
+          onGenerateImage={imageModels.length ? () => setImageDialog(true) : undefined}
+          onSettings={setSettings}
+          theme={theme}
+          onTheme={setTheme}
+        />
+
+        <main className={cx("relative flex min-h-0 flex-1 flex-col", empty && "overflow-y-auto")}>
+          {empty ? (
+            <section className="mt-auto shrink-0 px-4 pt-8 pb-6 text-center sm:pt-10 sm:pb-8">
+              <Collage words={["BUILD", "IT", "TOGETHER"]} />
+              <p className="mt-5 text-[15px] leading-6 text-muted sm:mt-6 sm:text-base">
+                让创造始于对话，让想法成为现实。
+              </p>
+            </section>
+          ) : (
+            <div
+              ref={scroller}
+              className="min-h-0 flex-1 overflow-y-auto"
+              style={{ scrollbarGutter: "stable" }}
+            >
+              <div
+                ref={content}
+                className="workbench-column workbench-thread flex flex-col gap-6 pt-5 pb-8"
+              >
+                {load === "loading" && (
+                  <div className="space-y-4 pt-6" aria-label="正在读取对话">
+                    <div className="ml-auto h-11 w-2/5 animate-pulse rounded-2xl bg-bubble" />
+                    <div className="h-4 w-4/5 animate-pulse rounded bg-hover" />
+                    <div className="h-4 w-3/5 animate-pulse rounded bg-hover" />
+                  </div>
+                )}
+                {(load === "missing" || load === "error") && (
+                  <div className="mt-16 flex flex-col items-center gap-4 text-center">
+                    <p className="font-serif text-2xl font-bold">
+                      {load === "missing" ? "找不到这条对话" : "对话读取失败"}
+                    </p>
+                    <p className="max-w-sm text-sm leading-6 text-muted">
+                      {load === "missing" ? "它可能已经被删除，或者链接不完整。" : loadError}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={newChat}
+                      className="h-10 cursor-pointer rounded-full bg-ink px-5 text-sm font-medium text-on-ink transition-[opacity,transform] hover:opacity-90 active:scale-[0.97]"
+                    >
+                      开始新对话
+                    </button>
+                  </div>
+                )}
+                {turns.map((turn, index) =>
+                  turn.kind === "user" ? (
+                    <UserBubble
+                      key={turn.id}
+                      turn={turn}
+                      skillName={skills?.find((skill) => skill.id === turn.skillId)?.name}
+                      onEdit={(value) => edit(value, turn.skillId)}
+                    />
+                  ) : (
+                    <AssistantMessage
+                      key={turn.id}
+                      turn={turn}
+                      onRegenerate={
+                        index === turns.length - 1 && !live && inputOf(turn.runId)
+                          ? () => resend(turn.runId)
+                          : undefined
+                      }
+                      onRetry={
+                        turn.state === "lost"
+                          ? () => {
+                              setTurns((current) =>
+                                current.map((item) =>
+                                  item === turn ? { ...turn, state: "streaming" } : item,
+                                ),
+                              );
+                              follow(turn.runId, turn.lastSeq);
+                            }
+                          : index === turns.length - 1 && inputOf(turn.runId)
+                            ? () => resend(turn.runId)
+                            : undefined
+                      }
+                    />
+                  ),
+                )}
+              </div>
+            </div>
+          )}
+
+          <div
+            className={cx("relative shrink-0", empty ? "mb-auto pb-8 sm:pb-12" : "pb-4 sm:pb-6")}
+          >
+            {!empty && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 -top-10 h-10 bg-gradient-to-b from-transparent to-bg"
+              />
+            )}
+            {!empty && (
+              <button
+                type="button"
+                aria-label="回到底部"
+                onClick={() => toBottom()}
+                className={cx(
+                  "absolute -top-14 left-1/2 z-10 flex size-10 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full bg-panel text-fg shadow-lift ring-1 ring-line transition-[opacity,transform] duration-200 hover:-translate-y-0.5 active:scale-95",
+                  away ? "opacity-100" : "pointer-events-none translate-y-2 opacity-0",
+                )}
+              >
+                <ArrowDown className="size-[18px]" aria-hidden="true" />
+              </button>
+            )}
+            <div className={cx("workbench-column", empty && "workbench-home")}>
+              <div className="composer-dock">
+                {notice}
+                {composerBox}
+              </div>
+              {empty && (
+                <ul className="mt-4 grid w-full grid-cols-2 gap-3 sm:mt-5 lg:grid-cols-4">
+                  {STARTERS.map((starter) => (
+                    <li key={starter.title}>
+                      <button
+                        type="button"
+                        onClick={() => edit(starter.prompt, starter.skillId)}
+                        className="group flex h-full w-full cursor-pointer items-start gap-3 rounded-2xl bg-panel p-3.5 text-left shadow-soft ring-1 ring-line transition-[transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:shadow-lift active:translate-y-0 active:scale-[0.98] sm:p-4"
+                      >
+                        <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-chip text-ink transition-colors duration-200 group-hover:bg-accent group-hover:text-on-accent">
+                          {starter.icon}
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block text-[15px] font-semibold">{starter.title}</span>
+                          <span className="mt-0.5 block text-[13px] leading-5 text-muted">
+                            {starter.hint}
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        </main>
+      </div>
+
+      <SessionDrawer
+        open={drawer}
+        onOpenChange={setDrawer}
+        sessions={sessions}
+        loadError={sessionsError}
+        activeId={sessionId}
+        onOpen={openSession}
+        onNewChat={newChat}
+        onRename={renameSession}
+        onDelete={deleteSession}
+      />
+      <SettingsDialog
+        tab={settings}
+        onTab={setSettings}
+        onClose={() => setSettings(null)}
+        onModelsChange={loadCatalog}
+        skills={skills}
+        selectedSkill={chosenSkill}
+        skillsError={skillsError}
+        onRetrySkills={loadSkills}
+        onUseSkill={(skillId) => {
+          setChosenSkill(skillId);
+          setSettings(null);
+        }}
+      />
+      <ImageDialog open={imageDialog} onOpenChange={setImageDialog} models={imageModels} />
+      {!settings && !imageDialog && <Toasts />}
+    </Tooltip.Provider>
+  );
+}

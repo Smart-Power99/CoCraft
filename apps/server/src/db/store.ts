@@ -8,7 +8,7 @@ import {
 } from "@cocraft/harness";
 import type { Run, RunEvent, Session } from "@cocraft/protocol";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import { and, asc, desc, eq, gt } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNull, max, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import * as schema from "./schema.ts";
 import { runEvents, runs, sessionMessages, sessions } from "./schema.ts";
@@ -29,12 +29,80 @@ export class PostgresStore implements HarnessStore {
       .insert(sessions)
       .values({ title: input.title ?? null })
       .returning();
-    return toSession(row!);
+    return toSession({ ...row!, updatedAt: row!.createdAt });
   }
 
   async getSession(sessionId: string): Promise<Session | null> {
-    const [row] = await this.db.select().from(sessions).where(eq(sessions.id, sessionId));
+    const [row] = await this.sessionQuery().where(eq(sessions.id, sessionId));
     return row ? toSession(row) : null;
+  }
+
+  /** Sessions ordered by their latest activity, newest first. */
+  async listSessions(limit: number): Promise<Session[]> {
+    const rows = await this.sessionQuery()
+      .orderBy(desc(sql`updated_at`), desc(sessions.id))
+      .limit(limit);
+    return rows.map(toSession);
+  }
+
+  async renameSession(sessionId: string, title: string): Promise<Session> {
+    const [row] = await this.db
+      .update(sessions)
+      .set({ title })
+      .where(eq(sessions.id, sessionId))
+      .returning({ id: sessions.id });
+    if (!row) throw new SessionNotFoundError(sessionId);
+    return (await this.getSession(sessionId))!;
+  }
+
+  /** Name an untitled session; an existing title is kept. */
+  async titleIfUntitled(sessionId: string, title: string): Promise<void> {
+    await this.db
+      .update(sessions)
+      .set({ title })
+      .where(and(eq(sessions.id, sessionId), isNull(sessions.title)));
+  }
+
+  /** Delete a session and its runs, events and messages. A running session cannot be deleted. */
+  async deleteSession(sessionId: string): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const [session] = await tx
+        .select({ id: sessions.id })
+        .from(sessions)
+        .where(eq(sessions.id, sessionId))
+        .for("update");
+      if (!session) throw new SessionNotFoundError(sessionId);
+      const owned = await tx
+        .select({ id: runs.id, status: runs.status })
+        .from(runs)
+        .where(eq(runs.sessionId, sessionId))
+        .for("update");
+      if (owned.some((run) => run.status === "running")) throw new SessionBusyError(sessionId);
+      for (const run of owned) await tx.delete(runEvents).where(eq(runEvents.runId, run.id));
+      await tx.delete(sessionMessages).where(eq(sessionMessages.sessionId, sessionId));
+      await tx.delete(runs).where(eq(runs.sessionId, sessionId));
+      await tx.delete(sessions).where(eq(sessions.id, sessionId));
+    });
+  }
+
+  private sessionQuery() {
+    const latest = this.db
+      .select({ sessionId: runs.sessionId, at: max(runs.createdAt).as("latest_run_at") })
+      .from(runs)
+      .groupBy(runs.sessionId)
+      .as("latest");
+    return this.db
+      .select({
+        id: sessions.id,
+        title: sessions.title,
+        createdAt: sessions.createdAt,
+        updatedAt: sql<Date>`coalesce(${latest.at}, ${sessions.createdAt})`
+          .mapWith(sessions.createdAt)
+          .as("updated_at"),
+      })
+      .from(sessions)
+      .leftJoin(latest, eq(latest.sessionId, sessions.id))
+      .$dynamic();
   }
 
   async createRun(input: { sessionId: string; model: string }): Promise<Run> {
@@ -167,8 +235,13 @@ function projectEvent(row: typeof runEvents.$inferSelect): RunEvent {
   return { ...row, createdAt: row.createdAt.toISOString() } as RunEvent;
 }
 
-function toSession(row: typeof sessions.$inferSelect): Session {
-  return { id: row.id, title: row.title, createdAt: row.createdAt.toISOString() };
+function toSession(row: typeof sessions.$inferSelect & { updatedAt: Date }): Session {
+  return {
+    id: row.id,
+    title: row.title,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
 }
 
 function toRun(row: typeof runs.$inferSelect): Run {

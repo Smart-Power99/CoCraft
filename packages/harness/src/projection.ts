@@ -14,6 +14,14 @@ export function textOf(content: string | readonly ContentPart[] | undefined): st
     .join("");
 }
 
+/** Concatenate the readable reasoning parts of an assistant message. */
+export function thinkingOf(message: AgentMessage): string {
+  if (message.role !== "assistant") return "";
+  return message.content
+    .map((part) => (part.type === "thinking" && !part.redacted ? part.thinking : ""))
+    .join("");
+}
+
 export function toolCallsOf(message: AgentMessage): ToolCallSummary[] {
   if (message.role !== "assistant") return [];
   return message.content
@@ -30,12 +38,18 @@ export function toSessionMessage(stored: StoredMessage): SessionMessage {
   const base = { id: stored.id, runId: stored.runId, createdAt: stored.createdAt.toISOString() };
   switch (message.role) {
     case "user":
-      return { ...base, role: "user", text: textOf(message.content) };
+      return {
+        ...base,
+        role: "user",
+        text: textOf(message.content),
+        ...(message.skillId ? { skillId: message.skillId } : {}),
+      };
     case "assistant":
       return {
         ...base,
         role: "assistant",
         text: textOf(message.content),
+        thinking: thinkingOf(message),
         toolCalls: toolCallsOf(message),
         stopReason: message.stopReason,
       };

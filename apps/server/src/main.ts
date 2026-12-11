@@ -1,5 +1,6 @@
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { connectMcpServers, createModelGateway, RunManager } from "@cocraft/harness";
+import { connectMcpServers, RunManager } from "@cocraft/harness";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import pg from "pg";
@@ -7,6 +8,7 @@ import { pino } from "pino";
 import { buildApp } from "./app.ts";
 import { loadConfig, readEnv } from "./config.ts";
 import * as schema from "./db/schema.ts";
+import { ModelSettings, readSettingsCredentials } from "./model-settings.ts";
 import { PostgresStore } from "./db/store.ts";
 
 const env = readEnv(process.env);
@@ -19,7 +21,7 @@ const db = drizzle(pool, { schema });
 await migrate(db, { migrationsFolder: fileURLToPath(new URL("../drizzle", import.meta.url)) });
 
 const store = new PostgresStore(db);
-const gateway = createModelGateway(config);
+const modelSettings = await ModelSettings.open(db, config, readSettingsCredentials(process.env));
 const mcp = await connectMcpServers(config.mcpServers ?? {}, {
   env: process.env,
   onStderr: (server, chunk) => logger.debug({ server }, chunk.trimEnd()),
@@ -27,7 +29,7 @@ const mcp = await connectMcpServers(config.mcpServers ?? {}, {
 });
 const runs = new RunManager({
   store,
-  gateway,
+  gateway: () => modelSettings.gateway,
   tools: mcp.tools,
   systemPrompt: config.systemPrompt,
   onError: (err, context) => logger.error({ err, ...context }, "run error"),
@@ -37,10 +39,19 @@ const interrupted = await runs.recoverInterruptedRuns();
 if (interrupted.length > 0)
   logger.warn({ runIds: interrupted }, "marked interrupted runs as failed");
 
-const app = await buildApp({ store, runs, gateway, logger });
+const web = new URL("../../web/dist/", import.meta.url);
+const app = await buildApp({
+  store,
+  runs,
+  gateway: () => modelSettings.gateway,
+  modelSettings,
+  tools: mcp.tools,
+  logger,
+  webPath: existsSync(new URL("index.html", web)) ? fileURLToPath(web) : undefined,
+});
 await app.listen({ host: env.host, port: env.port });
 logger.info(
-  { models: gateway.list(), tools: mcp.tools.map((tool) => tool.name) },
+  { models: modelSettings.gateway.list(), tools: mcp.tools.map((tool) => tool.name) },
   "cocraft server ready",
 );
 

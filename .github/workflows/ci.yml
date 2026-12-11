@@ -25,6 +25,7 @@ jobs:
       - run: cp cocraft.config.example.json cocraft.config.json
       - run: docker compose up --build --detach --wait
       - run: curl -fsS http://127.0.0.1:3000/health
+      - run: curl -fsS http://127.0.0.1:3000/workbench/ | grep -F "CoCraft 造物间"
       - name: Verify Run completion and replay with PostgreSQL
         run: |
           python3 - <<'PYTHON'

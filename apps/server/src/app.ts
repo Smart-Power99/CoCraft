@@ -1,3 +1,4 @@
+import staticFiles from "@fastify/static";
 import swagger from "@fastify/swagger";
 import type { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import {
@@ -5,6 +6,7 @@ import {
   RunNotActiveError,
   RunNotFoundError,
   SessionNotFoundError,
+  skillCatalog,
   toSessionMessage,
   type ModelGateway,
   type RunManager,
@@ -14,24 +16,36 @@ import {
   CreateRunBody,
   CreateSessionBody,
   DiscoveredModel,
+  GeneratedImage,
+  GenerateImageInput,
+  ImageModelProfile,
   ModelRunOptions,
   ThinkingLevel,
   Run,
   Session,
   SessionMessage,
+  SkillSummary,
+  UpdateSessionBody,
   type RunEvent,
 } from "@cocraft/protocol";
 import Fastify, { type FastifyBaseLogger } from "fastify";
 import Type from "typebox";
 import type { PostgresStore } from "./db/store.ts";
+import { registerModelSettings } from "./model-settings-routes.ts";
+import type { ModelSettings } from "./model-settings.ts";
 
 export interface AppDeps {
   store: PostgresStore;
   runs: RunManager;
-  gateway: ModelGateway;
+  gateway: () => ModelGateway;
   logger?: FastifyBaseLogger;
   /** Interval of SSE keep-alive comments. */
   heartbeatMs?: number;
+  modelSettings?: ModelSettings;
+  /** Tools the agent may call, as discovered from the configured MCP servers. */
+  tools?: readonly { name: string; description: string }[];
+  /** Built web client served at `/workbench/`. */
+  webPath?: string;
 }
 
 const HTTP_STATUS: Record<string, number> = {
@@ -40,6 +54,8 @@ const HTTP_STATUS: Record<string, number> = {
   unknown_model: 400,
   unknown_provider: 404,
   invalid_model_options: 400,
+  invalid_model_connection: 400,
+  model_settings_unavailable: 503,
   provider_error: 502,
   session_busy: 409,
   run_not_active: 409,
@@ -75,6 +91,25 @@ export async function buildApp(deps: AppDeps) {
       .send({ error: { code: "internal_error", message: "Internal server error" } });
   });
 
+  if (deps.modelSettings) await registerModelSettings(app, deps.modelSettings);
+  if (deps.webPath) {
+    await app.register(staticFiles, { root: deps.webPath, prefix: "/workbench/" });
+    for (const path of ["/", "/workbench"]) {
+      app.get(path, { schema: { hide: true } }, async (_request, reply) =>
+        reply.redirect("/workbench/"),
+      );
+    }
+    app.get("/workbench/c/:sessionId", { schema: { hide: true } }, async (_request, reply) =>
+      reply.sendFile("index.html"),
+    );
+  }
+
+  app.get(
+    "/skills",
+    { schema: { response: { 200: Type.Object({ skills: Type.Array(SkillSummary) }) } } },
+    async () => ({ skills: skillCatalog }),
+  );
+
   app.get("/openapi.json", { schema: { hide: true } }, async () => app.swagger());
 
   app.get(
@@ -87,10 +122,12 @@ export async function buildApp(deps: AppDeps) {
     "/models",
     {
       schema: {
+        querystring: Type.Object({ scope: Type.Optional(Type.Literal("workbench")) }),
         response: {
           200: Type.Object({
             default: Type.String(),
             models: Type.Array(Type.String()),
+            images: Type.Optional(Type.Array(ImageModelProfile)),
             profiles: Type.Array(
               Type.Object({
                 key: Type.String(),
@@ -105,10 +142,60 @@ export async function buildApp(deps: AppDeps) {
         },
       },
     },
+    async (request) => {
+      const gateway = deps.gateway();
+      const workbench = request.query.scope === "workbench";
+      const profiles = workbench
+        ? (deps.modelSettings?.listWorkbenchProfiles() ?? [])
+        : gateway.listProfiles();
+      const models = profiles.map((profile) => profile.key);
+      return {
+        default: models.includes(gateway.defaultModel) ? gateway.defaultModel : (models[0] ?? ""),
+        models,
+        profiles,
+        ...(workbench ? { images: deps.modelSettings?.listImageProfiles() ?? [] } : {}),
+      };
+    },
+  );
+
+  app.post(
+    "/images/generations",
+    {
+      schema: {
+        body: GenerateImageInput,
+        response: { 200: GeneratedImage, ...errors, 502: ApiError, 503: ApiError },
+      },
+    },
+    async (request) => {
+      if (!deps.modelSettings)
+        throw new HarnessError("model_settings_unavailable", "Image models are not configured");
+      return deps.modelSettings.generateImage(request.body);
+    },
+  );
+
+  app.get(
+    "/tools",
+    {
+      schema: {
+        response: {
+          200: Type.Object({
+            tools: Type.Array(
+              Type.Object({
+                name: Type.String(),
+                server: Type.Union([Type.String(), Type.Null()]),
+                description: Type.String(),
+              }),
+            ),
+          }),
+        },
+      },
+    },
     async () => ({
-      default: deps.gateway.defaultModel,
-      models: deps.gateway.list(),
-      profiles: deps.gateway.listProfiles(),
+      tools: (deps.tools ?? []).map((tool) => ({
+        name: tool.name,
+        server: /^mcp__(.+?)__/.exec(tool.name)?.[1] ?? null,
+        description: tool.description,
+      })),
     }),
   );
 
@@ -125,7 +212,7 @@ export async function buildApp(deps: AppDeps) {
       },
     },
     async (request) => ({
-      models: await deps.gateway.discover(request.params.providerId),
+      models: await deps.gateway().discover(request.params.providerId),
     }),
   );
 
@@ -141,7 +228,7 @@ export async function buildApp(deps: AppDeps) {
       },
     },
     async (request) => {
-      await deps.gateway.test(request.body.model);
+      await deps.gateway().test(request.body.model);
       return { status: "ok" as const };
     },
   );
@@ -152,6 +239,45 @@ export async function buildApp(deps: AppDeps) {
     async (request, reply) => {
       const session = await deps.store.createSession(request.body);
       return reply.status(201).send(session);
+    },
+  );
+
+  app.get(
+    "/sessions",
+    {
+      schema: {
+        querystring: Type.Object({
+          limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
+        }),
+        response: { 200: Type.Object({ sessions: Type.Array(Session) }), ...errors },
+      },
+    },
+    async (request) => ({ sessions: await deps.store.listSessions(request.query.limit ?? 100) }),
+  );
+
+  app.patch(
+    "/sessions/:sessionId",
+    {
+      schema: {
+        params: Type.Object({ sessionId: Id }),
+        body: UpdateSessionBody,
+        response: { 200: Session, ...errors },
+      },
+    },
+    async (request) => deps.store.renameSession(request.params.sessionId, request.body.title),
+  );
+
+  app.delete(
+    "/sessions/:sessionId",
+    {
+      schema: {
+        params: Type.Object({ sessionId: Id }),
+        response: { 204: Type.Null(), ...errors },
+      },
+    },
+    async (request, reply) => {
+      await deps.store.deleteSession(request.params.sessionId);
+      return reply.status(204).send(null);
     },
   );
 
@@ -191,6 +317,7 @@ export async function buildApp(deps: AppDeps) {
       },
     },
     async (request, reply) => {
+      await deps.store.titleIfUntitled(request.params.sessionId, sessionTitle(request.body.input));
       const run = await deps.runs.startRun({
         sessionId: request.params.sessionId,
         ...request.body,
@@ -303,4 +430,11 @@ export async function buildApp(deps: AppDeps) {
   );
 
   return app;
+}
+
+/** First line of the opening message, shortened for the conversation list. */
+function sessionTitle(input: string): string {
+  const line = input.trim().split("\n", 1)[0]!.replace(/\s+/g, " ");
+  const chars = [...line];
+  return chars.length > 40 ? `${chars.slice(0, 40).join("")}…` : line || "新对话";
 }

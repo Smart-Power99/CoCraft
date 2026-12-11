@@ -2,7 +2,16 @@ import js from "@eslint/js";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["**/node_modules/", "**/dist/", "**/.turbo/", "apps/server/drizzle/"] },
+  {
+    ignores: [
+      "**/node_modules/",
+      "**/dist/",
+      "**/.turbo/",
+      "apps/server/drizzle/",
+      // The bundled LeiBox engine includes generated browser code.
+      "apps/web/src/components/leibox/deep-agent-composer/DeepAgentComposerEngine.js",
+    ],
+  },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

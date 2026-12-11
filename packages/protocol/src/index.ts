@@ -28,6 +28,8 @@ export const Session = Type.Object({
   id: Type.String(),
   title: Type.Union([Type.String(), Type.Null()]),
   createdAt: Type.String(),
+  /** Time of the latest run, or creation time when the session has none. */
+  updatedAt: Type.String(),
 });
 export type Session = Static<typeof Session>;
 
@@ -61,10 +63,99 @@ export type ModelApi = Static<typeof ModelApi>;
 export const DiscoveredModel = Type.Object({
   id: Type.String(),
   name: Type.Optional(Type.String()),
+  outputModalities: Type.Optional(Type.Array(Type.String())),
   contextWindow: Type.Optional(Type.Integer({ minimum: 1 })),
   maxTokens: Type.Optional(Type.Integer({ minimum: 1 })),
 });
 export type DiscoveredModel = Static<typeof DiscoveredModel>;
+
+const ConnectionId = Type.String({ pattern: "^[a-z][a-z0-9-]{0,47}$" });
+
+const connectionFields = {
+  api: ModelApi,
+  baseUrl: Type.String({ minLength: 1, maxLength: 2048 }),
+};
+
+export const ModelConnectionDraft = Type.Object(
+  {
+    id: Type.Optional(ConnectionId),
+    ...connectionFields,
+    apiKey: Type.Optional(
+      Type.Union([Type.String({ minLength: 1, maxLength: 4096 }), Type.Null()]),
+    ),
+  },
+  { additionalProperties: false },
+);
+export type ModelConnectionDraft = Static<typeof ModelConnectionDraft>;
+
+const managedModelFields = {
+  id: Type.String({ minLength: 1, maxLength: 255 }),
+  name: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
+  enabled: Type.Optional(Type.Boolean()),
+};
+
+const ManagedChatModel = Type.Object(
+  {
+    ...managedModelFields,
+    kind: Type.Optional(Type.Literal("chat")),
+    contextWindow: Type.Integer({ minimum: 1 }),
+    maxTokens: Type.Integer({ minimum: 1 }),
+    reasoning: Type.Boolean(),
+    defaults: ModelRunOptions,
+  },
+  { additionalProperties: false },
+);
+export type ManagedChatModel = Static<typeof ManagedChatModel>;
+
+const ManagedImageModel = Type.Object(
+  {
+    ...managedModelFields,
+    kind: Type.Literal("image"),
+  },
+  { additionalProperties: false },
+);
+
+export const ManagedModel = Type.Union([ManagedChatModel, ManagedImageModel]);
+export type ManagedModel = Static<typeof ManagedModel>;
+
+export const ModelConnectionInput = Type.Object(
+  {
+    ...connectionFields,
+    apiKey: Type.Optional(
+      Type.Union([Type.String({ minLength: 1, maxLength: 4096 }), Type.Null()]),
+    ),
+    model: ManagedModel,
+    previousModelId: Type.Optional(managedModelFields.id),
+  },
+  { additionalProperties: false },
+);
+export type ModelConnectionInput = Static<typeof ModelConnectionInput>;
+
+export const ModelConnection = Type.Object({
+  id: ConnectionId,
+  ...connectionFields,
+  models: Type.Array(ManagedModel),
+  hasKey: Type.Boolean(),
+});
+export type ModelConnection = Static<typeof ModelConnection>;
+
+export const ImageModelProfile = Type.Object({
+  key: Type.String(),
+  name: Type.String(),
+});
+export type ImageModelProfile = Static<typeof ImageModelProfile>;
+
+export const GenerateImageInput = Type.Object(
+  {
+    model: Type.String({ minLength: 1, maxLength: 400 }),
+    prompt: Type.String({ minLength: 1, maxLength: 8000 }),
+  },
+  { additionalProperties: false },
+);
+export type GenerateImageInput = Static<typeof GenerateImageInput>;
+
+export const GeneratedImage = Type.Object({ src: Type.String() });
+export type GeneratedImage = Static<typeof GeneratedImage>;
 
 export const Run = Type.Object({
   id: Type.String(),
@@ -92,13 +183,29 @@ export const Usage = Type.Object({
 });
 export type Usage = Static<typeof Usage>;
 
-/** Public projection of a stored conversation message. Reasoning content is not exposed. */
+export const SkillId = Type.Union([
+  Type.Literal("write-code"),
+  Type.Literal("summarize-document"),
+  Type.Literal("brainstorm"),
+  Type.Literal("translate-polish"),
+]);
+export type SkillId = Static<typeof SkillId>;
+
+export const SkillSummary = Type.Object({
+  id: SkillId,
+  name: Type.String(),
+  description: Type.String(),
+});
+export type SkillSummary = Static<typeof SkillSummary>;
+
+/** Public projection of a stored conversation message. `thinking` is the model's visible reasoning text. */
 export const SessionMessage = Type.Union([
   Type.Object({
     id: Type.String(),
     runId: Type.String(),
     role: Type.Literal("user"),
     text: Type.String(),
+    skillId: Type.Optional(SkillId),
     createdAt: Type.String(),
   }),
   Type.Object({
@@ -106,6 +213,7 @@ export const SessionMessage = Type.Union([
     runId: Type.String(),
     role: Type.Literal("assistant"),
     text: Type.String(),
+    thinking: Type.String(),
     toolCalls: Type.Array(ToolCallSummary),
     stopReason: Type.String(),
     createdAt: Type.String(),
@@ -141,6 +249,9 @@ export const RunEvent = Type.Union([
     "run.started",
     Type.Object({ model: Type.String(), options: Type.Optional(ModelRunOptions) }),
   ),
+  event("step.started", Type.Object({})),
+  event("step.completed", Type.Object({})),
+  event("thinking.delta", Type.Object({ text: Type.String() })),
   event("message.delta", Type.Object({ text: Type.String() })),
   event(
     "message.completed",
@@ -159,6 +270,7 @@ export const RunEvent = Type.Union([
       arguments: Type.Unknown(),
     }),
   ),
+  event("tool.updated", Type.Object({ toolCallId: Type.String(), text: Type.String() })),
   event(
     "tool.completed",
     Type.Object({
@@ -166,6 +278,7 @@ export const RunEvent = Type.Union([
       toolName: Type.String(),
       text: Type.String(),
       isError: Type.Boolean(),
+      durationMs: Type.Optional(Type.Number({ minimum: 0 })),
     }),
   ),
   event(
@@ -185,10 +298,17 @@ export const CreateSessionBody = Type.Object({
 });
 export type CreateSessionBody = Static<typeof CreateSessionBody>;
 
+export const UpdateSessionBody = Type.Object(
+  { title: Type.String({ minLength: 1, maxLength: 200 }) },
+  { additionalProperties: false },
+);
+export type UpdateSessionBody = Static<typeof UpdateSessionBody>;
+
 export const CreateRunBody = Type.Object({
   input: Type.String({ minLength: 1 }),
   model: Type.Optional(Type.String({ minLength: 1 })),
   options: Type.Optional(ModelRunOptions),
+  skillId: Type.Optional(SkillId),
 });
 export type CreateRunBody = Static<typeof CreateRunBody>;
 

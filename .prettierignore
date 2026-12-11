@@ -1,3 +1,6 @@
 pnpm-lock.yaml
 apps/server/drizzle/meta/
 *.md
+
+# Bundled LeiBox engine with upstream formatting.
+apps/web/src/components/leibox/deep-agent-composer/DeepAgentComposerEngine.js
