@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { connectMcpServers, RunManager } from "@cocraft/harness";
-import type { ModelConnectionInput, Run } from "@cocraft/protocol";
+import type { ModelConnection, ModelConnectionInput, Run } from "@cocraft/protocol";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
@@ -183,6 +183,18 @@ it("manages encrypted credentials and runs a configured model with remote MCP", 
       models: ["demo/fixture-chat"],
       images: [{ key: "demo/fixture-image", name: "图片测试" }],
     });
+    const setAll = async (enabled: boolean) => {
+      const reply = await server.inject({
+        method: "PATCH",
+        url: root + "/demo",
+        payload: { enabled },
+      });
+      expect(reply.statusCode).toBe(200);
+      return (reply.json() as ModelConnection).models.map((model) => model.enabled);
+    };
+    expect(await setAll(false)).toEqual([false, false]);
+    expect((await workbench()).json()).toMatchObject({ models: [], images: [] });
+    expect(await setAll(true)).toEqual([true, true]);
     const generate = () =>
       server.inject({
         method: "POST",

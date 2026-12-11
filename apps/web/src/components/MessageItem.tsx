@@ -1,6 +1,7 @@
 import type { SessionFile } from "@cocraft/protocol";
 import {
   BookOpen,
+  Brain,
   ChevronRight,
   CircleAlert,
   Copy,
@@ -18,10 +19,9 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { Fragment, useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   isLive,
-  replyStatus,
   replyText,
   splitInput,
   type AgentStep,
@@ -82,7 +82,7 @@ export function UserBubble({
   );
 }
 
-/* ---------- Conversation activity ---------- */
+/* ---------- Run process ---------- */
 
 const activityRow =
   "group inline-flex min-h-7 max-w-full cursor-pointer items-center gap-2 rounded-md text-left text-sm leading-5 text-muted transition-colors hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-4";
@@ -91,120 +91,158 @@ function seconds(ms: number): string {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
-function ThinkingActivity({
-  step,
-  index,
-  active,
-  pending,
-}: {
-  step?: AgentStep;
-  index: number;
-  active: boolean;
-  pending: string;
-}) {
-  const [open, setOpen] = useState(false);
-  const thinking = step?.thinking;
-  const hasThinking = Boolean(thinking);
-  const thinkingNow = active && step?.thinkingMs === undefined;
+/** 42s · 3m 20s · 1h 5m, the compact form used for whole-run durations. */
+export function duration(ms: number): string {
+  const total = Math.max(0, Math.round(ms / 1000));
+  if (total < 60) return `${total}s`;
+  const minutes = Math.floor(total / 60);
+  if (minutes < 60) return `${minutes}m ${total % 60}s`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+function useNow(active: boolean, every = 500) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (!thinkingNow || !hasThinking) return;
-    const timer = setInterval(() => setNow(Date.now()), 250);
+    if (!active) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), every);
     return () => clearInterval(timer);
-  }, [thinkingNow, hasThinking]);
-  const start = step?.thinkingStartedAt;
-  const elapsed = step?.thinkingMs ?? (start === undefined ? undefined : Math.max(0, now - start));
+  }, [active, every]);
+  return now;
+}
+
+type ToolVerb = readonly [LucideIcon, string, string];
+
+const toolActions = new Map<string, ToolVerb>([
+  ["list_attachments", [FolderOpen, "正在查看对话文件", "查看了对话文件"]],
+  ["read_attachment", [BookOpen, "正在读取", "读取了"]],
+  ["view_attachment", [Image, "正在查看", "查看了"]],
+  ["office_list_files", [FolderOpen, "正在查看对话文件", "查看了对话文件"]],
+  ["word_read", [BookOpen, "正在读取", "读取了"]],
+  ["word_create", [FileText, "正在创建", "创建了"]],
+  ["word_replace_text", [Pencil, "正在修改", "修改了"]],
+  ["excel_read", [BookOpen, "正在读取", "读取了"]],
+  ["excel_create", [FileText, "正在创建", "创建了"]],
+  ["excel_update_cells", [Pencil, "正在修改", "修改了"]],
+  ["read", [BookOpen, "正在读取", "读取了"]],
+  ["read_file", [BookOpen, "正在读取", "读取了"]],
+  ["write", [FileText, "正在写入", "写入了"]],
+  ["write_file", [FileText, "正在写入", "写入了"]],
+  ["edit", [Pencil, "正在编辑", "编辑了"]],
+  ["edit_file", [Pencil, "正在编辑", "编辑了"]],
+  ["bash", [Terminal, "正在运行", "运行了"]],
+  ["exec_command", [Terminal, "正在运行", "运行了"]],
+  ["ls", [FolderOpen, "正在查看目录", "查看了目录"]],
+  ["list_files", [FolderOpen, "正在查看目录", "查看了目录"]],
+  ["find", [Search, "正在查找", "查找了"]],
+  ["grep", [Search, "正在搜索", "搜索了"]],
+  ["search_query", [Search, "正在搜索", "搜索了"]],
+  ["web_search", [Search, "正在搜索", "搜索了"]],
+  ["view_image", [Image, "正在查看图像", "查看了图像"]],
+  ["generate_image", [Image, "正在生成图像", "生成了图像"]],
+]);
+
+const KIND_NAMES: Record<string, string> = {
+  word_read: "Word",
+  word_create: "Word",
+  word_replace_text: "Word",
+  excel_read: "Excel",
+  excel_create: "Excel",
+  excel_update_cells: "Excel",
+};
+
+function clip(text: string, max = 48) {
+  const line = text.replace(/\s+/g, " ").trim();
+  return line.length > max ? line.slice(0, max - 1) + "…" : line;
+}
+
+/** The object of a tool call in words: which file, page, sheet, query or command. */
+function toolDetail(name: string, args: unknown, files?: ReadonlyMap<string, string>): string {
+  if (!args || typeof args !== "object") return "";
+  const a = args as Record<string, unknown>;
+  const str = (key: string) => (typeof a[key] === "string" ? (a[key] as string) : "");
+  const parts: string[] = [];
+  const file = str("fileId");
+  if (file) parts.push(files?.get(file) ?? file);
+  else if (str("filename")) parts.push(str("filename"));
+  else if (str("path")) parts.push(str("path"));
+  if (typeof a.page === "number") parts.push(`第 ${a.page} 页`);
+  if (str("sheet")) parts.push(`工作表 ${str("sheet")}`);
+  if (Array.isArray(a.updates)) parts.push(`${a.updates.length} 个单元格`);
+  if (str("find")) parts.push(`「${clip(str("find"), 20)}」`);
+  for (const key of ["query", "q", "pattern"])
+    if (str(key)) parts.push(`「${clip(str(key), 32)}」`);
+  for (const key of ["command", "cmd"]) if (str(key)) parts.push(clip(str(key), 56));
+  if (parts.length === 0 && !toolActions.has(name)) {
+    const first = Object.values(a).find((value) => typeof value === "string" && value.trim());
+    if (typeof first === "string") parts.push(clip(first, 40));
+  }
+  const kind = KIND_NAMES[name];
+  return [kind && !file && !str("filename") ? kind : "", ...parts].filter(Boolean).join(" · ");
+}
+
+function toolLabel(tool: ToolStep, live: boolean, files?: ReadonlyMap<string, string>) {
+  const name = tool.name.replace(/^mcp__[^_]+__/, "");
+  const action = toolActions.get(name.toLowerCase());
+  const detail = toolDetail(name.toLowerCase(), tool.args, files);
+  const running = live && !tool.done;
+  const failed = Boolean(tool.isError) || (!live && !tool.done);
+  const [Icon, progress, completed] = action ?? [Wrench, `正在调用 ${name}`, `调用了 ${name}`];
+  const verb = running ? progress : completed;
+  const text = detail ? `${verb} ${detail}` : verb;
+  return {
+    Icon,
+    running,
+    failed,
+    text: failed ? (tool.done ? `${text}（失败）` : `${text}（已中断）`) : text,
+  };
+}
+
+function ThinkingRow({ step }: { step: AgentStep }) {
+  const [open, setOpen] = useState(false);
   return (
     <div className="min-w-0">
-      <div className="flex min-h-7 items-center gap-2 text-sm text-muted">
-        <ThinkingParticle step={index} active={thinkingNow} />
-        {thinking ? (
-          <button
-            type="button"
-            aria-expanded={open}
-            onClick={() => setOpen((value) => !value)}
-            className={activityRow}
-          >
-            <span>{thinkingNow ? "思考中" : "已思考"}</span>
-            {elapsed !== undefined && (
-              <span className="tabular-nums">
-                <span aria-hidden="true">· </span>
-                {seconds(elapsed)}
-              </span>
-            )}
-            <ChevronRight
-              className={cx("size-3.5 shrink-0 transition-transform", open && "rotate-90")}
-              aria-hidden="true"
-            />
-          </button>
-        ) : (
-          <span>{pending}…</span>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        className={activityRow}
+      >
+        <span className="flex size-5 shrink-0 items-center justify-center" aria-hidden="true">
+          <Brain className="size-4" />
+        </span>
+        <span>已思考</span>
+        {step.thinkingMs !== undefined && (
+          <span className="tabular-nums">
+            <span aria-hidden="true">· </span>
+            {seconds(step.thinkingMs)}
+          </span>
         )}
-      </div>
-      {thinking && (
-        <div
-          className={cx(
-            "grid transition-[grid-template-rows,opacity] duration-300 ease-[cubic-bezier(0.2,0,0,1)]",
-            open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
-          )}
-        >
-          <div className="overflow-hidden" inert={!open}>
-            <div className="mt-1 mb-2 ml-[9px] border-l border-line pl-4 text-[13px] leading-5 whitespace-pre-wrap text-muted">
-              {thinking}
-            </div>
-          </div>
+        <ChevronRight
+          className={cx("size-3.5 shrink-0 transition-transform", open && "rotate-90")}
+          aria-hidden="true"
+        />
+      </button>
+      <Reveal open={open}>
+        <div className="mt-1 mb-2 ml-[9px] border-l border-line pl-4 text-[13px] leading-5 whitespace-pre-wrap text-muted">
+          {step.thinking}
         </div>
-      )}
+      </Reveal>
     </div>
   );
 }
 
-const toolActions = new Map<string, readonly [LucideIcon, string, string]>([
-  ["list_attachments", [FolderOpen, "正在查看对话文件", "已查看对话文件"]],
-  ["read_attachment", [BookOpen, "正在读取附件", "已读取附件"]],
-  ["view_attachment", [Image, "正在查看图像", "已查看图像"]],
-  ["office_list_files", [FolderOpen, "正在查看对话文件", "已查看对话文件"]],
-  ["word_read", [BookOpen, "正在读取 Word", "已读取 Word"]],
-  ["word_create", [FileText, "正在创建 Word", "已创建 Word"]],
-  ["word_replace_text", [Pencil, "正在修改 Word", "已修改 Word"]],
-  ["excel_read", [BookOpen, "正在读取 Excel", "已读取 Excel"]],
-  ["excel_create", [FileText, "正在创建 Excel", "已创建 Excel"]],
-  ["excel_update_cells", [Pencil, "正在修改 Excel", "已修改 Excel"]],
-
-  ["read", [BookOpen, "正在读取文件", "已读取文件"]],
-  ["read_file", [BookOpen, "正在读取文件", "已读取文件"]],
-  ["write", [FileText, "正在写入文件", "已写入文件"]],
-  ["write_file", [FileText, "正在写入文件", "已写入文件"]],
-  ["edit", [Pencil, "正在编辑文件", "已编辑文件"]],
-  ["edit_file", [Pencil, "正在编辑文件", "已编辑文件"]],
-  ["bash", [Terminal, "正在运行命令", "已运行命令"]],
-  ["exec_command", [Terminal, "正在运行命令", "已运行命令"]],
-  ["ls", [FolderOpen, "正在查看目录", "已查看目录"]],
-  ["list_files", [FolderOpen, "正在查看目录", "已查看目录"]],
-  ["find", [Search, "正在查找文件", "已查找文件"]],
-  ["grep", [Search, "正在搜索文件", "已搜索文件"]],
-  ["search_query", [Search, "正在搜索网页", "已搜索网页"]],
-  ["web_search", [Search, "正在搜索网页", "已搜索网页"]],
-  ["view_image", [Image, "正在查看图像", "已查看图像"]],
-  ["generate_image", [Image, "正在生成图像", "已生成图像"]],
-]);
-
-function ToolActivity({ tool, live }: { tool: ToolStep; live: boolean }) {
+function ToolRow({
+  tool,
+  live,
+  files,
+}: {
+  tool: ToolStep;
+  live: boolean;
+  files?: ReadonlyMap<string, string>;
+}) {
   const [open, setOpen] = useState(false);
-  const name = tool.name.replace(/^mcp__[^_]+__/, "");
-  const action = toolActions.get(name.toLowerCase());
-  const [Icon, progress, completed] = action ?? [Wrench, `正在调用 ${name}`, `已调用 ${name}`];
-  const running = live && !tool.done;
-  const failed = tool.isError || (!live && !tool.done);
-  const label = running
-    ? progress
-    : tool.done
-      ? failed
-        ? action
-          ? `${completed.replace(/^已/, "")}失败`
-          : `${name} 调用失败`
-        : completed
-      : `${name} 已中断`;
+  const { Icon, failed, text } = toolLabel(tool, live, files);
   return (
     <div className="min-w-0">
       <button
@@ -216,20 +254,20 @@ function ToolActivity({ tool, live }: { tool: ToolStep; live: boolean }) {
         <span className="flex size-5 shrink-0 items-center justify-center" aria-hidden="true">
           {failed ? <X className="size-4 text-danger" /> : <Icon className="size-4" />}
         </span>
-        <span className="min-w-0 break-words">{label}</span>
+        <span className={cx("min-w-0 truncate", failed && "text-danger")}>{text}</span>
+        {tool.durationMs !== undefined && (
+          <span className="shrink-0 text-xs text-faint tabular-nums">
+            {seconds(tool.durationMs)}
+          </span>
+        )}
         <ChevronRight
           className={cx("size-3.5 shrink-0 transition-transform", open && "rotate-90")}
           aria-hidden="true"
         />
       </button>
-      {open && (
-        <div className="rise-in mt-1 ml-[9px] space-y-2 border-l border-line pb-1 pl-4 text-[13px] leading-5 text-muted">
-          <div className="flex flex-wrap gap-x-2 text-xs">
-            <span className="break-all">{tool.name}</span>
-            {tool.durationMs !== undefined && (
-              <span className="tabular-nums">{seconds(tool.durationMs)}</span>
-            )}
-          </div>
+      <Reveal open={open}>
+        <div className="mt-1 ml-[9px] space-y-2 border-l border-line pb-1 pl-4 text-[13px] leading-5 text-muted">
+          <div className="text-xs break-all text-faint">{tool.name}</div>
           <pre className="overflow-x-auto font-mono whitespace-pre-wrap">
             {JSON.stringify(tool.args, null, 2)}
           </pre>
@@ -239,6 +277,125 @@ function ToolActivity({ tool, live }: { tool: ToolStep; live: boolean }) {
             </pre>
           )}
         </div>
+      </Reveal>
+    </div>
+  );
+}
+
+function Reveal({ open, children }: { open: boolean; children: ReactNode }) {
+  return (
+    <div
+      className={cx(
+        "grid transition-[grid-template-rows,opacity] duration-300 ease-[cubic-bezier(0.2,0,0,1)]",
+        open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+      )}
+    >
+      <div className="min-w-0 overflow-hidden" inert={!open}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+type Item =
+  | { kind: "thinking"; key: string; step: AgentStep }
+  | { kind: "text"; key: string; text: string; streaming: boolean }
+  | { kind: "tool"; key: string; tool: ToolStep };
+
+/** Flatten Pi's ordered steps. The answer is the trailing run of text after the last activity. */
+function splitTurn(turn: AssistantTurn, live: boolean) {
+  const items: Item[] = [];
+  turn.steps.forEach((step, stepIndex) => {
+    const active = live && stepIndex === turn.steps.length - 1 && !step.done;
+    if (step.thinking && step.thinkingMs !== undefined) {
+      items.push({ kind: "thinking", key: `t${stepIndex}`, step });
+    } else if (step.thinking && !active) {
+      items.push({ kind: "thinking", key: `t${stepIndex}`, step });
+    }
+    step.blocks.forEach((block, blockIndex) => {
+      if (block.kind === "tool") {
+        // A running call is told by the live status line; it joins the list once it ends.
+        if (!(live && !block.tool.done))
+          items.push({ kind: "tool", key: block.tool.id, tool: block.tool });
+      } else if (block.text.trim()) {
+        items.push({
+          kind: "text",
+          key: `x${stepIndex}-${blockIndex}`,
+          text: block.text,
+          streaming: active && step.textOpen && blockIndex === step.blocks.length - 1,
+        });
+      }
+    });
+  });
+  let cut = items.length;
+  while (cut > 0 && items[cut - 1]!.kind === "text") cut--;
+  return {
+    process: items.slice(0, cut),
+    answer: items.slice(cut) as Extract<Item, { kind: "text" }>[],
+  };
+}
+
+/** What the agent is doing right now, in specific words. */
+function nowDoing(turn: AssistantTurn, files?: ReadonlyMap<string, string>): string {
+  if (turn.stopping) return "正在停止";
+  const step = turn.steps.at(-1);
+  if (!step) return "正在连接模型";
+  const running = step.blocks.findLast(
+    (block): block is Extract<typeof block, { kind: "tool" }> =>
+      block.kind === "tool" && !block.tool.done,
+  );
+  if (running) return toolLabel(running.tool, true, files).text;
+  if (step.textOpen) return "正在撰写回答";
+  if (step.thinking && step.thinkingMs === undefined && !step.done) {
+    const latest = step.thinking
+      .trim()
+      .split(/(?<=[。！？.!?\n])/)
+      .filter((part) => part.trim())
+      .at(-1);
+    return latest ? `思考中：${clip(latest, 60)}` : "思考中";
+  }
+  if (step.done || step.blocks.some((block) => block.kind === "tool")) return "正在整理结果";
+  return "等待模型响应";
+}
+
+function LiveStatus({ turn, files }: { turn: AssistantTurn; files?: ReadonlyMap<string, string> }) {
+  const now = useNow(true);
+  const text = nowDoing(turn, files);
+  const elapsed = turn.startedAt ? now - turn.startedAt : undefined;
+  return (
+    <div className="flex min-h-7 min-w-0 items-center gap-2 text-sm text-muted">
+      <ThinkingParticle step={turn.steps.length} active />
+      <span key={text} className="status-text min-w-0 truncate">
+        {text}
+      </span>
+      {elapsed !== undefined && elapsed >= 1000 && (
+        <span className="shrink-0 text-xs text-faint tabular-nums">{duration(elapsed)}</span>
+      )}
+    </div>
+  );
+}
+
+function ProcessItems({
+  items,
+  live,
+  files,
+}: {
+  items: Item[];
+  live: boolean;
+  files?: ReadonlyMap<string, string>;
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      {items.map((item) =>
+        item.kind === "thinking" ? (
+          <ThinkingRow key={item.key} step={item.step} />
+        ) : item.kind === "tool" ? (
+          <ToolRow key={item.key} tool={item.tool} live={live} files={files} />
+        ) : (
+          <div key={item.key} className="process-text">
+            <Markdown text={item.text} streaming={item.streaming} />
+          </div>
+        ),
       )}
     </div>
   );
@@ -310,79 +467,95 @@ export function AssistantMessage({
   onRegenerate,
   onRetry,
   files,
+  fileNames,
   sessionId,
 }: {
   turn: AssistantTurn;
   files?: SessionFile[];
+  /** Every file of the session by ID, so tool rows can name what they touched. */
+  fileNames?: ReadonlyMap<string, string>;
   sessionId?: string;
   onRegenerate?: () => void;
   onRetry?: () => void;
 }) {
   const live = isLive(turn);
-  const status = live ? replyStatus(turn) : "";
-  const steps = turn.steps.length || !live ? turn.steps : [undefined];
+  const { process, answer } = splitTurn(turn, live);
+  /* Live runs show every step; a finished run folds them away unless nothing else was said. */
+  const [expanded, setExpanded] = useState<boolean | null>(null);
+  const open = live || (expanded ?? (answer.length === 0 && turn.state === "succeeded"));
+  const took =
+    turn.startedAt !== undefined && turn.finishedAt !== undefined
+      ? turn.finishedAt - turn.startedAt
+      : undefined;
+  const failedTools = process.filter(
+    (item) => item.kind === "tool" && (item.tool.isError || !item.tool.done),
+  ).length;
   return (
     <article className="min-w-0" aria-busy={live}>
-      <div className="min-w-0">
-        <span className="sr-only" role="status">
-          {status}
-        </span>
-        <div className="flex flex-col gap-3">
-          {steps.map((step, index) => {
-            const active = live && index === steps.length - 1 && !step?.done;
-            const pending = active && !step?.thinking && !step?.blocks.length;
-            return (
-              <Fragment key={index}>
-                {(step?.thinking || pending) && (
-                  <ThinkingActivity step={step} index={index} active={active} pending={status} />
-                )}
-                {step?.blocks.map((block, blockIndex) =>
-                  block.kind === "text" ? (
-                    block.text.trim() ? (
-                      <Markdown key={blockIndex} text={block.text} streaming={active} />
-                    ) : null
-                  ) : (
-                    <ToolActivity key={block.tool.id} tool={block.tool} live={live} />
-                  ),
-                )}
-              </Fragment>
-            );
-          })}
-          {files?.length ? (
-            <MessageAttachments
-              files={files.map((file) => ({ fileId: file.id, name: file.name }))}
-              sessionId={sessionId}
-            />
-          ) : null}
-        </div>
-        {turn.state === "cancelled" && <p className="mt-2 text-sm text-faint">已停止生成</p>}
-        {(turn.state === "failed" || turn.state === "lost") && (
-          <div
-            role="alert"
-            className="mt-3 flex flex-wrap items-center gap-3 rounded-2xl bg-danger-soft px-4 py-3 text-sm leading-5 text-danger"
+      <span className="sr-only" role="status">
+        {live ? nowDoing(turn, fileNames) : ""}
+      </span>
+      <div className="flex flex-col gap-3">
+        {process.length > 0 && !live && (
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setExpanded(!open)}
+            className={cx(activityRow, "rise-in -mb-1")}
           >
-            <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
-            <span className="min-w-0 flex-1">
-              {turn.state === "lost"
-                ? "与服务的连接中断，暂时无法读取这次回复。"
-                : (turn.error ?? "这次回复失败了。")}
+            <span className="tabular-nums">
+              {took !== undefined ? `用时 ${duration(took)}` : "处理过程"}
             </span>
-            {onRetry && (
-              <button
-                type="button"
-                onClick={onRetry}
-                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 font-medium transition-colors hover:bg-hover active:scale-95"
-              >
-                <RotateCcw className="size-3.5" aria-hidden="true" />
-                {turn.state === "lost" ? "重新连接" : "重试"}
-              </button>
-            )}
-          </div>
+            {failedTools > 0 && <span className="text-danger">· {failedTools} 个工具失败</span>}
+            <ChevronRight
+              className={cx("size-3.5 shrink-0 transition-transform", open && "rotate-90")}
+              aria-hidden="true"
+            />
+          </button>
         )}
-        {!live && turn.state !== "failed" && turn.state !== "lost" && (
-          <ActionToolbar turn={turn} onRegenerate={onRegenerate} />
+        {process.length > 0 && (
+          <Reveal open={open}>
+            <ProcessItems items={process} live={live} files={fileNames} />
+          </Reveal>
         )}
+        {answer.map((item) => (
+          <Markdown key={item.key} text={item.text} streaming={item.streaming} />
+        ))}
+        {live && <LiveStatus turn={turn} files={fileNames} />}
+        {files?.length ? (
+          <MessageAttachments
+            files={files.map((file) => ({ fileId: file.id, name: file.name }))}
+            sessionId={sessionId}
+          />
+        ) : null}
       </div>
+      {turn.state === "cancelled" && <p className="mt-2 text-sm text-faint">已停止生成</p>}
+      {(turn.state === "failed" || turn.state === "lost") && (
+        <div
+          role="alert"
+          className="mt-3 flex flex-wrap items-center gap-3 rounded-2xl bg-danger-soft px-4 py-3 text-sm leading-5 text-danger"
+        >
+          <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1">
+            {turn.state === "lost"
+              ? "与服务的连接中断，暂时无法读取这次回复。"
+              : (turn.error ?? "这次回复失败了。")}
+          </span>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 font-medium transition-colors hover:bg-hover active:scale-95"
+            >
+              <RotateCcw className="size-3.5" aria-hidden="true" />
+              {turn.state === "lost" ? "重新连接" : "重试"}
+            </button>
+          )}
+        </div>
+      )}
+      {!live && turn.state !== "failed" && turn.state !== "lost" && (
+        <ActionToolbar turn={turn} onRegenerate={onRegenerate} />
+      )}
     </article>
   );
 }

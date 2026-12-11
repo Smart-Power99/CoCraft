@@ -1,0 +1,77 @@
+/* Adapted from Bencho Liquid Toggle by Lorenzo Cabra, MIT. See LICENSE.
+   The two states are the two ends of one ramp: slab when off, ink when on. */
+.liq-sw {
+  position: relative;
+  flex: none;
+  width: var(--liq-track);
+  height: var(--liq-height);
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fg) 12%, var(--chip));
+  cursor: pointer;
+  touch-action: none;
+  transition:
+    background 420ms ease,
+    opacity 160ms ease;
+}
+
+.liq-sw[data-on="true"] {
+  background: var(--ink);
+}
+
+.liq-sw:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.liq-sw[data-busy] {
+  cursor: progress;
+  animation: liq-busy 900ms ease-in-out infinite alternate;
+}
+
+.liq-sw:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* `left: 0` is required: the transform supplies the whole position. */
+.liq-thumb {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: var(--liq-thumb);
+  height: var(--liq-thumb);
+  margin-top: calc(var(--liq-thumb) / -2);
+  border-radius: 999px;
+  background: var(--panel);
+  box-shadow: 0 1px 2px rgb(28 27 25 / 0.25);
+  transition: background 420ms ease;
+  will-change: transform;
+}
+
+.liq-sw[data-on="true"] .liq-thumb {
+  background: var(--on-ink);
+}
+
+.liq-sw:not(:disabled):hover .liq-thumb {
+  box-shadow: 0 1px 3px rgb(28 27 25 / 0.32);
+}
+
+@keyframes liq-busy {
+  to {
+    opacity: 0.55;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .liq-sw,
+  .liq-thumb {
+    transition-duration: 160ms;
+  }
+
+  .liq-sw[data-busy] {
+    animation: none;
+    opacity: 0.6;
+  }
+}

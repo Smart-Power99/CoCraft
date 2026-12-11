@@ -39,6 +39,9 @@ export interface AssistantTurn {
   error?: string;
   lastSeq: number;
   stopping?: boolean;
+  /** Epoch ms of run start and end, from events or stored message times. */
+  startedAt?: number;
+  finishedAt?: number;
 }
 
 export type Turn = UserTurn | AssistantTurn;
@@ -83,7 +86,7 @@ function updateTool(step: AgentStep, id: string, patch: Partial<ToolStep>): Agen
 export function applyEvent(turn: AssistantTurn, event: RunEvent): AssistantTurn {
   if (event.seq <= turn.lastSeq) return turn;
   const next = { ...turn, lastSeq: event.seq };
-  if (event.type === "run.started") return next;
+  if (event.type === "run.started") return { ...next, startedAt: Date.parse(event.createdAt) };
   if (event.type === "step.started") return { ...next, steps: [...turn.steps, newStep()] };
 
   const current = turn.steps.at(-1);
@@ -91,6 +94,7 @@ export function applyEvent(turn: AssistantTurn, event: RunEvent): AssistantTurn 
     return {
       ...next,
       stopping: false,
+      finishedAt: Date.parse(event.createdAt),
       state: finalState(event.data.status),
       error: event.data.error
         ? errorMessage(event.data.error.code, event.data.error.message)
@@ -164,6 +168,7 @@ export function applyEvent(turn: AssistantTurn, event: RunEvent): AssistantTurn 
       step.textOpen = false;
       step.done = true;
       next.stopping = false;
+      next.finishedAt = at;
       next.state = finalState(event.data.status);
       next.error = event.data.error
         ? errorMessage(event.data.error.code, event.data.error.message)
@@ -194,8 +199,10 @@ function errorMessage(code: string, message: string): string {
 export function turnsFromMessages(messages: SessionMessage[]): Turn[] {
   const turns: Turn[] = [];
   const replies = new Map<string, AssistantTurn>();
+  const asked = new Map<string, number>();
   for (const message of messages) {
     if (message.role === "user") {
+      asked.set(message.runId, Date.parse(message.createdAt));
       turns.push({
         kind: "user",
         id: message.id,
@@ -207,10 +214,15 @@ export function turnsFromMessages(messages: SessionMessage[]): Turn[] {
     }
     let reply = replies.get(message.runId);
     if (!reply) {
-      reply = { ...emptyReply(message.runId), state: "succeeded" };
+      reply = {
+        ...emptyReply(message.runId),
+        state: "succeeded",
+        startedAt: asked.get(message.runId) ?? Date.parse(message.createdAt),
+      };
       replies.set(message.runId, reply);
       turns.push(reply);
     }
+    reply.finishedAt = Date.parse(message.createdAt);
     if (message.role === "assistant") {
       const step = { ...newStep(), done: true, thinking: message.thinking };
       if (message.text) step.blocks.push({ kind: "text", text: message.text });
@@ -238,16 +250,6 @@ export function turnsFromMessages(messages: SessionMessage[]): Turn[] {
     }
   }
   return turns;
-}
-
-export function replyStatus(turn: AssistantTurn) {
-  if (turn.stopping) return "正在停止";
-  const step = turn.steps.at(-1);
-  if (!step) return "正在连接模型";
-  if (step.blocks.some((block) => block.kind === "tool" && !block.tool.done)) return "正在调用工具";
-  if (step.textOpen) return "正在生成回答";
-  if (step.thinking && step.thinkingMs === undefined && !step.done) return "正在思考";
-  return "等待模型响应";
 }
 
 /* ---------- Attachments ---------- */
