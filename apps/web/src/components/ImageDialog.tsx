@@ -3,7 +3,9 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Download, LoaderCircle, X } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { api, describeError } from "../api.ts";
+import { LabelInput } from "./bencho/LabelInput.tsx";
 import { GenieSelect } from "./leibox/GenieSelect.tsx";
+import { primaryButton } from "./ModelSettings.tsx";
 
 export function ImageDialog({
   open,
@@ -53,28 +55,30 @@ export function ImageDialog({
           </div>
           <form onSubmit={(event) => void generate(event)} className="flex flex-col gap-3">
             {model && (
-              <GenieSelect
-                label="生图模型"
-                options={models.map((item) => ({ value: item.key, label: item.name }))}
-                value={model}
-                onChange={setChoice}
-                disabled={busy}
-              />
+              <div className="select-field">
+                <span className="select-field-label">生图模型</span>
+                <GenieSelect
+                  label="生图模型"
+                  options={models.map((item) => ({ value: item.key, label: item.name }))}
+                  value={model}
+                  onChange={setChoice}
+                  disabled={busy}
+                />
+              </div>
             )}
-            <label className="flex flex-col gap-1 text-[13px] text-muted">
-              描述画面
-              <textarea
-                className="min-h-20 rounded-lg border border-line bg-bg px-3 py-2 text-sm text-fg"
-                placeholder="想生成什么图片？"
-                maxLength={8000}
-                value={prompt}
-                onChange={(event) => setPrompt(event.target.value)}
-              />
-            </label>
+            <LabelInput
+              multiline
+              rows={3}
+              label="描述画面"
+              placeholder="想生成什么图片？"
+              maxLength={8000}
+              value={prompt}
+              onValue={setPrompt}
+            />
             <button
               type="submit"
               disabled={!model || !prompt.trim() || busy}
-              className="flex h-9 cursor-pointer items-center gap-2 self-end rounded-lg bg-ink px-4 text-sm text-on-ink disabled:cursor-default disabled:opacity-50"
+              className={`${primaryButton} self-end`}
             >
               {busy && <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />}
               {busy ? "正在生成" : "生成"}

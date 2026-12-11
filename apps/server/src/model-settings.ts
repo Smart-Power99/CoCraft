@@ -152,9 +152,10 @@ export class ModelSettings {
   setEnabled(id: string, enabled: boolean, modelId?: string): Promise<ModelConnection> {
     return this.write(async () => {
       const saved = this.connection(id);
-      const model = findManaged(saved, modelId);
+      // Without a model ID the switch applies to every model of the connection.
+      const target = modelId === undefined ? undefined : findManaged(saved, modelId).id;
       const models = modelsOf(saved).map((item) =>
-        item.id === model.id ? { ...item, enabled } : item,
+        target === undefined || item.id === target ? { ...item, enabled } : item,
       );
       await this.updateModels(saved, models);
       return projectConnection({ ...saved, model: packModels(models) });

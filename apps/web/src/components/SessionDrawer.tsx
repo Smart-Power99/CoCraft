@@ -1,9 +1,10 @@
 import type { Session } from "@cocraft/protocol";
 import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
-import { ArrowLeftToLine, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
+import { ArrowLeftToLine, MoreHorizontal, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { cx } from "../ui.tsx";
+import { Seek } from "./bencho/Seek.tsx";
 import { Wordmark } from "./Header.tsx";
 
 const DAY = 86_400_000;
@@ -173,7 +174,13 @@ export function SessionDrawer({
   onRename: (id: string, title: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }) {
-  const groups = sessions ? groupSessions(sessions) : [];
+  const [query, setQuery] = useState("");
+  const [searching, setSearching] = useState(false);
+  const needle = query.trim().toLowerCase();
+  const matches = sessions?.filter(
+    (session) => !needle || (session.title ?? "新对话").toLowerCase().includes(needle),
+  );
+  const groups = matches ? groupSessions(matches) : [];
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -191,18 +198,37 @@ export function SessionDrawer({
               <ArrowLeftToLine className="size-[18px]" aria-hidden="true" />
             </Dialog.Close>
           </div>
-          <div className="px-3 pb-3">
+          <div className="flex items-center gap-2 px-3 pb-3">
             <button
               type="button"
               onClick={onNewChat}
-              className="flex h-11 w-full cursor-pointer items-center gap-2.5 rounded-full bg-panel px-4 text-sm font-medium text-fg shadow-soft ring-1 ring-line transition-[transform,box-shadow] duration-150 hover:-translate-y-px hover:shadow-lift active:translate-y-0 active:scale-[0.98]"
+              aria-label="新对话"
+              className={cx(
+                "flex h-10 shrink-0 cursor-pointer items-center gap-2.5 overflow-hidden rounded-full bg-panel text-sm font-medium whitespace-nowrap text-fg shadow-soft ring-1 ring-line transition-[transform,box-shadow] duration-150 hover:-translate-y-px hover:shadow-lift active:translate-y-0 active:scale-[0.98]",
+                searching ? "w-10 justify-center" : "flex-1 px-4",
+              )}
             >
-              <Plus className="size-[18px] text-accent" aria-hidden="true" />
-              新对话
+              <Plus className="size-[18px] shrink-0 text-accent" aria-hidden="true" />
+              {!searching && "新对话"}
             </button>
+            <Seek
+              className={searching ? "min-w-0 flex-1" : "w-10"}
+              label="搜索对话"
+              icon={<Search aria-hidden="true" />}
+              width={320}
+              value={query}
+              onValue={setQuery}
+              placeholder="按标题搜索"
+              onOpenChange={setSearching}
+            />
           </div>
           <nav aria-label="最近对话" className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
             {loadError && <p className="px-3 py-2 text-sm text-danger">{loadError}</p>}
+            {needle && matches?.length === 0 && (
+              <p className="px-3 py-6 text-center text-sm text-faint">
+                没有标题包含「{query.trim()}」的对话。
+              </p>
+            )}
             {sessions && sessions.length === 0 && (
               <p className="px-3 py-6 text-center text-sm leading-6 text-faint">
                 还没有对话。

@@ -10,7 +10,15 @@ import type {
 import { Tooltip } from "@base-ui/react/tooltip";
 import { ArrowDown, Code2, FileText, Languages, Lightbulb } from "lucide-react";
 import { flushSync } from "react-dom";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   api,
   ApiRequestError,
@@ -28,6 +36,7 @@ import {
 } from "./components/Composer.tsx";
 import { ImageDialog } from "./components/ImageDialog.tsx";
 import { Header, type SettingsTab, type ThemeChoice } from "./components/Header.tsx";
+import { HomeShelf } from "./components/HomeShelf.tsx";
 import type { LeiBoxComposerHandle } from "./components/leibox/LeiBoxComposer.tsx";
 import { AssistantMessage, UserBubble } from "./components/MessageItem.tsx";
 import { SessionDrawer } from "./components/SessionDrawer.tsx";
@@ -147,6 +156,8 @@ function useStickToBottom(active: boolean) {
 
 const STARTERS: {
   skillId: SkillId;
+  paper: string;
+  ink: string;
   icon: ReactNode;
   title: string;
   hint: string;
@@ -154,6 +165,8 @@ const STARTERS: {
 }[] = [
   {
     skillId: "write-code",
+    paper: "#22304a",
+    ink: "#f6f5f1",
     icon: <Code2 className="size-5" aria-hidden="true" />,
     title: "写代码",
     hint: "把需求变成代码",
@@ -161,6 +174,8 @@ const STARTERS: {
   },
   {
     skillId: "summarize-document",
+    paper: "#e8551c",
+    ink: "#fffaf3",
     icon: <FileText className="size-5" aria-hidden="true" />,
     title: "总结文档",
     hint: "提炼要点与待办",
@@ -168,6 +183,8 @@ const STARTERS: {
   },
   {
     skillId: "brainstorm",
+    paper: "#f2c14e",
+    ink: "#1c1b19",
     icon: <Lightbulb className="size-5" aria-hidden="true" />,
     title: "头脑风暴",
     hint: "发散更多想法",
@@ -175,6 +192,8 @@ const STARTERS: {
   },
   {
     skillId: "translate-polish",
+    paper: "#2e6b5e",
+    ink: "#f4f1e8",
     icon: <Languages className="size-5" aria-hidden="true" />,
     title: "翻译润色",
     hint: "中英互译与润色",
@@ -604,6 +623,11 @@ export function App() {
   };
 
   const title = sessions?.find((item) => item.id === sessionId)?.title;
+  const sessionFiles = artifacts?.sessionId === sessionId ? artifacts?.files : undefined;
+  const fileNames = useMemo(
+    () => new Map((sessionFiles ?? []).map((file) => [file.id, file.name])),
+    [sessionFiles],
+  );
   const profiles = catalog?.profiles ?? [];
   const imageModels = catalog?.images ?? [];
   const noModels = catalog !== null && profiles.length === 0;
@@ -736,11 +760,8 @@ export function App() {
                     <AssistantMessage
                       key={turn.id}
                       turn={turn}
-                      files={
-                        artifacts?.sessionId === sessionId
-                          ? artifacts?.files.filter((file) => file.runId === turn.runId)
-                          : undefined
-                      }
+                      files={sessionFiles?.filter((file) => file.runId === turn.runId)}
+                      fileNames={fileNames}
                       sessionId={sessionId ?? undefined}
                       onRegenerate={
                         index === turns.length - 1 && !live && inputOf(turn.runId)
@@ -802,9 +823,12 @@ export function App() {
                       <button
                         type="button"
                         onClick={() => edit(starter.prompt, starter.skillId)}
-                        className="group flex h-full w-full cursor-pointer items-start gap-3 rounded-2xl bg-panel p-3.5 text-left shadow-soft ring-1 ring-line transition-[transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:shadow-lift active:translate-y-0 active:scale-[0.98] sm:p-4"
+                        className="starter group flex h-full w-full cursor-pointer items-start gap-3 rounded-2xl bg-panel p-3.5 text-left shadow-soft ring-1 ring-line transition-[transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:shadow-lift active:translate-y-0 active:scale-[0.98] sm:p-4"
                       >
-                        <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-chip text-ink transition-colors duration-200 group-hover:bg-accent group-hover:text-on-accent">
+                        <span
+                          className="starter-tile flex size-10 shrink-0 items-center justify-center rounded-xl"
+                          style={{ background: starter.paper, color: starter.ink }}
+                        >
                           {starter.icon}
                         </span>
                         <span className="min-w-0">
@@ -817,6 +841,16 @@ export function App() {
                     </li>
                   ))}
                 </ul>
+              )}
+              {empty && (
+                <HomeShelf
+                  sessions={sessions}
+                  onOpen={openSession}
+                  onAll={() => {
+                    setDrawer(true);
+                    loadSessions();
+                  }}
+                />
               )}
             </div>
           </div>

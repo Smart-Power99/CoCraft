@@ -1,0 +1,302 @@
+/* Adapted from Bencho Label Input by Lorenzo Cabra, MIT. See LICENSE. Colors map to CoCraft tokens. */
+.lbi {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 7px;
+  font-family: var(--font-sans);
+  --lbi-ink: color-mix(in srgb, var(--fg) 24%, var(--panel));
+  --lbi-text: 15px;
+}
+
+.lbi[data-size="sm"] {
+  --lbi-text: 14px;
+}
+
+.lbi-box {
+  position: relative;
+  width: 100%;
+  height: var(--lbi-h);
+  background: transparent;
+  cursor: text;
+}
+
+.lbi-box[data-multiline] {
+  height: auto;
+  min-height: var(--lbi-h);
+}
+
+.lbi[data-disabled] {
+  opacity: 0.6;
+}
+
+.lbi[data-disabled] .lbi-box {
+  cursor: not-allowed;
+}
+
+.lbi-ring {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.lbi-ring path {
+  fill: none;
+  stroke: var(--lbi-ink);
+  stroke-width: 1;
+  stroke-linecap: butt;
+  transition:
+    stroke 220ms ease,
+    stroke-width 220ms ease;
+}
+
+.lbi-box:hover .lbi-ring path {
+  stroke: color-mix(in srgb, var(--fg) 40%, var(--panel));
+}
+
+.lbi[data-focus="true"] .lbi-ring path {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.lbi[data-error] .lbi-ring path {
+  stroke: var(--danger);
+}
+
+/* Two short strokes across the notch, retracted from the middle outward. */
+.lbi-gap {
+  stroke-dasharray: 1 2;
+  stroke-dashoffset: 0;
+  transition:
+    stroke 220ms ease,
+    stroke-width 220ms ease,
+    stroke-dashoffset 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lbi[data-up="true"] .lbi-gap {
+  stroke-dashoffset: -1;
+}
+
+.lbi-label {
+  position: absolute;
+  top: var(--lbi-rest);
+  left: var(--lbi-x);
+  z-index: 1;
+  color: var(--faint);
+  font-size: var(--lbi-text);
+  line-height: 1;
+  letter-spacing: -0.01em;
+  white-space: pre;
+  transform: translateY(-50%);
+  transform-origin: left center;
+  transition:
+    transform 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 220ms ease;
+  cursor: inherit;
+  user-select: none;
+  pointer-events: none;
+}
+
+.lbi[data-up="true"] .lbi-label {
+  color: var(--muted);
+  transform: translateY(-50%) translateY(calc(var(--lbi-rest) * -1)) scale(0.78);
+}
+
+.lbi[data-focus="true"] .lbi-label {
+  color: var(--accent);
+}
+
+.lbi[data-error] .lbi-label {
+  color: var(--danger);
+}
+
+.lbi-label span {
+  display: inline-block;
+}
+
+.lbi-required {
+  margin-left: 2px;
+  color: var(--accent);
+}
+
+.lbi[data-focus="true"] .lbi-label span {
+  animation: lbi-hop 460ms cubic-bezier(0.3, 0.7, 0.3, 1) both;
+  animation-delay: calc(var(--i) * 24ms);
+}
+
+.lbi-field {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  padding: 0 0 0 var(--lbi-x);
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--lbi-text);
+  letter-spacing: -0.01em;
+  outline: none;
+}
+
+textarea.lbi-field {
+  position: relative;
+  display: block;
+  min-height: var(--lbi-h);
+  padding: calc((var(--lbi-h) - 1.5em) / 2) var(--lbi-x);
+  line-height: 1.5;
+  resize: vertical;
+  field-sizing: content;
+  max-height: 40vh;
+}
+
+.lbi-field:focus-visible {
+  outline: none;
+}
+
+.lbi-field::placeholder {
+  color: var(--faint);
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+
+.lbi[data-focus="true"] .lbi-field::placeholder {
+  opacity: 1;
+}
+
+.lbi-mono {
+  font-family: var(--font-mono);
+  font-size: calc(var(--lbi-text) - 1px);
+  letter-spacing: 0;
+}
+
+.lbi-field[data-flip="1"] {
+  animation: lbi-flip-a 260ms ease-out;
+}
+
+.lbi-field[data-flip="0"] {
+  animation: lbi-flip-b 260ms ease-out;
+}
+
+/* Inputs with a trailing slot reserve its width through padding set on the slot's sibling. */
+.lbi-box:has(.lbi-end) .lbi-field {
+  padding-right: calc(var(--lbi-end, 44px) + 8px);
+}
+
+.lbi-end {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  translate: 0 -50%;
+}
+
+.lbi-eye {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+  transition:
+    color 160ms ease,
+    scale 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lbi-eye:hover {
+  color: var(--fg);
+}
+
+.lbi-eye:active {
+  scale: 0.96;
+}
+
+.lbi-eye svg {
+  grid-area: 1 / 1;
+  transition:
+    opacity 220ms ease,
+    scale 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 220ms ease;
+}
+
+.lbi-eye svg:last-child {
+  opacity: 0;
+  scale: 0.7;
+  filter: blur(2px);
+}
+
+.lbi-eye[data-show="true"] svg:first-child {
+  opacity: 0;
+  scale: 0.7;
+  filter: blur(2px);
+}
+
+.lbi-eye[data-show="true"] svg:last-child {
+  opacity: 1;
+  scale: 1;
+  filter: none;
+}
+
+.lbi-note {
+  margin: 0;
+  padding-inline: 4px;
+  color: var(--faint);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.lbi[data-error] .lbi-note {
+  color: var(--danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lbi-ring path,
+  .lbi-gap,
+  .lbi-label {
+    transition-duration: 160ms;
+  }
+
+  .lbi[data-focus="true"] .lbi-label span,
+  .lbi-field {
+    animation: none;
+  }
+}
+
+@keyframes lbi-hop {
+  0% {
+    transform: translateY(0);
+  }
+
+  38% {
+    transform: translateY(-3px);
+  }
+
+  100% {
+    transform: translateY(0);
+  }
+}
+
+@keyframes lbi-flip-a {
+  from {
+    filter: blur(3px);
+    opacity: 0.5;
+  }
+}
+
+@keyframes lbi-flip-b {
+  from {
+    filter: blur(3px);
+    opacity: 0.5;
+  }
+}

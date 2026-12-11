@@ -124,16 +124,115 @@ body {
 }
 
 .workbench-column {
-  width: min(100% - 2rem, 46rem);
+  width: min(100% - 2rem, 56rem);
   margin-inline: auto;
 }
 
 .workbench-thread {
-  width: min(100% - 2.75rem, 43rem);
+  width: min(100% - 2.75rem, 53rem);
 }
 
 .workbench-home {
-  width: min(100% - 2rem, 52.5rem);
+  width: min(100% - 2rem, 64rem);
+}
+
+/* ---------- Home ---------- */
+
+/* Starter tiles sit like pasted scraps and straighten when picked up. */
+.starter-tile {
+  rotate: -4deg;
+  box-shadow: 0 4px 10px -6px rgb(28 27 25 / 0.45);
+  transition:
+    rotate 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    scale 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.starter:nth-child(even) .starter-tile,
+li:nth-child(even) > .starter .starter-tile {
+  rotate: 3deg;
+}
+
+.starter:hover .starter-tile {
+  rotate: 0deg;
+  scale: 1.08;
+}
+
+.shelf-note {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  text-align: left;
+  rotate: var(--tilt);
+  animation: rise-in 420ms cubic-bezier(0.2, 0, 0, 1) both;
+  transition:
+    rotate 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    translate 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+button.shelf-note {
+  cursor: pointer;
+}
+
+button.shelf-note:hover {
+  rotate: 0deg;
+  translate: 0 -3px;
+}
+
+/* A strip of masking tape holding the note to the page. */
+.shelf-note::before {
+  content: "";
+  position: absolute;
+  top: -8px;
+  left: 50%;
+  z-index: 1;
+  width: 56px;
+  height: 16px;
+  background: color-mix(in srgb, var(--tape) 55%, transparent);
+  translate: -50% 0;
+  rotate: calc(var(--tilt) * -3);
+  mask-image: linear-gradient(90deg, transparent 0 3px, #000 3px calc(100% - 3px), transparent 0);
+}
+
+.shelf-note-body {
+  display: flex;
+  min-height: 104px;
+  width: 100%;
+  flex-direction: column;
+  gap: 6px;
+  border-radius: 6px 6px 14px 14px;
+  padding: 18px 16px 14px;
+  background: color-mix(in srgb, var(--panel) 88%, var(--bg));
+  box-shadow:
+    0 0 0 1px var(--line),
+    var(--shadow);
+  transition: box-shadow 200ms ease;
+}
+
+button.shelf-note:hover .shelf-note-body {
+  box-shadow:
+    0 0 0 1px var(--faint),
+    var(--shadow-lift);
+}
+
+/* ---------- Run process ---------- */
+
+/* The live line changes words often; each new phrase slides in instead of snapping. */
+.status-text {
+  animation: status-in 260ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+@keyframes status-in {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
+}
+
+/* Interim remarks between tool calls read a step quieter than the final answer. */
+.process-text .md {
+  color: var(--muted);
+  font-size: 14px;
 }
 
 /* Keep the paper grid behind the title and fade it into the reading surface. */
@@ -450,7 +549,7 @@ body {
     3% 66%,
     0 30%
   );
-  animation: scrap-in 520ms cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+  animation: scrap-in 520ms cubic-bezier(0.2, 0.9, 0.3, 1.2) backwards;
 }
 
 /* Newsprint grain on every scrap */
@@ -467,6 +566,21 @@ body {
   box-shadow:
     0 0 0 1px rgb(255 250 240 / 0.08),
     0 6px 14px -8px rgb(0 0 0 / 0.6);
+}
+
+/* Each scrap lifts a little under the pointer. */
+@media (hover: hover) {
+  .collage-letter {
+    transition:
+      translate 260ms cubic-bezier(0.22, 1, 0.36, 1),
+      scale 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .collage-letter:hover {
+    translate: 0 -0.08em;
+    scale: 1.07;
+    z-index: 1;
+  }
 }
 
 @keyframes scrap-in {
@@ -579,9 +693,107 @@ body {
   background: var(--hover);
 }
 
-.model-form .genie-field-trigger {
-  min-height: 2.25rem;
-  border-radius: 0.5rem;
-  padding-inline: 0.75rem;
-  font-size: 0.8125rem;
+/* A select laid out like the Bencho label input: same height, radius, ring and lifted label. */
+.select-field {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  padding-top: 7px;
+}
+
+.select-field .genie-field-trigger {
+  min-height: 48px;
+  border-color: color-mix(in srgb, var(--fg) 24%, var(--panel));
+  border-radius: 12px;
+  padding-inline: 16px 12px;
+  background: transparent;
+  font-size: 15px;
+}
+
+.select-field .genie-field-trigger[data-popup-open] {
+  border-color: var(--accent);
+}
+
+.select-field-label {
+  position: absolute;
+  top: 0;
+  left: 12px;
+  z-index: 1;
+  padding-inline: 4px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 11.7px;
+  line-height: 14px;
+  pointer-events: none;
+}
+
+.select-field:has([data-popup-open]) .select-field-label {
+  color: var(--accent);
+}
+
+/* Category filter: one segmented strip; the selected segment is a raised paper tab. */
+.category-tabs {
+  display: flex;
+  max-width: 100%;
+  gap: 2px;
+  overflow-x: auto;
+  border-radius: 999px;
+  padding: 4px;
+  background: var(--chip);
+  scrollbar-width: none;
+  align-self: flex-start;
+}
+
+.category-tab {
+  display: inline-flex;
+  height: 32px;
+  flex: none;
+  cursor: pointer;
+  align-items: center;
+  gap: 6px;
+  border-radius: 999px;
+  padding-inline: 12px;
+  color: var(--muted);
+  font-size: 13px;
+  transition:
+    background-color 200ms ease,
+    color 200ms ease,
+    box-shadow 200ms ease;
+}
+
+.category-tab:hover {
+  color: var(--fg);
+}
+
+.category-tab[aria-selected="true"] {
+  background: var(--panel);
+  color: var(--fg);
+  font-weight: 500;
+  box-shadow: var(--shadow);
+}
+
+.category-count {
+  min-width: 18px;
+  border-radius: 999px;
+  padding-inline: 5px;
+  background: var(--hover);
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  text-align: center;
+}
+
+.category-tab[aria-selected="true"] .category-count {
+  background: var(--accent-soft);
+  color: var(--fg);
+}
+
+.pick-box {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  accent-color: var(--ink);
+  cursor: inherit;
 }
