@@ -98,6 +98,7 @@ export class ModelGateway {
       key,
       name: model.name,
       api: model.api,
+      acceptsImages: model.input.includes("image"),
       maxTokens: model.maxTokens,
       thinkingLevels: getSupportedThinkingLevels(model),
       defaults,

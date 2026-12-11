@@ -77,6 +77,10 @@ DATABASE_URL=postgres://... pnpm --filter @cocraft/server start
 
 对话调试使用已有的会话、Run、SSE 和取消接口。会话 ID 保存在页面 URL 中。Pi Agent 的每轮开始和结束、模型可见思考、工具进度及结果通过 SSE 展示，刷新后从会话轨迹恢复步骤。
 
+输入框支持图片（PNG、JPEG、WebP、GIF）、HTML、PDF、PowerPoint（`.pptx`）、Word（`.docx`）、Excel（`.xlsx`）及 UTF-8 文本。单个文件最多 50 MB，每条消息最多 10 份，每个会话最多 64 份、共 250 MB。Office 压缩包的解压上限为 160 MB。附件由 Pi 工具按需读取，二进制不会塞入文字消息。
+
+HTML 可以读取正文或源码，不执行脚本。PDF 按页读取，PPTX 按演示文稿中的顺序读取每张幻灯片的文字。启用模型的「支持图片输入」后，可以查看图片或 PDF 的扫描页。旧版 `.ppt` 请另存为 `.pptx`。Word/Excel 可修改或新建，结果在回复中另存为独立文件，原件保留，删除会话会同时删除附件。 对话附件点击后在应用内预览，原件下载由预览窗口中的独立操作触发。图片缩略图与原图使用独立的图片响应，HTML 和文本以纯文本查看。Excel 图表等高级对象未做保真验收。
+
 浏览器中的模型设置使用 `COCRAFT_MODEL_SECRET` 加密保存 API Key。该值为 32 字节的 base64url 字符串，可用 `node -p 'require("node:crypto").randomBytes(32).toString("base64url")'` 生成。测试站的模型设置无需管理员令牌。
 
 设置页按连接填写协议、Base URL 和 API Key，支持获取目录、手填模型 ID、流式探测、设置默认值和保存。浏览器配置的模型在保存后即时加入调试下拉列表。已保存的密钥用服务端密钥加密写入 PostgreSQL，设置 API 只返回密钥是否存在。保留原密钥的编辑必须使用同一协议和 Base URL。保留应用的加密密钥以便升级或还原 PostgreSQL 数据。

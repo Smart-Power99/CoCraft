@@ -69,6 +69,7 @@ type Draft = {
   contextWindow: string;
   maxTokens: string;
   reasoning: boolean;
+  acceptsImages: boolean;
   thinking: ThinkingLevel | "";
   output: string;
 };
@@ -86,6 +87,7 @@ const EMPTY: Draft = {
   contextWindow: "",
   maxTokens: "",
   reasoning: false,
+  acceptsImages: false,
   thinking: "",
   output: "",
 };
@@ -107,6 +109,7 @@ function draftOf(connection: ModelConnection | null, model?: ManagedModel): Draf
           contextWindow: String(model.contextWindow),
           maxTokens: String(model.maxTokens),
           reasoning: model.reasoning,
+          acceptsImages: model.input?.includes("image") ?? false,
           thinking: model.defaults.thinkingLevel ?? "",
           output: model.defaults.maxTokens ? String(model.defaults.maxTokens) : "",
         }
@@ -187,6 +190,7 @@ function ConnectionForm({
         contextWindow,
         maxTokens,
         reasoning: draft.reasoning,
+        ...(draft.acceptsImages ? { input: ["text", "image"] as const } : {}),
         defaults: {
           ...(draft.reasoning && draft.thinking ? { thinkingLevel: draft.thinking } : {}),
           ...(output ? { maxTokens: output } : {}),
@@ -245,6 +249,9 @@ function ConnectionForm({
         current.api !== "anthropic-messages"
           ? "image"
           : current.kind,
+      ...(found?.inputModalities?.length
+        ? { acceptsImages: found.inputModalities.includes("image") }
+        : {}),
       ...(found?.contextWindow ? { contextWindow: String(found.contextWindow) } : {}),
       ...(found?.maxTokens ? { maxTokens: String(found.maxTokens) } : {}),
     }));
@@ -547,6 +554,15 @@ function ConnectionForm({
                 className="size-4 accent-[var(--accent)]"
               />
               模型支持思考
+            </label>
+            <label className="inline-flex cursor-pointer items-center gap-2.5 text-sm text-fg sm:col-span-2">
+              <input
+                type="checkbox"
+                checked={draft.acceptsImages}
+                onChange={(event) => set("acceptsImages", event.target.checked)}
+                className="size-4 accent-[var(--accent)]"
+              />
+              模型支持图片输入
             </label>
           </>
         )}

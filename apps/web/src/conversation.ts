@@ -250,28 +250,42 @@ export function replyStatus(turn: AssistantTurn) {
   return "等待模型响应";
 }
 
-/* ---------- Attachments (text files inlined into the prompt) ---------- */
+/* ---------- Attachments ---------- */
 
-export interface Attachment {
-  name: string;
-  content: string;
-}
+export type Attachment = { name: string } & ({ content: string } | { fileId: string });
 
-const ATTACHMENT = /\n*<attachment name="([^"]*)">\n([\s\S]*?)\n<\/attachment>/g;
+const ATTACHMENT =
+  /\n*<attachment name="([^"]*)">\n([\s\S]*?)\n<\/attachment>|\n*<(?:session-file|office-file) id="([a-f0-9]{32})">([^<]*)<\/(?:session-file|office-file)>/g;
 
 export function composeInput(text: string, attachments: Attachment[]): string {
-  const files = attachments.map(
-    (file) =>
-      `<attachment name="${file.name.replaceAll('"', "'")}">\n${file.content}\n</attachment>`,
-  );
+  const files = attachments.map((file) => {
+    if ("fileId" in file) {
+      const name = file.name
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;");
+      return `<session-file id="${file.fileId}">${name}</session-file>`;
+    }
+    return `<attachment name="${file.name.replaceAll('"', "'")}">\n${file.content}\n</attachment>`;
+  });
   return [text.trim(), ...files].filter(Boolean).join("\n\n");
 }
 
 export function splitInput(input: string): { text: string; files: Attachment[] } {
   const files: Attachment[] = [];
-  const text = input.replace(ATTACHMENT, (_match, name: string, content: string) => {
-    files.push({ name, content });
-    return "";
-  });
+  const text = input.replace(
+    ATTACHMENT,
+    (_match, name: string, content: string, id?: string, encoded?: string) => {
+      if (id && encoded !== undefined) {
+        files.push({
+          fileId: id,
+          name: encoded.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&"),
+        });
+      } else {
+        files.push({ name, content });
+      }
+      return "";
+    },
+  );
   return { text: text.trim(), files };
 }

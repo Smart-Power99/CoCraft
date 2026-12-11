@@ -3135,7 +3135,7 @@ function mountDeepAgentComposer(target, options = {}) {
       (0, import_react20.useEffect)(() => __deepAgentBridge.subscribe(() => hostTick((n) => n + 1)), []);
       const hostAttachments = __deepAgentBridge.options.attachments;
       const attachments = hostAttachments ? hostAttachments.map((item) => ({
-        id: item.id, kind: "image", name: item.name, mime: "image/*", size: 0, source: "host",
+        id: item.id, kind: item.kind ?? "image", name: item.name, mime: item.kind === "image" ? "image/*" : "", size: 0, source: "host",
         status: item.status === "error" ? "error" : item.status === "uploaded" ? "ready" : "processing",
         dataUrl: item.previewUrl, error: item.error ?? void 0
       })) : localAttachments;
@@ -3917,7 +3917,6 @@ function mountDeepAgentComposer(target, options = {}) {
         }
       };
       const onDrop = (event) => {
-        if (__deepAgentBridge.options.onFiles) return;
         if (event.dataTransfer.files.length === 0) return;
         event.preventDefault();
         void addFiles(event.dataTransfer.files, "drop");

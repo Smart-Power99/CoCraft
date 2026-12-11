@@ -429,8 +429,7 @@ export function createThinkingRenderer(canvas) {
       originPixels = lastPixels;
       previousIndex = index;
     }
-    const blend =
-      index === 0 || !originPixels.length ? 1 : reduced ? 1 : ease(phase / morphDuration);
+    const blend = !originPixels.length || reduced ? 1 : ease(phase / morphDuration);
     if (blend < 1) {
       const count = Math.max(originPixels.length, targets.length);
       for (let i = 0; i < count; i++) {

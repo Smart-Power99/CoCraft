@@ -1,4 +1,12 @@
-import type { RunEvent, Session, SkillId, SkillSummary, ThinkingLevel } from "@cocraft/protocol";
+import { isSessionImage, sessionFilesPerMessage } from "@cocraft/protocol";
+import type {
+  SessionFile,
+  RunEvent,
+  Session,
+  SkillId,
+  SkillSummary,
+  ThinkingLevel,
+} from "@cocraft/protocol";
 import { Tooltip } from "@base-ui/react/tooltip";
 import { ArrowDown, Code2, FileText, Languages, Lightbulb } from "lucide-react";
 import { flushSync } from "react-dom";
@@ -12,7 +20,12 @@ import {
   type ModelCatalog,
 } from "./api.ts";
 import { Collage } from "./components/Collage.tsx";
-import { Composer, readTextFiles, type DraftFile } from "./components/Composer.tsx";
+import {
+  Composer,
+  readDraftFiles,
+  type AttachmentUpload,
+  type DraftFile,
+} from "./components/Composer.tsx";
 import { ImageDialog } from "./components/ImageDialog.tsx";
 import { Header, type SettingsTab, type ThemeChoice } from "./components/Header.tsx";
 import type { LeiBoxComposerHandle } from "./components/leibox/LeiBoxComposer.tsx";
@@ -64,7 +77,7 @@ const sessionFromPath = () => {
 function transition(update: () => void) {
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
   if (!document.startViewTransition || reduce) return update();
-  document.startViewTransition(() => flushSync(update));
+  return document.startViewTransition(() => flushSync(update)).updateCallbackDone;
 }
 
 /* ---------- Theme ---------- */
@@ -203,6 +216,10 @@ export function App() {
 
   const [text, setText] = useState("");
   const [files, setFiles] = useState<DraftFile[]>([]);
+  const [preparingFiles, setPreparingFiles] = useState(false);
+  const [attachmentUpload, setAttachmentUpload] = useState<AttachmentUpload>();
+  const [artifacts, setArtifacts] = useState<{ sessionId: string; files: SessionFile[] }>();
+  const admitting = useRef(false);
   const [drawer, setDrawer] = useState(false);
   const [imageDialog, setImageDialog] = useState(false);
   const [settings, setSettings] = useState<SettingsTab | null>(null);
@@ -380,15 +397,39 @@ export function App() {
     };
   }, [sessionId, follow, toBottom]);
 
+  const activeRunId = live?.runId;
+  useEffect(() => {
+    if (!sessionId) return;
+    let cancelled = false;
+    api
+      .sessionFiles(sessionId)
+      .then(({ files }) => {
+        if (!cancelled) setArtifacts({ sessionId, files });
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) toast("error", "附件列表读取失败：" + describeError(error));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId, activeRunId]);
+
   /* ----- Sending ----- */
 
   const send = useCallback(
-    async (input: string, skillId?: SkillId) => {
-      if (!input.trim() || live) return;
+    async (input: string, skillId?: SkillId, uploads: DraftFile[] = []) => {
+      if (!input.trim() || live || admitting.current) return;
       if (!selectedProfile) {
         toast("error", "还没有可用的对话模型，请先在设置里添加。");
         return;
       }
+      if (!selectedProfile.acceptsImages && uploads.some((file) => isSessionImage(file.kind))) {
+        toast("error", "当前模型只支持文字。请选择支持图片输入的对话模型，再发送图片。");
+        return;
+      }
+      admitting.current = true;
+      setPreparingFiles(uploads.length > 0);
+      setAttachmentUpload(undefined);
       const optimistic: UserTurn = {
         kind: "user",
         id: `local-${Date.now()}`,
@@ -398,26 +439,46 @@ export function App() {
       const previousText = text;
       const previousFiles = files;
       const previousSkill = chosenSkill;
-      transition(() => {
-        setTurns((current) => [...current, optimistic]);
-        setText("");
-        setFiles([]);
-        setChosenSkill(undefined);
-      });
-      requestAnimationFrame(() => toBottom(false));
+      const showUserTurn = async (targetSession: string | null) => {
+        await transition(() => {
+          if (sessionFromPath() !== targetSession) return;
+          setTurns((current) => [...current, optimistic]);
+          setText("");
+          setFiles([]);
+          setChosenSkill(undefined);
+        });
+        requestAnimationFrame(() => toBottom(false));
+      };
+      let id = sessionId;
+      let uploading: DraftFile | undefined;
       try {
-        let id = sessionId;
+        if (!uploads.length) await showUserTurn(sessionId);
+        if (sessionFromPath() !== sessionId) return;
         if (!id) {
-          id = (await api.createSession()).id;
+          const newSession = await api.createSession();
+          if (sessionFromPath() !== sessionId) return;
+          id = newSession.id;
           skipLoad.current = id;
           navigate(id);
         }
+        for (const upload of uploads) {
+          if (sessionFromPath() !== id) return;
+          uploading = upload;
+          setAttachmentUpload({ fileId: upload.id });
+          await api.uploadFile(id, upload.id, upload.file, upload.kind === "text");
+        }
+        uploading = undefined;
+        setAttachmentUpload(undefined);
+        if (sessionFromPath() !== id) return;
+        if (uploads.length) await showUserTurn(id);
+        if (sessionFromPath() !== id) return;
         const run = await api.startRun(id, {
           input,
           model: modelKey,
           ...(activeEffort ? { options: { thinkingLevel: activeEffort } } : {}),
           ...(skillId ? { skillId } : {}),
         });
+        if (sessionFromPath() !== id) return;
         setTurns((current) => [
           ...current.map((turn) => (turn === optimistic ? { ...turn, runId: run.id } : turn)),
           emptyReply(run.id),
@@ -425,11 +486,18 @@ export function App() {
         follow(run.id, 0);
         loadSessions();
       } catch (error) {
-        setTurns((current) => current.filter((turn) => turn !== optimistic));
-        setText(previousText);
-        setFiles(previousFiles);
-        setChosenSkill(previousSkill);
-        toast("error", describeError(error));
+        if (id === sessionFromPath()) {
+          const message = describeError(error);
+          setTurns((current) => current.filter((turn) => turn !== optimistic));
+          setText(previousText);
+          setFiles(previousFiles);
+          setChosenSkill(previousSkill);
+          if (uploading) setAttachmentUpload({ fileId: uploading.id, error: message });
+          else toast("error", message);
+        }
+      } finally {
+        admitting.current = false;
+        setPreparingFiles(false);
       }
     },
     [
@@ -449,7 +517,8 @@ export function App() {
   );
 
   const submit = useCallback(() => {
-    void send(composeInput(text, files), chosenSkill);
+    const attachments = files.map((file) => ({ fileId: file.id, name: file.name }));
+    void send(composeInput(text, attachments), chosenSkill, files);
   }, [chosenSkill, files, send, text]);
 
   const stop = useCallback(() => {
@@ -480,9 +549,9 @@ export function App() {
 
   const addFiles = useCallback(
     (incoming: File[]) => {
-      void readTextFiles(incoming, files.length).then((read) => {
-        if (read.length) setFiles((current) => [...current, ...read]);
-      });
+      const accepted = readDraftFiles(incoming, files.length);
+      if (accepted.length)
+        setFiles((current) => [...current, ...accepted].slice(0, sessionFilesPerMessage));
     },
     [files.length],
   );
@@ -551,10 +620,12 @@ export function App() {
       text={text}
       onText={setText}
       files={files}
+      attachmentUpload={attachmentUpload}
       onFiles={addFiles}
       onRemoveFile={removeFile}
       onSubmit={submit}
       busy={Boolean(live)}
+      disabled={preparingFiles}
       stopping={Boolean(live?.stopping)}
       onStop={stop}
       profiles={profiles}
@@ -657,6 +728,7 @@ export function App() {
                     <UserBubble
                       key={turn.id}
                       turn={turn}
+                      sessionId={sessionId ?? undefined}
                       skillName={skills?.find((skill) => skill.id === turn.skillId)?.name}
                       onEdit={(value) => edit(value, turn.skillId)}
                     />
@@ -664,6 +736,12 @@ export function App() {
                     <AssistantMessage
                       key={turn.id}
                       turn={turn}
+                      files={
+                        artifacts?.sessionId === sessionId
+                          ? artifacts?.files.filter((file) => file.runId === turn.runId)
+                          : undefined
+                      }
+                      sessionId={sessionId ?? undefined}
                       onRegenerate={
                         index === turns.length - 1 && !live && inputOf(turn.runId)
                           ? () => resend(turn.runId)

@@ -1,0 +1,272 @@
+import { Dialog } from "@base-ui/react/dialog";
+import { isSessionImage, sessionFileKind, type SessionFilePreview } from "@cocraft/protocol";
+import { ChevronLeft, ChevronRight, Download, FileText, Image, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { api, describeError, sessionFileUrl } from "../api.ts";
+import type { Attachment } from "../conversation.ts";
+import { cx, downloadText, IconButton } from "../ui.tsx";
+
+export function MessageAttachments({
+  files,
+  sessionId,
+  alignEnd = false,
+}: {
+  files: Attachment[];
+  sessionId?: string;
+  alignEnd?: boolean;
+}) {
+  return (
+    <ul
+      className={cx(
+        "flex max-w-full min-w-0 flex-wrap items-start gap-2",
+        alignEnd && "justify-end",
+      )}
+    >
+      {files.map((file, index) => (
+        <li
+          key={`${"fileId" in file ? file.fileId : file.name}-${index}`}
+          className="flex min-w-0 max-w-[min(100%,17rem)]"
+        >
+          <AttachmentTile file={file} sessionId={sessionId} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const tile =
+  "inline-flex min-h-10 min-w-0 max-w-full cursor-pointer items-center gap-2 rounded-xl border border-line bg-chip px-3 py-2 text-left text-sm text-fg transition-colors hover:bg-hover";
+const action =
+  "inline-flex min-h-9 cursor-pointer shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-sm text-muted hover:bg-hover";
+
+function AttachmentTile({ file, sessionId }: { file: Attachment; sessionId?: string }) {
+  const fileId = "fileId" in file ? file.fileId : undefined;
+  const url = fileId && sessionId ? sessionFileUrl(sessionId, fileId) : undefined;
+  const kind = sessionFileKind(file.name);
+  const image = kind && isSessionImage(kind) && url;
+  const [thumbnailError, setThumbnailError] = useState(false);
+  const close = useRef<HTMLButtonElement>(null);
+  const label = image ? "预览图片" : `预览 ${file.name}`;
+
+  if (fileId && !url) {
+    return (
+      <span className={tile}>
+        <FileText className="size-4 shrink-0" aria-hidden="true" />
+        <span className="truncate">{file.name}</span>
+      </span>
+    );
+  }
+
+  return (
+    <Dialog.Root>
+      <Dialog.Trigger
+        type="button"
+        aria-label={label}
+        title={image ? undefined : file.name}
+        className={
+          image
+            ? "grid size-[76px] cursor-zoom-in place-items-center overflow-hidden rounded-xl border border-line bg-chip text-muted hover:border-muted sm:size-24"
+            : tile
+        }
+      >
+        {image ? (
+          thumbnailError ? (
+            <Image className="size-5" aria-hidden="true" />
+          ) : (
+            <img
+              src={image + "/image?thumbnail=true"}
+              alt=""
+              loading="lazy"
+              decoding="async"
+              className="size-full object-cover"
+              onError={() => setThumbnailError(true)}
+            />
+          )
+        ) : (
+          <>
+            <FileText className="size-4 shrink-0 text-muted" aria-hidden="true" />
+            <span className="min-w-0 truncate">{file.name}</span>
+          </>
+        )}
+      </Dialog.Trigger>
+      <Dialog.Portal>
+        <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/35" />
+        <Dialog.Popup
+          initialFocus={close}
+          className="fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[min(46rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-line bg-panel shadow-lift outline-none"
+        >
+          <div className="flex min-w-0 shrink-0 items-center gap-2 border-b border-line px-3 py-2 sm:px-4">
+            <Dialog.Title
+              className="min-w-0 flex-1 truncate text-sm font-medium text-fg"
+              title={image ? undefined : file.name}
+            >
+              {image ? "图片预览" : file.name}
+            </Dialog.Title>
+            {url ? (
+              <a className={action} href={url} download={file.name}>
+                <Download className="size-4" aria-hidden="true" />
+                下载
+              </a>
+            ) : "content" in file ? (
+              <button
+                type="button"
+                className={action}
+                onClick={() => downloadText(file.name, file.content, "text/plain")}
+              >
+                <Download className="size-4" aria-hidden="true" />
+                下载
+              </button>
+            ) : null}
+            <Dialog.Close
+              ref={close}
+              aria-label="关闭预览"
+              className="grid size-9 shrink-0 cursor-pointer place-items-center rounded-lg text-muted hover:bg-hover"
+            >
+              <X className="size-4" aria-hidden="true" />
+            </Dialog.Close>
+          </div>
+          {image ? (
+            <ImageContent url={image + "/image"} />
+          ) : "content" in file ? (
+            <div className="min-h-24 min-w-0 overflow-auto p-3 sm:p-5">
+              <PreviewText text={file.content} />
+            </div>
+          ) : url ? (
+            <DocumentContent url={url} />
+          ) : null}
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+function ImageContent({ url }: { url: string }) {
+  const [failed, setFailed] = useState(false);
+  return failed ? (
+    <p role="alert" className="p-5 text-sm text-muted">
+      图片暂时无法预览。
+    </p>
+  ) : (
+    <div className="grid min-h-32 min-w-0 place-items-center overflow-auto bg-bg p-3 sm:p-4">
+      <img
+        src={url}
+        alt="附件图片"
+        className="max-h-[calc(100dvh-7rem)] max-w-full object-contain"
+        onError={() => setFailed(true)}
+      />
+    </div>
+  );
+}
+
+function PreviewText({ text }: { text: string }) {
+  return (
+    <pre className="m-0 break-words whitespace-pre-wrap font-mono text-[13px] leading-6 text-fg">
+      {text || "这个页面没有可显示的文字。"}
+    </pre>
+  );
+}
+
+function DocumentContent({ url }: { url: string }) {
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState<SessionFilePreview>();
+  const [failure, setFailure] = useState<{ page: number; message: string }>();
+  useEffect(() => {
+    const controller = new AbortController();
+    api
+      .filePreview(url, page, controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted) setData(result);
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) setFailure({ page, message: describeError(error) });
+      });
+    return () => controller.abort();
+  }, [page, url]);
+
+  const preview = data?.page === page ? data : undefined;
+  const error = !preview && failure?.page === page ? failure.message : undefined;
+  const pages = data?.pages ?? 1;
+
+  return (
+    <>
+      <div className="min-h-24 min-w-0 overflow-auto p-3 sm:p-5" aria-busy={!preview && !error}>
+        {error ? (
+          <p role="alert" className="text-sm text-muted">
+            {error}
+          </p>
+        ) : !preview ? (
+          <p role="status" className="text-sm text-muted">
+            正在读取预览…
+          </p>
+        ) : preview.kind === "page" ? (
+          <img
+            src={preview.src}
+            alt={`PDF 第 ${page} 页`}
+            className="mx-auto max-w-full bg-white"
+          />
+        ) : preview.kind === "sheet" ? (
+          <div className="min-w-0">
+            <p className="mb-2 text-sm font-medium">{preview.title}</p>
+            {preview.rows.length ? (
+              <table
+                aria-label={preview.title}
+                className="border-collapse text-left text-xs text-fg"
+              >
+                <tbody>
+                  {preview.rows.map((row, i) => (
+                    <tr key={i} className="even:bg-bg">
+                      {row.map((cell, j) => (
+                        <td
+                          key={j}
+                          className="min-w-16 max-w-52 border border-line px-2 py-1.5 break-words whitespace-pre-wrap"
+                        >
+                          {cell}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <p className="text-sm text-muted">这张工作表为空。</p>
+            )}
+          </div>
+        ) : (
+          <PreviewText text={preview.text} />
+        )}
+        {preview && "truncated" in preview && preview.truncated && (
+          <p className="mt-4 text-xs text-muted">预览只展示部分内容。</p>
+        )}
+      </div>
+      {pages > 1 && (
+        <div className="flex shrink-0 items-center justify-center gap-2 border-t border-line px-3 py-1.5">
+          <IconButton
+            size="sm"
+            label="上一页"
+            disabled={page <= 1}
+            onClick={() => {
+              setFailure(undefined);
+              setPage(page - 1);
+            }}
+          >
+            <ChevronLeft className="size-4" aria-hidden="true" />
+          </IconButton>
+          <span className="min-w-12 text-center text-xs text-muted tabular-nums">
+            {page} / {pages}
+          </span>
+          <IconButton
+            size="sm"
+            label="下一页"
+            disabled={page >= pages}
+            onClick={() => {
+              setFailure(undefined);
+              setPage(page + 1);
+            }}
+          >
+            <ChevronRight className="size-4" aria-hidden="true" />
+          </IconButton>
+        </div>
+      )}
+    </>
+  );
+}

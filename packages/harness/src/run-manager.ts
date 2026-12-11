@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import {
   Agent,
   type AgentEvent,
@@ -14,6 +15,7 @@ import type {
   RunEventData,
   RunEventType,
   SkillId,
+  ToolCallSummary,
 } from "@cocraft/protocol";
 import { RunServiceUnavailableError } from "./errors.ts";
 import type { ModelGateway } from "./model-gateway.ts";
@@ -25,6 +27,7 @@ export interface RunManagerOptions {
   store: HarnessStore;
   gateway: () => ModelGateway;
   tools: AgentTool[];
+  toolsForRun?: (run: Run, acceptsImages: boolean) => AgentTool[];
   systemPrompt: string;
   onError?: (error: unknown, context: { runId: string }) => void;
 }
@@ -86,7 +89,10 @@ export class RunManager {
       initialState: {
         systemPrompt: configuredSkillPrompt(this.options.systemPrompt, input.skillId),
         model,
-        tools: this.options.tools,
+        tools: [
+          ...this.options.tools,
+          ...(this.options.toolsForRun?.(run, model.input.includes("image")) ?? []),
+        ],
         thinkingLevel: options.thinkingLevel,
       },
       streamFn: (model, context, streamOptions) =>
@@ -172,7 +178,6 @@ export class RunManager {
     const { store } = this.options;
     let lastSeq = 0;
     let agentEvents = Promise.resolve();
-    let toolFailed = false;
     const emit = async <T extends RunEventType>(type: T, data: RunEventData<T>) => {
       const event = {
         runId: run.id,
@@ -202,7 +207,6 @@ export class RunManager {
       active.agent.subscribe((event) => {
         // Parallel tool completions share this queue before allocating a sequence number.
         agentEvents = agentEvents.then(async () => {
-          if (event.type === "tool_execution_end" && event.isError) toolFailed = true;
           await this.handleAgentEvent(run, event, emit, skillId);
         });
         return agentEvents;
@@ -214,11 +218,7 @@ export class RunManager {
         await active.agent.prompt(input);
         // Pi can surface a listener rejection as an assistant error. Check the original queue.
         await agentEvents;
-        outcome = classifyOutcome(
-          active.agent.state.messages.slice(historySize),
-          active.stop,
-          toolFailed,
-        );
+        outcome = classifyOutcome(active.agent.state.messages.slice(historySize), active.stop);
       }
     } catch (error) {
       await Promise.allSettled([agentEvents]);
@@ -344,11 +344,7 @@ function stoppedOutcome(stop: StopRequest): Outcome {
     : { status: "cancelled", error: null };
 }
 
-function classifyOutcome(
-  messages: readonly AgentMessage[],
-  stop: StopRequest | null,
-  toolFailed: boolean,
-): Outcome {
+function classifyOutcome(messages: readonly AgentMessage[], stop: StopRequest | null): Outcome {
   if (stop) return stoppedOutcome(stop);
   const last = [...messages].reverse().find((m): m is AssistantMessage => m.role === "assistant");
   if (!last) {
@@ -364,8 +360,73 @@ function classifyOutcome(
       error: { code: "model_error", message: last.errorMessage ?? "Model request failed" },
     };
   }
-  if (toolFailed) {
+  if (hasUnresolvedToolFailure(messages)) {
     return { status: "failed", error: { code: "tool_error", message: "A tool call failed" } };
   }
   return { status: "succeeded", error: null };
+}
+
+const attachmentReadTools = new Set(["read_attachment", "view_attachment"]);
+type ToolAttempt = ToolCallSummary & { step: number };
+
+function hasUnresolvedToolFailure(messages: readonly AgentMessage[]) {
+  const attempts = new Map<string, ToolAttempt>();
+  const unresolved = new Map<string, ToolAttempt | undefined>();
+  let step = 0;
+  for (const message of messages) {
+    if (message.role === "assistant") {
+      step++;
+      for (const call of toolCallsOf(message)) attempts.set(call.id, { ...call, step });
+    }
+    if (message.role !== "toolResult") continue;
+    const attempt = attempts.get(message.toolCallId);
+    if (message.isError) {
+      unresolved.set(message.toolCallId, attempt);
+      continue;
+    }
+    if (!attempt || !attachmentReadTools.has(attempt.name)) continue;
+    const details: unknown = message.details;
+    if (!details || typeof details !== "object" || !("attachment" in details)) continue;
+    const file = details.attachment;
+    if (
+      !file ||
+      typeof file !== "object" ||
+      !("id" in file) ||
+      typeof file.id !== "string" ||
+      !("name" in file) ||
+      typeof file.name !== "string"
+    )
+      continue;
+    for (const [id, prior] of unresolved) {
+      if (prior && isRecoveredAttachmentRead(prior, attempt, file.id, file.name)) {
+        unresolved.delete(id);
+      }
+    }
+  }
+  return unresolved.size > 0;
+}
+
+function isRecoveredAttachmentRead(
+  prior: ToolAttempt,
+  retry: ToolAttempt,
+  fileId: string,
+  filename: string,
+) {
+  if (prior.step >= retry.step || prior.name !== retry.name) return false;
+  if (!prior.arguments || typeof prior.arguments !== "object" || !("fileId" in prior.arguments))
+    return false;
+  if (!retry.arguments || typeof retry.arguments !== "object" || !("fileId" in retry.arguments))
+    return false;
+  const { fileId: priorReference, ...priorOptions } = prior.arguments;
+  const retryOptions = { ...retry.arguments, fileId: undefined };
+  const reference = typeof priorReference === "string" ? priorReference.trim() : "";
+  const defaults =
+    retry.name === "view_attachment" ? { page: 1 } : { page: 1, offset: 0, source: false };
+  return (
+    (reference === filename || reference.toLowerCase() === fileId) &&
+    isDeepStrictEqual(
+      { ...defaults, ...priorOptions, fileId: undefined },
+      { ...defaults, ...retryOptions },
+    )
+  );
 }

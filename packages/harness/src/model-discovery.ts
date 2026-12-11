@@ -60,16 +60,16 @@ export async function discoverProviderModels(
       if (!isRecord(entry) || typeof entry.id !== "string" || !entry.id) {
         throw new ProviderError("Provider model directory returned an invalid model");
       }
-      const declaredOutput =
-        entry.output_modalities ??
-        (isRecord(entry.architecture) ? entry.architecture.output_modalities : undefined);
-      const outputModalities = Array.isArray(declaredOutput)
-        ? declaredOutput.filter(
-            (mode): mode is string => typeof mode === "string" && mode.length <= 32,
-          )
-        : [];
+      const architecture = isRecord(entry.architecture) ? entry.architecture : {};
+      const outputModalities = readModalities(
+        entry.output_modalities ?? architecture.output_modalities,
+      );
+      const inputModalities = readModalities(
+        entry.input_modalities ?? architecture.input_modalities,
+      );
       models.set(entry.id, {
         ...(outputModalities.length ? { outputModalities } : {}),
+        ...(inputModalities.length ? { inputModalities } : {}),
         id: entry.id,
         name:
           typeof entry.display_name === "string"
@@ -96,4 +96,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function positiveInteger(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
+function readModalities(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((mode): mode is string => typeof mode === "string" && mode.length <= 32)
+    : [];
 }
