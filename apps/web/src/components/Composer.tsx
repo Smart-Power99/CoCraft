@@ -1,47 +1,46 @@
-import type { SkillId, SkillSummary, ThinkingLevel } from "@cocraft/protocol";
-import { memo, useMemo, type Ref } from "react";
+import {
+  isSessionImage,
+  sessionFileKind,
+  sessionFileMaxBytes,
+  sessionFileMaxMiB,
+  sessionFilesPerMessage,
+  type SessionFileKind,
+  type SkillId,
+  type SkillSummary,
+  type ThinkingLevel,
+} from "@cocraft/protocol";
+import { memo, useEffect, useMemo, useState, type Ref } from "react";
 import { availableThinkingLevels, thinkingLabels, type ModelProfile } from "../api.ts";
 import { toast } from "../ui.tsx";
+import { generateClientId } from "../lib/id.ts";
 import { GenieSelect } from "./leibox/GenieSelect.tsx";
 import { LeiBoxComposer, type LeiBoxComposerHandle } from "./leibox/LeiBoxComposer.tsx";
 
-export interface DraftFile {
-  id: string;
-  name: string;
-  content: string;
-}
+export type DraftFile = { id: string; name: string; kind: SessionFileKind; file: File };
+export type AttachmentUpload = { fileId: string; error?: string };
 
-const MAX_FILES = 5;
-const MAX_FILE_BYTES = 256 * 1024;
-const TEXT_TYPES = /^(text\/|application\/(json|xml|javascript|x-yaml|yaml|x-sh|sql|toml))/;
-const TEXT_EXTENSIONS =
-  /\.(md|markdown|txt|csv|tsv|json|jsonl|ya?ml|toml|ini|log|xml|html?|css|scss|js|jsx|ts|tsx|mjs|cjs|py|go|rs|java|kt|swift|c|cc|cpp|h|hpp|cs|rb|php|sh|zsh|sql|vue|svelte)$/i;
-
-/** Read the text files the composer received; other kinds are refused with a visible reason. */
-export async function readTextFiles(files: File[], existing: number): Promise<DraftFile[]> {
+export function readDraftFiles(files: File[], existing: number): DraftFile[] {
   const accepted: DraftFile[] = [];
   for (const file of files) {
-    if (existing + accepted.length >= MAX_FILES) {
-      toast("error", `最多添加 ${MAX_FILES} 个文件。`);
+    if (existing + accepted.length >= sessionFilesPerMessage) {
+      toast("error", `每条消息最多添加 ${sessionFilesPerMessage} 个文件。`);
       break;
     }
-    if (file.type.startsWith("image/")) {
-      toast("error", `暂不支持图片：${file.name}。当前模型接口只接收文本。`);
+    const kind = sessionFileKind(file.name, file.type);
+    if (!kind) {
+      toast(
+        "error",
+        /\.ppt$/i.test(file.name)
+          ? "请将旧版 .ppt 另存为 .pptx 再上传。"
+          : "可以上传图片、HTML、PDF、PowerPoint、Word、Excel 或文本。",
+      );
       continue;
     }
-    if (!TEXT_TYPES.test(file.type) && !TEXT_EXTENSIONS.test(file.name)) {
-      toast("error", `暂不支持这种文件：${file.name}。可以添加文本、Markdown、代码或表格文本。`);
+    if (!file.size || file.size > sessionFileMaxBytes) {
+      toast("error", `${file.name} 为空或超过 ${sessionFileMaxMiB} MB。`);
       continue;
     }
-    if (file.size > MAX_FILE_BYTES) {
-      toast("error", `${file.name} 超过 256 KB，请精简后再添加。`);
-      continue;
-    }
-    accepted.push({
-      id: `${file.name}-${file.size}-${file.lastModified}-${Math.random().toString(36).slice(2, 8)}`,
-      name: file.name,
-      content: await file.text(),
-    });
+    accepted.push({ id: generateClientId(), name: file.name, file, kind });
   }
   return accepted;
 }
@@ -51,6 +50,7 @@ export const Composer = memo(function Composer({
   text,
   onText,
   files,
+  attachmentUpload,
   onFiles,
   onRemoveFile,
   onSubmit,
@@ -72,6 +72,7 @@ export const Composer = memo(function Composer({
   text: string;
   onText: (text: string) => void;
   files: DraftFile[];
+  attachmentUpload?: AttachmentUpload;
   onFiles: (files: File[]) => void;
   onRemoveFile: (id: string) => void;
   onSubmit: () => void;
@@ -89,6 +90,17 @@ export const Composer = memo(function Composer({
   onSkill: (value: SkillId | undefined) => void;
   disabled?: boolean;
 }) {
+  const [imagePreviews, setImagePreviews] = useState<Record<string, string>>({});
+  useEffect(() => {
+    const entries = files
+      .filter((file) => isSessionImage(file.kind))
+      .map((file) => [file.id, URL.createObjectURL(file.file)] as const);
+    setImagePreviews(Object.fromEntries(entries));
+    return () => {
+      for (const [, url] of entries) URL.revokeObjectURL(url);
+    };
+  }, [files]);
+
   // The composer lists models by label; fall back to the full key when names collide.
   const labels = useMemo(() => {
     const counts = new Map<string, number>();
@@ -117,14 +129,23 @@ export const Composer = memo(function Composer({
         busy,
         stopping,
         onStop: busy ? onStop : undefined,
-        attachments: files.map((file) => ({
-          id: file.id,
-          name: file.name,
-          previewUrl: "",
-          status: "uploaded" as const,
-        })),
-        onFiles: (incoming) => onFiles(incoming),
-        onRemoveAttachment: onRemoveFile,
+        attachments: files.map((file) => {
+          const upload = attachmentUpload?.fileId === file.id ? attachmentUpload : undefined;
+          return {
+            id: file.id,
+            name: file.name,
+            previewUrl: imagePreviews[file.id] ?? "",
+            kind: isSessionImage(file.kind) ? "image" : file.kind === "text" ? "text" : "file",
+            status: upload ? (upload.error ? "error" : "uploading") : "uploaded",
+            error: upload?.error,
+          };
+        }),
+        onFiles: (incoming) => {
+          if (!disabled) onFiles(incoming);
+        },
+        onRemoveAttachment: (id) => {
+          if (!disabled) onRemoveFile(id);
+        },
         onNotice: (kind, message) => toast(kind === "warning" ? "info" : kind, message),
         enterSends,
         hidePermission: true,
@@ -143,7 +164,7 @@ export const Composer = memo(function Composer({
           />
         ) : undefined,
         hideContext: true,
-        attachDisabled: files.length >= MAX_FILES,
+        attachDisabled: disabled || files.length >= sessionFilesPerMessage,
         hideModelSelector: labels.length === 0,
         models: labels.map((item) => item.label),
         selectedModel: labels.find((item) => item.key === modelKey)?.label ?? "",

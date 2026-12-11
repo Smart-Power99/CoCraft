@@ -10,6 +10,9 @@ import { loadConfig, readEnv } from "./config.ts";
 import * as schema from "./db/schema.ts";
 import { ModelSettings, readSettingsCredentials } from "./model-settings.ts";
 import { PostgresStore } from "./db/store.ts";
+import { SessionFiles } from "./session-files.ts";
+import { officeTools } from "./office-tools.ts";
+import { attachmentTools } from "./attachment-tools.ts";
 
 const env = readEnv(process.env);
 const logger = pino({ level: env.logLevel });
@@ -21,6 +24,7 @@ const db = drizzle(pool, { schema });
 await migrate(db, { migrationsFolder: fileURLToPath(new URL("../drizzle", import.meta.url)) });
 
 const store = new PostgresStore(db);
+const files = new SessionFiles(db);
 const modelSettings = await ModelSettings.open(db, config, readSettingsCredentials(process.env));
 const mcp = await connectMcpServers(config.mcpServers ?? {}, {
   env: process.env,
@@ -31,6 +35,10 @@ const runs = new RunManager({
   store,
   gateway: () => modelSettings.gateway,
   tools: mcp.tools,
+  toolsForRun: (run, acceptsImages) => [
+    ...attachmentTools(files, run.sessionId, acceptsImages),
+    ...officeTools(files, run),
+  ],
   systemPrompt: config.systemPrompt,
   onError: (err, context) => logger.error({ err, ...context }, "run error"),
 });
@@ -45,6 +53,7 @@ const app = await buildApp({
   runs,
   gateway: () => modelSettings.gateway,
   modelSettings,
+  sessionFiles: files,
   tools: mcp.tools,
   logger,
   webPath: existsSync(new URL("index.html", web)) ? fileURLToPath(web) : undefined,

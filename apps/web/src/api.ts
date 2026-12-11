@@ -4,6 +4,8 @@ import type {
   GeneratedImage,
   ImageModelProfile,
   ModelRunOptions,
+  SessionFile,
+  SessionFilePreview,
   Run,
   RunEvent,
   RunEventType,
@@ -17,6 +19,7 @@ export interface ModelProfile {
   key: string;
   name: string;
   api: string;
+  acceptsImages: boolean;
   maxTokens: number;
   thinkingLevels: ThinkingLevel[];
   defaults: ModelRunOptions;
@@ -100,7 +103,26 @@ export function availableThinkingLevels(profile?: ModelProfile): ThinkingLevel[]
   return effortLevels.filter((level) => profile?.thinkingLevels.includes(level));
 }
 
+export function sessionFileUrl(sessionId: string, fileId: string) {
+  return `/sessions/${sessionId}/files/${fileId}`;
+}
+
 export const api = {
+  filePreview: (url: string, page: number, signal?: AbortSignal) =>
+    request<SessionFilePreview>(`${url}/preview?page=${page}`, { signal }),
+  sessionFiles: (sessionId: string) =>
+    request<{ files: SessionFile[] }>(`/sessions/${sessionId}/files/`),
+  uploadFile: (sessionId: string, fileId: string, file: File, plainText: boolean) =>
+    request<SessionFile>(
+      sessionFileUrl(sessionId, fileId) +
+        "?" +
+        new URLSearchParams({ name: file.name, ...(plainText ? { format: "text/plain" } : {}) }),
+      {
+        method: "PUT",
+        headers: { "content-type": "application/octet-stream" },
+        body: file,
+      },
+    ),
   generateImage: (body: GenerateImageInput) =>
     request<GeneratedImage>("/images/generations", sendJson("POST", body)),
   skills: () => request<{ skills: SkillSummary[] }>("/skills"),

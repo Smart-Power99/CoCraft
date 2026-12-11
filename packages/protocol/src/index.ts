@@ -33,6 +33,70 @@ export const Session = Type.Object({
 });
 export type Session = Static<typeof Session>;
 
+export const sessionFileMaxMiB = 50;
+export const sessionFileMaxBytes = sessionFileMaxMiB * 1024 * 1024;
+export const sessionFilesPerMessage = 10;
+export const sessionFileMime = {
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  pdf: "application/pdf",
+  html: "text/html",
+  text: "text/plain",
+  jpg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  gif: "image/gif",
+} as const;
+export const SessionFileKind = Type.Enum(Object.keys(sessionFileMime) as SessionFileKind[]);
+export type SessionFileKind = keyof typeof sessionFileMime;
+export const SessionFile = Type.Object({
+  id: Type.String(),
+  name: Type.String(),
+  kind: SessionFileKind,
+  size: Type.Integer({ minimum: 1 }),
+  runId: Type.Union([Type.String(), Type.Null()]),
+});
+export type SessionFile = Static<typeof SessionFile>;
+
+const previewPages = { page: Type.Integer({ minimum: 1 }), pages: Type.Integer({ minimum: 1 }) };
+export const SessionFilePreview = Type.Union([
+  Type.Object({
+    kind: Type.Literal("text"),
+    ...previewPages,
+    text: Type.String(),
+    truncated: Type.Boolean(),
+  }),
+  Type.Object({ kind: Type.Literal("page"), ...previewPages, src: Type.String() }),
+  Type.Object({
+    kind: Type.Literal("sheet"),
+    ...previewPages,
+    title: Type.String(),
+    rows: Type.Array(Type.Array(Type.String())),
+    truncated: Type.Boolean(),
+  }),
+]);
+export type SessionFilePreview = Static<typeof SessionFilePreview>;
+
+const textFileExtension =
+  /\.(md|markdown|txt|csv|tsv|json|jsonl|ya?ml|toml|ini|log|xml|css|scss|js|jsx|ts|tsx|mjs|py|go|rs|java|kt|swift|c|h|cpp|sh|zsh|sql|vue|svelte)$/i;
+
+export function sessionFileKind(name: string, mime = ""): SessionFileKind | undefined {
+  const ext = name.toLowerCase().split(".").pop() ?? "";
+  if (ext === "htm") return "html";
+  if (ext === "jpeg") return "jpg";
+  if (Object.hasOwn(sessionFileMime, ext)) return ext as SessionFileKind;
+  if (
+    textFileExtension.test(name) ||
+    /^(text\/|application\/(json|xml|javascript|x-yaml|yaml|x-sh|sql|toml))/i.test(mime)
+  )
+    return "text";
+}
+
+export function isSessionImage(kind: SessionFileKind) {
+  return sessionFileMime[kind].startsWith("image/");
+}
+
 export const ThinkingLevel = Type.Union([
   Type.Literal("off"),
   Type.Literal("minimal"),
@@ -63,6 +127,7 @@ export type ModelApi = Static<typeof ModelApi>;
 export const DiscoveredModel = Type.Object({
   id: Type.String(),
   name: Type.Optional(Type.String()),
+  inputModalities: Type.Optional(Type.Array(Type.String())),
   outputModalities: Type.Optional(Type.Array(Type.String())),
   contextWindow: Type.Optional(Type.Integer({ minimum: 1 })),
   maxTokens: Type.Optional(Type.Integer({ minimum: 1 })),
@@ -101,6 +166,12 @@ const ManagedChatModel = Type.Object(
     contextWindow: Type.Integer({ minimum: 1 }),
     maxTokens: Type.Integer({ minimum: 1 }),
     reasoning: Type.Boolean(),
+    input: Type.Optional(
+      Type.Array(Type.Union([Type.Literal("text"), Type.Literal("image")]), {
+        minItems: 1,
+        maxItems: 2,
+      }),
+    ),
     defaults: ModelRunOptions,
   },
   { additionalProperties: false },

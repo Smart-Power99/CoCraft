@@ -15,6 +15,9 @@ import { afterEach } from "vitest";
 import { buildApp } from "../src/app.ts";
 import * as schema from "../src/db/schema.ts";
 import { PostgresStore } from "../src/db/store.ts";
+import { SessionFiles } from "../src/session-files.ts";
+import { officeTools } from "../src/office-tools.ts";
+import { attachmentTools } from "../src/attachment-tools.ts";
 
 const migrationsFolder = fileURLToPath(new URL("../drizzle", import.meta.url));
 export const echoServerPath = fileURLToPath(
@@ -30,6 +33,8 @@ export async function setup(
   options: {
     tokensPerSecond?: number;
     mcp?: boolean | Record<string, unknown>;
+    office?: boolean;
+    vision?: boolean;
     models?: ModelGatewayConfig;
   } = {},
 ) {
@@ -39,7 +44,10 @@ export async function setup(
   const store = new PostgresStore(db);
   const faux = fauxProvider({
     provider: "faux",
-    models: [{ id: "alpha" }, { id: "beta" }],
+    models: [
+      { id: "alpha", ...(options.vision ? { input: ["text", "image"] } : {}) },
+      { id: "beta" },
+    ],
     ...(options.tokensPerSecond ? { tokensPerSecond: options.tokensPerSecond } : {}),
   });
   const gateway = createModelGateway(
@@ -54,15 +62,30 @@ export async function setup(
         { env: process.env },
       )
     : { tools: [], close: async () => {} };
+  const files = options.office ? new SessionFiles(db) : undefined;
   const errors: unknown[] = [];
   const runs = new RunManager({
     store,
     gateway: () => gateway,
     tools: mcp.tools,
+    ...(files
+      ? {
+          toolsForRun: (run, acceptsImages) => [
+            ...attachmentTools(files, run.sessionId, acceptsImages),
+            ...officeTools(files, run),
+          ],
+        }
+      : {}),
     systemPrompt: "You are a test assistant.",
     onError: (error) => errors.push(error),
   });
-  const app = await buildApp({ store, runs, gateway: () => gateway, heartbeatMs: 20 });
+  const app = await buildApp({
+    store,
+    runs,
+    gateway: () => gateway,
+    heartbeatMs: 20,
+    ...(files ? { sessionFiles: files } : {}),
+  });
   cleanups.push(async () => {
     await runs.shutdown();
     await app.close();

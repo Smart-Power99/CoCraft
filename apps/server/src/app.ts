@@ -33,6 +33,8 @@ import Type from "typebox";
 import type { PostgresStore } from "./db/store.ts";
 import { registerModelSettings } from "./model-settings-routes.ts";
 import type { ModelSettings } from "./model-settings.ts";
+import { registerSessionFileRoutes } from "./session-file-routes.ts";
+import type { SessionFiles } from "./session-files.ts";
 
 export interface AppDeps {
   store: PostgresStore;
@@ -42,6 +44,7 @@ export interface AppDeps {
   /** Interval of SSE keep-alive comments. */
   heartbeatMs?: number;
   modelSettings?: ModelSettings;
+  sessionFiles?: SessionFiles;
   /** Tools the agent may call, as discovered from the configured MCP servers. */
   tools?: readonly { name: string; description: string }[];
   /** Built web client served at `/workbench/`. */
@@ -57,6 +60,8 @@ const HTTP_STATUS: Record<string, number> = {
   invalid_model_connection: 400,
   model_settings_unavailable: 503,
   provider_error: 502,
+  invalid_session_file: 400,
+  session_file_not_found: 404,
   session_busy: 409,
   run_not_active: 409,
   run_service_unavailable: 503,
@@ -80,6 +85,11 @@ export async function buildApp(deps: AppDeps) {
         .status(HTTP_STATUS[error.code]!)
         .send({ error: { code: error.code, message: error.message } });
     }
+    if (error instanceof Error && "code" in error && error.code === "FST_ERR_CTP_BODY_TOO_LARGE") {
+      return reply
+        .status(413)
+        .send({ error: { code: "request_too_large", message: "文件或请求超出大小限制。" } });
+    }
     if ((error as { validation?: unknown }).validation) {
       return reply
         .status(400)
@@ -92,6 +102,7 @@ export async function buildApp(deps: AppDeps) {
   });
 
   if (deps.modelSettings) await registerModelSettings(app, deps.modelSettings);
+  if (deps.sessionFiles) await registerSessionFileRoutes(app, deps.sessionFiles);
   if (deps.webPath) {
     await app.register(staticFiles, { root: deps.webPath, prefix: "/workbench/" });
     for (const path of ["/", "/workbench"]) {
@@ -133,6 +144,7 @@ export async function buildApp(deps: AppDeps) {
                 key: Type.String(),
                 name: Type.String(),
                 api: Type.String(),
+                acceptsImages: Type.Boolean(),
                 maxTokens: Type.Integer(),
                 thinkingLevels: Type.Array(ThinkingLevel),
                 defaults: ModelRunOptions,
@@ -435,6 +447,12 @@ export async function buildApp(deps: AppDeps) {
 /** First line of the opening message, shortened for the conversation list. */
 function sessionTitle(input: string): string {
   const line = input.trim().split("\n", 1)[0]!.replace(/\s+/g, " ");
-  const chars = [...line];
-  return chars.length > 40 ? `${chars.slice(0, 40).join("")}…` : line || "新对话";
+  const name =
+    /^<(?:session-file|office-file) id="[a-f0-9]{32}">([^<]*)<\/(?:session-file|office-file)>$/.exec(
+      line,
+    )?.[1];
+  const title =
+    name?.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&") ?? line;
+  const chars = [...title];
+  return chars.length > 40 ? `${chars.slice(0, 40).join("")}…` : title || "新对话";
 }

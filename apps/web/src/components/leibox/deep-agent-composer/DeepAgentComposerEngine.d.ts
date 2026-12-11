@@ -5,6 +5,7 @@ export type HostAttachment = {
   id: string;
   name: string;
   previewUrl: string;
+  kind?: "image" | "text" | "file";
   status: "preparing" | "uploading" | "uploaded" | "error";
   error?: string | null;
 };

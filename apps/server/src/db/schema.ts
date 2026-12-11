@@ -1,9 +1,16 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { ModelApi, ManagedModel, RunError, RunEvent } from "@cocraft/protocol";
+import type {
+  ModelApi,
+  ManagedModel,
+  SessionFileKind,
+  RunError,
+  RunEvent,
+} from "@cocraft/protocol";
 import { sql } from "drizzle-orm";
 import {
   bigint,
   check,
+  customType,
   index,
   integer,
   jsonb,
@@ -85,3 +92,25 @@ export const modelConnections = pgTable("model_connections", {
   model: jsonb("model").$type<ManagedModel | ManagedModel[]>().notNull(),
   sealedKey: text("sealed_key"),
 });
+
+const bytea = customType<{ data: Buffer; driverData: Uint8Array }>({
+  dataType: () => "bytea",
+  fromDriver: (bytes) => Buffer.from(bytes),
+});
+
+export const officeFiles = pgTable(
+  "office_files",
+  {
+    sessionId: uuid("session_id")
+      .notNull()
+      .references(() => sessions.id, { onDelete: "cascade" }),
+    id: text("id").notNull(),
+    runId: uuid("run_id").references(() => runs.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    kind: text("kind").$type<SessionFileKind>().notNull(),
+    size: integer("size").notNull(),
+    bytes: bytea("bytes").notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [primaryKey({ columns: [table.sessionId, table.id] })],
+);
