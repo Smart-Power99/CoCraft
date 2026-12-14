@@ -1,3 +1,4 @@
+import { SettingsFilter } from "./SettingsFilter.tsx";
 import type {
   DiscoveredModel,
   ManagedModel,
@@ -61,12 +62,12 @@ export const primaryButton =
 
 type Category = "all" | "chat" | "vision" | "reasoning" | "image";
 
-const CATEGORIES: { id: Category; label: string; icon?: LucideIcon }[] = [
+const CATEGORIES: { id: Category; label: string }[] = [
   { id: "all", label: "全部" },
-  { id: "chat", label: "对话", icon: MessageSquare },
-  { id: "vision", label: "视觉", icon: Eye },
-  { id: "reasoning", label: "推理", icon: Brain },
-  { id: "image", label: "生图", icon: ImageIcon },
+  { id: "chat", label: "对话" },
+  { id: "vision", label: "视觉" },
+  { id: "reasoning", label: "推理" },
+  { id: "image", label: "生图" },
 ];
 
 const isChat = (model: ManagedModel) => model.kind !== "image";
@@ -199,8 +200,8 @@ function ProviderCard({
   const visible = expanded ? shown : shown.slice(0, 4);
   const chatModels = connection.models.filter(isChat).length;
   return (
-    <article className="provider-card min-w-0 rounded-2xl border border-line bg-panel">
-      <header className="flex items-center gap-3 rounded-t-2xl bg-sidebar px-4 py-3">
+    <article className="provider-card min-w-0 border-b border-line pb-2">
+      <header className="flex items-center gap-3 py-4">
         <ProviderMark id={connection.id} />
         <div className="min-w-0 flex-1">
           <h4 className="truncate text-[15px] font-semibold" title={connection.id}>
@@ -212,6 +213,7 @@ function ProviderCard({
           {enabled ? `已启用 ${enabled}/${total}` : "已暂停"}
         </span>
         <Toggle
+          size="sm"
           label={`启用 ${connection.id} 的全部模型`}
           checked={enabled > 0}
           busy={busy}
@@ -294,7 +296,7 @@ function ProviderCard({
           </li>
         )}
       </ul>
-      <footer className="flex min-h-11 items-center gap-2 border-t border-line px-3 py-1">
+      <footer className="flex min-h-11 items-center gap-2 py-1">
         {confirm ? (
           <>
             <span className="min-w-0 flex-1 truncate text-[13px] text-danger">
@@ -1312,26 +1314,16 @@ export function ModelsPanel({ onChange }: { onChange: () => void }) {
   });
 
   return (
-    <section className="flex min-w-0 flex-col gap-5">
-      <div className="flex flex-wrap items-center gap-3">
+    <section className="flex min-w-0 flex-col gap-5 sm:px-2 sm:pt-2">
+      <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1">
-          <h3 className="text-xl font-semibold">模型服务</h3>
+          <h3 className="text-2xl font-semibold tracking-tight">模型</h3>
           {connections && (
-            <p className="mt-1 text-[13px] text-muted">
+            <p className="mt-1 text-sm text-muted">
               {connections.length} 个服务商 · {counts.all} 个模型
             </p>
           )}
         </div>
-        <Seek
-          keepOpen
-          className="order-last w-full lg:order-none lg:w-56"
-          label="搜索服务商或模型"
-          icon={<Search aria-hidden="true" />}
-          width={800}
-          value={query}
-          onValue={setQuery}
-          placeholder="搜索服务商或模型"
-        />
         <button
           type="button"
           className={primaryButton}
@@ -1342,24 +1334,17 @@ export function ModelsPanel({ onChange }: { onChange: () => void }) {
           添加服务商
         </button>
       </div>
-
-      <div role="tablist" aria-label="模型类别" className="category-tabs">
-        {CATEGORIES.map(({ id, label, icon: Icon }) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={category === id}
-            onClick={() => setCategory(id)}
-            className="category-tab"
-          >
-            {Icon && <Icon className="size-3.5" aria-hidden="true" />}
-            {label}
-            <span className="category-count">{counts[id]}</span>
-          </button>
-        ))}
-      </div>
-
+      <div className="sm:mt-2">
+        <SettingsFilter
+          label="模型类别"
+          items={CATEGORIES.map(({ id, label }) => ({ id, label, count: counts[id] }))}
+          value={category}
+          onSelect={(id) => setCategory(id)}
+          query={query}
+          search={setQuery}
+          placeholder="搜索服务商或模型"
+        />
+      </div>{" "}
       {error && (
         <p
           role="alert"

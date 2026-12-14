@@ -1,25 +1,13 @@
+import { PluginIcon } from "./PluginPicker.tsx";
+import { SettingsFilter } from "./SettingsFilter.tsx";
 import { useState, useEffect } from "react";
 import { Menu } from "@base-ui/react/menu";
-import {
-  ChevronDown,
-  ChevronRight,
-  Search,
-  FileText,
-  Image,
-  Table,
-  FilePenLine,
-  BookOpen,
-  Puzzle,
-  Plug,
-  Blocks,
-  ArrowLeft,
-  Plus,
-} from "lucide-react";
+import { ChevronDown, ChevronRight, Plug, Blocks, ArrowLeft, Plus } from "lucide-react";
 import { request, sendJson, describeError } from "../api.ts";
 import { SkillInstaller, McpPanel } from "./Extensions.tsx";
 import { Toggle } from "./bencho/Toggle.tsx";
 import { cx } from "../ui.tsx";
-import { ghostButton } from "./ModelSettings.tsx";
+import { ghostButton, primaryButton } from "./ModelSettings.tsx";
 
 type Entry = {
   id: string;
@@ -37,16 +25,6 @@ type Directory = { apps: Entry[]; skills: Entry[]; servers: Server[] };
 const tabs = { app: "应用", mcp: "MCP", skill: "技能" };
 type Tab = keyof typeof tabs;
 type Catalog = Record<Tab, Entry[]>;
-const icons: Record<string, typeof Puzzle> = {
-  images: Image,
-  imagegen: Image,
-  documents: FileText,
-  word: FileText,
-  spreadsheets: Table,
-  excel: Table,
-  editor: FilePenLine,
-  pdf: BookOpen,
-};
 const menuItem =
   "flex w-full cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-sm outline-none data-[highlighted]:bg-hover";
 async function catalog(): Promise<Catalog> {
@@ -132,18 +110,14 @@ export function Plugins({ reload, onUse }: { reload: () => void; onUse: (id: str
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 className="text-2xl font-semibold tracking-tight">插件</h3>
-          <p className="mt-1 text-sm text-muted">管理应用、技能和 MCP</p>
+          <p className="mt-1 text-sm text-muted">管理应用、MCP 和技能</p>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            className="h-9 cursor-pointer rounded-xl border border-line px-3 text-sm font-medium hover:bg-hover"
-            type="button"
-            onClick={() => select("skill")}
-          >
+          <button className={ghostButton} type="button" onClick={() => select("skill")}>
             浏览目录
           </button>
           <Menu.Root>
-            <Menu.Trigger className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl bg-fg px-3 text-sm font-medium text-panel">
+            <Menu.Trigger className={primaryButton}>
               添加
               <ChevronDown className="size-4" />
             </Menu.Trigger>
@@ -200,37 +174,20 @@ export function Plugins({ reload, onUse }: { reload: () => void; onUse: (id: str
         </div>
       ) : (
         <>
-          <div className="mt-6 mb-4 flex flex-wrap items-center justify-between gap-3 sm:mt-9 sm:mb-6">
-            <div className="flex gap-1" aria-label="插件类别">
-              {(Object.keys(tabs) as Tab[]).map((key) => (
-                <button
-                  type="button"
-                  key={key}
-                  aria-pressed={tab === key}
-                  onClick={() => select(key)}
-                  className={cx(
-                    "inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-sm hover:bg-hover",
-                    tab === key ? "bg-chip font-medium" : "text-muted",
-                  )}
-                >
-                  {tabs[key]}
-                  <span className="text-[13px] font-normal text-muted tabular-nums">
-                    {data?.[key].length ?? "–"}
-                  </span>
-                </button>
-              ))}
-            </div>
-            <label className="flex h-9 w-full items-center gap-2 rounded-xl border border-line px-3 text-muted focus-within:border-muted lg:w-56">
-              <Search className="size-4 shrink-0" />
-              <input
-                type="search"
-                aria-label={"搜索" + tabs[tab]}
-                className="min-w-0 flex-1 bg-transparent text-sm text-fg outline-none"
-                value={query}
-                onChange={(e) => search(e.target.value)}
-                placeholder={"搜索" + tabs[tab]}
-              />
-            </label>
+          <div className="my-5 sm:mt-7">
+            <SettingsFilter
+              label="插件类别"
+              items={(Object.keys(tabs) as Tab[]).map((id) => ({
+                id,
+                label: tabs[id],
+                count: data?.[id].length ?? "–",
+              }))}
+              value={tab}
+              onSelect={(id) => select(id)}
+              query={query}
+              search={search}
+              placeholder={"搜索" + tabs[tab]}
+            />
           </div>
           {notice && (
             <p role="status" className="mb-2 text-sm text-muted">
@@ -257,8 +214,6 @@ export function Plugins({ reload, onUse }: { reload: () => void; onUse: (id: str
             {rows.map((entry) => {
               const key = tab + "-" + entry.id,
                 open = detail === key;
-              const Icon =
-                tab === "mcp" ? Plug : (icons[entry.id] ?? (tab === "skill" ? Blocks : Puzzle));
               const removable = entry.installed || (tab === "mcp" && !entry.fixed);
               const disabled = entry.requires || !entry.enabled || entry.connected === false;
               return (
@@ -274,7 +229,7 @@ export function Plugins({ reload, onUse }: { reload: () => void; onUse: (id: str
                       }}
                     >
                       <span className="grid size-9 shrink-0 place-items-center rounded-xl border border-line">
-                        <Icon className="size-[19px]" strokeWidth={1.7} />
+                        <PluginIcon size={19} id={tab === "mcp" ? "mcp-" + entry.id : entry.id} />
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[15px] font-medium">{entry.name}</span>

@@ -4349,7 +4349,7 @@ function mountDeepAgentComposer(target, options = {}) {
                       onClick: () => fileInputRef.current?.click()
                     }
                   ),
-                  __deepAgentBridge.options.toolbarAction,
+                  __deepAgentBridge.options.toolbarAction?.(() => fileInputRef.current?.click()),
                   visibleOptions.length > 0 && !__deepAgentBridge.options.hidePermission && /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("div", { ref: approvalDropdownRef, className: "min-w-0 max-w-full", children: /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(
                     MorphingMenuShell,
                     {

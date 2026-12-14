@@ -13,7 +13,7 @@ import { memo, useEffect, useMemo, useState, type Ref } from "react";
 import { availableThinkingLevels, thinkingLabels, type ModelProfile } from "../api.ts";
 import { toast } from "../ui.tsx";
 import { generateClientId } from "../lib/id.ts";
-import { GenieSelect } from "./leibox/GenieSelect.tsx";
+import { PluginPicker } from "./PluginPicker.tsx";
 import { LeiBoxComposer, type LeiBoxComposerHandle } from "./leibox/LeiBoxComposer.tsx";
 
 export type DraftFile = { id: string; name: string; kind: SessionFileKind; file: File };
@@ -66,6 +66,7 @@ export const Composer = memo(function Composer({
   skills,
   skillId,
   onSkill,
+  onManage,
   disabled,
 }: {
   handle?: Ref<LeiBoxComposerHandle>;
@@ -87,6 +88,7 @@ export const Composer = memo(function Composer({
   enterSends: boolean;
   skills: SkillSummary[] | null;
   skillId: SkillId | undefined;
+  onManage: () => void;
   onSkill: (value: SkillId | undefined) => void;
   disabled?: boolean;
 }) {
@@ -122,7 +124,7 @@ export const Composer = memo(function Composer({
       options={{
         text,
         onTextChange: onText,
-        placeholder: "描述你想做的事，或添加文件一起讨论…",
+        placeholder: "描述你想做的事，输入 / 选择插件…",
         sendLabel: "发送",
         stopLabel: stopping ? "正在停止" : "停止生成",
         onSubmit: () => onSubmit(),
@@ -149,20 +151,18 @@ export const Composer = memo(function Composer({
         onNotice: (kind, message) => toast(kind === "warning" ? "info" : kind, message),
         enterSends,
         hidePermission: true,
-        toolbarAction: skills?.length ? (
-          <GenieSelect<SkillId | "">
-            label="技能"
-            placeholder="技能"
-            toolbar
-            disabled={disabled || busy}
-            value={skillId ?? null}
-            onChange={(id) => onSkill(id || undefined)}
-            options={[
-              { value: "", label: "不使用技能" },
-              ...skills.map((skill) => ({ value: skill.id, label: skill.name })),
-            ]}
+        hideAttach: true,
+        toolbarAction: (attach) => (
+          <PluginPicker
+            attach={attach}
+            manage={onManage}
+            skills={skills}
+            current={skillId}
+            select={onSkill}
+            full={!!disabled || files.length >= sessionFilesPerMessage}
+            busy={!!disabled || busy}
           />
-        ) : undefined,
+        ),
         hideContext: true,
         attachDisabled: disabled || files.length >= sessionFilesPerMessage,
         hideModelSelector: labels.length === 0,

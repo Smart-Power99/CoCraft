@@ -34,7 +34,7 @@ export type DeepAgentComposerOptions = MotionOptions & {
   hideContext?: boolean;
   hideAttach?: boolean;
   attachDisabled?: boolean;
-  toolbarAction?: ReactNode;
+  toolbarAction?: (attach: () => void) => ReactNode;
   hideModelSelector?: boolean;
   sendLabel?: string;
   stopLabel?: string;

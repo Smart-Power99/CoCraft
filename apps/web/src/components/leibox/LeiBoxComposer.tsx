@@ -27,7 +27,30 @@ export function LeiBoxComposer({
     [],
   );
   return (
-    <div ref={host} className="lb-composer">
+    <div
+      ref={host}
+      className="lb-composer"
+      onKeyDownCapture={(event) => {
+        const area = event.nativeEvent.composedPath()[0];
+        if (
+          event.key !== "/" ||
+          event.nativeEvent.isComposing ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey ||
+          !(area instanceof HTMLTextAreaElement) ||
+          area.value
+        )
+          return;
+        const trigger = (area.getRootNode() as ShadowRoot).querySelector<HTMLButtonElement>(
+          "[data-plugin-trigger]",
+        );
+        if (trigger) {
+          event.preventDefault();
+          trigger.click();
+        }
+      }}
+    >
       <DeepAgentComposer options={options} />
     </div>
   );

@@ -666,7 +666,11 @@ export function App() {
       enterSends={isDesktop}
       skills={skills}
       skillId={chosenSkill}
-      onSkill={setChosenSkill}
+      onManage={() => setSettings("plugins")}
+      onSkill={(id) => {
+        setChosenSkill(id);
+        requestAnimationFrame(() => composer.current?.focus());
+      }}
     />
   );
 
