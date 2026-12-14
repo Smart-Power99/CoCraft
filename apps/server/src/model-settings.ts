@@ -186,7 +186,10 @@ export class ModelSettings {
       .map(({ key, model }) => ({ key, name: model.name ?? model.id }));
   }
 
-  generateImage({ model: key, prompt }: GenerateImageInput): Promise<GeneratedImage> {
+  generateImage(
+    { model: key, prompt }: GenerateImageInput,
+    signal?: AbortSignal,
+  ): Promise<GeneratedImage> {
     const item = this.availableModels().find(
       (entry) => entry.key === key && entry.model.kind === "image",
     );
@@ -201,6 +204,7 @@ export class ModelSettings {
       },
       item.model.id,
       prompt.trim(),
+      signal,
     );
   }
 
@@ -372,7 +376,7 @@ function connectionIdentity({ id, api, baseUrl }: Address): Buffer {
   return Buffer.from(JSON.stringify([id, api, baseUrl]));
 }
 
-function seal(key: Buffer, address: Address, secret: string): string {
+export function seal(key: Buffer, address: Address, secret: string): string {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, iv);
   cipher.setAAD(connectionIdentity(address));
@@ -380,7 +384,7 @@ function seal(key: Buffer, address: Address, secret: string): string {
   return Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString("base64url");
 }
 
-function unseal(key: Buffer, address: Address, value: string): string {
+export function unseal(key: Buffer, address: Address, value: string): string {
   try {
     const encrypted = Buffer.from(value, "base64url");
     const decipher = createDecipheriv("aes-256-gcm", key, encrypted.subarray(0, 12));

@@ -114,6 +114,10 @@ function useNow(active: boolean, every = 500) {
 type ToolVerb = readonly [LucideIcon, string, string];
 
 const toolActions = new Map<string, ToolVerb>([
+  ["text_create", [FileText, "正在创建", "创建了"]],
+  ["text_replace", [Pencil, "正在编辑", "编辑了"]],
+  ["pdf_write", [FileText, "正在写入 PDF", "写入了 PDF"]],
+  ["image_gen", [Image, "正在生成图片", "生成了图片"]],
   ["list_attachments", [FolderOpen, "正在查看对话文件", "查看了对话文件"]],
   ["read_attachment", [BookOpen, "正在读取", "读取了"]],
   ["view_attachment", [Image, "正在查看", "查看了"]],

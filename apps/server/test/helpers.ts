@@ -17,6 +17,8 @@ import * as schema from "../src/db/schema.ts";
 import { PostgresStore } from "../src/db/store.ts";
 import { SessionFiles } from "../src/session-files.ts";
 import { officeTools } from "../src/office-tools.ts";
+import { Extensions } from "../src/extensions.ts";
+import { creationTools } from "../src/creation-tools.ts";
 import { attachmentTools } from "../src/attachment-tools.ts";
 
 const migrationsFolder = fileURLToPath(new URL("../drizzle", import.meta.url));
@@ -34,6 +36,7 @@ export async function setup(
     tokensPerSecond?: number;
     mcp?: boolean | Record<string, unknown>;
     office?: boolean;
+    trusted?: string[];
     vision?: boolean;
     models?: ModelGatewayConfig;
   } = {},
@@ -64,15 +67,19 @@ export async function setup(
     : { tools: [], close: async () => {} };
   const files = options.office ? new SessionFiles(db) : undefined;
   const errors: unknown[] = [];
+  const extensions = new Extensions(db, { key: Buffer.alloc(32) }, [], options.trusted);
   const runs = new RunManager({
+    resolveSkill: (id) => extensions.resolve(id),
     store,
     gateway: () => gateway,
     tools: mcp.tools,
     ...(files
       ? {
-          toolsForRun: (run, acceptsImages) => [
+          toolsForRun: (run, acceptsImages, skillId) => [
             ...attachmentTools(files, run.sessionId, acceptsImages),
-            ...officeTools(files, run),
+            ...officeTools(files, run).filter((tool) => extensions.allowTool(tool.name)),
+            ...creationTools(files, run).filter((tool) => extensions.allowTool(tool.name)),
+            ...(skillId?.startsWith("mcp-") ? extensions.tools() : []),
           ],
         }
       : {}),
@@ -83,12 +90,14 @@ export async function setup(
     store,
     runs,
     gateway: () => gateway,
+    extensions,
     heartbeatMs: 20,
     ...(files ? { sessionFiles: files } : {}),
   });
   cleanups.push(async () => {
     await runs.shutdown();
     await app.close();
+    await extensions.close();
     await mcp.close();
     await client.close();
   });
@@ -104,7 +113,19 @@ export async function setup(
     return (await store.getRun(runId)) as Run;
   };
 
-  return { app, store, runs, faux, mcp, errors, createSession, startRun, finishedRun };
+  return {
+    db,
+    extensions,
+    app,
+    store,
+    runs,
+    faux,
+    mcp,
+    errors,
+    createSession,
+    startRun,
+    finishedRun,
+  };
 }
 
 export function parseSse(text: string): RunEvent[] {

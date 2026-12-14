@@ -1,3 +1,4 @@
+import { registerExtensions, type Extensions } from "./extensions.ts";
 import staticFiles from "@fastify/static";
 import swagger from "@fastify/swagger";
 import type { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
@@ -37,6 +38,7 @@ import { registerSessionFileRoutes } from "./session-file-routes.ts";
 import type { SessionFiles } from "./session-files.ts";
 
 export interface AppDeps {
+  extensions?: Extensions;
   store: PostgresStore;
   runs: RunManager;
   gateway: () => ModelGateway;
@@ -60,6 +62,8 @@ const HTTP_STATUS: Record<string, number> = {
   invalid_model_connection: 400,
   model_settings_unavailable: 503,
   provider_error: 502,
+  invalid_skill: 400,
+  invalid_extension: 400,
   invalid_session_file: 400,
   session_file_not_found: 404,
   session_busy: 409,
@@ -101,6 +105,7 @@ export async function buildApp(deps: AppDeps) {
       .send({ error: { code: "internal_error", message: "Internal server error" } });
   });
 
+  if (deps.extensions) registerExtensions(app, deps.extensions);
   if (deps.modelSettings) await registerModelSettings(app, deps.modelSettings);
   if (deps.sessionFiles) await registerSessionFileRoutes(app, deps.sessionFiles);
   if (deps.webPath) {
@@ -118,7 +123,7 @@ export async function buildApp(deps: AppDeps) {
   app.get(
     "/skills",
     { schema: { response: { 200: Type.Object({ skills: Type.Array(SkillSummary) }) } } },
-    async () => ({ skills: skillCatalog }),
+    async () => ({ skills: deps.extensions?.catalog() ?? skillCatalog }),
   );
 
   app.get("/openapi.json", { schema: { hide: true } }, async () => app.swagger());
@@ -165,7 +170,14 @@ export async function buildApp(deps: AppDeps) {
         default: models.includes(gateway.defaultModel) ? gateway.defaultModel : (models[0] ?? ""),
         models,
         profiles,
-        ...(workbench ? { images: deps.modelSettings?.listImageProfiles() ?? [] } : {}),
+        ...(workbench
+          ? {
+              images:
+                deps.extensions?.enabled("app-images") === false
+                  ? []
+                  : (deps.modelSettings?.listImageProfiles() ?? []),
+            }
+          : {}),
       };
     },
   );
@@ -181,6 +193,8 @@ export async function buildApp(deps: AppDeps) {
     async (request) => {
       if (!deps.modelSettings)
         throw new HarnessError("model_settings_unavailable", "Image models are not configured");
+      if (deps.extensions?.enabled("app-images") === false)
+        throw new HarnessError("invalid_extension", "图像生成已停用。");
       return deps.modelSettings.generateImage(request.body);
     },
   );
@@ -203,7 +217,7 @@ export async function buildApp(deps: AppDeps) {
       },
     },
     async () => ({
-      tools: (deps.tools ?? []).map((tool) => ({
+      tools: [...(deps.tools ?? []), ...(deps.extensions?.tools() ?? [])].map((tool) => ({
         name: tool.name,
         server: /^mcp__(.+?)__/.exec(tool.name)?.[1] ?? null,
         description: tool.description,

@@ -8,7 +8,7 @@ import type {
   ThinkingLevel,
 } from "@cocraft/protocol";
 import { Tooltip } from "@base-ui/react/tooltip";
-import { ArrowDown, Code2, FileText, Languages, Lightbulb } from "lucide-react";
+import { ArrowDown, Code2, FileText, Sheet, ImagePlus } from "lucide-react";
 import { flushSync } from "react-dom";
 import {
   useCallback,
@@ -27,6 +27,7 @@ import {
   followRun,
   type ModelCatalog,
 } from "./api.ts";
+import { SessionDocuments } from "./components/SessionDocuments.tsx";
 import { Collage } from "./components/Collage.tsx";
 import {
   Composer,
@@ -164,40 +165,40 @@ const STARTERS: {
   prompt: string;
 }[] = [
   {
-    skillId: "write-code",
+    skillId: "html",
     paper: "#22304a",
     ink: "#f6f5f1",
     icon: <Code2 className="size-5" aria-hidden="true" />,
-    title: "写代码",
-    hint: "把需求变成代码",
-    prompt: "帮我写一段代码，需求是：",
+    title: "制作网页",
+    hint: "导出 HTML",
+    prompt: "请制作可下载的独立 HTML 网页，要求是：",
   },
   {
-    skillId: "summarize-document",
+    skillId: "word",
     paper: "#e8551c",
     ink: "#fffaf3",
     icon: <FileText className="size-5" aria-hidden="true" />,
-    title: "总结文档",
-    hint: "提炼要点与待办",
-    prompt: "请总结这份文档的要点，并列出需要跟进的事项。",
+    title: "Word 文档",
+    hint: "新建或修订",
+    prompt: "请帮我制作 Word 文档：",
   },
   {
-    skillId: "brainstorm",
+    skillId: "imagegen",
     paper: "#f2c14e",
     ink: "#1c1b19",
-    icon: <Lightbulb className="size-5" aria-hidden="true" />,
-    title: "头脑风暴",
-    hint: "发散更多想法",
-    prompt: "陪我头脑风暴，主题是：",
+    icon: <ImagePlus className="size-5" aria-hidden="true" />,
+    title: "生成图片",
+    hint: "保存到对话",
+    prompt: "请生成一张图片，主题是：",
   },
   {
-    skillId: "translate-polish",
+    skillId: "excel",
     paper: "#2e6b5e",
     ink: "#f4f1e8",
-    icon: <Languages className="size-5" aria-hidden="true" />,
-    title: "翻译润色",
-    hint: "中英互译与润色",
-    prompt: "请把下面这段话翻译成英文并润色：\n",
+    icon: <Sheet className="size-5" aria-hidden="true" />,
+    title: "Excel 表格",
+    hint: "整理与更新",
+    prompt: "请帮我处理 Excel 表格：\n",
   },
 ];
 
@@ -284,7 +285,12 @@ export function App() {
     setSkillsError(null);
     api
       .skills()
-      .then((result) => setSkills(result.skills))
+      .then(({ skills }) => {
+        setSkills(skills);
+        setChosenSkill((current) =>
+          skills.some((item) => item.id === current) ? current : undefined,
+        );
+      })
       .catch((error: unknown) => setSkillsError(describeError(error)));
   }, []);
 
@@ -692,6 +698,22 @@ export function App() {
           )}
         />
         <Header
+          documents={
+            sessionId && sessionFiles?.length ? (
+              <SessionDocuments
+                key={sessionId}
+                sessionId={sessionId}
+                files={sessionFiles}
+                onSaved={(file) =>
+                  setArtifacts((current) =>
+                    current?.sessionId === sessionId
+                      ? { sessionId, files: [...current.files, file] }
+                      : current,
+                  )
+                }
+              />
+            ) : null
+          }
           title={empty ? null : title}
           onHome={newChat}
           onHistory={() => {
@@ -813,12 +835,19 @@ export function App() {
             )}
             <div className={cx("workbench-column", empty && "workbench-home")}>
               <div className="composer-dock">
+                {skillsError && (
+                  <button className="text-sm text-danger" onClick={loadSkills}>
+                    技能加载失败，点击重试
+                  </button>
+                )}
                 {notice}
                 {composerBox}
               </div>
               {empty && (
                 <ul className="mt-4 grid w-full grid-cols-2 gap-1 sm:mt-5 md:grid-cols-4">
-                  {STARTERS.map((starter) => (
+                  {STARTERS.filter((starter) =>
+                    skills?.some((item) => item.id === starter.skillId),
+                  ).map((starter) => (
                     <li key={starter.title}>
                       <button
                         type="button"
@@ -873,9 +902,6 @@ export function App() {
         onTab={setSettings}
         onClose={() => setSettings(null)}
         onModelsChange={loadCatalog}
-        skills={skills}
-        selectedSkill={chosenSkill}
-        skillsError={skillsError}
         onRetrySkills={loadSkills}
         onUseSkill={(skillId) => {
           setChosenSkill(skillId);

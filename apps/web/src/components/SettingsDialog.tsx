@@ -1,130 +1,17 @@
-import type { SkillId, SkillSummary } from "@cocraft/protocol";
+import type { SkillId } from "@cocraft/protocol";
 import { Dialog } from "@base-ui/react/dialog";
-import { Blocks, LoaderCircle, Plug, Sparkles, X } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
-import { describeError, request } from "../api.ts";
+import { Blocks, Sparkles, X } from "lucide-react";
+import { type ReactNode } from "react";
+import { Plugins } from "./Plugins.tsx";
 import { cx, Toasts } from "../ui.tsx";
 import type { SettingsTab } from "./Header.tsx";
-import { ghostButton, ModelsPanel } from "./ModelSettings.tsx";
-
-/* ---------- MCP and skills ---------- */
-
-interface ToolInfo {
-  name: string;
-  server: string | null;
-  description: string;
-}
-
-function McpPanel() {
-  const [tools, setTools] = useState<ToolInfo[] | null>(null);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    request<{ tools: ToolInfo[] }>("/tools")
-      .then(({ tools }) => setTools(tools))
-      .catch((failure: unknown) => setError(describeError(failure)));
-  }, []);
-  const servers = new Map<string, ToolInfo[]>();
-  for (const tool of tools ?? []) {
-    const key = tool.server ?? "其他";
-    servers.set(key, [...(servers.get(key) ?? []), tool]);
-  }
-  return (
-    <div className="flex flex-col gap-4">
-      <p className="rounded-2xl bg-sidebar px-4 py-3 text-sm leading-6 text-muted ring-1 ring-line">
-        MCP 服务在服务端 <code className="font-mono text-[13px]">cocraft.config.json</code> 的{" "}
-        <code className="font-mono text-[13px]">mcpServers</code>{" "}
-        中配置，重启服务后生效。这里列出当前已连接、模型可以调用的工具。
-      </p>
-      {error && (
-        <p role="alert" className="rounded-xl bg-danger-soft px-3.5 py-2.5 text-sm text-danger">
-          {error}
-        </p>
-      )}
-      {!tools && !error && (
-        <LoaderCircle className="size-5 animate-spin text-faint" aria-label="加载中" />
-      )}
-      {tools?.length === 0 && <p className="text-sm text-faint">当前没有连接任何 MCP 服务。</p>}
-      {[...servers].map(([server, items]) => (
-        <section key={server} className="rounded-2xl bg-panel p-4 shadow-soft ring-1 ring-line">
-          <h3 className="flex items-center gap-2 text-[15px] font-semibold">
-            <Plug className="size-4 text-accent" aria-hidden="true" />
-            {server}
-            <span className="ml-auto rounded-full bg-chip px-2.5 py-0.5 text-xs font-normal text-muted">
-              已连接 · {items.length} 个工具
-            </span>
-          </h3>
-          <ul className="mt-3 space-y-2">
-            {items.map((tool) => (
-              <li key={tool.name} className="text-sm leading-6">
-                <code className="font-mono text-[13px] text-fg">
-                  {tool.name.replace(/^mcp__.+?__/, "")}
-                </code>
-                {tool.description && <span className="text-muted"> — {tool.description}</span>}
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
-    </div>
-  );
-}
-
-function SkillsPanel({
-  skills,
-  selected,
-  error,
-  onUse,
-  onRetry,
-}: {
-  skills: SkillSummary[] | null;
-  selected: SkillId | undefined;
-  error: string | null;
-  onUse: (skillId: SkillId) => void;
-  onRetry: () => void;
-}) {
-  if (error) {
-    return (
-      <div className="flex flex-wrap items-center gap-3" role="alert">
-        <span className="text-sm text-danger">技能读取失败。{error}</span>
-        <button type="button" className={ghostButton} onClick={onRetry}>
-          重试
-        </button>
-      </div>
-    );
-  }
-  if (!skills)
-    return <LoaderCircle className="size-5 animate-spin text-faint" aria-label="加载中" />;
-  if (skills.length === 0) return <p className="text-sm text-muted">当前没有可用技能。</p>;
-  return (
-    <ul className="grid gap-3 sm:grid-cols-2">
-      {skills.map((skill) => (
-        <li
-          key={skill.id}
-          className="flex flex-col items-start gap-3 rounded-2xl bg-panel p-4 shadow-soft ring-1 ring-line"
-        >
-          <div>
-            <h3 className="text-[15px] font-semibold">{skill.name}</h3>
-            <p className="mt-1 text-sm leading-6 text-muted">{skill.description}</p>
-          </div>
-          <button
-            type="button"
-            className={cx(ghostButton, "mt-auto")}
-            onClick={() => onUse(skill.id)}
-          >
-            {selected === skill.id ? "已选，回到对话" : "用于下一条消息"}
-          </button>
-        </li>
-      ))}
-    </ul>
-  );
-}
+import { ModelsPanel } from "./ModelSettings.tsx";
 
 /* ---------- Dialog ---------- */
 
 const TABS: { id: SettingsTab; label: string; icon: ReactNode }[] = [
   { id: "models", label: "模型", icon: <Sparkles className="size-4" aria-hidden="true" /> },
-  { id: "skills", label: "技能", icon: <Blocks className="size-4" aria-hidden="true" /> },
-  { id: "mcp", label: "MCP 服务", icon: <Plug className="size-4" aria-hidden="true" /> },
+  { id: "plugins", label: "插件", icon: <Blocks className="size-4" aria-hidden="true" /> },
 ];
 
 export function SettingsDialog({
@@ -132,9 +19,6 @@ export function SettingsDialog({
   onTab,
   onClose,
   onModelsChange,
-  skills,
-  selectedSkill,
-  skillsError,
   onUseSkill,
   onRetrySkills,
 }: {
@@ -142,9 +26,6 @@ export function SettingsDialog({
   onTab: (tab: SettingsTab) => void;
   onClose: () => void;
   onModelsChange: () => void;
-  skills: SkillSummary[] | null;
-  selectedSkill: SkillId | undefined;
-  skillsError: string | null;
   onUseSkill: (skillId: SkillId) => void;
   onRetrySkills: () => void;
 }) {
@@ -166,7 +47,7 @@ export function SettingsDialog({
           <div className="flex min-h-0 flex-1 max-sm:flex-col">
             <nav
               aria-label="设置分类"
-              className="flex shrink-0 gap-1 bg-sidebar p-2 sm:w-40 sm:flex-col sm:border-r sm:border-line sm:px-3 sm:py-6 lg:w-44 max-sm:border-b max-sm:border-line"
+              className="flex shrink-0 gap-1 bg-sidebar p-2 sm:w-44 sm:flex-col sm:border-r sm:border-line sm:px-3 sm:py-6 lg:w-52 max-sm:border-b max-sm:border-line"
             >
               {TABS.map((item) => (
                 <button
@@ -177,7 +58,7 @@ export function SettingsDialog({
                   className={cx(
                     "flex h-10 shrink-0 cursor-pointer items-center gap-2 rounded-xl px-3 text-sm transition-colors max-sm:flex-1 max-sm:justify-center max-sm:px-1",
                     tab === item.id
-                      ? "bg-panel font-semibold text-fg shadow-soft ring-1 ring-line [&>svg]:text-accent"
+                      ? "bg-chip font-medium text-fg"
                       : "text-muted hover:bg-hover hover:text-fg",
                   )}
                 >
@@ -188,16 +69,15 @@ export function SettingsDialog({
             </nav>
             <div className="settings-body min-h-0 min-w-0 flex-1 overflow-y-auto p-4 sm:p-6">
               {tab === "models" && <ModelsPanel onChange={onModelsChange} />}
-              {tab === "skills" && (
-                <SkillsPanel
-                  skills={skills}
-                  selected={selectedSkill}
-                  error={skillsError}
+              {tab === "plugins" && (
+                <Plugins
+                  reload={() => {
+                    onRetrySkills();
+                    onModelsChange();
+                  }}
                   onUse={onUseSkill}
-                  onRetry={onRetrySkills}
                 />
               )}
-              {tab === "mcp" && <McpPanel />}
             </div>
           </div>
         </Dialog.Popup>

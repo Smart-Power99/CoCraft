@@ -1,3 +1,5 @@
+import { creationTools } from "./creation-tools.ts";
+import { Extensions } from "./extensions.ts";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { connectMcpServers, RunManager } from "@cocraft/harness";
@@ -31,13 +33,23 @@ const mcp = await connectMcpServers(config.mcpServers ?? {}, {
   onStderr: (server, chunk) => logger.debug({ server }, chunk.trimEnd()),
   onDisconnect: (server, reason) => logger.warn({ server, reason }, "remote MCP connection lost"),
 });
+const extensions = new Extensions(
+  db,
+  readSettingsCredentials(process.env),
+  Object.keys(config.mcpServers ?? {}),
+  process.env.COCRAFT_MCP_TRUSTED_URLS?.split(",").map((s) => s.trim()),
+);
+await extensions.load();
 const runs = new RunManager({
+  resolveSkill: (id) => extensions.resolve(id),
   store,
   gateway: () => modelSettings.gateway,
   tools: mcp.tools,
-  toolsForRun: (run, acceptsImages) => [
+  toolsForRun: (run, acceptsImages, skillId) => [
     ...attachmentTools(files, run.sessionId, acceptsImages),
-    ...officeTools(files, run),
+    ...officeTools(files, run).filter((tool) => extensions.allowTool(tool.name)),
+    ...creationTools(files, run, modelSettings).filter((tool) => extensions.allowTool(tool.name)),
+    ...(skillId?.startsWith("mcp-") ? extensions.tools() : []),
   ],
   systemPrompt: config.systemPrompt,
   onError: (err, context) => logger.error({ err, ...context }, "run error"),
@@ -53,6 +65,7 @@ const app = await buildApp({
   runs,
   gateway: () => modelSettings.gateway,
   modelSettings,
+  extensions,
   sessionFiles: files,
   tools: mcp.tools,
   logger,
@@ -71,6 +84,7 @@ const stop = async (signal: string) => {
   logger.info({ signal }, "shutting down");
   await runs.shutdown();
   await app.close();
+  await extensions.close();
   await mcp.close();
   await pool.end();
 };

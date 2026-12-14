@@ -10,6 +10,8 @@ const api = [
   "/providers",
   "/images",
   "/skills",
+  "/mcp",
+  "/plugins",
   "/tools",
   "/health",
 ];

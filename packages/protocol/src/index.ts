@@ -254,16 +254,12 @@ export const Usage = Type.Object({
 });
 export type Usage = Static<typeof Usage>;
 
-export const SkillId = Type.Union([
-  Type.Literal("write-code"),
-  Type.Literal("summarize-document"),
-  Type.Literal("brainstorm"),
-  Type.Literal("translate-polish"),
-]);
+export const SkillId = Type.String({ pattern: "^[a-z][a-z0-9-]{0,70}$" });
 export type SkillId = Static<typeof SkillId>;
 
 export const SkillSummary = Type.Object({
   id: SkillId,
+  installed: Type.Optional(Type.Boolean()),
   name: Type.String(),
   description: Type.String(),
 });

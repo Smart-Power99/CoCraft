@@ -20,14 +20,15 @@ import type {
 import { RunServiceUnavailableError } from "./errors.ts";
 import type { ModelGateway } from "./model-gateway.ts";
 import { isConversationMessage, textOf, toolCallsOf } from "./projection.ts";
-import { configuredSkillPrompt } from "./skills.ts";
+import { configuredSkillPrompt, resolveSkill, type Skill } from "./skills.ts";
 import type { HarnessStore, RunCompletion } from "./store.ts";
 
 export interface RunManagerOptions {
   store: HarnessStore;
   gateway: () => ModelGateway;
   tools: AgentTool[];
-  toolsForRun?: (run: Run, acceptsImages: boolean) => AgentTool[];
+  resolveSkill?: (id: string) => Skill | undefined;
+  toolsForRun?: (run: Run, acceptsImages: boolean, skillId?: string) => AgentTool[];
   systemPrompt: string;
   onError?: (error: unknown, context: { runId: string }) => void;
 }
@@ -75,6 +76,11 @@ export class RunManager {
   }
 
   private async admit(input: CreateRunBody & { sessionId: string }): Promise<Run> {
+    const skill =
+      input.skillId && this.options.resolveSkill
+        ? this.options.resolveSkill(input.skillId)
+        : resolveSkill(input.skillId);
+    if (input.skillId && !skill) throw new RunServiceUnavailableError("技能不可用");
     const gateway = this.options.gateway();
     const { key, model, options } = gateway.resolve(input.model, input.options);
     const previous = this.pendingCompletions.get(input.sessionId);
@@ -87,12 +93,12 @@ export class RunManager {
     const run = await this.options.store.createRun({ sessionId: input.sessionId, model: key });
     const agent = new Agent({
       initialState: {
-        systemPrompt: configuredSkillPrompt(this.options.systemPrompt, input.skillId),
+        systemPrompt: configuredSkillPrompt(this.options.systemPrompt, skill),
         model,
         tools: [
           ...this.options.tools,
-          ...(this.options.toolsForRun?.(run, model.input.includes("image")) ?? []),
-        ],
+          ...(this.options.toolsForRun?.(run, model.input.includes("image"), input.skillId) ?? []),
+        ].filter((tool) => !skill || skill.tools.includes(tool.name)),
         thinkingLevel: options.thinkingLevel,
       },
       streamFn: (model, context, streamOptions) =>

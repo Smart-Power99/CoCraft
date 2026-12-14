@@ -279,3 +279,40 @@ function writeResult(response: ServerResponse, id: number | undefined, result: o
   response.writeHead(200, { "content-type": "application/json" });
   response.end(JSON.stringify(rpcResult(id, result)));
 }
+
+it("connects from settings and calls the selected MCP through Pi without exposing tokens", async () => {
+  const remote = await openRemote();
+  try {
+    const url = remote.config.remote.url;
+    const t = await setup({ office: true, trusted: [url] });
+    const payload = { id: "remote", url, token: KEY };
+    const test = await t.app.inject({ method: "POST", url: "/mcp/test", payload });
+    expect(test.statusCode, test.body).toBe(200);
+    expect(t.extensions.tools()).toHaveLength(0);
+    const saved = await t.app.inject({ method: "POST", url: "/mcp", payload });
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect(saved.json().tools).toContain(TOOL);
+    await t.extensions.close();
+    await t.extensions.load();
+    const list = await t.app.inject({ url: "/mcp" });
+    expect(list.body).not.toContain(KEY);
+    expect(list.json().servers[0].connected).toBe(true);
+    const id = await t.createSession();
+    t.faux.setResponses([
+      fauxAssistantMessage([fauxToolCall(TOOL, { text: "check" })], { stopReason: "toolUse" }),
+      fauxAssistantMessage("done"),
+    ]);
+    const run = await t.startRun(id, { skillId: "mcp-remote", input: "check" });
+    expect((await t.finishedRun(run.json().id)).status).toBe("succeeded");
+    expect(remote.attempts).toContain("check");
+    await t.extensions.toggle("mcp-remote", false);
+    expect(t.extensions.tools()).toHaveLength(0);
+    expect((await t.startRun(id, { skillId: "mcp-remote", input: "check" })).statusCode).toBe(400);
+    await t.extensions.toggle("mcp-remote", true);
+    expect(t.extensions.tools()).toHaveLength(1);
+    await t.app.inject({ method: "DELETE", url: "/mcp/remote" });
+    expect(t.extensions.tools()).toHaveLength(0);
+  } finally {
+    await remote.close();
+  }
+});

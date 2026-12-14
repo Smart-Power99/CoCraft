@@ -1,0 +1,113 @@
+import { it, expect } from "vitest";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import type { SessionFile } from "@cocraft/protocol";
+import { PDFDocument } from "pdf-lib";
+import { setup } from "./helpers.ts";
+import { readPdfPage } from "../src/attachment-readers.ts";
+import { writePdf, creationTools } from "../src/creation-tools.ts";
+import { SessionFiles } from "../src/session-files.ts";
+import sharp from "sharp";
+
+it("creates Chinese PDFs and preserves other pages on replacement", async () => {
+  const original = Buffer.from(await writePdf(undefined, "create", undefined, "中文说明 PDF"));
+  const appended = Buffer.from(await writePdf(original, "append", undefined, "第二页"));
+  const updated = Buffer.from(await writePdf(appended, "replace", 1, "修改后"));
+  expect((await PDFDocument.load(updated)).getPageCount()).toBe(2);
+  expect(JSON.stringify(await readPdfPage(updated, 1))).toContain("修改后");
+  expect(JSON.stringify(await readPdfPage(updated, 2))).toContain("第二页");
+  expect(
+    (await PDFDocument.load(await writePdf(updated, "delete", 1, undefined))).getPageCount(),
+  ).toBe(1);
+}, 20000);
+
+it("installs a skill, creates and revises downloadable text copies and rejects deleted skills", async () => {
+  const t = await setup({ office: true });
+  const id = await t.createSession();
+  const source = "---\nname: studio\ndescription: >\n  Draft a report\n---\nUse Markdown.";
+  const install = await t.app.inject({ method: "POST", url: "/skills", payload: { source } });
+  expect(install.statusCode, install.body).toBe(200);
+  expect((await t.app.inject({ url: "/skills" })).body).not.toContain("Use Markdown");
+  t.faux.setResponses([
+    fauxAssistantMessage(
+      ["brief.md", "sample.html", "a.txt"].map((filename) =>
+        fauxToolCall("text_create", { filename, content: "原文" }),
+      ),
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage("done"),
+  ]);
+  const run = await t.startRun(id, { input: "write", skillId: "user-studio" });
+  expect((await t.finishedRun(run.json().id)).status).toBe("succeeded");
+  const root = "/sessions/" + id + "/files/";
+  const files = async () => (await t.app.inject({ url: root })).json().files as SessionFile[];
+  expect((await files()).map((file) => file.kind).sort()).toEqual(["html", "text", "text"]);
+  t.faux.setResponses([
+    fauxAssistantMessage(
+      [fauxToolCall("text_replace", { fileId: "brief.md", find: "原文", replace: "修订 $&" })],
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage("done"),
+  ]);
+  const edit = await t.startRun(id, { input: "edit", skillId: "text" });
+  expect((await t.finishedRun(edit.json().id)).status).toBe("succeeded");
+  const output = (await files()).find((file) => file.runId === edit.json().id)!;
+  expect((await t.app.inject({ url: root + output.id })).body).toBe("修订 $&");
+  expect((await t.app.inject({ method: "DELETE", url: "/skills/user-studio" })).statusCode).toBe(
+    204,
+  );
+  expect((await t.startRun(id, { input: "try", skillId: "user-studio" })).statusCode).toBe(400);
+});
+
+it("saves validated image bytes and blocks untrusted addresses", async () => {
+  const t = await setup({ office: true });
+  const sessionId = await t.createSession();
+  const run = await t.store.createRun({ sessionId, model: "faux/alpha" });
+  const png = await sharp({ create: { width: 3, height: 3, channels: 3, background: "red" } })
+    .png()
+    .toBuffer();
+  const files = new SessionFiles(t.db);
+  const image = creationTools(files, run, {
+    listImageProfiles: () => [{ key: "sample", name: "sample" }],
+    generateImage: async () => ({ src: "data:image/png;base64," + png.toString("base64") }),
+  }).find((t) => t.name === "image_gen")!;
+  await image.execute("one", { prompt: "red" } as never);
+  const [output] = await files.list(sessionId);
+  expect((await files.get(sessionId, output!.id)).bytes).toEqual(png);
+  for (const url of ["http://127.0.0.1/mcp", "https://localhost/mcp", "file:///tmp/foo"]) {
+    expect(
+      (await t.app.inject({ method: "POST", url: "/mcp", payload: { id: "example", url } }))
+        .statusCode,
+    ).toBe(400);
+  }
+  expect(
+    (
+      await t.app.inject({
+        method: "POST",
+        url: "/skills/preview",
+        payload: { url: "https://example.org/raw" },
+      })
+    ).statusCode,
+  ).toBe(400);
+});
+
+it("persists app and skill switches and enforces them before run admission", async () => {
+  const t = await setup({ office: true });
+  const session = await t.createSession();
+  const patch = async (key: string, enabled: boolean) =>
+    t.app.inject({ method: "PATCH", url: "/plugins/" + key, payload: { enabled } });
+  expect((await patch("app-images", false)).statusCode).toBe(204);
+  await t.extensions.load();
+  expect(t.extensions.allowTool("image_gen")).toBe(false);
+  expect((await t.app.inject({ url: "/skills" })).body).not.toContain("imagegen");
+  expect((await t.startRun(session, { input: "render", skillId: "imagegen" })).statusCode).toBe(
+    400,
+  );
+  await patch("app-images", true);
+  await patch("skill-imagegen", false);
+  expect(t.extensions.allowTool("image_gen")).toBe(true);
+  expect((await t.startRun(session, { input: "render", skillId: "imagegen" })).statusCode).toBe(
+    400,
+  );
+  await patch("skill-imagegen", true);
+  expect((await t.app.inject({ url: "/skills" })).body).toContain("imagegen");
+});

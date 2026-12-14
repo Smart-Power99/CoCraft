@@ -1,0 +1,173 @@
+import { readFile } from "node:fs/promises";
+import { PDFDocument, type PDFPage } from "pdf-lib";
+import fontkit from "@pdf-lib/fontkit";
+import Type from "typebox";
+import { sessionFileKind, type Run } from "@cocraft/protocol";
+import { tool } from "./office-tools.ts";
+import { attachmentReference, type SessionFiles } from "./session-files.ts";
+import type { ModelSettings } from "./model-settings.ts";
+import { boundedDownload } from "./external.ts";
+
+const filename = Type.String({ minLength: 1, maxLength: 160 });
+const content = Type.String({ minLength: 1, maxLength: 200000 });
+const pdfParams = Type.Object({
+  filename,
+  fileId: Type.Optional(attachmentReference),
+  action: Type.Union(["create", "append", "replace", "delete"].map((value) => Type.Literal(value))),
+  page: Type.Optional(Type.Integer({ minimum: 1 })),
+  text: Type.Optional(Type.String({ maxLength: 30000 })),
+});
+
+export async function writePdf(
+  bytes: Buffer | undefined,
+  action: string,
+  page: number | undefined,
+  text: string | undefined,
+  signal?: AbortSignal,
+) {
+  const doc = bytes
+    ? await PDFDocument.load(bytes, { updateMetadata: false })
+    : await PDFDocument.create();
+  if ((action === "create") !== !bytes) throw new Error("新建请省略 fileId，编辑请提供 PDF 原件。");
+  let index = doc.getPageCount();
+  if (action === "replace" || action === "delete") {
+    if (!page || page > index) throw new Error("请指定有效页码。");
+    if (action === "delete" && index === 1) throw new Error("不能删除唯一的页面。");
+    index = page - 1;
+    doc.removePage(index);
+  }
+  if (action !== "delete") {
+    if (!text?.trim()) throw new Error("请提供页面文字。");
+    doc.registerFontkit(fontkit);
+    const bytes = await readFile(
+      new URL(
+        import.meta
+          .resolve("@fontsource/noto-sans-sc/files/noto-sans-sc-chinese-simplified-400-normal.woff"),
+      ),
+    );
+    const font = await doc.embedFont(bytes, { subset: true });
+    const chars = new Set(font.getCharacterSet());
+    let line = "",
+      y = 0;
+    let current: PDFPage | undefined;
+    const flush = () => {
+      if (y < 52) {
+        signal?.throwIfAborted();
+        current = doc.insertPage(index++, [595, 842]);
+        y = 780;
+      }
+      if (line) current!.drawText(line, { x: 48, y, size: 12, font });
+      y -= 20;
+      line = "";
+    };
+    let width = 0;
+    const widths = new Map<string, number>();
+    for (const c of text.replace(/\r\n?/g, "\n").replaceAll("\t", "    ")) {
+      if (c === "\n") {
+        flush();
+        width = 0;
+        continue;
+      }
+      if (!chars.has(c.codePointAt(0)!))
+        throw new Error("当前 PDF 字体不支持字符 " + c + "，请替换后重试。");
+      if (!widths.has(c)) widths.set(c, font.widthOfTextAtSize(c, 12));
+      const size = widths.get(c)!;
+      if (width + size > 495) {
+        flush();
+        width = 0;
+      }
+      line += c;
+      width += size;
+    }
+    if (line) flush();
+  }
+  return doc.save();
+}
+
+export function creationTools(
+  files: SessionFiles,
+  run: Pick<Run, "id" | "sessionId">,
+  models?: Pick<ModelSettings, "listImageProfiles" | "generateImage">,
+) {
+  const saveText = (name: string, data: string, signal?: AbortSignal) => {
+    signal?.throwIfAborted();
+    const kind = sessionFileKind(name);
+    if (kind !== "text" && kind !== "html")
+      throw new Error("请提供带有 .txt、.md、.html、.csv、.json 等文本扩展名的文件名。");
+    return files.output(run.sessionId, run.id, name, kind, Buffer.from(data));
+  };
+  const images = models?.listImageProfiles() ?? [];
+  return [
+    tool(
+      "text_create",
+      "创建文本文件",
+      "保存完整 UTF-8 文本或 HTML 源码到当前会话，返回可下载文件。",
+      Type.Object({ filename, content }),
+      async ({ filename, content }, signal) => saveText(filename, content, signal),
+    ),
+    tool(
+      "text_replace",
+      "编辑文本文件",
+      "精确替换唯一一处原文，保留原件并另存。HTML 请先读取源码。",
+      Type.Object({
+        fileId: attachmentReference,
+        find: content,
+        replace: Type.String({ maxLength: 200000 }),
+        filename: Type.Optional(filename),
+      }),
+      async ({ fileId, find, replace, filename }, signal) => {
+        const file = await files.getForTool(run.sessionId, fileId);
+        if (file.kind !== "text" && file.kind !== "html") throw new Error("仅支持文本或网页。");
+        const original = file.bytes.toString("utf8");
+        if (!original.includes(find) || original.indexOf(find) !== original.lastIndexOf(find))
+          throw new Error("原文不存在或不唯一，请提供更准确的上下文。");
+        return saveText(
+          filename ?? "修订-" + file.name,
+          original.replace(find, () => replace),
+          signal,
+        );
+      },
+    ),
+    tool(
+      "pdf_write",
+      "生成或编辑 PDF",
+      "用 text 创建(create)、追加(append)、整页重排替换(replace)，或删除(delete)指定 page。编辑需 fileId。保留原文件。",
+      pdfParams,
+      async ({ filename, fileId, action, page, text }, signal) => {
+        const source = fileId ? await files.getForTool(run.sessionId, fileId, "pdf") : undefined;
+        const bytes = await writePdf(source?.bytes, action, page, text, signal);
+        signal?.throwIfAborted();
+        return files.output(run.sessionId, run.id, filename, "pdf", bytes);
+      },
+    ),
+    tool(
+      "image_gen",
+      "生成图片",
+      "根据提示生成一张图片并保存到会话。仅用户要求时调用。model 可省略。可用模型：" +
+        JSON.stringify(images.map((item) => item.key)),
+      Type.Object({
+        prompt: Type.String({ minLength: 1, maxLength: 8000 }),
+        model: Type.Optional(Type.String()),
+        filename: Type.Optional(filename),
+      }),
+      async ({ prompt, model, filename }, signal) => {
+        const key = model || images[0]?.key;
+        if (!models || !key || !images.some((entry) => entry.key === key))
+          throw new Error("请先在设置中启用生图模型。");
+        const { src } = await models.generateImage({ model: key, prompt }, signal);
+        const bytes = src.startsWith("data:image/")
+          ? Buffer.from(src.slice(src.indexOf(",") + 1), "base64")
+          : await boundedDownload(src, 20000000, signal);
+        signal?.throwIfAborted();
+        const kind = bytes[0] === 137 ? "png" : bytes[0] === 255 ? "jpg" : "webp";
+        return files.output(
+          run.sessionId,
+          run.id,
+          (filename ?? "生成图片").replace(/\.(png|webp|jpe?g)$/i, ""),
+          kind,
+          bytes,
+        );
+      },
+    ),
+  ];
+}

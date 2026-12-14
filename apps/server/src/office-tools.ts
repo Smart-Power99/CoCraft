@@ -19,7 +19,7 @@ const Scalar = Type.Union([
   Type.Null(),
 ]);
 
-function tool<P extends object>(
+export function tool<P extends object>(
   name: string,
   label: string,
   description: string,

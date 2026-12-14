@@ -6,7 +6,6 @@ import {
   ImagePlus,
   Monitor,
   Moon,
-  Plug,
   Sparkles,
   SquarePen,
   Sun,
@@ -16,7 +15,7 @@ import type { ReactNode } from "react";
 import { cx, IconButton, Tip } from "../ui.tsx";
 
 export type ThemeChoice = "light" | "dark" | "system";
-export type SettingsTab = "models" | "skills" | "mcp";
+export type SettingsTab = "models" | "plugins";
 
 export function Wordmark({ className }: { className?: string }) {
   return (
@@ -39,6 +38,7 @@ function MenuLine({ icon, children }: { icon: ReactNode; children: ReactNode }) 
 }
 
 export function Header({
+  documents,
   title,
   onHome,
   onHistory,
@@ -48,6 +48,7 @@ export function Header({
   theme,
   onTheme,
 }: {
+  documents?: ReactNode;
   title?: string | null;
   onHome: () => void;
   onHistory: () => void;
@@ -80,6 +81,7 @@ export function Header({
           <span className="ml-1 hidden min-w-0 truncate text-sm text-muted sm:block">{title}</span>
         )}
       </div>
+      {documents}
       {onGenerateImage && (
         <IconButton label="生成图片" side="bottom" onClick={onGenerateImage}>
           <ImagePlus className="size-[18px]" aria-hidden="true" />
@@ -116,13 +118,8 @@ export function Header({
                     模型
                   </MenuLine>
                 </Menu.Item>
-                <Menu.Item className={menuItem} onClick={() => onSettings("skills")}>
-                  <MenuLine icon={<Blocks className="size-4" aria-hidden="true" />}>技能</MenuLine>
-                </Menu.Item>
-                <Menu.Item className={menuItem} onClick={() => onSettings("mcp")}>
-                  <MenuLine icon={<Plug className="size-4" aria-hidden="true" />}>
-                    MCP 服务
-                  </MenuLine>
+                <Menu.Item className={menuItem} onClick={() => onSettings("plugins")}>
+                  <MenuLine icon={<Blocks className="size-4" aria-hidden="true" />}>插件</MenuLine>
                 </Menu.Item>
               </Menu.Group>
               <Menu.Separator className="mx-2 my-1 h-px bg-line" />

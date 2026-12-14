@@ -30,12 +30,14 @@ export async function generateProviderImage(
   provider: ImageProvider,
   model: string,
   prompt: string,
+  cancel?: AbortSignal,
 ): Promise<GeneratedImage> {
   if (!prompt.trim()) throw new HarnessError("invalid_model_connection", "Enter an image prompt");
   const base = new URL(provider.baseUrl);
   const modelScope = base.hostname === "api-inference.modelscope.cn";
   const prefix = modelScope && base.pathname === "/" ? base.origin + "/v1" : provider.baseUrl;
-  const signal = AbortSignal.timeout(120_000);
+  const timeout = AbortSignal.timeout(120_000);
+  const signal = cancel ? AbortSignal.any([timeout, cancel]) : timeout;
   const headers = {
     "content-type": "application/json",
     ...(provider.apiKey ? { authorization: "Bearer " + provider.apiKey } : {}),
@@ -88,6 +90,7 @@ export async function generateProviderImage(
     throw new ProviderError("Image service did not return a supported image");
   } catch (error) {
     if (error instanceof ProviderError) throw error;
+    cancel?.throwIfAborted();
     if (signal.aborted) throw new ProviderError("Image generation timed out");
     throw new ProviderError("Could not generate an image");
   }

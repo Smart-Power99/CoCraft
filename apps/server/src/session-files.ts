@@ -102,13 +102,14 @@ export class SessionFiles {
     sessionId: string,
     runId: string,
     filename: string,
-    kind: "docx" | "xlsx",
+    kind: SessionFileKind,
     bytes: Uint8Array,
   ): Promise<SessionFile> {
     const name = cleanOfficeName(filename);
+    if (kind !== "docx" && kind !== "xlsx") await validateFile(Buffer.from(bytes), kind);
     return this.save(sessionId, {
       id: randomBytes(16).toString("hex"),
-      name: name.toLowerCase().endsWith("." + kind) ? name : name + "." + kind,
+      name: sessionFileKind(name) === kind ? name : name + "." + kind,
       bytes: Buffer.from(bytes),
       kind,
       runId,

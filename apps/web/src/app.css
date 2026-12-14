@@ -828,3 +828,7 @@ button.shelf-note:hover .shelf-note-body {
   accent-color: var(--ink);
   cursor: inherit;
 }
+
+.plugin-center .liq-sw[data-on="true"] {
+  background: #0786ff;
+}

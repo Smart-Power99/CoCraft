@@ -114,3 +114,17 @@ export const officeFiles = pgTable(
   },
   (table) => [primaryKey({ columns: [table.sessionId, table.id] })],
 );
+
+export const installedSkills = pgTable("installed_skills", {
+  id: text("id").primaryKey(),
+  source: text("source").notNull(),
+  createdAt: createdAt(),
+});
+export const managedMcp = pgTable("managed_mcp", {
+  id: text("id").primaryKey(),
+  url: text("url").notNull(),
+  sealedToken: text("sealed_token"),
+  createdAt: createdAt(),
+});
+
+export const disabledPlugins = pgTable("disabled_plugins", { id: text("id").primaryKey() });

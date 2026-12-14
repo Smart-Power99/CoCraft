@@ -28,6 +28,7 @@ type DisconnectReason = "session_expired" | "transport_failure";
 export interface ConnectMcpOptions {
   /** Source for `${VAR}` references in `env` and `headers`. */
   env: Record<string, string | undefined>;
+  fetch?: typeof fetch;
   onStderr?: (server: string, chunk: string) => void;
   onDisconnect?: (server: string, reason: DisconnectReason) => void;
 }
@@ -250,7 +251,7 @@ function readConnectionConfig(
         url,
         headers: headerValues,
         fetch: async (input, init) => {
-          const response = await fetch(input, { ...init, redirect: "error" });
+          const response = await (options.fetch ?? fetch)(input, { ...init, redirect: "error" });
           // See expiry on POST and on SSE resumption GETs before Pi wraps the error.
           if (
             response.status === 404 &&

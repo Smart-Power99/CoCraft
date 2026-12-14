@@ -62,7 +62,7 @@ describe("run lifecycle", () => {
   it("lists built-in skills and applies the selected skill to one run", async () => {
     const t = await setup();
     const catalog = await t.app.inject({ method: "GET", url: "/skills" });
-    expect(catalog.json().skills).toHaveLength(4);
+    expect(catalog.json().skills).toHaveLength(7);
     expect(catalog.body).not.toContain("instructions");
     const id = await t.createSession();
     expect(
@@ -81,20 +81,20 @@ describe("run lifecycle", () => {
       return fauxAssistantMessage("done");
     };
     t.faux.setResponses([collect, collect]);
-    for (const input of [{ input: "first", skillId: "brainstorm" as const }, { input: "second" }]) {
+    for (const input of [{ input: "first", skillId: "word" as const }, { input: "second" }]) {
       const response = await t.startRun(id, input);
       expect(response.statusCode).toBe(202);
       expect((await t.finishedRun((response.json() as Run).id)).status).toBe("succeeded");
     }
     expect(prompts).toEqual([
-      expect.stringContaining("本轮已选择的技能：头脑风暴"),
+      expect.stringContaining("本轮已选择的技能：Word 文档"),
       "You are a test assistant.",
     ]);
     const transcript = await t.app.inject({ url: "/sessions/" + id + "/messages" });
     const users = (transcript.json().messages as SessionMessage[]).filter(
       (message) => message.role === "user",
     );
-    expect(users[0]).toMatchObject({ text: "first", skillId: "brainstorm" });
+    expect(users[0]).toMatchObject({ text: "first", skillId: "word" });
     expect(users[1]).toMatchObject({ text: "second" });
     expect(users[1]).not.toHaveProperty("skillId");
   });
