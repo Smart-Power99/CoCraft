@@ -707,9 +707,9 @@ export function App() {
 
         <main className={cx("relative flex min-h-0 flex-1 flex-col", empty && "overflow-y-auto")}>
           {empty ? (
-            <section className="mt-auto shrink-0 px-4 pt-8 pb-6 text-center sm:pt-10 sm:pb-8">
+            <section className="mt-auto shrink-0 px-4 pt-10 pb-6 text-center sm:pt-12 sm:pb-9">
               <Collage words={["BUILD", "IT", "TOGETHER"]} />
-              <p className="mt-5 text-[15px] leading-6 text-muted sm:mt-6 sm:text-base">
+              <p className="mt-5 text-[15px] leading-6 tracking-[0.06em] text-muted sm:mt-7 sm:text-base">
                 让创造始于对话，让想法成为现实。
               </p>
             </section>
@@ -817,23 +817,23 @@ export function App() {
                 {composerBox}
               </div>
               {empty && (
-                <ul className="mt-4 grid w-full grid-cols-2 gap-3 sm:mt-5 lg:grid-cols-4">
+                <ul className="mt-4 grid w-full grid-cols-2 gap-1 sm:mt-5 md:grid-cols-4">
                   {STARTERS.map((starter) => (
                     <li key={starter.title}>
                       <button
                         type="button"
                         onClick={() => edit(starter.prompt, starter.skillId)}
-                        className="starter group flex h-full w-full cursor-pointer items-start gap-3 rounded-2xl bg-panel p-3.5 text-left shadow-soft ring-1 ring-line transition-[transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:shadow-lift active:translate-y-0 active:scale-[0.98] sm:p-4"
+                        className="starter flex h-full w-full cursor-pointer items-center gap-2.5 rounded-xl px-2 py-3 text-left transition-colors hover:bg-hover focus-visible:bg-hover lg:px-4"
                       >
                         <span
-                          className="starter-tile flex size-10 shrink-0 items-center justify-center rounded-xl"
+                          className="starter-tile flex size-8 shrink-0 items-center justify-center rounded-lg sm:size-9"
                           style={{ background: starter.paper, color: starter.ink }}
                         >
                           {starter.icon}
                         </span>
                         <span className="min-w-0">
-                          <span className="block text-[15px] font-semibold">{starter.title}</span>
-                          <span className="mt-0.5 block text-[13px] leading-5 text-muted">
+                          <span className="block text-sm font-semibold">{starter.title}</span>
+                          <span className="mt-0.5 hidden text-xs leading-5 text-muted sm:block">
                             {starter.hint}
                           </span>
                         </span>

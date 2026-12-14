@@ -60,7 +60,7 @@ export function Seek({
   const field = useRef<HTMLInputElement>(null);
   const beat = useRef(0);
   const [room, setRoom] = useState(width);
-  const [open, setOpen] = useState(() => value.length > 0);
+  const [open, setOpen] = useState(() => keepOpen || value.length > 0);
   const [press, setPress] = useState(false);
   const [lean, setLean] = useState({ x: 0, y: 0 });
   const [still] = useState(prefersStill);

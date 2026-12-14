@@ -4,7 +4,7 @@ import type { CSSProperties, ReactNode } from "react";
 
 /* Masking-tape colors borrowed from the collage headline. */
 const TAPE = ["#f2c14e", "#e8551c", "#2e6b5e", "#22304a"];
-const TILT = [-1.2, 0.8, -0.6, 1.1];
+const TILT = [-0.65, 0.45, -0.4, 0.6];
 
 function ago(iso: string): string {
   const diff = Date.now() - Date.parse(iso);
@@ -78,9 +78,12 @@ export function HomeShelf({
   if (sessions === null) return null;
   const recent = sessions.slice(0, 3);
   return (
-    <section aria-labelledby="shelf-title" className="mt-8 sm:mt-10">
-      <div className="mb-3 flex items-center justify-between gap-3 px-1">
-        <h2 id="shelf-title" className="text-[13px] font-medium text-muted">
+    <section
+      aria-labelledby="shelf-title"
+      className="mt-7 border-t border-line pt-5 sm:mt-9 sm:pt-6"
+    >
+      <div className="mb-5 flex items-center justify-between gap-3 px-1">
+        <h2 id="shelf-title" className="text-[15px] font-semibold text-fg">
           {recent.length ? "接着上次的对话" : "可以这样开始"}
         </h2>
         {sessions.length > recent.length && (
@@ -94,7 +97,7 @@ export function HomeShelf({
           </button>
         )}
       </div>
-      <ul className="grid gap-4 sm:grid-cols-3">
+      <ul className="grid gap-5 sm:grid-cols-3">
         {recent.length
           ? recent.map((session, index) => (
               <li key={session.id}>
@@ -103,18 +106,20 @@ export function HomeShelf({
                   label={`继续「${session.title ?? "新对话"}」`}
                   onClick={() => onOpen(session.id)}
                 >
-                  <MessageSquareText className="size-4 text-faint" aria-hidden="true" />
-                  <span className="line-clamp-2 text-[14px] leading-5 font-medium text-fg">
+                  <MessageSquareText className="size-4 shrink-0 text-muted" aria-hidden="true" />
+                  <span className="line-clamp-2 text-[15px] leading-6 font-medium wrap-anywhere text-fg">
                     {session.title ?? "新对话"}
                   </span>
-                  <span className="mt-auto text-xs text-faint">{ago(session.updatedAt)}</span>
+                  <span className="mt-auto shrink-0 text-xs text-muted">
+                    {ago(session.updatedAt)}
+                  </span>
                 </Note>
               </li>
             ))
           : TIPS.map(({ icon: Icon, title, text }, index) => (
               <li key={title}>
                 <Note index={index}>
-                  <Icon className="size-4 text-faint" aria-hidden="true" />
+                  <Icon className="size-4 shrink-0 text-muted" aria-hidden="true" />
                   <span className="text-[14px] leading-5 font-medium text-fg">{title}</span>
                   <span className="text-xs leading-5 text-muted">{text}</span>
                 </Note>

@@ -133,7 +133,7 @@ body {
 }
 
 .workbench-home {
-  width: min(100% - 2rem, 64rem);
+  width: min(100% - 2rem, 56rem);
 }
 
 /* ---------- Home ---------- */
@@ -183,7 +183,7 @@ button.shelf-note:hover {
 .shelf-note::before {
   content: "";
   position: absolute;
-  top: -8px;
+  top: -6px;
   left: 50%;
   z-index: 1;
   width: 56px;
@@ -196,12 +196,12 @@ button.shelf-note:hover {
 
 .shelf-note-body {
   display: flex;
-  min-height: 104px;
+  min-height: 136px;
   width: 100%;
   flex-direction: column;
   gap: 6px;
   border-radius: 6px 6px 14px 14px;
-  padding: 18px 16px 14px;
+  padding: 21px 18px 16px;
   background: color-mix(in srgb, var(--panel) 88%, var(--bg));
   box-shadow:
     0 0 0 1px var(--line),
@@ -513,6 +513,7 @@ button.shelf-note:hover .shelf-note-body {
   *,
   *::before,
   *::after {
+    animation-delay: 0ms !important;
     animation-duration: 1ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 1ms !important;
@@ -732,64 +733,94 @@ button.shelf-note:hover .shelf-note-body {
   color: var(--accent);
 }
 
-/* Category filter: one segmented strip; the selected segment is a raised paper tab. */
+/* Keep settings controls on the same baseline as the model search field. */
+.settings-body .sek-skin {
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.settings-body .sek-skin:focus-within {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.settings-body {
+  --faint: color-mix(in srgb, var(--muted) 86%, var(--panel));
+  scroll-padding-block: 1rem 5rem;
+}
 .category-tabs {
   display: flex;
-  max-width: 100%;
-  gap: 2px;
-  overflow-x: auto;
-  border-radius: 999px;
-  padding: 4px;
-  background: var(--chip);
-  scrollbar-width: none;
-  align-self: flex-start;
+  flex-wrap: wrap;
+  gap: 0 clamp(12px, 2vw, 28px);
+  border-bottom: 1px solid var(--line);
 }
-
 .category-tab {
   display: inline-flex;
-  height: 32px;
-  flex: none;
-  cursor: pointer;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  border-radius: 999px;
-  padding-inline: 12px;
+  padding: 0 2px;
+  height: 40px;
+  cursor: pointer;
+  font-size: 14px;
   color: var(--muted);
-  font-size: 13px;
-  transition:
-    background-color 200ms ease,
-    color 200ms ease,
-    box-shadow 200ms ease;
+  border-bottom: 2px solid transparent;
 }
-
-.category-tab:hover {
-  color: var(--fg);
-}
-
+.category-tab:hover,
 .category-tab[aria-selected="true"] {
-  background: var(--panel);
   color: var(--fg);
-  font-weight: 500;
-  box-shadow: var(--shadow);
 }
-
+.category-tab[aria-selected="true"] {
+  border-color: var(--accent);
+  font-weight: 600;
+}
 .category-count {
-  min-width: 18px;
-  border-radius: 999px;
-  padding-inline: 5px;
-  background: var(--hover);
-  color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
-  line-height: 18px;
-  text-align: center;
+  color: var(--muted);
 }
-
-.category-tab[aria-selected="true"] .category-count {
-  background: var(--accent-soft);
-  color: var(--fg);
+@media (max-width: 820px) {
+  .category-tabs {
+    justify-content: space-between;
+    gap: 0;
+  }
+  .category-tab {
+    gap: 3px;
+    font-size: 13px;
+  }
+  .category-tab svg {
+    display: none;
+  }
 }
-
+@media (max-width: 639px) {
+  .shelf-note {
+    rotate: 0deg;
+  }
+  .shelf-note-body {
+    flex-direction: row;
+    align-items: center;
+    min-height: 72px;
+    gap: 10px;
+    padding: 14px;
+  }
+  button.shelf-note .shelf-note-body > :last-child {
+    margin: 0 0 0 auto;
+  }
+  div.shelf-note .shelf-note-body {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 4px 10px;
+  }
+  div.shelf-note .shelf-note-body > :last-child {
+    grid-column: 2;
+  }
+  .shelf-note::before {
+    left: 12%;
+    width: 38px;
+    height: 12px;
+  }
+  .settings-body .sek-field,
+  .settings-body .lbi input {
+    font-size: 16px;
+  }
+}
 .pick-box {
   width: 16px;
   height: 16px;

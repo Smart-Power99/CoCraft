@@ -53,9 +53,9 @@ export const PROTOCOLS: Record<ModelApi, { title: string; short: string; example
 };
 
 export const ghostButton =
-  "inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium text-fg ring-1 ring-line transition-[background-color,transform] duration-150 hover:bg-hover active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50";
+  "inline-flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3.5 text-[13px] font-medium text-fg ring-1 ring-line transition-[background-color,transform] duration-150 hover:bg-hover active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50";
 export const primaryButton =
-  "inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full bg-ink px-4 text-[13px] font-medium text-on-ink transition-[opacity,transform] duration-150 hover:opacity-90 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50";
+  "inline-flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-ink px-4 text-[13px] font-medium text-on-ink transition-[opacity,transform] duration-150 hover:opacity-90 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50";
 
 /* ---------- Categories ---------- */
 
@@ -136,19 +136,20 @@ function ProviderMark({ id, size = "md" }: { id: string; size?: "sm" | "md" }) {
 
 function CapabilityIcons({ model }: { model: ManagedModel }) {
   const items: { icon: LucideIcon; label: string }[] = [];
+  if (isChat(model)) items.push({ icon: MessageSquare, label: "对话" });
   if (model.kind === "image") items.push({ icon: ImageIcon, label: "生图" });
   if (seesImages(model)) items.push({ icon: Eye, label: "视觉" });
   if (reasons(model)) items.push({ icon: Brain, label: "推理" });
   return (
-    <span className="flex shrink-0 items-center gap-1">
+    <span className="flex shrink-0 items-center gap-2.5">
       {items.map(({ icon: Icon, label }) => (
         <span
           key={label}
           title={label}
-          className="grid size-5 place-items-center rounded-md bg-chip text-muted"
+          className="inline-flex items-center gap-1 text-xs text-muted"
         >
           <Icon className="size-3" aria-hidden="true" />
-          <span className="sr-only">{label}</span>
+          <span className="max-sm:sr-only">{label}</span>
         </span>
       ))}
     </span>
@@ -173,7 +174,7 @@ function testInput(connection: ModelConnection, model: ManagedModel): ModelConne
 
 function ProviderCard({
   connection,
-  category,
+  shown,
   test,
   busy,
   onToggle,
@@ -182,7 +183,7 @@ function ProviderCard({
   onRemove,
 }: {
   connection: ModelConnection;
-  category: Category;
+  shown: ManagedModel[];
   test?: TestState;
   busy: boolean;
   onToggle: (enabled: boolean) => void;
@@ -194,21 +195,22 @@ function ProviderCard({
   const [removing, setRemoving] = useState(false);
   const enabled = connection.models.filter((model) => model.enabled !== false).length;
   const total = connection.models.length;
-  const shown = connection.models.filter((model) => inCategory(model, category));
-  const visible = shown.slice(0, 4);
+  const [expanded, setExpanded] = useState(false);
+  const visible = expanded ? shown : shown.slice(0, 4);
   const chatModels = connection.models.filter(isChat).length;
   return (
-    <article className="provider-card group/card flex min-w-0 flex-col overflow-hidden rounded-2xl bg-panel shadow-soft ring-1 ring-line transition-[box-shadow,transform] duration-200 hover:shadow-lift">
-      <header className="flex items-center gap-3 px-4 pt-4 pb-3">
+    <article className="provider-card min-w-0 rounded-2xl border border-line bg-panel">
+      <header className="flex items-center gap-3 rounded-t-2xl bg-sidebar px-4 py-3">
         <ProviderMark id={connection.id} />
         <div className="min-w-0 flex-1">
           <h4 className="truncate text-[15px] font-semibold" title={connection.id}>
             {connection.id}
           </h4>
-          <p className="truncate text-xs text-muted">
-            {PROTOCOLS[connection.api].short} · {total} 个模型
-          </p>
+          <p className="truncate text-xs text-muted">{PROTOCOLS[connection.api].short}</p>
         </div>
+        <span className="shrink-0 text-xs text-muted">
+          {enabled ? `已启用 ${enabled}/${total}` : "已暂停"}
+        </span>
         <Toggle
           label={`启用 ${connection.id} 的全部模型`}
           checked={enabled > 0}
@@ -216,72 +218,83 @@ function ProviderCard({
           onChange={onToggle}
         />
       </header>
-      <div className="flex flex-wrap items-center gap-1.5 px-4 pb-3">
-        <span
-          className={cx(
-            "rounded-full px-2.5 py-0.5 text-xs font-medium",
-            enabled === 0 ? "bg-chip text-muted" : "bg-accent-soft text-fg",
+      {test && (
+        <div className="px-4 py-2" role="status">
+          {test?.status === "testing" && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-chip px-2.5 py-0.5 text-xs text-muted">
+              <LoaderCircle className="size-3 animate-spin" aria-hidden="true" />
+              测试中
+            </span>
           )}
-        >
-          {enabled === 0 ? "已暂停" : enabled === total ? "已启用" : `部分启用 ${enabled}/${total}`}
-        </span>
-        {test?.status === "testing" && (
-          <span className="inline-flex items-center gap-1 rounded-full bg-chip px-2.5 py-0.5 text-xs text-muted">
-            <LoaderCircle className="size-3 animate-spin" aria-hidden="true" />
-            测试中
-          </span>
-        )}
-        {test?.status === "ok" && (
-          <span className="inline-flex items-center gap-1 rounded-full bg-chip px-2.5 py-0.5 text-xs text-fg">
-            <Check className="size-3 text-accent" aria-hidden="true" />
-            连接正常 · {test.passed} 个对话模型
-          </span>
-        )}
-        {test?.status === "failed" && (
-          <span
-            className="inline-flex max-w-full items-center gap-1 rounded-full bg-danger-soft px-2.5 py-0.5 text-xs text-danger"
-            title={test.message}
-          >
-            <X className="size-3 shrink-0" aria-hidden="true" />
-            <span className="truncate">测试失败</span>
-          </span>
-        )}
-      </div>
+          {test?.status === "ok" && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-chip px-2.5 py-0.5 text-xs text-fg">
+              <Check className="size-3 text-accent" aria-hidden="true" />
+              连接正常 · {test.passed} 个对话模型
+            </span>
+          )}
+          {test?.status === "failed" && (
+            <span
+              className="inline-flex max-w-full items-center gap-1 rounded-full bg-danger-soft px-2.5 py-0.5 text-xs text-danger"
+              title={test.message}
+            >
+              <X className="size-3 shrink-0" aria-hidden="true" />
+              <span className="truncate">测试失败</span>
+            </span>
+          )}
+        </div>
+      )}
       {test?.status === "failed" && (
         <p role="alert" className="mx-4 mb-3 text-xs leading-5 break-words text-danger">
           {test.message}
         </p>
       )}
-      <ul className="flex-1 space-y-0.5 border-t border-line px-2 py-2">
+      <ul className="divide-y divide-line border-t border-line px-4">
         {visible.map((model) => {
           const on = model.enabled !== false;
           return (
             <li
               key={model.id}
-              className="flex min-h-9 items-center gap-2 rounded-lg px-2 text-[13px]"
+              className="flex min-h-11 items-center gap-3 text-sm"
               title={model.id}
             >
               <span
                 aria-hidden="true"
-                className={cx("size-1.5 shrink-0 rounded-full", on ? "bg-accent" : "bg-faint/50")}
+                className={cx(
+                  "size-1.5 shrink-0 rounded-full",
+                  on ? "bg-[#388572]" : "bg-faint/50",
+                )}
               />
               <span className={cx("min-w-0 flex-1 truncate", !on && "text-faint")}>
                 {model.name || model.id}
+                {!on && "（已暂停）"}
               </span>
               <CapabilityIcons model={model} />
-              {model.kind !== "image" && (
-                <span className="w-10 shrink-0 text-right font-mono text-[11px] text-faint">
+              {model.kind !== "image" ? (
+                <span className="w-12 shrink-0 text-right font-mono text-xs text-muted">
                   {tokens(model.contextWindow)}
+                </span>
+              ) : (
+                <span className="w-12 text-right text-muted" aria-hidden="true">
+                  —
                 </span>
               )}
             </li>
           );
         })}
-        {shown.length > visible.length && (
-          <li className="px-2 pt-1 text-xs text-faint">还有 {shown.length - visible.length} 个</li>
+        {shown.length > 4 && (
+          <li>
+            <button
+              type="button"
+              aria-expanded={expanded}
+              onClick={() => setExpanded(!expanded)}
+              className="h-10 cursor-pointer text-sm text-muted hover:text-fg"
+            >
+              {expanded ? "收起" : `展开其余 ${shown.length - 4} 个模型`}
+            </button>
+          </li>
         )}
       </ul>
-      <footer className="flex min-h-12 items-center gap-1 border-t border-line bg-sidebar py-1.5 pr-1.5 pl-4">
+      <footer className="flex min-h-11 items-center gap-2 border-t border-line px-3 py-1">
         {confirm ? (
           <>
             <span className="min-w-0 flex-1 truncate text-[13px] text-danger">
@@ -306,7 +319,7 @@ function ProviderCard({
         ) : (
           <>
             <span
-              className="min-w-0 flex-1 truncate font-mono text-xs text-muted"
+              className="mr-auto min-w-0 truncate pl-1 font-mono text-xs text-muted"
               title={connection.baseUrl}
             >
               {host(connection.baseUrl)}
@@ -319,9 +332,15 @@ function ProviderCard({
             >
               <Activity className="size-4" aria-hidden="true" />
             </IconButton>
-            <IconButton label="编辑服务商" size="sm" onClick={onEdit}>
-              <Pencil className="size-4" aria-hidden="true" />
-            </IconButton>
+            <button
+              type="button"
+              aria-label="编辑服务商"
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium hover:bg-hover"
+              onClick={onEdit}
+            >
+              <Pencil className="size-3.5" aria-hidden="true" />
+              编辑
+            </button>
             <IconButton label="删除服务商" size="sm" onClick={() => setConfirm(true)}>
               <Trash2 className="size-4" aria-hidden="true" />
             </IconButton>
@@ -526,13 +545,12 @@ function ModelRow({
           onClick={() => onOpen(!open)}
           className="flex min-w-0 flex-1 cursor-pointer flex-col items-start rounded-md py-1 text-left"
         >
-          <span className="w-full truncate font-mono text-[13px]" title={row.id}>
-            {row.id}
+          <span className="w-full truncate text-sm font-medium" title={row.id}>
+            {row.name || row.id}
           </span>
-          <span className="w-full truncate text-xs text-muted">
+          <span className="w-full truncate font-mono text-xs text-muted">
             {[
-              row.name,
-              chat ? "对话" : "生图",
+              row.name && row.name !== row.id ? row.id : "",
               chat && row.contextWindow ? `上下文 ${tokens(Number(row.contextWindow))}` : "",
               row.original ? "" : "新添加",
             ]
@@ -572,7 +590,7 @@ function ModelRow({
           <X className="size-4" aria-hidden="true" />
         </IconButton>
       </div>
-      <div className="flex flex-wrap items-center gap-1.5 px-3 pb-2.5">
+      <div className="flex flex-wrap items-center gap-1.5 px-3 pb-3 sm:pl-14">
         <CapabilityChip
           icon={MessageSquare}
           label="对话"
@@ -922,21 +940,21 @@ function ProviderEditor({
   const locked = busy !== "";
 
   return (
-    <form onSubmit={(event) => void save(event)} className="flex flex-col gap-5">
+    <form onSubmit={(event) => void save(event)} className="flex min-h-full flex-col gap-5">
       <div className="flex items-center gap-2">
         <IconButton label="返回服务商列表" onClick={() => onDone(saved)}>
           <ArrowLeft className="size-[18px]" aria-hidden="true" />
         </IconButton>
         {editing && <ProviderMark id={editing.id} size="sm" />}
         <div className="min-w-0">
-          <h3 className="truncate text-base font-semibold">
+          <h3 className="truncate text-xl font-semibold">
             {editing ? `编辑 ${editing.id}` : "添加服务商"}
           </h3>
-          <p className="text-xs text-muted">同一服务商的模型共用地址、协议和密钥。</p>
         </div>
       </div>
 
-      <fieldset disabled={locked} className="grid min-w-0 gap-x-3 gap-y-4 sm:grid-cols-2">
+      <fieldset disabled={locked} className="grid min-w-0 gap-4 md:grid-cols-2">
+        <legend className="mb-3 text-[15px] font-semibold">连接配置</legend>
         <LabelInput
           label="服务商标识"
           mono
@@ -968,8 +986,8 @@ function ProviderEditor({
           />
         </SelectField>
         <LabelInput
-          className="sm:col-span-2"
-          label="Base URL"
+          className="md:col-span-2"
+          label="接口地址 · Base URL"
           mono
           value={baseUrl}
           placeholder={PROTOCOLS[api].example}
@@ -979,18 +997,18 @@ function ProviderEditor({
             resetCatalog();
           }}
         />
-        <div className="flex flex-col gap-2 sm:col-span-2">
+        <div className="flex flex-col gap-2 md:col-span-2">
           <LabelInput
-            label="API Key"
+            label="密钥 · API Key"
             secret
             mono
             autoComplete="off"
             value={apiKey}
             disabled={clearKey}
-            placeholder={editing?.hasKey ? "留空则继续使用已保存的密钥" : "sk-…"}
+            placeholder={editing?.hasKey ? "输入新密钥以替换" : "sk-…"}
             hint={
               editing?.hasKey
-                ? "已保存密钥。留空表示继续使用。"
+                ? "留空将沿用已保存的密钥。"
                 : "密钥加密后保存在服务端，不会再返回到页面。"
             }
             onValue={(value) => {
@@ -1015,21 +1033,24 @@ function ProviderEditor({
         </div>
       </fieldset>
 
-      <section className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <h4 className="text-sm font-semibold">模型</h4>
+      <section className="flex flex-col gap-3 border-t border-line pt-5">
+        <div className="flex items-center gap-2">
+          <h4 className="text-[15px] font-semibold">模型列表</h4>
           <span className="rounded-full bg-accent-soft px-2 py-0.5 text-xs font-medium">
             已选 {rows.length}
           </span>
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <Seek
-            className="min-w-10 flex-1"
+            keepOpen
+            className="flex-1 max-[430px]:basis-full"
             label="手动添加模型 ID"
             icon={<Plus aria-hidden="true" />}
             align="end"
-            width={420}
+            width={800}
             value={manual}
             onValue={setManual}
-            placeholder="输入模型 ID 后回车添加"
+            placeholder="手动输入模型 ID"
             submitLabel="添加"
             disabled={locked}
             onSubmit={(value) => {
@@ -1113,7 +1134,7 @@ function ProviderEditor({
                           </span>
                         )}
                         {model.contextWindow && (
-                          <span className="w-10 shrink-0 text-right font-mono text-[11px] text-faint">
+                          <span className="w-12 shrink-0 text-right font-mono text-xs text-muted">
                             {tokens(model.contextWindow)}
                           </span>
                         )}
@@ -1164,7 +1185,7 @@ function ProviderEditor({
           {error}
         </p>
       )}
-      <div className="sticky -bottom-5 -mx-5 -mb-5 flex flex-wrap items-center gap-2 border-t border-line bg-panel/95 px-5 py-3 backdrop-blur sm:-bottom-6 sm:-mx-6 sm:-mb-6 sm:px-6">
+      <div className="sticky -bottom-4 z-10 -mx-4 mt-auto -mb-4 flex flex-wrap items-center gap-2 border-t border-line bg-panel/95 px-4 py-3 backdrop-blur sm:-bottom-6 sm:-mx-6 sm:-mb-6 sm:px-6">
         {removing > 0 && (
           <span className="text-xs text-danger">保存时将移除 {removing} 个模型</span>
         )}
@@ -1278,29 +1299,35 @@ export function ModelsPanel({ onChange }: { onChange: () => void }) {
   }
 
   const needle = query.trim().toLowerCase();
-  const visible = (connections ?? []).filter(
-    (connection) =>
-      connection.models.some((model) => inCategory(model, category)) &&
-      (!needle ||
-        connection.id.includes(needle) ||
-        connection.baseUrl.toLowerCase().includes(needle) ||
-        connection.models.some((model) =>
-          [model.id, model.name].some((value) => value?.toLowerCase().includes(needle)),
-        )),
-  );
+  const visible = (connections ?? []).flatMap((connection) => {
+    const match = [connection.id, connection.baseUrl].some((value) =>
+      value.toLowerCase().includes(needle),
+    );
+    const shown = connection.models.filter(
+      (model) =>
+        inCategory(model, category) &&
+        (match || [model.id, model.name].some((value) => value?.toLowerCase().includes(needle))),
+    );
+    return shown.length ? [{ connection, shown }] : [];
+  });
 
   return (
-    <section className="flex flex-col gap-4">
+    <section className="flex min-w-0 flex-col gap-5">
       <div className="flex flex-wrap items-center gap-3">
-        <div className="min-w-0 basis-full sm:basis-0 sm:flex-1">
-          <h3 className="text-base font-semibold">模型服务</h3>
-          <p className="text-xs text-muted">一个服务商可以接入多个对话、视觉、推理和生图模型。</p>
+        <div className="min-w-0 flex-1">
+          <h3 className="text-xl font-semibold">模型服务</h3>
+          {connections && (
+            <p className="mt-1 text-[13px] text-muted">
+              {connections.length} 个服务商 · {counts.all} 个模型
+            </p>
+          )}
         </div>
         <Seek
-          className="min-w-10 flex-1 sm:w-56 sm:flex-none"
+          keepOpen
+          className="order-last w-full lg:order-none lg:w-56"
           label="搜索服务商或模型"
           icon={<Search aria-hidden="true" />}
-          width={224}
+          width={800}
           value={query}
           onValue={setQuery}
           placeholder="搜索服务商或模型"
@@ -1345,7 +1372,7 @@ export function ModelsPanel({ onChange }: { onChange: () => void }) {
         </p>
       )}
       {!connections && !error && (
-        <div className="grid gap-3 sm:grid-cols-2" aria-label="正在读取模型">
+        <div className="grid gap-4" aria-label="正在读取模型">
           {[0, 1].map((item) => (
             <div key={item} className="h-56 animate-pulse rounded-2xl bg-hover" />
           ))}
@@ -1371,12 +1398,12 @@ export function ModelsPanel({ onChange }: { onChange: () => void }) {
           {needle ? "没有匹配的服务商或模型。" : "这个类别下还没有模型。"}
         </p>
       )}
-      <div className="grid gap-3 sm:grid-cols-2">
-        {visible.map((connection) => (
+      <div className="grid gap-4">
+        {visible.map(({ connection, shown }) => (
           <ProviderCard
             key={connection.id}
             connection={connection}
-            category={category}
+            shown={shown}
             test={tests[connection.id]}
             busy={toggling === connection.id}
             onToggle={(enabled) => void toggle(connection, enabled)}

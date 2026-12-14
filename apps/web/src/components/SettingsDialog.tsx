@@ -151,11 +151,11 @@ export function SettingsDialog({
   return (
     <Dialog.Root open={tab !== null} onOpenChange={(open) => !open && onClose()}>
       <Dialog.Portal>
-        <Dialog.Backdrop className="fixed inset-0 z-40 bg-[#1c1b19]/25 transition-opacity duration-200 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0 dark:bg-black/55" />
+        <Dialog.Backdrop className="fixed inset-0 z-40 bg-[#1c1b19]/30 backdrop-blur-[5px] transition-opacity duration-200 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0 dark:bg-black/55" />
         <Dialog.Popup className="fixed top-1/2 left-1/2 z-50 flex h-[min(760px,calc(100dvh-32px))] w-[min(1000px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-3xl bg-panel shadow-lift ring-1 ring-line transition-[opacity,scale] duration-200 outline-none data-[ending-style]:scale-[0.97] data-[ending-style]:opacity-0 data-[starting-style]:scale-[0.97] data-[starting-style]:opacity-0 max-sm:inset-0 max-sm:h-dvh max-sm:w-screen max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none">
           {tab && <Toasts inDialog />}
-          <div className="flex h-16 shrink-0 items-center justify-between border-b border-line pr-3 pl-6">
-            <Dialog.Title className="font-serif text-xl font-bold">设置</Dialog.Title>
+          <div className="flex h-14 shrink-0 items-center justify-between border-b border-line pr-3 pl-5 sm:h-16 sm:pl-7">
+            <Dialog.Title className="text-lg font-semibold tracking-tight">设置</Dialog.Title>
             <Dialog.Close
               aria-label="关闭设置"
               className="inline-flex size-10 cursor-pointer items-center justify-center rounded-full text-muted transition-[background-color,transform] hover:bg-hover hover:text-fg active:scale-95"
@@ -166,7 +166,7 @@ export function SettingsDialog({
           <div className="flex min-h-0 flex-1 max-sm:flex-col">
             <nav
               aria-label="设置分类"
-              className="flex shrink-0 gap-1 p-3 sm:w-48 sm:flex-col sm:border-r sm:border-line max-sm:border-b max-sm:border-line max-sm:overflow-x-auto"
+              className="flex shrink-0 gap-1 bg-sidebar p-2 sm:w-40 sm:flex-col sm:border-r sm:border-line sm:px-3 sm:py-6 lg:w-44 max-sm:border-b max-sm:border-line"
             >
               {TABS.map((item) => (
                 <button
@@ -175,9 +175,9 @@ export function SettingsDialog({
                   aria-current={tab === item.id ? "page" : undefined}
                   onClick={() => onTab(item.id)}
                   className={cx(
-                    "flex h-10 shrink-0 cursor-pointer items-center gap-2.5 rounded-full px-4 text-sm transition-colors",
+                    "flex h-10 shrink-0 cursor-pointer items-center gap-2 rounded-xl px-3 text-sm transition-colors max-sm:flex-1 max-sm:justify-center max-sm:px-1",
                     tab === item.id
-                      ? "bg-accent-soft font-medium text-fg"
+                      ? "bg-panel font-semibold text-fg shadow-soft ring-1 ring-line [&>svg]:text-accent"
                       : "text-muted hover:bg-hover hover:text-fg",
                   )}
                 >
@@ -186,7 +186,7 @@ export function SettingsDialog({
                 </button>
               ))}
             </nav>
-            <div className="settings-body min-h-0 flex-1 overflow-y-auto p-5 sm:p-6">
+            <div className="settings-body min-h-0 min-w-0 flex-1 overflow-y-auto p-4 sm:p-6">
               {tab === "models" && <ModelsPanel onChange={onModelsChange} />}
               {tab === "skills" && (
                 <SkillsPanel

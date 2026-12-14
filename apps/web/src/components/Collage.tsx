@@ -30,7 +30,7 @@ const LIFT = [0.04, -0.05, 0.02, -0.03, 0.05, -0.02, 0.03, -0.04];
 export function Collage({ words }: { words: string[] }) {
   let index = 0;
   return (
-    <h1 className="flex flex-wrap items-end justify-center gap-x-[0.32em] gap-y-[0.12em] text-[clamp(38px,6.6vw,92px)] leading-none select-none">
+    <h1 className="flex flex-wrap items-end justify-center gap-x-[0.32em] gap-y-[0.12em] text-[clamp(34px,6.7vw,72px)] leading-none select-none">
       <span className="sr-only">{words.join(" ")}</span>
       {words.map((word) => (
         <span key={word} className="flex" aria-hidden="true">
