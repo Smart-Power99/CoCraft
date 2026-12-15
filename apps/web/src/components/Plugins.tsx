@@ -106,11 +106,11 @@ export function Plugins({ reload, onUse }: { reload: () => void; onUse: (id: str
       [x.name, x.description, x.id, ...x.tools].some((field) => field.toLowerCase().includes(q)),
     ) ?? [];
   return (
-    <section className="plugin-center min-w-0 sm:px-2 sm:pt-2">
+    <section className="plugin-center min-w-0">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h3 className="text-2xl font-semibold tracking-tight">插件</h3>
-          <p className="mt-1 text-sm text-muted">管理应用、MCP 和技能</p>
+          <h3 className="text-lg font-semibold tracking-tight">插件</h3>
+          <p className="mt-1 text-sm text-muted">应用、MCP 和技能</p>
         </div>
         <div className="flex items-center gap-2">
           <button className={ghostButton} type="button" onClick={() => select("skill")}>
@@ -174,7 +174,7 @@ export function Plugins({ reload, onUse }: { reload: () => void; onUse: (id: str
         </div>
       ) : (
         <>
-          <div className="my-5 sm:mt-7">
+          <div className="my-3">
             <SettingsFilter
               label="插件类别"
               items={(Object.keys(tabs) as Tab[]).map((id) => ({
@@ -218,7 +218,7 @@ export function Plugins({ reload, onUse }: { reload: () => void; onUse: (id: str
               const disabled = entry.requires || !entry.enabled || entry.connected === false;
               return (
                 <li key={key}>
-                  <div className="flex items-center gap-3 py-4">
+                  <div className="flex items-center gap-3 py-2.5">
                     <button
                       type="button"
                       aria-expanded={open}
@@ -228,14 +228,14 @@ export function Plugins({ reload, onUse }: { reload: () => void; onUse: (id: str
                         ask("");
                       }}
                     >
-                      <span className="grid size-9 shrink-0 place-items-center rounded-xl border border-line">
+                      <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-sidebar text-muted [&>svg]:text-muted">
                         <PluginIcon size={19} id={tab === "mcp" ? "mcp-" + entry.id : entry.id} />
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[15px] font-medium">{entry.name}</span>
                         <span
                           className={cx(
-                            "mt-1 block text-sm leading-5 text-muted",
+                            "block text-[13px] leading-5 text-muted",
                             open ? "wrap-anywhere" : "truncate",
                           )}
                         >

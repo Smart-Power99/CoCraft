@@ -13,8 +13,8 @@ import { clamp, prefersStill } from "./spring.ts";
 import "./Toggle.css";
 
 const SIZES = {
-  sm: { track: 34, height: 20, thumb: 14 },
-  md: { track: 42, height: 24, thumb: 18 },
+  sm: { track: 40, height: 20, thumb: 16 },
+  md: { track: 48, height: 24, thumb: 18 },
 } as const;
 
 /* Close to the original 170 / 21.5 / 0.9 settle, expressed per 60 Hz frame. */
@@ -49,7 +49,7 @@ export function Toggle({
   const x = useRef(checked ? openX : shutX);
   const velocity = useRef(0);
   const raf = useRef(0);
-  const grip = useRef<{ id: number; grab: number | null; moved: boolean } | null>(null);
+  const grip = useRef<{ id: number; grab: number; moved: boolean } | null>(null);
   /* A drag ends in a click on the same button; that click must not toggle a second time. */
   const dragged = useRef(false);
   const [held, setHeld] = useState(false);
@@ -59,7 +59,7 @@ export function Toggle({
   const paint = (speed: number) => {
     const element = node.current;
     if (!element) return;
-    const lengthen = 1 + Math.min(0.42, Math.abs(speed * 60) / 520);
+    const lengthen = still ? 1 : 1 + Math.min(0.36, Math.abs(speed) / 6);
     element.style.transform = `translateX(${x.current.toFixed(2)}px) scale(${lengthen.toFixed(3)}, ${(1 / lengthen).toFixed(3)})`;
   };
 
@@ -104,7 +104,7 @@ export function Toggle({
   const down = (event: PointerEvent<HTMLButtonElement>) => {
     dragged.current = false;
     if (disabled || busy || event.button !== 0) return;
-    grip.current = { id: event.pointerId, grab: null, moved: false };
+    grip.current = { id: event.pointerId, grab: local(event.clientX) - x.current, moved: false };
     try {
       rail.current?.setPointerCapture(event.pointerId);
     } catch {
@@ -116,7 +116,7 @@ export function Toggle({
     const g = grip.current;
     if (!g || g.id !== event.pointerId) return;
     const at = local(event.clientX);
-    if (g.grab === null) g.grab = at - x.current;
+
     const next = clamp(at - g.grab, shutX, openX);
     if (!g.moved && Math.abs(next - x.current) < 1.5) return;
     if (!g.moved) {
@@ -131,7 +131,7 @@ export function Toggle({
 
   const up = (event: PointerEvent<HTMLButtonElement>) => {
     const g = grip.current;
-    if (!g) return;
+    if (!g || g.id !== event.pointerId) return;
     grip.current = null;
     try {
       rail.current?.releasePointerCapture?.(event.pointerId);
@@ -142,7 +142,7 @@ export function Toggle({
     dragged.current = true;
     const past = x.current > (shutX + openX) / 2;
     setHeld(false);
-    if (past !== checked) onChange(past);
+    if (event.type !== "pointercancel" && past !== checked) onChange(past);
     else settle(checked ? openX : shutX);
   };
 

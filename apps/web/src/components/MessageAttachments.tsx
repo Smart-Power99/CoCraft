@@ -1,7 +1,8 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { isSessionImage, sessionFileKind, type SessionFilePreview } from "@cocraft/protocol";
 import { ChevronLeft, ChevronRight, Download, FileText, Image, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { OpenPreview } from "./preview.ts";
+import { useContext, useEffect, useRef, useState } from "react";
 import { api, describeError, sessionFileUrl } from "../api.ts";
 import type { Attachment } from "../conversation.ts";
 import { cx, downloadText, IconButton } from "../ui.tsx";
@@ -40,6 +41,7 @@ const action =
   "inline-flex min-h-9 cursor-pointer shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-sm text-muted hover:bg-hover";
 
 function AttachmentTile({ file, sessionId }: { file: Attachment; sessionId?: string }) {
+  const open = useContext(OpenPreview);
   const fileId = "fileId" in file ? file.fileId : undefined;
   const url = fileId && sessionId ? sessionFileUrl(sessionId, fileId) : undefined;
   const kind = sessionFileKind(file.name);
@@ -58,7 +60,13 @@ function AttachmentTile({ file, sessionId }: { file: Attachment; sessionId?: str
   }
 
   return (
-    <Dialog.Root>
+    <Dialog.Root
+      open={open ? false : undefined}
+      onOpenChange={(visible) => {
+        if (visible && open)
+          open({ name: file.name, url, text: "content" in file ? file.content : undefined });
+      }}
+    >
       <Dialog.Trigger
         type="button"
         aria-label={label}
@@ -140,7 +148,7 @@ function AttachmentTile({ file, sessionId }: { file: Attachment; sessionId?: str
   );
 }
 
-function ImageContent({ url }: { url: string }) {
+export function ImageContent({ url }: { url: string }) {
   const [failed, setFailed] = useState(false);
   return failed ? (
     <p role="alert" className="p-5 text-sm text-muted">
@@ -166,7 +174,7 @@ function PreviewText({ text }: { text: string }) {
   );
 }
 
-function DocumentContent({ url }: { url: string }) {
+export function DocumentContent({ url }: { url: string }) {
   const [page, setPage] = useState(1);
   const [data, setData] = useState<SessionFilePreview>();
   const [failure, setFailure] = useState<{ page: number; message: string }>();

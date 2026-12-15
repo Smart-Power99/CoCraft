@@ -8,7 +8,10 @@
   padding: 0;
   border: 0;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--fg) 12%, var(--chip));
+  background: light-dark(white, #38393c);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--fg) 9%, transparent),
+    0 1px 3px #14151b12;
   cursor: pointer;
   touch-action: none;
   transition:
@@ -17,7 +20,7 @@
 }
 
 .liq-sw[data-on="true"] {
-  background: var(--ink);
+  background: light-dark(#17181a, #f3f4f6);
 }
 
 .liq-sw:disabled {
@@ -44,18 +47,17 @@
   height: var(--liq-thumb);
   margin-top: calc(var(--liq-thumb) / -2);
   border-radius: 999px;
-  background: var(--panel);
-  box-shadow: 0 1px 2px rgb(28 27 25 / 0.25);
+  background: light-dark(#d3d3d4, #96989e);
   transition: background 420ms ease;
   will-change: transform;
 }
 
 .liq-sw[data-on="true"] .liq-thumb {
-  background: var(--on-ink);
+  background: light-dark(white, #17181a);
 }
 
 .liq-sw:not(:disabled):hover .liq-thumb {
-  box-shadow: 0 1px 3px rgb(28 27 25 / 0.32);
+  box-shadow: 0 1px 2px #1112;
 }
 
 @keyframes liq-busy {

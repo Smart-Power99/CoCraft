@@ -1,3 +1,4 @@
+import { AiImageGeneration } from "./leibox/ai-generating/AiImageGeneration.tsx";
 import type { SessionFile } from "@cocraft/protocol";
 import {
   BookOpen,
@@ -344,11 +345,12 @@ function nowDoing(turn: AssistantTurn, files?: ReadonlyMap<string, string>): str
   if (turn.stopping) return "正在停止";
   const step = turn.steps.at(-1);
   if (!step) return "正在连接模型";
-  const running = step.blocks.findLast(
+  const running = step.blocks.filter(
     (block): block is Extract<typeof block, { kind: "tool" }> =>
       block.kind === "tool" && !block.tool.done,
   );
-  if (running) return toolLabel(running.tool, true, files).text;
+  if (running.length)
+    return running.map((block) => toolLabel(block.tool, true, files).text).join(" · ");
   if (step.textOpen) return "正在撰写回答";
   if (step.thinking && step.thinkingMs === undefined && !step.done) {
     const latest = step.thinking
@@ -362,14 +364,14 @@ function nowDoing(turn: AssistantTurn, files?: ReadonlyMap<string, string>): str
   return "等待模型响应";
 }
 
-function LiveStatus({ turn, files }: { turn: AssistantTurn; files?: ReadonlyMap<string, string> }) {
+function LiveStatus({ turn, text }: { turn: AssistantTurn; text: string }) {
   const now = useNow(true);
-  const text = nowDoing(turn, files);
+
   const elapsed = turn.startedAt ? now - turn.startedAt : undefined;
   return (
     <div className="flex min-h-7 min-w-0 items-center gap-2 text-sm text-muted">
       <ThinkingParticle step={turn.steps.length} active />
-      <span key={text} className="status-text min-w-0 truncate">
+      <span key={text} title={text} className="status-text min-w-0 truncate">
         {text}
       </span>
       {elapsed !== undefined && elapsed >= 1000 && (
@@ -470,11 +472,13 @@ export function AssistantMessage({
   turn,
   onRegenerate,
   onRetry,
+  reconnecting,
   files,
   fileNames,
   sessionId,
 }: {
   turn: AssistantTurn;
+  reconnecting: boolean;
   files?: SessionFile[];
   /** Every file of the session by ID, so tool rows can name what they touched. */
   fileNames?: ReadonlyMap<string, string>;
@@ -484,6 +488,7 @@ export function AssistantMessage({
 }) {
   const live = isLive(turn);
   const { process, answer } = splitTurn(turn, live);
+  const status = live ? (reconnecting ? "连接中断，正在重新连接…" : nowDoing(turn, fileNames)) : "";
   /* Live runs show every step; a finished run folds them away unless nothing else was said. */
   const [expanded, setExpanded] = useState<boolean | null>(null);
   const open = live || (expanded ?? (answer.length === 0 && turn.state === "succeeded"));
@@ -497,7 +502,7 @@ export function AssistantMessage({
   return (
     <article className="min-w-0" aria-busy={live}>
       <span className="sr-only" role="status">
-        {live ? nowDoing(turn, fileNames) : ""}
+        {status}
       </span>
       <div className="flex flex-col gap-3">
         {process.length > 0 && !live && (
@@ -525,7 +530,18 @@ export function AssistantMessage({
         {answer.map((item) => (
           <Markdown key={item.key} text={item.text} streaming={item.streaming} />
         ))}
-        {live && <LiveStatus turn={turn} files={fileNames} />}
+        {live &&
+          !turn.stopping &&
+          !reconnecting &&
+          turn.steps.some((step) =>
+            step.blocks.some(
+              (b) =>
+                b.kind === "tool" &&
+                !b.tool.done &&
+                /(?:^|__)(image_gen|generate_image)$/.test(b.tool.name),
+            ),
+          ) && <AiImageGeneration className="w-44 max-w-full motion-reduce:hidden" />}
+        {live && <LiveStatus turn={turn} text={status} />}
         {files?.length ? (
           <MessageAttachments
             files={files.map((file) => ({ fileId: file.id, name: file.name }))}

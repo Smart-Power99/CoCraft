@@ -1,5 +1,6 @@
-import { Check, Copy } from "lucide-react";
-import { memo, useEffect, useRef, useState, type ReactNode } from "react";
+import { Check, Copy, CodeXml, PanelRightOpen, ChevronDown } from "lucide-react";
+import { OpenPreview } from "./preview.ts";
+import { useContext, memo, useEffect, useRef, useState, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
@@ -43,26 +44,48 @@ function textContent(node: ReactNode): string {
 }
 
 export function CodeBlock({ language, children }: { language: string; children: ReactNode }) {
+  const open = useContext(OpenPreview);
+  const [expanded, setExpanded] = useState(false);
+  const raw = textContent(children).replace(/\n$/, "");
+  const lines = raw.split("\n").length;
+  const folded = lines > 12 && !expanded;
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   const copy = async () => {
-    if (!(await copyText(textContent(children).replace(/\n$/, "")))) return;
+    if (!(await copyText(raw))) return;
     setCopied(true);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setCopied(false), 2000);
   };
   return (
-    <div className="code-card overflow-hidden rounded-xl bg-code text-code-fg">
-      <div className="flex h-10 items-center justify-between bg-code-head pr-1.5 pl-4">
-        <span className="font-mono text-xs tracking-wide text-[#c4c7c5]">
+    <div className="code-card bg-code text-code-fg">
+      <div className="code-toolbar">
+        <CodeXml size={16} className="shrink-0 text-[var(--studio-accent)]" />
+        <span className="mr-auto truncate font-mono text-xs font-medium">
           {LANGUAGE_NAMES[language] ?? (language || "代码")}
         </span>
+        {open && (
+          <button
+            className="code-preview"
+            onClick={() =>
+              open({
+                name:
+                  "预览." +
+                  (language === "markdown" ? "md" : language.replace(/[^a-z0-9]/gi, "") || "txt"),
+                text: raw,
+              })
+            }
+          >
+            <PanelRightOpen size={14} /> 预览
+          </button>
+        )}
         <button
           type="button"
+          title={copied ? "已复制" : "复制代码"}
           onClick={() => void copy()}
           aria-live="polite"
-          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs text-[#c4c7c5] transition-colors duration-150 hover:bg-white/10 hover:text-white active:scale-95"
+          className="code-copy"
         >
           <span className="relative size-3.5">
             <Copy
@@ -75,17 +98,31 @@ export function CodeBlock({ language, children }: { language: string; children: 
             <Check
               aria-hidden="true"
               className={cx(
-                "absolute inset-0 size-3.5 text-[#81c995] transition-all duration-200",
+                "absolute inset-0 size-3.5 text-[var(--studio-accent)] transition-all duration-200",
                 copied ? "scale-100 opacity-100" : "scale-50 opacity-0",
               )}
             />
           </span>
-          {copied ? "已复制" : "复制代码"}
+          <span className="sr-only">{copied ? "已复制" : "复制代码"}</span>
         </button>
       </div>
-      <pre className="code-scroll overflow-x-auto px-4 py-3.5 font-mono text-[13.5px] leading-6">
-        {children}
-      </pre>
+      <div key={folded ? "folded" : "full"} className="code-scroll" data-folded={folded}>
+        <span aria-hidden="true" className="code-lines">
+          {Array.from({ length: folded ? 12 : lines }, (_, i) => i + 1).join("\n")}
+        </span>
+        <pre>{children}</pre>
+      </div>
+      {lines > 12 && (
+        <button
+          className="code-expand"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          <ChevronDown size={14} className={expanded ? "rotate-180" : ""} />
+          {expanded ? "收起代码" : "展开代码"}
+          <span>{lines} 行</span>
+        </button>
+      )}
     </div>
   );
 }
