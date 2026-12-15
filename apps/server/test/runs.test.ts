@@ -558,3 +558,178 @@ describe("api surface", () => {
     });
   });
 });
+
+it("offers enabled builtins without a skill ID and keeps browser memory out of storage", async () => {
+  const t = await setup({ office: true });
+  const id = await t.createSession();
+  const seen: string[] = [];
+  const answer = ({ messages }: TranscriptContext) => {
+    seen.push(JSON.stringify(messages));
+    return fauxAssistantMessage("ok");
+  };
+  t.faux.setResponses([answer, answer]);
+  const first = await t.startRun(id, {
+    input: "first-message",
+    context: { memory: "private-preference" },
+  });
+  expect((await t.finishedRun(first.json().id)).status).toBe("succeeded");
+  expect(seen[0]).toContain("private-preference");
+  expect(seen[0]).toContain("独立 HTML");
+  await t.extensions.toggle("skill-html", false);
+  const next = await t.startRun(id, { input: "second-message", context: { historyTurns: 0 } });
+  expect((await t.finishedRun(next.json().id)).status).toBe("succeeded");
+  expect(seen[1]).not.toContain("独立 HTML");
+  expect(seen[1]).not.toContain("first-message");
+  expect(seen[1]).not.toContain("private-preference");
+  expect(JSON.stringify(await t.store.listMessages(id))).not.toContain("private-preference");
+  expect(JSON.stringify(await t.store.listEvents(first.json().id, 0))).not.toContain(
+    "private-preference",
+  );
+  const events = await t.store.listEvents(next.json().id, 0);
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      type: "context.updated",
+      data: expect.objectContaining({ omittedTurns: 1 }),
+    }),
+  );
+  expect(expectContiguous(events)).toBe(true);
+  expect(
+    (await t.startRun(id, { input: "test", context: { thresholdPercent: 1 } })).statusCode,
+  ).toBe(400);
+});
+
+it("limits planning to read-only tools and scopes a goal to the supplied requests", async () => {
+  const t = await setup({ office: true, mcp: true });
+  const id = await t.createSession();
+  const prompts: string[] = [];
+  const answer = ({ messages }: TranscriptContext) => {
+    prompts.push(JSON.stringify(messages.find((m) => m.role === "system")));
+    return fauxAssistantMessage("ok");
+  };
+  t.faux.setResponses([answer, answer, answer]);
+  for (const options of [{ goal: "整理资料", planMode: true }, { goal: "整理资料" }, {}]) {
+    const run = await t.startRun(id, { input: "continue", ...options });
+    expect((await t.finishedRun(run.json().id)).status).toBe("succeeded");
+  }
+  expect(prompts[0]).toContain("本轮只读");
+  expect(prompts[0]).toContain("整理资料");
+  expect(prompts[0]).toContain("read_attachment");
+  expect(prompts[0]).not.toMatch(/text_create|word_create|mcp__echo|excel_update_cells/);
+  expect(prompts[1]).toContain("整理资料");
+  expect(prompts[1]).toContain("text_create");
+  expect(prompts[2]).not.toContain("整理资料");
+  expect((await t.startRun(id, { input: "test", goal: "x".repeat(601) })).statusCode).toBe(400);
+});
+
+it("binds approval to a completed plan in this session even without history", async () => {
+  const t = await setup({ office: true });
+  const id = await t.createSession();
+  let seen = "";
+  t.faux.setResponses([
+    ({ messages }: TranscriptContext) => {
+      seen = JSON.stringify(messages);
+      return fauxAssistantMessage("intro<proposed_plan># unique-plan</proposed_plan>");
+    },
+    ({ messages }: TranscriptContext) => {
+      seen = JSON.stringify(messages);
+      return fauxAssistantMessage("ok");
+    },
+  ]);
+  const plan = await t.startRun(id, { input: "prepare", planMode: true, skillId: "html" });
+  const executePlanId = plan.json().id;
+  expect((await t.finishedRun(executePlanId)).status).toBe("succeeded");
+  expect(seen).toContain("本轮已选择的技能");
+  expect(seen).toContain("本轮只读");
+  expect((await t.store.listMessages(id))[0]?.message.planMode).toBe(true);
+  expect(
+    (await t.startRun(await t.createSession(), { input: "execute", executePlanId })).statusCode,
+  ).toBe(503);
+  const next = await t.startRun(id, {
+    input: "execute",
+    executePlanId,
+    context: { historyTurns: 0 },
+  });
+  expect((await t.finishedRun(next.json().id)).status).toBe("succeeded");
+  expect(seen).toContain("unique-plan");
+  expect(seen).not.toContain("本轮只读");
+});
+
+it("waits for answers in a read-only run and rejects stale or incomplete submissions", async () => {
+  const t = await setup();
+  let seen = "";
+  const ask = () =>
+    fauxAssistantMessage(
+      fauxToolCall("request_user_input", {
+        questions: [
+          { question: "受众是谁？", options: ["新手", "专家"] },
+          { question: "什么风格？" },
+        ],
+      }),
+      { stopReason: "toolUse" },
+    );
+  t.faux.setResponses([
+    ask(),
+    ({ messages }: TranscriptContext) => {
+      seen = JSON.stringify(messages);
+      return fauxAssistantMessage("已确认");
+    },
+    ask(),
+  ]);
+  const session = await t.createSession();
+  const start = async () => {
+    const run = (
+      await t.startRun(session, {
+        input: "plan",
+        interactive: true,
+        planMode: true,
+        context: { historyTurns: 0 },
+      })
+    ).json() as Run;
+    const toolCallId = await vi.waitFor(
+      async () => {
+        const event = (await t.store.listEvents(run.id, 0)).find(
+          (event) => event.type === "tool.started",
+        );
+        if (!event) throw new Error("not waiting");
+        return event.data.toolCallId;
+      },
+      { timeout: 3000 },
+    );
+    const submit = (answers: string[], id = toolCallId) =>
+      t.app.inject({
+        method: "POST",
+        url: "/runs/" + run.id + "/answers",
+        payload: { toolCallId: id, answers },
+      });
+    return { run, submit };
+  };
+  const { run, submit } = await start();
+  const answers = ["新手", "轻快自然"];
+  expect((await submit(["新手"])).statusCode).toBe(409);
+  expect((await submit(answers, "wrong")).statusCode).toBe(409);
+  expect((await submit(["   ", "test"])).statusCode).toBe(400);
+  expect((await submit(answers)).statusCode).toBe(200);
+  expect((await submit(answers)).statusCode).toBe(409);
+  expect((await t.finishedRun(run.id)).status).toBe("succeeded");
+  expect(seen).toContain("轻快自然");
+  const next = await start();
+  t.runs.cancel(next.run.id);
+  expect((await t.finishedRun(next.run.id)).status).toBe("cancelled");
+  expect((await next.submit(answers)).statusCode).toBe(409);
+});
+it("does not silently succeed with reasoning alone or truncated output", async () => {
+  const t = await setup();
+  const id = await t.createSession();
+  t.faux.setResponses([
+    fauxAssistantMessage([fauxThinking("分析")], { stopReason: "length" }),
+    fauxAssistantMessage([fauxThinking("分析")]),
+    fauxAssistantMessage("部分正文", { stopReason: "length" }),
+  ]);
+  for (const reason of ["输出额度", "未返回正文", "已截断"]) {
+    const run = await t.startRun(id, { input: "test" });
+    expect(await t.finishedRun(run.json().id)).toMatchObject({
+      status: "failed",
+      error: { code: "model_error", message: expect.stringContaining(reason) },
+    });
+  }
+});

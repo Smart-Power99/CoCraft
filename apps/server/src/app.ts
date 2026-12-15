@@ -15,6 +15,7 @@ import {
 import {
   ApiError,
   CreateRunBody,
+  QuestionReply,
   CreateSessionBody,
   DiscoveredModel,
   GeneratedImage,
@@ -68,6 +69,7 @@ const HTTP_STATUS: Record<string, number> = {
   session_file_not_found: 404,
   session_busy: 409,
   run_not_active: 409,
+  question_closed: 409,
   run_service_unavailable: 503,
 };
 
@@ -150,6 +152,7 @@ export async function buildApp(deps: AppDeps) {
                 name: Type.String(),
                 api: Type.String(),
                 acceptsImages: Type.Boolean(),
+                contextWindow: Type.Integer(),
                 maxTokens: Type.Integer(),
                 thinkingLevels: Type.Array(ThinkingLevel),
                 defaults: ModelRunOptions,
@@ -359,6 +362,22 @@ export async function buildApp(deps: AppDeps) {
       const run = await deps.store.getRun(request.params.runId);
       if (!run) throw new RunNotFoundError(request.params.runId);
       return run;
+    },
+  );
+
+  app.post(
+    "/runs/:runId/answers",
+    {
+      schema: {
+        params: Type.Object({ runId: Id }),
+        body: QuestionReply,
+        response: { 200: Type.Object({ accepted: Type.Boolean() }), ...errors },
+      },
+    },
+    async (request) => {
+      if (!deps.runs.answer(request.params.runId, request.body))
+        throw new HarnessError("question_closed", "问题已结束或回答数量不符，请检查当前会话。");
+      return { accepted: true };
     },
   );
 

@@ -272,6 +272,8 @@ export const SessionMessage = Type.Union([
     runId: Type.String(),
     role: Type.Literal("user"),
     text: Type.String(),
+    planMode: Type.Optional(Type.Boolean()),
+    executePlanId: Type.Optional(Type.String()),
     skillId: Type.Optional(SkillId),
     createdAt: Type.String(),
   }),
@@ -311,7 +313,16 @@ const event = <T extends string, D extends Type.TSchema>(type: T, data: D) =>
  * Run events are the durable, ordered record of one run. `seq` starts at 1 and has no gaps,
  * so clients resume a stream from the last `seq` they saw. `run.completed` is always last.
  */
+export const ContextUsage = Type.Object({
+  estimatedTokens: Type.Integer(),
+  window: Type.Integer(),
+  threshold: Type.Integer(),
+  compressedTurns: Type.Integer(),
+  omittedTurns: Type.Integer(),
+});
+export type ContextUsage = Static<typeof ContextUsage>;
 export const RunEvent = Type.Union([
+  event("context.updated", ContextUsage),
   event(
     "run.started",
     Type.Object({ model: Type.String(), options: Type.Optional(ModelRunOptions) }),
@@ -371,7 +382,57 @@ export const UpdateSessionBody = Type.Object(
 );
 export type UpdateSessionBody = Static<typeof UpdateSessionBody>;
 
+export const ContextPreferences = Type.Object(
+  {
+    memory: Type.Optional(Type.String({ maxLength: 2000 })),
+    historyTurns: Type.Optional(Type.Integer({ minimum: 0, maximum: 100 })),
+    autoCompact: Type.Optional(Type.Boolean()),
+    thresholdPercent: Type.Optional(Type.Integer({ minimum: 50, maximum: 90 })),
+  },
+  { additionalProperties: false },
+);
+export type ContextPreferences = Static<typeof ContextPreferences>;
+export function proposedPlan(text: string) {
+  const match = /^([\s\S]*?)<proposed_plan>([\s\S]+?)<\/proposed_plan>([\s\S]*)$/.exec(text);
+  if (!match || !match[2]!.trim()) return null;
+  return { intro: match[1]!.trim(), body: match[2]!.trim(), after: match[3]!.trim() };
+}
+
+const questionText = Type.String({
+  minLength: 3,
+  maxLength: 500,
+  description: "向用户提出一个完整、独立的问题。",
+});
+export const UserQuestions = Type.Object({
+  questions: Type.Array(
+    Type.Object({
+      question: questionText,
+      options: Type.Optional(
+        Type.Array(Type.String({ minLength: 1, maxLength: 120 }), {
+          maxItems: 4,
+          uniqueItems: true,
+        }),
+      ),
+    }),
+    { minItems: 1, maxItems: 3 },
+  ),
+});
+export type UserQuestions = Static<typeof UserQuestions>;
+export const QuestionReply = Type.Object({
+  toolCallId: Type.String({ minLength: 1, maxLength: 512 }),
+  answers: Type.Array(Type.String({ minLength: 1, maxLength: 2000, pattern: "\\S" }), {
+    minItems: 1,
+    maxItems: 3,
+  }),
+});
+export type QuestionReply = Static<typeof QuestionReply>;
+
 export const CreateRunBody = Type.Object({
+  interactive: Type.Optional(Type.Boolean()),
+  executePlanId: Type.Optional(Type.String({ format: "uuid" })),
+  planMode: Type.Optional(Type.Boolean()),
+  goal: Type.Optional(Type.String({ minLength: 1, maxLength: 600 })),
+  context: Type.Optional(ContextPreferences),
   input: Type.String({ minLength: 1 }),
   model: Type.Optional(Type.String({ minLength: 1 })),
   options: Type.Optional(ModelRunOptions),

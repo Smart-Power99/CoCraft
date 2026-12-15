@@ -1,5 +1,6 @@
 import { Menu } from "@base-ui/react/menu";
 import {
+  Brain,
   ArrowRightToLine,
   Blocks,
   Check,
@@ -15,7 +16,7 @@ import type { ReactNode } from "react";
 import { cx, IconButton, Tip } from "../ui.tsx";
 
 export type ThemeChoice = "light" | "dark" | "system";
-export type SettingsTab = "models" | "plugins";
+export type SettingsTab = "models" | "plugins" | "context";
 
 export function Wordmark({ className }: { className?: string }) {
   return (
@@ -120,6 +121,9 @@ export function Header({
                 </Menu.Item>
                 <Menu.Item className={menuItem} onClick={() => onSettings("plugins")}>
                   <MenuLine icon={<Blocks className="size-4" aria-hidden="true" />}>插件</MenuLine>
+                </Menu.Item>
+                <Menu.Item className={menuItem} onClick={() => onSettings("context")}>
+                  <MenuLine icon={<Brain size={16} />}>记忆与上下文</MenuLine>
                 </Menu.Item>
               </Menu.Group>
               <Menu.Separator className="mx-2 my-1 h-px bg-line" />

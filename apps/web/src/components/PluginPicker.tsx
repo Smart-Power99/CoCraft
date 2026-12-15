@@ -5,7 +5,8 @@ import {
   Paperclip,
   Plus,
   Settings2,
-  X,
+  Lightbulb,
+  Target,
   FileText,
   Image,
   Table,
@@ -47,6 +48,8 @@ const group = "px-3 pb-1 pt-2 text-[13px] font-medium text-muted";
 export function PluginPicker({
   skills,
   current,
+  plan,
+  onMode,
   select,
   manage,
   attach,
@@ -54,6 +57,8 @@ export function PluginPicker({
   busy,
 }: {
   skills: SkillSummary[] | null;
+  plan: boolean;
+  onMode: (mode: "plan-mode" | "goal") => void;
   current?: string | undefined;
   select: (id?: string) => void;
   manage: () => void;
@@ -63,7 +68,7 @@ export function PluginPicker({
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [allowFlip, setAllowFlip] = useState(false);
-  const chosen = skills?.find((s) => s.id === current);
+  const [skillsOnly, setSkillsOnly] = useState(false);
 
   return (
     <>
@@ -71,6 +76,8 @@ export function PluginPicker({
         modal={false}
         onOpenChange={(open) => {
           if (!open || !trigger.current) return;
+          setSkillsOnly(trigger.current.dataset.skillsOnly === "true");
+          delete trigger.current.dataset.skillsOnly;
           const viewport = window.visualViewport;
           const bottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
           // Prefer a scrollable menu below unless there is too little room for the first few actions.
@@ -105,19 +112,36 @@ export function PluginPicker({
             collisionPadding={12}
             className="z-40"
           >
-            <Menu.Popup className="max-h-[min(450px,var(--available-height))] w-[min(620px,calc(100vw-24px))] overflow-y-auto overscroll-contain rounded-2xl border border-line bg-panel p-1.5 text-fg shadow-lift outline-none">
-              <Menu.Group>
-                <Menu.GroupLabel className={group}>添加</Menu.GroupLabel>
-                <Menu.Item disabled={full} className={item} onClick={attach}>
-                  <Paperclip size={17} />
-                  {full ? "附件数量已达上限" : "添加文件或图片"}
-                </Menu.Item>
-                <Menu.Item className={item} onClick={manage}>
-                  <Settings2 size={17} />
-                  管理插件<span className="truncate text-muted">应用、MCP 和技能</span>
-                </Menu.Item>
-              </Menu.Group>
-              {["插件", "已安装技能", "MCP"].map((label, i) => {
+            <Menu.Popup
+              finalFocus={false}
+              className="max-h-[min(450px,var(--available-height))] w-[min(620px,calc(100vw-24px))] overflow-y-auto overscroll-contain rounded-2xl border border-line bg-panel p-1.5 text-fg shadow-lift outline-none"
+            >
+              {!skillsOnly && (
+                <Menu.Group>
+                  <Menu.Item className={item} onClick={() => onMode("plan-mode")}>
+                    <Lightbulb size={17} />
+                    Plan
+                    <span className="text-muted">
+                      {plan ? "退出计划模式" : "只读分析，先制定计划"}
+                    </span>
+                    {plan && <Check size={15} />}
+                  </Menu.Item>
+                  <Menu.Item className={item} onClick={() => onMode("goal")}>
+                    <Target size={17} />
+                    目标<span className="text-muted">明确目标</span>
+                  </Menu.Item>
+                  <Menu.GroupLabel className={group}>添加</Menu.GroupLabel>
+                  <Menu.Item disabled={full} className={item} onClick={attach}>
+                    <Paperclip size={17} />
+                    {full ? "附件数量已达上限" : "添加文件或图片"}
+                  </Menu.Item>
+                  <Menu.Item className={item} onClick={manage}>
+                    <Settings2 size={17} />
+                    管理插件<span className="truncate text-muted">应用、MCP 和技能</span>
+                  </Menu.Item>
+                </Menu.Group>
+              )}
+              {["内置技能 · 自动匹配", "已安装技能", "MCP"].map((label, i) => {
                 const list = skills?.filter(
                   (s) => (s.id.startsWith("mcp-") ? 2 : s.installed ? 1 : 0) === i,
                 );
@@ -148,34 +172,6 @@ export function PluginPicker({
           </Menu.Positioner>
         </Menu.Portal>
       </Menu.Root>
-      {chosen && (
-        <button
-          type="button"
-          aria-label={"移除 " + chosen.name}
-          title={"移除 " + chosen.name}
-          disabled={busy}
-          onClick={() => select()}
-          style={{
-            display: "inline-flex",
-            minWidth: 0,
-            alignItems: "center",
-            gap: 5,
-            borderRadius: 10,
-            height: 30,
-            padding: "0 8px",
-            fontSize: 13,
-            color: "inherit",
-            background: "color-mix(in srgb,currentColor 7%,transparent)",
-            cursor: "pointer",
-          }}
-        >
-          <PluginIcon id={chosen.id} size={15} />
-          <span style={{ overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" }}>
-            {chosen.name}
-          </span>
-          <X size={13} style={{ flexShrink: 0 }} />
-        </button>
-      )}
     </>
   );
 }

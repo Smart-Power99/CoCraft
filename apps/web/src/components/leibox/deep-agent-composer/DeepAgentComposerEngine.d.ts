@@ -18,6 +18,7 @@ export type DeepAgentComposerOptions = MotionOptions & {
   onModelChange?: (model: string) => void;
   busy?: boolean;
   stopping?: boolean;
+  onMode?: (mode: "goal" | "plan-mode") => void;
   onStop?: () => void;
   onPermissionChange?: (permission: string) => void;
   onSubmit?: (message: { text: string }) => void;
@@ -34,6 +35,8 @@ export type DeepAgentComposerOptions = MotionOptions & {
   hideContext?: boolean;
   hideAttach?: boolean;
   attachDisabled?: boolean;
+  prefix?: ReactNode;
+  removePrefix?: () => void;
   toolbarAction?: (attach: () => void) => ReactNode;
   hideModelSelector?: boolean;
   sendLabel?: string;

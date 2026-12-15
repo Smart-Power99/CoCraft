@@ -13,6 +13,7 @@ import { memo, useEffect, useMemo, useState, type Ref } from "react";
 import { availableThinkingLevels, thinkingLabels, type ModelProfile } from "../api.ts";
 import { toast } from "../ui.tsx";
 import { generateClientId } from "../lib/id.ts";
+import { Box, Lightbulb, CircleX } from "lucide-react";
 import { PluginPicker } from "./PluginPicker.tsx";
 import { LeiBoxComposer, type LeiBoxComposerHandle } from "./leibox/LeiBoxComposer.tsx";
 
@@ -66,6 +67,10 @@ export const Composer = memo(function Composer({
   skills,
   skillId,
   onSkill,
+  onMode,
+  plan,
+  goal,
+  endGoal,
   onManage,
   disabled,
 }: {
@@ -88,6 +93,10 @@ export const Composer = memo(function Composer({
   enterSends: boolean;
   skills: SkillSummary[] | null;
   skillId: SkillId | undefined;
+  plan: boolean;
+  goal: string;
+  endGoal: () => void;
+  onMode: (mode: "goal" | "plan-mode") => void;
   onManage: () => void;
   onSkill: (value: SkillId | undefined) => void;
   disabled?: boolean;
@@ -118,13 +127,44 @@ export const Composer = memo(function Composer({
     label: thinkingLabels[value],
   }));
 
+  const chosen = skills?.find((s) => s.id === skillId);
   return (
     <LeiBoxComposer
       handle={handle}
       options={{
         text,
         onTextChange: onText,
-        placeholder: "描述你想做的事，输入 / 选择插件…",
+        onMode,
+        prefix: (
+          <>
+            {plan && (
+              <button className="cc-token" title="退出计划模式" onClick={() => onMode("plan-mode")}>
+                <Lightbulb size={17} />
+                Plan
+              </button>
+            )}
+            {chosen && (
+              <button
+                className="cc-token"
+                title={"移除 " + chosen.name}
+                onClick={() => onSkill(undefined)}
+              >
+                <Box size={16} />
+                <span>{chosen.name}</span>
+              </button>
+            )}
+          </>
+        ),
+        removePrefix: chosen
+          ? () => onSkill(undefined)
+          : plan
+            ? () => onMode("plan-mode")
+            : undefined,
+        placeholder: plan
+          ? "描述想规划的任务…"
+          : chosen
+            ? "输入任务…"
+            : "输入 @ 选择模式，$ 选择技能，/ 查看全部…",
         sendLabel: "发送",
         stopLabel: stopping ? "正在停止" : "停止生成",
         onSubmit: () => onSubmit(),
@@ -153,15 +193,29 @@ export const Composer = memo(function Composer({
         hidePermission: true,
         hideAttach: true,
         toolbarAction: (attach) => (
-          <PluginPicker
-            attach={attach}
-            manage={onManage}
-            skills={skills}
-            current={skillId}
-            select={onSkill}
-            full={!!disabled || files.length >= sessionFilesPerMessage}
-            busy={!!disabled || busy}
-          />
+          <>
+            <PluginPicker
+              plan={plan}
+              onMode={onMode}
+              attach={attach}
+              manage={onManage}
+              skills={skills}
+              current={skillId}
+              select={onSkill}
+              full={!!disabled || files.length >= sessionFilesPerMessage}
+              busy={!!disabled || busy}
+            />
+            {goal && (
+              <span className="cc-goal">
+                <button aria-label="结束目标" onClick={endGoal}>
+                  <CircleX size={15} />
+                </button>
+                <button aria-label="明确目标" onClick={() => onMode("goal")}>
+                  目标
+                </button>
+              </span>
+            )}
+          </>
         ),
         hideContext: true,
         attachDisabled: disabled || files.length >= sessionFilesPerMessage,

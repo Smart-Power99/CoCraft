@@ -33,20 +33,30 @@ export function LeiBoxComposer({
       onKeyDownCapture={(event) => {
         const area = event.nativeEvent.composedPath()[0];
         if (
-          event.key !== "/" ||
           event.nativeEvent.isComposing ||
-          event.metaKey ||
           event.ctrlKey ||
+          event.metaKey ||
           event.altKey ||
-          !(area instanceof HTMLTextAreaElement) ||
-          area.value
+          !(area instanceof HTMLTextAreaElement)
         )
           return;
+        if (
+          event.key === "Backspace" &&
+          area.selectionStart === 0 &&
+          area.selectionEnd === 0 &&
+          options.removePrefix
+        ) {
+          event.preventDefault();
+          options.removePrefix();
+          return;
+        }
+        if (!["/", "$"].includes(event.key) || area.value) return;
         const trigger = (area.getRootNode() as ShadowRoot).querySelector<HTMLButtonElement>(
           "[data-plugin-trigger]",
         );
         if (trigger) {
           event.preventDefault();
+          trigger.dataset.skillsOnly = String(event.key === "$");
           trigger.click();
         }
       }}

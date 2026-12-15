@@ -1,5 +1,6 @@
 import type {
   CreateRunBody,
+  QuestionReply,
   GenerateImageInput,
   GeneratedImage,
   ImageModelProfile,
@@ -20,6 +21,7 @@ export interface ModelProfile {
   name: string;
   api: string;
   acceptsImages: boolean;
+  contextWindow: number;
   maxTokens: number;
   thinkingLevels: ThinkingLevel[];
   defaults: ModelRunOptions;
@@ -137,11 +139,14 @@ export const api = {
   startRun: (sessionId: string, body: CreateRunBody) =>
     request<Run>(`/sessions/${sessionId}/runs`, sendJson("POST", body)),
   run: (id: string) => request<Run>(`/runs/${id}`),
+  answer: (runId: string, body: QuestionReply) =>
+    request<{ accepted: boolean }>(`/runs/${runId}/answers`, sendJson("POST", body)),
   cancelRun: (id: string) => request<Run>(`/runs/${id}/cancel`, sendJson("POST", {})),
 };
 
 const EVENT_TYPES: RunEventType[] = [
   "run.started",
+  "context.updated",
   "step.started",
   "step.completed",
   "thinking.delta",

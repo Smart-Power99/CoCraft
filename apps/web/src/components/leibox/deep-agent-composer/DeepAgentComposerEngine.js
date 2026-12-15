@@ -29,6 +29,22 @@ function mountOriginalDeepAgent(target, initial, variant, css, tokens, dictionar
   const root = element.attachShadow({ mode: "open" });
   const style = owner.createElement("style");
   style.textContent = css + "\n" + `
+    .cc-entry{display:flex;align-items:flex-start;flex-wrap:wrap;gap:3px 8px;min-width:0}
+    .cc-entry>.relative{flex:1 1 130px;min-width:0}
+    .cc-token,.cc-goal,.cc-goal button{display:inline-flex;align-items:center;gap:4px;cursor:pointer;line-height:24px}
+    .cc-token{font-size:14px;color:#0874df;font-weight:500;max-width:65%;white-space:nowrap}
+    .cc-token span{overflow:hidden;text-overflow:ellipsis}
+    .cc-token svg{flex-shrink:0}
+    .cc-token:hover{text-decoration:line-through}
+    .cc-goal{position:relative;color:var(--theme-text-secondary);font-size:13px;flex-shrink:0;border-left:1px solid color-mix(in srgb,currentColor 18%,transparent);padding-left:9px}
+    .cc-goal button:hover{color:var(--theme-fg)}
+    .cc-goal:hover:after,.cc-goal:focus-within:after{content:"明确目标";position:absolute;bottom:calc(100% + 8px);left:50%;transform:translateX(-50%);color:white;background:#1c1e21;white-space:nowrap;border-radius:20px;padding:3px 12px;box-shadow:0 4px 16px #0002;pointer-events:none;z-index:20}
+    .composer-textarea[data-native]::selection {
+      background: Highlight;
+      color: HighlightText;
+      -webkit-text-fill-color: HighlightText;
+    }
+    .composer-textarea[data-native],
     .composer-textarea[data-composing] {
       color: var(--theme-fg) !important;
       -webkit-text-fill-color: var(--theme-fg);
@@ -1336,16 +1352,29 @@ function mountDeepAgentComposer(target, options = {}) {
         const anchor = panel?.parentElement;
         if (!open || !panel || !anchor) return;
         const resize = () => {
-          const top = anchor.closest(".app-main-surface")?.getBoundingClientRect().top ?? 0;
-          const available = Math.max(0, anchor.getBoundingClientRect().top - Math.max(0, top) - 28);
-          panel.style.setProperty("--suggest-list-height", `${Math.min(320, available)}px`);
+          const rect = anchor.getBoundingClientRect();
+          const viewport = window.visualViewport;
+          const top = viewport?.offsetTop ?? 0;
+          const below = top + (viewport?.height ?? window.innerHeight) - rect.bottom;
+          const above = rect.top - top;
+          const down = below >= 200 || below >= above;
+          Object.assign(panel.style, {
+            top: down ? "calc(100% + 10px)" : "auto",
+            bottom: down ? "auto" : "calc(100% + 10px)",
+            margin: "0",
+          });
+          panel.style.setProperty("--suggest-list-height", Math.max(0, Math.min(320, (down ? below : above) - 34)) + "px");
         };
         resize();
         const observer = new ResizeObserver(resize);
         observer.observe(anchor);
+        window.visualViewport?.addEventListener("resize", resize);
+        window.addEventListener("scroll", resize, true);
         window.addEventListener("resize", resize);
         return () => {
           observer.disconnect();
+          window.visualViewport?.removeEventListener("resize", resize);
+          window.removeEventListener("scroll", resize, true);
           window.removeEventListener("resize", resize);
         };
       }, [open]);
@@ -3434,116 +3463,15 @@ function mountDeepAgentComposer(target, options = {}) {
           setAtSelected(0);
           return;
         }
-        let cancelled = false;
         const q = activeAtToken.query.trim().toLowerCase();
-        const matches = (value2) => !q || value2.toLowerCase().includes(q);
-        const sections = [];
-        const addChoices = [
-          {
-            id: "add-files",
-            type: "add-files",
-            title: "\u6587\u4EF6\u548C\u6587\u4EF6\u5939",
-            description: q ? "\u7EE7\u7EED\u8F93\u5165\u4EE5\u641C\u7D22\u9879\u76EE\u6587\u4EF6\u548C\u6587\u4EF6\u5939" : "",
-            icon: "paperclip"
-          },
-          {
-            id: "goal",
-            type: "goal",
-            title: "\u76EE\u6807",
-            description: "\u8BBE\u7F6E\u8981\u6301\u7EED\u8FFD\u6C42\u7684\u76EE\u6807",
-            icon: "bullseye"
-          },
-          {
-            id: "plan-mode",
-            type: "plan-mode",
-            title: "\u8BA1\u5212\u6A21\u5F0F",
-            description: "\u5F00\u542F\u8BA1\u5212\u6A21\u5F0F",
-            icon: "list-check"
-          }
-        ];
-        const addItems = addChoices.filter((item) => matches(item.title) || matches(item.description));
-        if (addItems.length > 0) {
-          sections.push({ key: "add", label: "\u6DFB\u52A0", items: addItems });
-        }
-        const selectedSkillIds = new Set(selectedSkills.map((skill) => skill.id));
-        const skillItems = skills.filter(
-          (skill) => !selectedSkillIds.has(skill.id) && (matches(skill.id) || matches(skill.name) || matches(skill.description ?? ""))
-        ).sort((a, b) => a.id.localeCompare(b.id)).slice(0, 6).map((skill) => ({
-          id: `at-skill.${skill.id}`,
-          type: "skill",
-          title: skill.name || skill.id,
-          description: skill.description,
-          icon: "cube",
-          skill
-        }));
-        if (skillItems.length > 0) {
-          sections.push({ key: "plugins", label: "\u63D2\u4EF6", items: skillItems });
-        } else if (!q) {
-          sections.push({
-            key: "plugins",
-            label: "\u63D2\u4EF6",
-            items: [
-              {
-                id: "add-files",
-                type: "add-files",
-                title: "\u6B63\u5728\u52A0\u8F7D\u63D2\u4EF6\u2026",
-                description: "",
-                icon: "paperclip"
-              }
-            ]
-          });
-        }
-        if (!q) {
-          sections.push({
-            key: "files",
-            label: "\u6587\u4EF6\u548C\u4EFB\u52A1",
-            items: [
-              {
-                id: "add-files",
-                type: "add-files",
-                title: "\u8F93\u5165\u4EE5\u641C\u7D22\u6587\u4EF6\u6216\u4EFB\u52A1",
-                description: "",
-                icon: "paperclip"
-              }
-            ]
-          });
-          setAtSections(sections);
-          setAtSelected(0);
-          return;
-        }
-        const timer = window.setTimeout(() => {
-          searchProjectFiles(activeProjectPath, q, 24).then((result) => {
-            if (cancelled) return;
-            const mentionedPaths = new Set(
-              selectedMentions.flatMap(
-                (mention) => mention.kind === "file" || mention.kind === "folder" ? [mention.path] : []
-              )
-            );
-            const fileItems = result.entries.filter((entry) => !mentionedPaths.has(entry.path)).slice(0, 12).map((entry) => ({
-              id: `at-file.${entry.path}`,
-              type: "file",
-              title: entry.name,
-              description: entry.rel_path,
-              icon: entry.is_dir ? "folder" : "file",
-              entry
-            }));
-            if (fileItems.length > 0) {
-              sections.push({ key: "files", label: "\u6587\u4EF6\u548C\u4EFB\u52A1", items: fileItems });
-            }
-            setAtSections(sections);
-            setAtSelected(0);
-          }).catch(() => {
-            if (!cancelled) {
-              setAtSections(sections);
-              setAtSelected(0);
-            }
-          });
-        }, 80);
-        return () => {
-          cancelled = true;
-          window.clearTimeout(timer);
-        };
-      }, [activeAtToken, activeProjectPath, selectedMentions, selectedSkills, skills, slashOpen]);
+        const items = [
+          { id: "add-files", type: "add-files", title: "添加文件或图片", description: "", icon: "paperclip" },
+          { id: "goal", type: "goal", title: "目标模式", description: "在本对话中持续跟踪目标", icon: "bullseye" },
+          { id: "plan-mode", type: "plan-mode", title: "计划模式", description: "只读分析，先制定计划", icon: "list-check" },
+        ].filter(item => (item.title + item.description + item.id).toLowerCase().includes(q));
+        setAtSections(items.length ? [{ key: "actions", label: "添加", items }] : []);
+        setAtSelected(0);
+      }, [activeAtToken, slashOpen]);
       const chooseSlash = (cmd) => {
         const replaceWholeRootSlash = !activeSlashToken && draftValue.startsWith("/");
         const rawStart = activeSlashToken ? activeSlashToken.start : replaceWholeRootSlash ? 0 : cursorPos;
@@ -3620,68 +3548,22 @@ function mountDeepAgentComposer(target, options = {}) {
           textareaRef.current?.focus();
         });
       };
-      const insertMentionMarker = (rawStart, rawEnd, mention) => {
-        const prefix = draftValue.slice(0, rawStart);
-        const suffix = draftValue.slice(rawEnd);
-        const spacer = suffix && !/^\s/.test(suffix) ? " " : " ";
-        const nextValue = `${prefix}${MENTION_MARKER}${spacer}${suffix}`;
-        const insertAt = countMentionMarkers(prefix);
-        setSelectedMentions((prev) => {
-          const next = [...prev];
-          next.splice(insertAt, 0, mention);
-          return next;
-        });
-        setDraftValue(nextValue);
-        pendingDraftValueRef.current = stripSkillMarkers(nextValue);
-        onChange(stripSkillMarkers(nextValue));
-        const caret = rawStart + 1 + spacer.length;
-        setCursorPos(caret);
-        setSelectionRange(null);
-        requestAnimationFrame(() => {
-          textareaRef.current?.setSelectionRange(caret, caret);
-          textareaRef.current?.focus();
-        });
-      };
       const chooseAt = (choice) => {
         if (!activeAtToken) return;
-        const rawStart = activeAtToken.start;
-        const rawEnd = activeAtToken.end;
-        if (choice.type === "add-files") {
-          message.info("\u7EE7\u7EED\u5728 @ \u540E\u8F93\u5165\u6587\u4EF6\u540D\u6216\u6587\u4EF6\u5939\u540D\u5373\u53EF\u641C\u7D22");
-          setAtSelected(0);
-          requestAnimationFrame(() => textareaRef.current?.focus());
-          return;
-        }
-        if (choice.type === "goal") {
-          const goal = window.prompt("\u8BF7\u8F93\u5165\u8981\u6301\u7EED\u8FFD\u8E2A\u7684\u76EE\u6807");
-          if (!goal?.trim()) {
-            requestAnimationFrame(() => textareaRef.current?.focus());
-            return;
-          }
-          insertMentionMarker(rawStart, rawEnd, {
-            kind: "goal",
-            text: goal.trim()
-          });
-        } else if (choice.type === "plan-mode") {
-          if (!selectedMentions.some((mention) => mention.kind === "plan_mode")) {
-            insertMentionMarker(rawStart, rawEnd, { kind: "plan_mode" });
-          }
-        } else if (choice.type === "file") {
-          insertMentionMarker(rawStart, rawEnd, {
-            kind: choice.entry.is_dir ? "folder" : "file",
-            path: choice.entry.path,
-            relPath: choice.entry.rel_path,
-            name: choice.entry.name,
-            isDir: choice.entry.is_dir
-          });
-        } else if (choice.type === "skill") {
-          insertSkillMarker(rawStart, rawEnd, {
-            id: choice.skill.id,
-            name: choice.skill.name
-          });
-        }
+        const { start, end } = activeAtToken;
+        const next = draftValue.slice(0, start) + draftValue.slice(end);
+        setDraftValue(next);
+        pendingDraftValueRef.current = stripSkillMarkers(next);
+        onChange(stripSkillMarkers(next));
+        setCursorPos(start);
         setAtSections([]);
         setAtSelected(0);
+        if (choice.type === "add-files") fileInputRef.current?.click();
+        else __deepAgentBridge.options.onMode?.(choice.type);
+        if (choice.type !== "goal") requestAnimationFrame(() => {
+          textareaRef.current?.focus();
+          textareaRef.current?.setSelectionRange(start, start);
+        });
       };
       (0, import_react20.useEffect)(() => {
         const handleClickOutside = (e) => {
@@ -3995,7 +3877,10 @@ function mountDeepAgentComposer(target, options = {}) {
         commitEditorValue(event.currentTarget);
       };
       const editorPlaceholder = placeholder ?? t2("composer.placeholder");
+      // Native selection paints before mouseup. Only inline tokens need a mirror.
+      const nativeText = !!draftValue && !/[\uE000\uE001]/.test(draftValue);
       const mirrorContent = (() => {
+        if (nativeText) return null;
         const showMirrorCaret = editorFocused && !selectionRange;
         let caretRendered = false;
         const renderCaretAt = (position, key) => {
@@ -4269,6 +4154,8 @@ function mountDeepAgentComposer(target, options = {}) {
                 "Plan Mode"
               ] }),
               /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(ComposerAttachmentList, { attachments, onRemove: removeAttachment }),
+              (0, import_jsx_runtime25.jsxs)("div",{className:"cc-entry",children:[
+                __deepAgentBridge.options.prefix,
               /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("div", { className: "relative w-full", children: [
                 /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(
                   "div",
@@ -4300,6 +4187,7 @@ function mountDeepAgentComposer(target, options = {}) {
                     placeholder: editorPlaceholder,
                     value: draftValue,
                     "data-composing": composing || void 0,
+                    "data-native": nativeText || void 0,
                     onChange: handleEditorChange,
                     onCompositionStart,
                     onCompositionEnd,
@@ -4326,6 +4214,7 @@ function mountDeepAgentComposer(target, options = {}) {
                   }
                 )
               ] }),
+              ]}),
               /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("div", { className: "composer-toolbar mt-2.5 flex h-8 items-center gap-3", children: [
                 /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("div", { className: "composer-primary-tools flex min-w-0 flex-1 items-center gap-1.5 overflow-visible", children: [
                   /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(

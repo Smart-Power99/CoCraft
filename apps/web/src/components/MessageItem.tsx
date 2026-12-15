@@ -1,8 +1,12 @@
 import { AiImageGeneration } from "./leibox/ai-generating/AiImageGeneration.tsx";
-import type { SessionFile } from "@cocraft/protocol";
+import { proposedPlan, type SessionFile } from "@cocraft/protocol";
 import {
   BookOpen,
   Brain,
+  MessageCircleQuestion,
+  Lightbulb,
+  Maximize,
+  Minimize,
   ChevronRight,
   CircleAlert,
   Copy,
@@ -33,6 +37,7 @@ import {
 import { copyText, cx, downloadText, IconButton, toast } from "../ui.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { MessageAttachments } from "./MessageAttachments.tsx";
+import { QuestionCard } from "./QuestionCard.tsx";
 import { ThinkingParticle } from "./leibox/thinking-particles/ThinkingParticle.tsx";
 
 /* ---------- User bubble ---------- */
@@ -67,9 +72,15 @@ export function UserBubble({
         {files.length > 0 && <MessageAttachments files={files} sessionId={sessionId} alignEnd />}
         {(text || skillName) && (
           <div className="rounded-2xl rounded-tr-sm bg-bubble px-4 py-2.5">
-            {skillName && (
+            {(turn.planMode || skillName) && (
               <div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-muted">
-                <BookOpen className="size-3.5" aria-hidden="true" />
+                {turn.planMode && (
+                  <>
+                    <Lightbulb size={14} />
+                    Plan
+                  </>
+                )}
+                {skillName && <BookOpen className="size-3.5" aria-hidden="true" />}
                 {skillName}
               </div>
             )}
@@ -115,6 +126,7 @@ function useNow(active: boolean, every = 500) {
 type ToolVerb = readonly [LucideIcon, string, string];
 
 const toolActions = new Map<string, ToolVerb>([
+  ["request_user_input", [MessageCircleQuestion, "等待你的回答", "已确认细节"]],
   ["text_create", [FileText, "正在创建", "创建了"]],
   ["text_replace", [Pencil, "正在编辑", "编辑了"]],
   ["pdf_write", [FileText, "正在写入 PDF", "写入了 PDF"]],
@@ -272,14 +284,20 @@ function ToolRow({
       </button>
       <Reveal open={open}>
         <div className="mt-1 ml-[9px] space-y-2 border-l border-line pb-1 pl-4 text-[13px] leading-5 text-muted">
-          <div className="text-xs break-all text-faint">{tool.name}</div>
-          <pre className="overflow-x-auto font-mono whitespace-pre-wrap">
-            {JSON.stringify(tool.args, null, 2)}
-          </pre>
-          {tool.result !== undefined && (
-            <pre className="max-h-60 overflow-auto font-mono whitespace-pre-wrap">
-              {tool.result}
-            </pre>
+          {tool.name === "request_user_input" ? (
+            <div className="whitespace-pre-wrap break-words">{tool.result || "询问已结束"}</div>
+          ) : (
+            <>
+              <div className="text-xs break-all text-faint">{tool.name}</div>
+              <pre className="overflow-x-auto font-mono whitespace-pre-wrap">
+                {JSON.stringify(tool.args, null, 2)}
+              </pre>
+              {tool.result !== undefined && (
+                <pre className="max-h-60 overflow-auto font-mono whitespace-pre-wrap">
+                  {tool.result}
+                </pre>
+              )}
+            </>
           )}
         </div>
       </Reveal>
@@ -353,27 +371,20 @@ function nowDoing(turn: AssistantTurn, files?: ReadonlyMap<string, string>): str
     return running.map((block) => toolLabel(block.tool, true, files).text).join(" · ");
   if (step.textOpen) return "正在撰写回答";
   if (step.thinking && step.thinkingMs === undefined && !step.done) {
-    const latest = step.thinking
-      .trim()
-      .split(/(?<=[。！？.!?\n])/)
-      .filter((part) => part.trim())
-      .at(-1);
-    return latest ? `思考中：${clip(latest, 60)}` : "思考中";
+    return "思考中";
   }
   if (step.done || step.blocks.some((block) => block.kind === "tool")) return "正在整理结果";
   return "等待模型响应";
 }
 
 function LiveStatus({ turn, text }: { turn: AssistantTurn; text: string }) {
-  const now = useNow(true);
+  const now = useNow(true, 1000);
 
   const elapsed = turn.startedAt ? now - turn.startedAt : undefined;
   return (
     <div className="flex min-h-7 min-w-0 items-center gap-2 text-sm text-muted">
       <ThinkingParticle step={turn.steps.length} active />
-      <span key={text} title={text} className="status-text min-w-0 truncate">
-        {text}
-      </span>
+      <span className="min-w-0 truncate">{text}</span>
       {elapsed !== undefined && elapsed >= 1000 && (
         <span className="shrink-0 text-xs text-faint tabular-nums">{duration(elapsed)}</span>
       )}
@@ -409,12 +420,20 @@ function ProcessItems({
 
 /* ---------- Action toolbar ---------- */
 
-function ActionToolbar({ turn, onRegenerate }: { turn: AssistantTurn; onRegenerate?: () => void }) {
+function ActionToolbar({
+  turn,
+  onRegenerate,
+  body,
+}: {
+  body?: string;
+  turn: AssistantTurn;
+  onRegenerate?: () => void;
+}) {
   const [rating, setRating] = useState<"up" | "down" | null>(null);
-  const text = replyText(turn);
+  const text = body ?? replyText(turn);
   const rate = (value: "up" | "down") => setRating((current) => (current === value ? null : value));
   return (
-    <div className="rise-in mt-2 -ml-2 flex items-center gap-0.5">
+    <div className={cx("rise-in flex items-center gap-0.5", !body && "mt-2 -ml-2")}>
       <IconButton
         label="有帮助"
         size="sm"
@@ -470,6 +489,8 @@ function ActionToolbar({ turn, onRegenerate }: { turn: AssistantTurn; onRegenera
 
 export function AssistantMessage({
   turn,
+  planning,
+  onExecute,
   onRegenerate,
   onRetry,
   reconnecting,
@@ -478,6 +499,8 @@ export function AssistantMessage({
   sessionId,
 }: {
   turn: AssistantTurn;
+  planning?: boolean;
+  onExecute?: () => void;
   reconnecting: boolean;
   files?: SessionFile[];
   /** Every file of the session by ID, so tool rows can name what they touched. */
@@ -488,6 +511,18 @@ export function AssistantMessage({
 }) {
   const live = isLive(turn);
   const { process, answer } = splitTurn(turn, live);
+  const plan =
+    planning && turn.state === "succeeded"
+      ? proposedPlan(answer.map((a) => a.text).join("\n"))
+      : null;
+  const [full, setFull] = useState(false);
+  const question =
+    live && !turn.stopping
+      ? turn.steps
+          .flatMap((s) => s.blocks)
+          .find((b) => b.kind === "tool" && b.tool.name === "request_user_input" && !b.tool.done)
+      : undefined;
+  const emptyReply = turn.state === "succeeded" && !answer.length && !files?.length;
   const status = live ? (reconnecting ? "连接中断，正在重新连接…" : nowDoing(turn, fileNames)) : "";
   /* Live runs show every step; a finished run folds them away unless nothing else was said. */
   const [expanded, setExpanded] = useState<boolean | null>(null);
@@ -527,9 +562,74 @@ export function AssistantMessage({
             <ProcessItems items={process} live={live} files={fileNames} />
           </Reveal>
         )}
-        {answer.map((item) => (
-          <Markdown key={item.key} text={item.text} streaming={item.streaming} />
-        ))}
+        {plan ? (
+          <>
+            {plan.intro && <Markdown text={plan.intro} />}
+            <section
+              aria-label="计划"
+              className="my-3 overflow-hidden rounded-xl border border-line bg-panel"
+            >
+              <div className="flex items-center gap-1 px-3 pt-1.5 text-sm text-muted">
+                <button
+                  aria-expanded={full}
+                  className="flex flex-1 cursor-pointer items-center gap-2"
+                  onClick={() => setFull(!full)}
+                >
+                  <Lightbulb size={16} />
+                  计划
+                </button>
+                <ActionToolbar body={plan.body} turn={turn} onRegenerate={onRegenerate} />
+                <IconButton
+                  label={full ? "收起计划" : "展开计划"}
+                  size="sm"
+                  onClick={() => setFull(!full)}
+                >
+                  {full ? <Minimize size={15} /> : <Maximize size={15} />}
+                </IconButton>
+              </div>
+              <div className={cx("relative px-4 pt-3 pb-4", !full && "max-h-40 overflow-hidden")}>
+                <div inert={!full}>
+                  <Markdown text={plan.body} />
+                </div>
+                {!full && (
+                  <button
+                    aria-label="查看完整计划"
+                    className="absolute inset-0 cursor-pointer bg-linear-to-t from-panel via-transparent to-transparent"
+                    onClick={() => setFull(true)}
+                  />
+                )}
+              </div>
+              {full && (
+                <button
+                  className="w-full cursor-pointer py-2 text-xs text-muted hover:bg-hover"
+                  onClick={() => setFull(false)}
+                >
+                  收起计划
+                </button>
+              )}
+            </section>
+            {plan.after && <Markdown text={plan.after} />}
+            {onExecute && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  className="cursor-pointer rounded-full bg-[#e6f2ff] px-4 py-2 text-sm font-medium text-[#12355b] transition-colors hover:bg-[#d6eaff] dark:bg-[#193657] dark:text-[#dceeff] dark:hover:bg-[#214772]"
+                  onClick={onExecute}
+                >
+                  是的，执行此计划
+                </button>
+              </div>
+            )}
+          </>
+        ) : (
+          answer.map((item) => (
+            <Markdown
+              key={item.key}
+              text={planning ? item.text.replace(/<\/?proposed_plan>/g, "") : item.text}
+              streaming={item.streaming}
+            />
+          ))
+        )}
         {live &&
           !turn.stopping &&
           !reconnecting &&
@@ -541,7 +641,11 @@ export function AssistantMessage({
                 /(?:^|__)(image_gen|generate_image)$/.test(b.tool.name),
             ),
           ) && <AiImageGeneration className="w-44 max-w-full motion-reduce:hidden" />}
-        {live && <LiveStatus turn={turn} text={status} />}
+        {question?.kind === "tool" && !reconnecting ? (
+          <QuestionCard key={question.tool.id} runId={turn.runId} tool={question.tool} />
+        ) : (
+          live && <LiveStatus turn={turn} text={status} />
+        )}
         {files?.length ? (
           <MessageAttachments
             files={files.map((file) => ({ fileId: file.id, name: file.name }))}
@@ -550,16 +654,18 @@ export function AssistantMessage({
         ) : null}
       </div>
       {turn.state === "cancelled" && <p className="mt-2 text-sm text-faint">已停止生成</p>}
-      {(turn.state === "failed" || turn.state === "lost") && (
+      {(emptyReply || turn.state === "failed" || turn.state === "lost") && (
         <div
           role="alert"
           className="mt-3 flex flex-wrap items-center gap-3 rounded-2xl bg-danger-soft px-4 py-3 text-sm leading-5 text-danger"
         >
           <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
           <span className="min-w-0 flex-1">
-            {turn.state === "lost"
-              ? "与服务的连接中断，暂时无法读取这次回复。"
-              : (turn.error ?? "这次回复失败了。")}
+            {emptyReply
+              ? "模型未返回正文，请重试或切换模型。"
+              : turn.state === "lost"
+                ? "与服务的连接中断，暂时无法读取这次回复。"
+                : (turn.error ?? "这次回复失败了。")}
           </span>
           {onRetry && (
             <button
@@ -573,7 +679,7 @@ export function AssistantMessage({
           )}
         </div>
       )}
-      {!live && turn.state !== "failed" && turn.state !== "lost" && (
+      {!emptyReply && !plan && !live && turn.state !== "failed" && turn.state !== "lost" && (
         <ActionToolbar turn={turn} onRegenerate={onRegenerate} />
       )}
     </article>

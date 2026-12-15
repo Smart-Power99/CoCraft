@@ -1,3 +1,9 @@
+import {
+  readPreferences,
+  savePreferences,
+  forRun,
+  type Preferences,
+} from "./components/ContextPanel.tsx";
 import { PreviewPane } from "./components/PreviewPane.tsx";
 import { OpenPreview, type Preview } from "./components/preview.ts";
 import { isSessionImage, sessionFilesPerMessage } from "@cocraft/protocol";
@@ -10,7 +16,7 @@ import type {
   ThinkingLevel,
 } from "@cocraft/protocol";
 import { Tooltip } from "@base-ui/react/tooltip";
-import { ArrowDown, Code2, FileText, Sheet, ImagePlus } from "lucide-react";
+import { Target, X, ArrowDown, Code2, FileText, Sheet, ImagePlus } from "lucide-react";
 import { flushSync } from "react-dom";
 import {
   useCallback,
@@ -228,11 +234,40 @@ export function App() {
         : effortOptions[0];
   const [skills, setSkills] = useState<SkillSummary[] | null>(null);
   const [skillsError, setSkillsError] = useState<string | null>(null);
+  const [preferences, setPreferences] = useState(readPreferences);
+  useEffect(() => {
+    const sync = () => setPreferences(readPreferences());
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, []);
+  const updatePreferences = useCallback((next: Preferences) => {
+    if (!savePreferences(next)) return false;
+    setPreferences(next);
+    return true;
+  }, []);
   const [chosenSkill, setChosenSkill] = useState<SkillId>();
 
   const [sessions, setSessions] = useState<Session[] | null>(null);
   const [sessionsError, setSessionsError] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(sessionFromPath);
+  const [plan, setPlan] = useState(false);
+  const [goal, setGoal] = useState("");
+  const [editingGoal, setEditingGoal] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    setEditingGoal(null);
+    setPlan(!!sessionId && readPref("cocraft.plan." + sessionId) === "on");
+    setGoal(sessionId ? (readPref("cocraft.goal." + sessionId) ?? "") : "");
+  }, [sessionId]);
+  function changePlan(value: boolean) {
+    setPlan(value);
+    if (sessionId) writePref("cocraft.plan." + sessionId, value ? "on" : null);
+  }
+  function changeGoal(value: string) {
+    setGoal(value);
+    setEditingGoal(null);
+    if (sessionId) writePref("cocraft.goal." + sessionId, value || null);
+    requestAnimationFrame(() => composer.current?.focus());
+  }
   const [turns, setTurns] = useState<Turn[]>([]);
   const [load, setLoad] = useState<Load>("idle");
   const [loadError, setLoadError] = useState("");
@@ -471,7 +506,13 @@ export function App() {
   /* ----- Sending ----- */
 
   const send = useCallback(
-    async (input: string, skillId?: SkillId, uploads: DraftFile[] = []) => {
+    async (
+      input: string,
+      skillId?: SkillId,
+      uploads: DraftFile[] = [],
+      planMode = plan,
+      executePlanId?: string,
+    ) => {
       if (!input.trim() || live || admitting.current) return;
       if (!selectedProfile) {
         toast("error", "还没有可用的对话模型，请先在设置里添加。");
@@ -489,6 +530,8 @@ export function App() {
         id: `local-${Date.now()}`,
         text: input,
         skillId,
+        planMode,
+        executePlanId,
       };
       const previousText = text;
       const previousFiles = files;
@@ -512,6 +555,8 @@ export function App() {
           const newSession = await api.createSession();
           if (sessionFromPath() !== sessionId) return;
           id = newSession.id;
+          writePref("cocraft.goal." + id, goal || null);
+          writePref("cocraft.plan." + id, plan ? "on" : null);
           skipLoad.current = id;
           navigate(id);
         }
@@ -528,12 +573,21 @@ export function App() {
         if (sessionFromPath() !== id) return;
         setPreparing("正在启动模型");
         const run = await api.startRun(id, {
+          interactive: true,
           input,
           model: modelKey,
+          context: forRun(preferences),
+          planMode,
+          ...(executePlanId ? { executePlanId } : {}),
+          ...(goal ? { goal } : {}),
           ...(activeEffort ? { options: { thinkingLevel: activeEffort } } : {}),
           ...(skillId ? { skillId } : {}),
         });
         if (sessionFromPath() !== id) return;
+        if (executePlanId) {
+          setPlan(false);
+          writePref("cocraft.plan." + id, null);
+        }
         setTurns((current) => [
           ...current.map((turn) => (turn === optimistic ? { ...turn, runId: run.id } : turn)),
           emptyReply(run.id),
@@ -557,6 +611,9 @@ export function App() {
     },
     [
       activeEffort,
+      plan,
+      goal,
+      preferences,
       chosenSkill,
       files,
       follow,
@@ -572,9 +629,30 @@ export function App() {
   );
 
   const submit = useCallback(() => {
+    const note = /^记住[：:]\s*([\s\S]+)$/.exec(text.trim())?.[1]?.trim();
+    if (note) {
+      if (files.length) {
+        toast("error", "记忆仅支持文字，请先移除附件。");
+        return;
+      }
+      const memory = [preferences.memory.trim(), note].filter(Boolean).join("\n");
+      if (memory.length > 2000) {
+        toast("error", "记忆已超过 2000 字，请先在设置里整理。");
+        setSettings("context");
+        return;
+      }
+      if (updatePreferences({ ...preferences, memory })) {
+        setText("");
+        toast(
+          "success",
+          preferences.enabled ? "已记住，下次发送生效" : "已保存。可在设置中启用本机记忆。",
+        );
+      }
+      return;
+    }
     const attachments = files.map((file) => ({ fileId: file.id, name: file.name }));
     void send(composeInput(text, attachments), chosenSkill, files);
-  }, [chosenSkill, files, send, text]);
+  }, [chosenSkill, files, send, text, preferences, updatePreferences]);
 
   const stop = useCallback(() => {
     if (!live) return;
@@ -599,7 +677,8 @@ export function App() {
 
   const resend = (runId: string) => {
     const previous = inputOf(runId);
-    if (previous) void send(previous.text, previous.skillId);
+    if (previous)
+      void send(previous.text, previous.skillId, [], !!previous.planMode, previous.executePlanId);
   };
 
   const addFiles = useCallback(
@@ -627,6 +706,9 @@ export function App() {
 
   const newChat = useCallback(() => {
     setDrawer(false);
+    setPlan(false);
+    setGoal("");
+    setEditingGoal(null);
     setText("");
     setFiles([]);
     setChosenSkill(undefined);
@@ -650,6 +732,8 @@ export function App() {
   const deleteSession = async (id: string) => {
     try {
       await api.deleteSession(id);
+      writePref("cocraft.plan." + id, null);
+      writePref("cocraft.goal." + id, null);
       setSessions((current) => current?.filter((item) => item.id !== id) ?? null);
       if (id === sessionId) newChat();
       toast("success", "对话已删除");
@@ -664,6 +748,7 @@ export function App() {
     () => new Map((sessionFiles ?? []).map((file) => [file.id, file.name])),
     [sessionFiles],
   );
+  const lastUsage = turns.findLast((t): t is AssistantTurn => t.kind === "assistant")?.usage;
   const profiles = catalog?.profiles ?? [];
   const imageModels = catalog?.images ?? [];
   const noModels = catalog !== null && profiles.length === 0;
@@ -696,6 +781,16 @@ export function App() {
       enterSends={isDesktop}
       skills={skills}
       skillId={chosenSkill}
+      plan={plan}
+      goal={goal}
+      endGoal={() => changeGoal("")}
+      onMode={(mode) => {
+        if (mode === "goal") setEditingGoal(goal);
+        else {
+          changePlan(!plan);
+          requestAnimationFrame(() => composer.current?.focus());
+        }
+      }}
       onManage={() => setSettings("plugins")}
       onSkill={(id) => {
         setChosenSkill(id);
@@ -817,12 +912,36 @@ export function App() {
                           turn={turn}
                           sessionId={sessionId ?? undefined}
                           skillName={skills?.find((skill) => skill.id === turn.skillId)?.name}
-                          onEdit={(value) => edit(value, turn.skillId)}
+                          onEdit={(value) => {
+                            if (turn.planMode) changePlan(true);
+                            edit(value, turn.skillId);
+                          }}
                         />
                       ) : (
                         <AssistantMessage
                           key={turn.id}
                           turn={turn}
+                          planning={!!inputOf(turn.runId)?.planMode}
+                          onExecute={
+                            index === turns.length - 1 &&
+                            !live &&
+                            !preparing &&
+                            editingGoal === null
+                              ? () => {
+                                  if (text || files.length || chosenSkill) {
+                                    toast("info", "请先发送或清空当前草稿。");
+                                    return;
+                                  }
+                                  void send(
+                                    "是的，执行此计划",
+                                    inputOf(turn.runId)?.skillId,
+                                    [],
+                                    false,
+                                    turn.runId,
+                                  );
+                                }
+                              : undefined
+                          }
                           reconnecting={reconnecting}
                           files={sessionFiles?.filter((file) => file.runId === turn.runId)}
                           fileNames={fileNames}
@@ -891,7 +1010,82 @@ export function App() {
                       </button>
                     )}
                     {notice}
+                    {(goal || editingGoal !== null) && (
+                      <div className="mode-strip">
+                        {goal && editingGoal === null && (
+                          <>
+                            <button title={goal} onClick={() => setEditingGoal(goal)}>
+                              <Target size={15} />
+                              <span className="truncate">{goal}</span>
+                            </button>
+                            {!live && !preparing && !text && !files.length && (
+                              <button
+                                onClick={() =>
+                                  void send(
+                                    plan
+                                      ? "请围绕当前目标制定计划。"
+                                      : "请推进当前目标，核验结果并说明进展。",
+                                    chosenSkill,
+                                  )
+                                }
+                              >
+                                {plan ? "制定计划" : "推进目标"}
+                              </button>
+                            )}
+                          </>
+                        )}
+                        {editingGoal !== null && (
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              if (editingGoal.trim()) changeGoal(editingGoal.trim());
+                            }}
+                          >
+                            <Target size={16} />
+                            <input
+                              autoFocus
+                              aria-label="对话目标"
+                              value={editingGoal}
+                              maxLength={600}
+                              placeholder="本对话要达成什么目标？"
+                              onChange={(e) => setEditingGoal(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Escape") setEditingGoal(null);
+                              }}
+                            />
+                            <button disabled={!editingGoal.trim()}>确定</button>
+                            <button
+                              type="button"
+                              aria-label="取消编辑目标"
+                              onClick={() => setEditingGoal(null)}
+                            >
+                              <X size={14} />
+                            </button>
+                          </form>
+                        )}
+                      </div>
+                    )}
                     {composerBox}
+                    {lastUsage && (
+                      <button
+                        className="mx-auto mt-1 flex cursor-pointer items-center gap-2 text-[11px] tabular-nums text-muted hover:text-fg"
+                        onClick={() => setSettings("context")}
+                      >
+                        <span>
+                          上下文约 {Math.ceil((lastUsage.estimatedTokens / lastUsage.window) * 100)}
+                          %
+                        </span>
+                        {lastUsage.compressedTurns > 0 && (
+                          <span>已压缩 {lastUsage.compressedTurns} 轮</span>
+                        )}
+                        {lastUsage.omittedTurns > 0 && (
+                          <span>已排除 {lastUsage.omittedTurns} 轮</span>
+                        )}
+                        {lastUsage.estimatedTokens > lastUsage.threshold && (
+                          <span className="text-danger">超出预留预算</span>
+                        )}
+                      </button>
+                    )}
                   </div>
                   {empty && (
                     <ul className="mt-4 grid w-full grid-cols-2 gap-1 sm:mt-5 md:grid-cols-4">
@@ -901,7 +1095,7 @@ export function App() {
                         <li key={starter.title}>
                           <button
                             type="button"
-                            onClick={() => edit(starter.prompt, starter.skillId)}
+                            onClick={() => edit(starter.prompt)}
                             className="starter flex h-full w-full cursor-pointer items-center gap-2.5 rounded-xl px-2 py-3 text-left transition-colors hover:bg-hover focus-visible:bg-hover lg:px-4"
                           >
                             <span
@@ -957,6 +1151,12 @@ export function App() {
         onDelete={deleteSession}
       />
       <SettingsDialog
+        context={{
+          preferences,
+          update: updatePreferences,
+          usage: lastUsage,
+          windowSize: selectedProfile?.contextWindow,
+        }}
         tab={settings}
         onTab={setSettings}
         onClose={() => setSettings(null)}

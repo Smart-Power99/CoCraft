@@ -665,7 +665,7 @@ function ModelRow({
                   inputMode="numeric"
                   value={row.output}
                   placeholder="留空"
-                  hint="留空时每次使用 4096 或更低的模型上限。"
+                  hint="留空默认 4096，支持推理且上下文不少于 32768 时为 16384，均不超过模型上限。"
                   onValue={(output) => onChange({ output })}
                 />
                 <div className="sm:col-span-2">

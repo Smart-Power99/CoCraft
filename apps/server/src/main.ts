@@ -42,6 +42,7 @@ const extensions = new Extensions(
 await extensions.load();
 const runs = new RunManager({
   resolveSkill: (id) => extensions.resolve(id),
+  skillAvailable: (id) => extensions.available(id),
   store,
   gateway: () => modelSettings.gateway,
   tools: mcp.tools,

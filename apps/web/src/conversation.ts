@@ -18,6 +18,8 @@ export interface UserTurn {
   id: string;
   runId?: string;
   skillId?: SkillId;
+  planMode?: boolean;
+  executePlanId?: string;
   text: string;
 }
 
@@ -31,6 +33,7 @@ export interface AgentStep {
 }
 
 export interface AssistantTurn {
+  usage?: import("@cocraft/protocol").ContextUsage;
   kind: "assistant";
   id: string;
   runId: string;
@@ -86,6 +89,7 @@ function updateTool(step: AgentStep, id: string, patch: Partial<ToolStep>): Agen
 export function applyEvent(turn: AssistantTurn, event: RunEvent): AssistantTurn {
   if (event.seq <= turn.lastSeq) return turn;
   const next = { ...turn, lastSeq: event.seq };
+  if (event.type === "context.updated") return { ...next, usage: event.data };
   if (event.type === "run.started") return { ...next, startedAt: Date.parse(event.createdAt) };
   if (event.type === "step.started") return { ...next, steps: [...turn.steps, newStep()] };
 
@@ -128,6 +132,8 @@ export function applyEvent(turn: AssistantTurn, event: RunEvent): AssistantTurn 
     }
     case "message.completed":
       endThinking();
+      if (event.data.text.trim() && !step.blocks.some((b) => b.kind === "text" && b.text.trim()))
+        step.blocks = [...step.blocks, { kind: "text", text: event.data.text }];
       step.textOpen = false;
       break;
     case "tool.started":
@@ -209,6 +215,8 @@ export function turnsFromMessages(messages: SessionMessage[]): Turn[] {
         runId: message.runId,
         text: message.text,
         skillId: message.skillId,
+        planMode: message.planMode,
+        executePlanId: message.executePlanId,
       });
       continue;
     }
@@ -233,7 +241,12 @@ export function turnsFromMessages(messages: SessionMessage[]): Turn[] {
         });
       }
       reply.steps.push(step);
-      if (message.stopReason === "error") {
+      if (message.stopReason === "length") {
+        reply.state = "failed";
+        reply.error = message.text.trim()
+          ? "达到输出上限，回答已截断。"
+          : "思考已用完输出额度，未生成正文。请重试。";
+      } else if (message.stopReason === "error") {
         reply.state = "failed";
         reply.error = "模型请求失败。";
       } else if (message.stopReason === "aborted") {

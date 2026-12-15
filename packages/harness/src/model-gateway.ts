@@ -99,6 +99,7 @@ export class ModelGateway {
       name: model.name,
       api: model.api,
       acceptsImages: model.input.includes("image"),
+      contextWindow: model.contextWindow,
       maxTokens: model.maxTokens,
       thinkingLevels: getSupportedThinkingLevels(model),
       defaults,
@@ -164,7 +165,12 @@ export function createModelGateway(
     const defaults = customModel
       ? {
           ...customModel.defaults,
-          maxTokens: customModel.defaults?.maxTokens ?? Math.min(4096, model.maxTokens),
+          maxTokens:
+            customModel.defaults?.maxTokens ??
+            Math.min(
+              model.reasoning && model.contextWindow >= 32768 ? 16384 : 4096,
+              model.maxTokens,
+            ),
         }
       : {};
     try {

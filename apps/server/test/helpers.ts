@@ -70,6 +70,7 @@ export async function setup(
   const extensions = new Extensions(db, { key: Buffer.alloc(32) }, [], options.trusted);
   const runs = new RunManager({
     resolveSkill: (id) => extensions.resolve(id),
+    skillAvailable: (id) => extensions.available(id),
     store,
     gateway: () => gateway,
     tools: mcp.tools,
