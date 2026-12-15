@@ -16,17 +16,9 @@ import type {
   ThinkingLevel,
 } from "@cocraft/protocol";
 import { Tooltip } from "@base-ui/react/tooltip";
-import { Target, X, ArrowDown, Code2, FileText, Sheet, ImagePlus } from "lucide-react";
+import { Target, X, ArrowDown } from "lucide-react";
 import { flushSync } from "react-dom";
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   ApiRequestError,
@@ -37,7 +29,7 @@ import {
   type ModelCatalog,
 } from "./api.ts";
 import { SessionDocuments } from "./components/SessionDocuments.tsx";
-import { Collage } from "./components/Collage.tsx";
+import { HomeIntro, Starters } from "./components/Home.tsx";
 import {
   Composer,
   readDraftFiles,
@@ -61,6 +53,7 @@ import {
   type Turn,
   type UserTurn,
 } from "./conversation.ts";
+import { useAccount, type GuestDraft } from "./Account.tsx";
 import { cx, toast, Toasts, useMedia } from "./ui.tsx";
 
 /* ---------- Small persistence helpers (per-viewer conveniences only) ---------- */
@@ -162,60 +155,12 @@ function useStickToBottom(active: boolean) {
   return { scroller, content, away, toBottom };
 }
 
-/* ---------- Quick starts ---------- */
-
-const STARTERS: {
-  skillId: SkillId;
-  paper: string;
-  ink: string;
-  icon: ReactNode;
-  title: string;
-  hint: string;
-  prompt: string;
-}[] = [
-  {
-    skillId: "html",
-    paper: "#22304a",
-    ink: "#f6f5f1",
-    icon: <Code2 className="size-5" aria-hidden="true" />,
-    title: "制作网页",
-    hint: "导出 HTML",
-    prompt: "请制作可下载的独立 HTML 网页，要求是：",
-  },
-  {
-    skillId: "word",
-    paper: "#e8551c",
-    ink: "#fffaf3",
-    icon: <FileText className="size-5" aria-hidden="true" />,
-    title: "Word 文档",
-    hint: "新建或修订",
-    prompt: "请帮我制作 Word 文档：",
-  },
-  {
-    skillId: "imagegen",
-    paper: "#f2c14e",
-    ink: "#1c1b19",
-    icon: <ImagePlus className="size-5" aria-hidden="true" />,
-    title: "生成图片",
-    hint: "保存到对话",
-    prompt: "请生成一张图片，主题是：",
-  },
-  {
-    skillId: "excel",
-    paper: "#2e6b5e",
-    ink: "#f4f1e8",
-    icon: <Sheet className="size-5" aria-hidden="true" />,
-    title: "Excel 表格",
-    hint: "整理与更新",
-    prompt: "请帮我处理 Excel 表格：\n",
-  },
-];
-
 /* ---------- App ---------- */
 
 type Load = "idle" | "loading" | "missing" | "error";
 
-export function App() {
+export function App({ initialDraft }: { initialDraft: GuestDraft }) {
+  const { user } = useAccount();
   const [theme, setTheme] = useTheme();
   const isDesktop = useMedia("(min-width: 768px) and (hover: hover)");
 
@@ -234,18 +179,21 @@ export function App() {
         : effortOptions[0];
   const [skills, setSkills] = useState<SkillSummary[] | null>(null);
   const [skillsError, setSkillsError] = useState<string | null>(null);
-  const [preferences, setPreferences] = useState(readPreferences);
+  const [preferences, setPreferences] = useState(() => readPreferences(user.id));
   useEffect(() => {
-    const sync = () => setPreferences(readPreferences());
+    const sync = () => setPreferences(readPreferences(user.id));
     window.addEventListener("storage", sync);
     return () => window.removeEventListener("storage", sync);
-  }, []);
-  const updatePreferences = useCallback((next: Preferences) => {
-    if (!savePreferences(next)) return false;
-    setPreferences(next);
-    return true;
-  }, []);
-  const [chosenSkill, setChosenSkill] = useState<SkillId>();
+  }, [user.id]);
+  const updatePreferences = useCallback(
+    (next: Preferences) => {
+      if (!savePreferences(user.id, next)) return false;
+      setPreferences(next);
+      return true;
+    },
+    [user.id],
+  );
+  const [chosenSkill, setChosenSkill] = useState<SkillId | undefined>(initialDraft.skill);
 
   const [sessions, setSessions] = useState<Session[] | null>(null);
   const [sessionsError, setSessionsError] = useState<string | null>(null);
@@ -272,7 +220,7 @@ export function App() {
   const [load, setLoad] = useState<Load>("idle");
   const [loadError, setLoadError] = useState("");
 
-  const [text, setText] = useState("");
+  const [text, setText] = useState(initialDraft.text);
   const [files, setFiles] = useState<DraftFile[]>([]);
   const [preparing, setPreparing] = useState("");
   const [preview, setPreview] = useState<Preview>();
@@ -303,14 +251,21 @@ export function App() {
 
   /* ----- Catalog and sessions ----- */
 
+  const guestModel = useRef(initialDraft.model);
   const loadCatalog = useCallback(() => {
     api
       .models()
       .then((next) => {
         setCatalog(next);
         setCatalogError(null);
-        setModelKey((current) =>
-          next.profiles.some((profile) => profile.key === current) ? current : next.default,
+        const requested = guestModel.current;
+        guestModel.current = undefined;
+        const selected = next.profiles.find((p) => p.name === requested);
+        if (requested && !selected) toast("info", "所选模型已不可用，请重新选择。");
+        setModelKey(
+          (current) =>
+            selected?.key ??
+            (next.profiles.some((p) => p.key === current) ? current : next.default),
         );
       })
       .catch((error: unknown) => setCatalogError(describeError(error)));
@@ -791,7 +746,7 @@ export function App() {
           requestAnimationFrame(() => composer.current?.focus());
         }
       }}
-      onManage={() => setSettings("plugins")}
+      onManage={user.admin ? () => setSettings("plugins") : undefined}
       onSkill={(id) => {
         setChosenSkill(id);
         requestAnimationFrame(() => composer.current?.focus());
@@ -806,13 +761,15 @@ export function App() {
         className="mb-3 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-2xl bg-accent-soft px-4 py-2.5 text-center text-sm leading-5 text-fg"
       >
         {catalogError ? `模型列表读取失败：${catalogError}` : "还没有可用的对话模型。"}
-        <button
-          type="button"
-          onClick={() => (catalogError ? loadCatalog() : setSettings("models"))}
-          className="cursor-pointer font-medium text-accent underline underline-offset-4"
-        >
-          {catalogError ? "重试" : "去添加模型"}
-        </button>
+        {(catalogError || user.admin) && (
+          <button
+            type="button"
+            onClick={() => (catalogError ? loadCatalog() : setSettings("models"))}
+            className="cursor-pointer font-medium text-accent underline underline-offset-4"
+          >
+            {catalogError ? "重试" : "去添加模型"}
+          </button>
+        )}
       </p>
     ) : null;
 
@@ -865,12 +822,7 @@ export function App() {
               )}
             >
               {empty ? (
-                <section className="mt-auto shrink-0 px-4 pt-10 pb-6 text-center sm:pt-12 sm:pb-9">
-                  <Collage words={["BUILD", "IT", "TOGETHER"]} />
-                  <p className="mt-5 text-[15px] leading-6 tracking-[0.06em] text-muted sm:mt-7 sm:text-base">
-                    让创造始于对话，让想法成为现实。
-                  </p>
-                </section>
+                <HomeIntro />
               ) : (
                 <div
                   ref={scroller}
@@ -1087,34 +1039,7 @@ export function App() {
                       </button>
                     )}
                   </div>
-                  {empty && (
-                    <ul className="mt-4 grid w-full grid-cols-2 gap-1 sm:mt-5 md:grid-cols-4">
-                      {STARTERS.filter((starter) =>
-                        skills?.some((item) => item.id === starter.skillId),
-                      ).map((starter) => (
-                        <li key={starter.title}>
-                          <button
-                            type="button"
-                            onClick={() => edit(starter.prompt)}
-                            className="starter flex h-full w-full cursor-pointer items-center gap-2.5 rounded-xl px-2 py-3 text-left transition-colors hover:bg-hover focus-visible:bg-hover lg:px-4"
-                          >
-                            <span
-                              className="starter-tile flex size-8 shrink-0 items-center justify-center rounded-lg sm:size-9"
-                              style={{ background: starter.paper, color: starter.ink }}
-                            >
-                              {starter.icon}
-                            </span>
-                            <span className="min-w-0">
-                              <span className="block text-sm font-semibold">{starter.title}</span>
-                              <span className="mt-0.5 hidden text-xs leading-5 text-muted sm:block">
-                                {starter.hint}
-                              </span>
-                            </span>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
+                  {empty && <Starters skills={skills ?? []} edit={edit} />}
                   {empty && (
                     <HomeShelf
                       sessions={sessions}

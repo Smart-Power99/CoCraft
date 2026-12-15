@@ -24,7 +24,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   isLive,
   replyText,
@@ -38,7 +38,6 @@ import { copyText, cx, downloadText, IconButton, toast } from "../ui.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { MessageAttachments } from "./MessageAttachments.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
-import { ThinkingParticle } from "./leibox/thinking-particles/ThinkingParticle.tsx";
 
 /* ---------- User bubble ---------- */
 
@@ -110,17 +109,6 @@ export function duration(ms: number): string {
   const minutes = Math.floor(total / 60);
   if (minutes < 60) return `${minutes}m ${total % 60}s`;
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
-}
-
-function useNow(active: boolean, every = 500) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!active) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), every);
-    return () => clearInterval(timer);
-  }, [active, every]);
-  return now;
 }
 
 type ToolVerb = readonly [LucideIcon, string, string];
@@ -229,12 +217,6 @@ function ThinkingRow({ step }: { step: AgentStep }) {
           <Brain className="size-4" />
         </span>
         <span>已思考</span>
-        {step.thinkingMs !== undefined && (
-          <span className="tabular-nums">
-            <span aria-hidden="true">· </span>
-            {seconds(step.thinkingMs)}
-          </span>
-        )}
         <ChevronRight
           className={cx("size-3.5 shrink-0 transition-transform", open && "rotate-90")}
           aria-hidden="true"
@@ -375,21 +357,6 @@ function nowDoing(turn: AssistantTurn, files?: ReadonlyMap<string, string>): str
   }
   if (step.done || step.blocks.some((block) => block.kind === "tool")) return "正在整理结果";
   return "等待模型响应";
-}
-
-function LiveStatus({ turn, text }: { turn: AssistantTurn; text: string }) {
-  const now = useNow(true, 1000);
-
-  const elapsed = turn.startedAt ? now - turn.startedAt : undefined;
-  return (
-    <div className="flex min-h-7 min-w-0 items-center gap-2 text-sm text-muted">
-      <ThinkingParticle step={turn.steps.length} active />
-      <span className="min-w-0 truncate">{text}</span>
-      {elapsed !== undefined && elapsed >= 1000 && (
-        <span className="shrink-0 text-xs text-faint tabular-nums">{duration(elapsed)}</span>
-      )}
-    </div>
-  );
 }
 
 function ProcessItems({
@@ -644,7 +611,14 @@ export function AssistantMessage({
         {question?.kind === "tool" && !reconnecting ? (
           <QuestionCard key={question.tool.id} runId={turn.runId} tool={question.tool} />
         ) : (
-          live && <LiveStatus turn={turn} text={status} />
+          live && (
+            <div
+              aria-hidden="true"
+              className="flex min-h-7 min-w-0 items-center text-sm text-muted"
+            >
+              <span className="live-status truncate">{status}</span>
+            </div>
+          )
         )}
         {files?.length ? (
           <MessageAttachments

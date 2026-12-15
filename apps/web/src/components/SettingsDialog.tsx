@@ -1,3 +1,4 @@
+import { useAccount } from "../Account.tsx";
 import type { SkillId } from "@cocraft/protocol";
 import { Dialog } from "@base-ui/react/dialog";
 import { ContextPanel, type ContextProps } from "./ContextPanel.tsx";
@@ -37,6 +38,7 @@ export function SettingsDialog({
   onUseSkill: (skillId: SkillId) => void;
   onRetrySkills: () => void;
 }) {
+  const { user } = useAccount();
   return (
     <Dialog.Root open={tab !== null} onOpenChange={(open) => !open && onClose()}>
       <Dialog.Portal>
@@ -57,7 +59,7 @@ export function SettingsDialog({
               aria-label="设置分类"
               className="flex shrink-0 gap-1 bg-sidebar p-2 sm:w-36 sm:flex-col sm:border-r sm:border-line sm:px-3 sm:py-4 max-sm:border-b max-sm:border-line"
             >
-              {TABS.map((item) => (
+              {TABS.filter((t) => user.admin || t.id === "context").map((item) => (
                 <button
                   key={item.id}
                   type="button"

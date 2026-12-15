@@ -24,10 +24,10 @@ export class PostgresStore implements HarnessStore {
     this.db = db;
   }
 
-  async createSession(input: { title?: string }): Promise<Session> {
+  async createSession(input: { title?: string }, ownerId?: string): Promise<Session> {
     const [row] = await this.db
       .insert(sessions)
-      .values({ title: input.title ?? null })
+      .values({ title: input.title ?? null, ownerId: ownerId ?? null })
       .returning();
     return toSession({ ...row!, updatedAt: row!.createdAt });
   }
@@ -38,8 +38,9 @@ export class PostgresStore implements HarnessStore {
   }
 
   /** Sessions ordered by their latest activity, newest first. */
-  async listSessions(limit: number): Promise<Session[]> {
+  async listSessions(limit: number, ownerId?: string): Promise<Session[]> {
     const rows = await this.sessionQuery()
+      .where(ownerId ? eq(sessions.ownerId, ownerId) : undefined)
       .orderBy(desc(sql`updated_at`), desc(sessions.id))
       .limit(limit);
     return rows.map(toSession);
@@ -235,7 +236,9 @@ function projectEvent(row: typeof runEvents.$inferSelect): RunEvent {
   return { ...row, createdAt: row.createdAt.toISOString() } as RunEvent;
 }
 
-function toSession(row: typeof sessions.$inferSelect & { updatedAt: Date }): Session {
+function toSession(
+  row: Omit<typeof sessions.$inferSelect, "ownerId"> & { updatedAt: Date },
+): Session {
   return {
     id: row.id,
     title: row.title,

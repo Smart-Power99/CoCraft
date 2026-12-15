@@ -46,6 +46,7 @@ const item =
   "flex min-h-9 cursor-pointer items-center gap-2.5 rounded-xl px-3 py-1.5 text-sm outline-none data-[highlighted]:bg-hover data-[disabled]:cursor-default data-[disabled]:opacity-50";
 const group = "px-3 pb-1 pt-2 text-[13px] font-medium text-muted";
 export function PluginPicker({
+  guest = false,
   skills,
   current,
   plan,
@@ -56,12 +57,13 @@ export function PluginPicker({
   full,
   busy,
 }: {
+  guest?: boolean;
   skills: SkillSummary[] | null;
   plan: boolean;
   onMode: (mode: "plan-mode" | "goal") => void;
   current?: string | undefined;
   select: (id?: string) => void;
-  manage: () => void;
+  manage: (() => void) | undefined;
   attach: () => void;
   full: boolean;
   busy: boolean;
@@ -87,12 +89,15 @@ export function PluginPicker({
         <Menu.Trigger
           ref={trigger}
           data-plugin-trigger=""
-          aria-label="添加文件或使用插件"
-          title="添加文件或使用插件 (/)"
+          aria-label={guest ? "技能与附件" : "添加文件或使用插件"}
+          title={guest ? "选择技能或添加附件" : "添加文件或使用插件 (/)"}
           style={{
-            display: "grid",
-            placeItems: "center",
-            width: 32,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 4,
+            fontSize: 13,
+            width: guest ? 62 : 32,
             height: 32,
             flexShrink: 0,
             borderRadius: 16,
@@ -101,7 +106,8 @@ export function PluginPicker({
             color: "inherit",
           }}
         >
-          <Plus size={19} />
+          <Plus size={guest ? 16 : 19} />
+          {guest && "技能"}
         </Menu.Trigger>
         <Menu.Portal>
           <Menu.Positioner
@@ -135,10 +141,12 @@ export function PluginPicker({
                     <Paperclip size={17} />
                     {full ? "附件数量已达上限" : "添加文件或图片"}
                   </Menu.Item>
-                  <Menu.Item className={item} onClick={manage}>
-                    <Settings2 size={17} />
-                    管理插件<span className="truncate text-muted">应用、MCP 和技能</span>
-                  </Menu.Item>
+                  {manage && (
+                    <Menu.Item className={item} onClick={manage}>
+                      <Settings2 size={17} />
+                      管理插件<span className="truncate text-muted">应用、MCP 和技能</span>
+                    </Menu.Item>
+                  )}
                 </Menu.Group>
               )}
               {["内置技能 · 自动匹配", "已安装技能", "MCP"].map((label, i) => {

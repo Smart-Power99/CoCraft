@@ -28,9 +28,11 @@ jobs:
       - run: curl -fsS http://127.0.0.1:3000/workbench/ | grep -F "CoCraft 造物间"
       - name: Verify Run completion and replay with PostgreSQL
         run: |
+          echo "fixture-only" | docker compose exec -T server node apps/server/src/provision.ts ci
           python3 - <<'PYTHON'
           import json
-          from urllib.request import Request, urlopen
+          from urllib.request import Request, build_opener, HTTPCookieProcessor
+          urlopen = build_opener(HTTPCookieProcessor()).open
 
           base = "http://127.0.0.1:3000"
 
@@ -49,6 +51,7 @@ jobs:
                   if line.startswith("data: ")
               ]
 
+          request("/auth/login", {"username":"ci","password":"fixture-only"})
           session_id = json.loads(request("/sessions", {}))["id"]
           run_id = json.loads(request(f"/sessions/{session_id}/runs", {"input": "hello"}))["id"]
           route = f"/runs/{run_id}"

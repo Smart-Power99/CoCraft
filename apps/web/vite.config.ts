@@ -3,6 +3,8 @@ import { defineConfig } from "vite";
 
 const target = process.env.COCRAFT_API_ORIGIN ?? "http://127.0.0.1:3000";
 const api = [
+  "/guest",
+  "/auth",
   "/sessions",
   "/runs",
   "/models",

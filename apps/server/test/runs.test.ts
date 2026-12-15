@@ -534,6 +534,7 @@ describe("api surface", () => {
   it("lists the tools discovered from MCP servers", async () => {
     const t = await setup({ mcp: true });
     const app = await buildApp({
+      auth: "test-only",
       store: t.store,
       runs: t.runs,
       gateway: () => {

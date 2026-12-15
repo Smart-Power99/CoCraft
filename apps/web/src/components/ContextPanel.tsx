@@ -18,9 +18,9 @@ const initial: Preferences = {
   autoCompact: true,
   thresholdPercent: 80,
 };
-export function readPreferences(): Preferences {
+export function readPreferences(id: string): Preferences {
   try {
-    const p = JSON.parse(localStorage.getItem(key) ?? "null");
+    const p = JSON.parse(localStorage.getItem(key + "." + id) ?? "null");
     if (
       p &&
       typeof p.enabled === "boolean" &&
@@ -36,9 +36,9 @@ export function readPreferences(): Preferences {
   }
   return initial;
 }
-export function savePreferences(p: Preferences) {
+export function savePreferences(id: string, p: Preferences) {
   try {
-    localStorage.setItem(key, JSON.stringify(p));
+    localStorage.setItem(key + "." + id, JSON.stringify(p));
     return true;
   } catch {
     toast("error", "浏览器禁止保存设置，请检查本地存储权限。");

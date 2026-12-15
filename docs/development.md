@@ -25,6 +25,22 @@ DATABASE_URL=postgres://... pnpm --filter @cocraft/server start
 
 环境变量：`DATABASE_URL`（必填）、`HOST`（默认 `127.0.0.1`）、`PORT`（默认 `3000`）、`COCRAFT_CONFIG`（默认 `cocraft.config.json`）、`LOG_LEVEL`（默认 `info`）。
 
+## 账号与登录
+
+首次迁移完成后，从受信终端创建账号。没有公开注册接口。下例用于 Bash 或 Zsh，密码只从标准输入读取。用户名使用 2–40 位小写字母、数字、下划线或短横线，密码为 8–256 个字符。去掉 `--admin` 即创建普通用户。重复用户名会失败，不覆盖已有凭据。
+
+```bash
+read -rs password
+printf '%s\n' "$password" | docker compose exec -T server node apps/server/src/provision.ts admin --admin
+unset password
+```
+
+直接运行时，导出与服务相同的 `DATABASE_URL`，将上面管道右侧改为 `node apps/server/src/provision.ts admin --admin`。测试站使用已有 Compose 项目名。
+
+浏览器从 `/workbench/` 登录。API 客户端先以 JSON 向 `POST /auth/login` 提交 `username` 和 `password`，随后携带响应中的 HttpOnly Cookie，包括 SSE、下载和预览。登录有效期为 7 天，`POST /auth/logout` 撤销当前登录。使用 HTTPS 反向代理时设置 `COCRAFT_SECURE_COOKIE=1` 并保留原 Host。内网 HTTP 无传输加密，禁止复用其他系统密码。
+
+`GET /auth/me` 返回账号资料。通过 `PATCH /auth/presence` 设置 `presence` 为 `online`、`focus` 或 `dnd`。状态为个人选择，不代表实时连接或通知策略。管理员管理共享配置，所有账号只可访问自己的会话及关联资源。迁移前无归属的会话保留在数据库中。浏览器记忆按账号 ID 区分，旧访客记忆不自动导入。本机存储不适合保存秘密。
+
 ## 配置文件
 
 - `models`：启用的模型，写作 `provider/modelId`，只有列出的模型能被 Run 使用；`defaultModel` 必须在其中。
@@ -81,7 +97,7 @@ DATABASE_URL=postgres://... pnpm --filter @cocraft/server start
 
 HTML 可以读取正文或源码，不执行脚本。PDF 按页读取，PPTX 按演示文稿中的顺序读取每张幻灯片的文字。启用模型的「支持图片输入」后，可以查看图片或 PDF 的扫描页。旧版 `.ppt` 请另存为 `.pptx`。Word/Excel 可修改或新建，结果在回复中另存为独立文件，原件保留，删除会话会同时删除附件。 对话附件点击后在应用内预览，原件下载由预览窗口中的独立操作触发。图片缩略图与原图使用独立的图片响应，HTML 和文本以纯文本查看。Excel 图表等高级对象未做保真验收。
 
-浏览器中的模型设置使用 `COCRAFT_MODEL_SECRET` 加密保存 API Key。该值为 32 字节的 base64url 字符串，可用 `node -p 'require("node:crypto").randomBytes(32).toString("base64url")'` 生成。测试站的模型设置无需管理员令牌。
+浏览器中的模型设置使用 `COCRAFT_MODEL_SECRET` 加密保存 API Key。该值为 32 字节的 base64url 字符串，可用 `node -p 'require("node:crypto").randomBytes(32).toString("base64url")'` 生成。测试站的模型设置需要管理员账号登录。
 
 设置页按连接填写协议、Base URL 和 API Key，支持获取目录、手填模型 ID、流式探测、设置默认值和保存。浏览器配置的模型在保存后即时加入调试下拉列表。已保存的密钥用服务端密钥加密写入 PostgreSQL，设置 API 只返回密钥是否存在。保留原密钥的编辑必须使用同一协议和 Base URL。保留应用的加密密钥以便升级或还原 PostgreSQL 数据。
 

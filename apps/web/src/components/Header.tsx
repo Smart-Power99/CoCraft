@@ -1,3 +1,4 @@
+import { useAccount, states, type Presence } from "../Account.tsx";
 import { Menu } from "@base-ui/react/menu";
 import {
   Brain,
@@ -10,7 +11,7 @@ import {
   Sparkles,
   SquarePen,
   Sun,
-  UserRound,
+  LogOut,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { cx, IconButton, Tip } from "../ui.tsx";
@@ -59,6 +60,7 @@ export function Header({
   theme: ThemeChoice;
   onTheme: (theme: ThemeChoice) => void;
 }) {
+  const { user, change, logout, busy } = useAccount();
   const themes: { value: ThemeChoice; label: string; icon: ReactNode }[] = [
     { value: "light", label: "浅色", icon: <Sun className="size-4" aria-hidden="true" /> },
     { value: "dark", label: "深色", icon: <Moon className="size-4" aria-hidden="true" /> },
@@ -97,31 +99,75 @@ export function Header({
         <Tip label="账户与设置" side="bottom">
           <Menu.Trigger
             aria-label="账户与设置"
-            className="ml-1 flex size-10 cursor-pointer items-center justify-center rounded-full border border-line bg-sidebar text-ink transition-[background-color,transform] duration-150 hover:bg-chip active:scale-95 data-[popup-open]:bg-chip"
+            className="relative ml-1 flex size-10 cursor-pointer items-center justify-center rounded-full border border-line bg-sidebar text-ink transition-[background-color,transform] duration-150 hover:bg-chip active:scale-95 data-[popup-open]:bg-chip"
           >
-            <UserRound className="size-5" aria-hidden="true" />
+            <span className="font-serif text-lg font-semibold">
+              {user.username[0]?.toUpperCase()}
+            </span>
+            <span
+              aria-label={states[user.presence].name}
+              className={cx(
+                "absolute right-0 bottom-0 size-3 rounded-full ring-2 ring-panel",
+                states[user.presence].color,
+              )}
+            />
           </Menu.Trigger>
         </Tip>
         <Menu.Portal>
           <Menu.Positioner side="bottom" align="end" sideOffset={8} className="z-50">
             <Menu.Popup className="genie-popup w-60 rounded-2xl bg-panel p-1.5 shadow-lift ring-1 ring-line">
               <div className="px-3 pt-2 pb-2.5">
-                <p className="text-sm font-medium text-fg">本机访客</p>
-                <p className="text-xs text-faint">内网测试环境 · 未启用登录</p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="truncate text-sm font-semibold text-fg" title={user.username}>
+                    {user.username}
+                  </p>
+                  {user.admin && <span className="shrink-0 text-xs text-muted">管理员</span>}
+                </div>
+                <Menu.RadioGroup
+                  aria-label="个人状态"
+                  value={user.presence}
+                  onValueChange={(value) => change(value as Presence)}
+                  className="mt-3 flex rounded-full bg-chip p-1"
+                >
+                  {(Object.keys(states) as Presence[]).map((key) => (
+                    <Menu.RadioItem
+                      key={key}
+                      value={key}
+                      disabled={busy}
+                      closeOnClick={false}
+                      className="flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full text-xs text-muted transition-colors outline-none data-[checked]:bg-panel data-[checked]:font-medium data-[checked]:text-fg data-[checked]:shadow-sm data-[highlighted]:ring-1 data-[highlighted]:ring-accent"
+                    >
+                      <span
+                        className={cx(
+                          "size-2 rounded-full transition-transform motion-reduce:transition-none",
+                          states[key].color,
+                          user.presence === key && "scale-125",
+                        )}
+                      />
+                      {states[key].name}
+                    </Menu.RadioItem>
+                  ))}
+                </Menu.RadioGroup>
               </div>
               <Menu.Separator className="mx-2 my-1 h-px bg-line" />
               <Menu.Group>
                 <Menu.GroupLabel className="px-3 pt-1.5 pb-1 text-xs text-faint">
                   设置
                 </Menu.GroupLabel>
-                <Menu.Item className={menuItem} onClick={() => onSettings("models")}>
-                  <MenuLine icon={<Sparkles className="size-4" aria-hidden="true" />}>
-                    模型
-                  </MenuLine>
-                </Menu.Item>
-                <Menu.Item className={menuItem} onClick={() => onSettings("plugins")}>
-                  <MenuLine icon={<Blocks className="size-4" aria-hidden="true" />}>插件</MenuLine>
-                </Menu.Item>
+                {user.admin && (
+                  <>
+                    <Menu.Item className={menuItem} onClick={() => onSettings("models")}>
+                      <MenuLine icon={<Sparkles className="size-4" aria-hidden="true" />}>
+                        模型
+                      </MenuLine>
+                    </Menu.Item>
+                    <Menu.Item className={menuItem} onClick={() => onSettings("plugins")}>
+                      <MenuLine icon={<Blocks className="size-4" aria-hidden="true" />}>
+                        插件
+                      </MenuLine>
+                    </Menu.Item>
+                  </>
+                )}
                 <Menu.Item className={menuItem} onClick={() => onSettings("context")}>
                   <MenuLine icon={<Brain size={16} />}>记忆与上下文</MenuLine>
                 </Menu.Item>
@@ -150,6 +196,10 @@ export function Header({
                   ))}
                 </Menu.RadioGroup>
               </Menu.Group>
+              <Menu.Separator className="mx-2 my-1 h-px bg-line" />
+              <Menu.Item className={menuItem} disabled={busy} onClick={logout}>
+                <MenuLine icon={<LogOut size={16} />}>退出登录</MenuLine>
+              </Menu.Item>
             </Menu.Popup>
           </Menu.Positioner>
         </Menu.Portal>

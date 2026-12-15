@@ -8,6 +8,7 @@ import type {
 } from "@cocraft/protocol";
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   bigint,
   check,
   customType,
@@ -24,7 +25,27 @@ import {
 
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
 
+export const accounts = pgTable("accounts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  username: text("username").unique().notNull(),
+  passwordHash: text("password_hash").notNull(),
+  admin: boolean("admin").notNull().default(false),
+  presence: text("presence", { enum: ["online", "focus", "dnd"] })
+    .notNull()
+    .default("online"),
+  createdAt: createdAt(),
+});
+
+export const logins = pgTable("logins", {
+  digest: text("digest").primaryKey(),
+  accountId: uuid("account_id")
+    .notNull()
+    .references(() => accounts.id, { onDelete: "cascade" }),
+  expires: timestamp("expires", { withTimezone: true }).notNull(),
+});
+
 export const sessions = pgTable("sessions", {
+  ownerId: uuid("owner_id").references(() => accounts.id),
   id: uuid("id").primaryKey().defaultRandom(),
   title: text("title"),
   createdAt: createdAt(),

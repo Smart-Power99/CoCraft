@@ -62,6 +62,7 @@ if (interrupted.length > 0)
 
 const web = new URL("../../web/dist/", import.meta.url);
 const app = await buildApp({
+  auth: db,
   store,
   runs,
   gateway: () => modelSettings.gateway,

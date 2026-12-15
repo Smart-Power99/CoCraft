@@ -271,6 +271,11 @@ button.shelf-note:hover .shelf-note-body {
   --composer-border: var(--line);
 }
 
+/* Guest controls have no reasoning level or goal chip. */
+.guest-composer {
+  --model-pill-gutter: 176px;
+}
+
 /* Retain a visible focus cue when focus is inside the editor's shadow root. */
 .lb-composer:focus-within [data-motion-surface] {
   --composer-shadow: var(--shadow-lift);
@@ -486,6 +491,32 @@ button.shelf-note:hover .shelf-note-body {
 
 .rise-in {
   animation: rise-in 320ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  @supports (background-clip: text) {
+    .live-status {
+      background-image: linear-gradient(
+        90deg,
+        var(--muted) 32%,
+        color-mix(in srgb, var(--muted) 22%, var(--bg)) 50%,
+        var(--muted) 68%
+      );
+      background-size: 220% 100%;
+      background-clip: text;
+      color: transparent;
+      animation: status-sweep 1.8s linear infinite;
+    }
+  }
+}
+
+@keyframes status-sweep {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

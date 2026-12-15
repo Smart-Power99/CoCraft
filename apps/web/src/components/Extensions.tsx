@@ -85,7 +85,7 @@ export function SkillInstaller({ reload }: Reload) {
           placeholder={"---\nname: my-skill\ndescription: 技能用途\n---\n具体执行步骤"}
         />
         <p className={muted}>
-          请核对来源、许可与正文。仅安装指令，不运行脚本或下载附属资源。启用后可读取本对话附件并生成文件。安装结果对本工作台所有人可见。
+          请核对来源、许可与正文。仅安装指令，不运行脚本或下载附属资源。启用后可读取本对话附件并生成文件。安装后所有用户可见。
         </p>
         {error && (
           <p role="alert" className={danger}>
@@ -164,8 +164,8 @@ export function McpPanel({ reload }: Reload) {
           onValue={setToken}
         />
         <p className={muted}>
-          仅连接可信服务。令牌保存在服务端，工作台所有使用者均可调用。公网需
-          HTTPS，内网需预先许可。stdio 由服务器配置。
+          仅连接可信服务。令牌保存在服务端，所有用户均可调用。公网需 HTTPS，内网需预先许可。stdio
+          由服务器配置。
         </p>
         <div className="flex flex-wrap justify-end gap-2">
           <button

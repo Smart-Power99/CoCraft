@@ -3594,7 +3594,7 @@ function mountDeepAgentComposer(target, options = {}) {
         }
       }, [overlayCloseSignal]);
       const submitWithAttachments = () => {
-        if (composingRef.current) return;
+        if (composingRef.current || __deepAgentBridge.options.beforeSubmit?.() === false) return;
         const readyAttachments = attachments.filter((item) => item.status === "ready");
         const surface = composerRef.current?.querySelector("[data-message-composer-surface]");
         if (textareaRef.current && mirrorRef.current && surface) {

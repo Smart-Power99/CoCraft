@@ -67,6 +67,8 @@ const errorText: Record<string, string> = {
 
 export async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
+  if (response.status === 401 && !["/auth/me", "/auth/login"].includes(url))
+    window.dispatchEvent(new Event("cocraft-expired"));
   if (response.status === 204) return undefined as T;
   if (response.ok) return (await response.json()) as T;
   const failure = (await response.json().catch(() => null)) as {

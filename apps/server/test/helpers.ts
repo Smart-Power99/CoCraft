@@ -33,6 +33,7 @@ afterEach(async () => {
 
 export async function setup(
   options: {
+    auth?: boolean;
     tokensPerSecond?: number;
     mcp?: boolean | Record<string, unknown>;
     office?: boolean;
@@ -88,6 +89,7 @@ export async function setup(
     onError: (error) => errors.push(error),
   });
   const app = await buildApp({
+    auth: options.auth ? db : "test-only",
     store,
     runs,
     gateway: () => gateway,

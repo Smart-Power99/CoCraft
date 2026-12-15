@@ -1,3 +1,5 @@
+import { registerAuth } from "./auth.ts";
+import type { Database } from "./db/store.ts";
 import { registerExtensions, type Extensions } from "./extensions.ts";
 import staticFiles from "@fastify/static";
 import swagger from "@fastify/swagger";
@@ -39,6 +41,7 @@ import { registerSessionFileRoutes } from "./session-file-routes.ts";
 import type { SessionFiles } from "./session-files.ts";
 
 export interface AppDeps {
+  auth: Database | "test-only";
   extensions?: Extensions;
   store: PostgresStore;
   runs: RunManager;
@@ -107,6 +110,7 @@ export async function buildApp(deps: AppDeps) {
       .send({ error: { code: "internal_error", message: "Internal server error" } });
   });
 
+  if (deps.auth !== "test-only") registerAuth(app, deps.auth);
   if (deps.extensions) registerExtensions(app, deps.extensions);
   if (deps.modelSettings) await registerModelSettings(app, deps.modelSettings);
   if (deps.sessionFiles) await registerSessionFileRoutes(app, deps.sessionFiles);
@@ -121,6 +125,40 @@ export async function buildApp(deps: AppDeps) {
       reply.sendFile("index.html"),
     );
   }
+
+  // Visitors see display names and bundled skills only. Never expose connection
+  // keys, uploaded skill manifests, MCP servers or account data here.
+  app.get(
+    "/guest/catalog",
+    {
+      schema: {
+        response: {
+          200: Type.Object({
+            models: Type.Array(Type.String()),
+            images: Type.Array(Type.String()),
+            skills: Type.Array(SkillSummary),
+          }),
+        },
+      },
+    },
+    async (_request, reply) => {
+      reply.header("Cache-Control", "no-store");
+      const models = deps.modelSettings?.listWorkbenchProfiles() ?? [];
+      const images =
+        deps.extensions?.enabled("app-images") === false
+          ? []
+          : (deps.modelSettings?.listImageProfiles() ?? []);
+      return {
+        models: [...new Set(models.map((m) => m.name))].slice(0, 4),
+        images: [...new Set(images.map((m) => m.name))].slice(0, 3),
+        skills: skillCatalog.filter(
+          (skill) =>
+            (skill.id !== "imagegen" || images.length > 0) &&
+            deps.extensions?.available(skill.id) !== false,
+        ),
+      };
+    },
+  );
 
   app.get(
     "/skills",
@@ -266,7 +304,7 @@ export async function buildApp(deps: AppDeps) {
     "/sessions",
     { schema: { body: CreateSessionBody, response: { 201: Session, ...errors } } },
     async (request, reply) => {
-      const session = await deps.store.createSession(request.body);
+      const session = await deps.store.createSession(request.body, request.account?.id);
       return reply.status(201).send(session);
     },
   );
@@ -281,7 +319,9 @@ export async function buildApp(deps: AppDeps) {
         response: { 200: Type.Object({ sessions: Type.Array(Session) }), ...errors },
       },
     },
-    async (request) => ({ sessions: await deps.store.listSessions(request.query.limit ?? 100) }),
+    async (request) => ({
+      sessions: await deps.store.listSessions(request.query.limit ?? 100, request.account?.id),
+    }),
   );
 
   app.patch(

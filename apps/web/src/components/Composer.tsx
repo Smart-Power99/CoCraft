@@ -97,7 +97,7 @@ export const Composer = memo(function Composer({
   goal: string;
   endGoal: () => void;
   onMode: (mode: "goal" | "plan-mode") => void;
-  onManage: () => void;
+  onManage: (() => void) | undefined;
   onSkill: (value: SkillId | undefined) => void;
   disabled?: boolean;
 }) {

@@ -1,10 +1,11 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { AccountGate } from "./Account.tsx";
 import { App } from "./App.tsx";
 import "./app.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <AccountGate>{(draft) => <App initialDraft={draft} />}</AccountGate>
   </StrictMode>,
 );

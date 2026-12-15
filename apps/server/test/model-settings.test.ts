@@ -37,6 +37,7 @@ it("manages encrypted credentials and runs a configured model with remote MCP", 
       });
       runs = manager;
       app = await buildApp({
+        auth: "test-only",
         store,
         runs: manager,
         gateway: () => settings.gateway,
