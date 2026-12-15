@@ -32,7 +32,7 @@ export function SettingsFilter<T extends string>({
           </button>
         ))}
       </div>
-      <label className="flex h-9 w-full items-center gap-2 rounded-xl border border-line px-3 text-muted focus-within:border-muted">
+      <label className="flex h-9 w-full items-center gap-2 rounded-lg border border-line px-3 text-muted focus-within:border-muted">
         <Search className="size-4 shrink-0" />
         <input
           type="search"

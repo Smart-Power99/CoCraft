@@ -1,3 +1,5 @@
+import { PreviewPane } from "./components/PreviewPane.tsx";
+import { OpenPreview, type Preview } from "./components/preview.ts";
 import { isSessionImage, sessionFilesPerMessage } from "@cocraft/protocol";
 import type {
   SessionFile,
@@ -25,6 +27,7 @@ import {
   availableThinkingLevels,
   describeError,
   followRun,
+  sessionFileUrl,
   type ModelCatalog,
 } from "./api.ts";
 import { SessionDocuments } from "./components/SessionDocuments.tsx";
@@ -236,7 +239,14 @@ export function App() {
 
   const [text, setText] = useState("");
   const [files, setFiles] = useState<DraftFile[]>([]);
-  const [preparingFiles, setPreparingFiles] = useState(false);
+  const [preparing, setPreparing] = useState("");
+  const [preview, setPreview] = useState<Preview>();
+  const [completedTool, setCompletedTool] = useState<{ runId: string }>();
+  const [reconnecting, setReconnecting] = useState(false);
+  useEffect(() => {
+    setPreview(undefined);
+    setCompletedTool(undefined);
+  }, [sessionId]);
   const [attachmentUpload, setAttachmentUpload] = useState<AttachmentUpload>();
   const [artifacts, setArtifacts] = useState<{ sessionId: string; files: SessionFile[] }>();
   const admitting = useRef(false);
@@ -319,13 +329,18 @@ export function App() {
         return next;
       }),
     );
+    const done = events.findLast((event) => event.type === "tool.completed" && !event.data.isError);
+    if (done) setCompletedTool({ runId: done.runId });
     if (finished) loadSessions();
   }, [loadSessions]);
 
   const follow = useCallback(
     (runId: string, after: number) => {
       following.current?.close();
+      setReconnecting(false);
+      setCompletedTool(undefined);
       const close = followRun(runId, after, {
+        onConnection: setReconnecting,
         onEvent: (event) => {
           queue.current.push(event);
           frame.current ||= requestAnimationFrame(flush);
@@ -422,6 +437,7 @@ export function App() {
     };
   }, [sessionId, follow, toBottom]);
 
+  const lastOffered = useRef<string | undefined>(undefined);
   const activeRunId = live?.runId;
   useEffect(() => {
     if (!sessionId) return;
@@ -429,7 +445,20 @@ export function App() {
     api
       .sessionFiles(sessionId)
       .then(({ files }) => {
-        if (!cancelled) setArtifacts({ sessionId, files });
+        if (cancelled) return;
+        setArtifacts({ sessionId, files });
+        const output = files.findLast((file) => file.runId === completedTool?.runId);
+        if (
+          output &&
+          output.id !== lastOffered.current &&
+          matchMedia("(min-width:1024px)").matches
+        ) {
+          lastOffered.current = output.id;
+          setPreview(
+            (current) =>
+              current ?? { name: output.name, url: sessionFileUrl(sessionId, output.id) },
+          );
+        }
       })
       .catch((error: unknown) => {
         if (!cancelled) toast("error", "附件列表读取失败：" + describeError(error));
@@ -437,7 +466,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [sessionId, activeRunId]);
+  }, [sessionId, activeRunId, completedTool]);
 
   /* ----- Sending ----- */
 
@@ -453,7 +482,7 @@ export function App() {
         return;
       }
       admitting.current = true;
-      setPreparingFiles(uploads.length > 0);
+      setPreparing(uploads.length ? "正在上传附件" : "正在准备对话");
       setAttachmentUpload(undefined);
       const optimistic: UserTurn = {
         kind: "user",
@@ -497,6 +526,7 @@ export function App() {
         if (sessionFromPath() !== id) return;
         if (uploads.length) await showUserTurn(id);
         if (sessionFromPath() !== id) return;
+        setPreparing("正在启动模型");
         const run = await api.startRun(id, {
           input,
           model: modelKey,
@@ -522,7 +552,7 @@ export function App() {
         }
       } finally {
         admitting.current = false;
-        setPreparingFiles(false);
+        setPreparing("");
       }
     },
     [
@@ -655,7 +685,7 @@ export function App() {
       onRemoveFile={removeFile}
       onSubmit={submit}
       busy={Boolean(live)}
-      disabled={preparingFiles}
+      disabled={!!preparing}
       stopping={Boolean(live?.stopping)}
       onStop={stop}
       profiles={profiles}
@@ -731,163 +761,188 @@ export function App() {
           onTheme={setTheme}
         />
 
-        <main className={cx("relative flex min-h-0 flex-1 flex-col", empty && "overflow-y-auto")}>
-          {empty ? (
-            <section className="mt-auto shrink-0 px-4 pt-10 pb-6 text-center sm:pt-12 sm:pb-9">
-              <Collage words={["BUILD", "IT", "TOGETHER"]} />
-              <p className="mt-5 text-[15px] leading-6 tracking-[0.06em] text-muted sm:mt-7 sm:text-base">
-                让创造始于对话，让想法成为现实。
-              </p>
-            </section>
-          ) : (
-            <div
-              ref={scroller}
-              className="min-h-0 flex-1 overflow-y-auto"
-              style={{ scrollbarGutter: "stable" }}
+        <div className="relative flex min-h-0 flex-1">
+          <OpenPreview.Provider value={setPreview}>
+            <main
+              className={cx(
+                "relative flex min-w-0 min-h-0 flex-1 flex-col",
+                empty && "overflow-y-auto",
+              )}
             >
-              <div
-                ref={content}
-                className="workbench-column workbench-thread flex flex-col gap-6 pt-5 pb-8"
-              >
-                {load === "loading" && (
-                  <div className="space-y-4 pt-6" aria-label="正在读取对话">
-                    <div className="ml-auto h-11 w-2/5 animate-pulse rounded-2xl bg-bubble" />
-                    <div className="h-4 w-4/5 animate-pulse rounded bg-hover" />
-                    <div className="h-4 w-3/5 animate-pulse rounded bg-hover" />
+              {empty ? (
+                <section className="mt-auto shrink-0 px-4 pt-10 pb-6 text-center sm:pt-12 sm:pb-9">
+                  <Collage words={["BUILD", "IT", "TOGETHER"]} />
+                  <p className="mt-5 text-[15px] leading-6 tracking-[0.06em] text-muted sm:mt-7 sm:text-base">
+                    让创造始于对话，让想法成为现实。
+                  </p>
+                </section>
+              ) : (
+                <div
+                  ref={scroller}
+                  className="min-h-0 flex-1 overflow-y-auto"
+                  style={{ scrollbarGutter: "stable" }}
+                >
+                  <div
+                    ref={content}
+                    className="workbench-column workbench-thread flex flex-col gap-6 pt-5 pb-8"
+                  >
+                    {load === "loading" && (
+                      <div className="space-y-4 pt-6" aria-label="正在读取对话">
+                        <div className="ml-auto h-11 w-2/5 animate-pulse rounded-2xl bg-bubble" />
+                        <div className="h-4 w-4/5 animate-pulse rounded bg-hover" />
+                        <div className="h-4 w-3/5 animate-pulse rounded bg-hover" />
+                      </div>
+                    )}
+                    {(load === "missing" || load === "error") && (
+                      <div className="mt-16 flex flex-col items-center gap-4 text-center">
+                        <p className="font-serif text-2xl font-bold">
+                          {load === "missing" ? "找不到这条对话" : "对话读取失败"}
+                        </p>
+                        <p className="max-w-sm text-sm leading-6 text-muted">
+                          {load === "missing" ? "它可能已经被删除，或者链接不完整。" : loadError}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={newChat}
+                          className="h-10 cursor-pointer rounded-full bg-ink px-5 text-sm font-medium text-on-ink transition-[opacity,transform] hover:opacity-90 active:scale-[0.97]"
+                        >
+                          开始新对话
+                        </button>
+                      </div>
+                    )}
+                    {turns.map((turn, index) =>
+                      turn.kind === "user" ? (
+                        <UserBubble
+                          key={turn.id}
+                          turn={turn}
+                          sessionId={sessionId ?? undefined}
+                          skillName={skills?.find((skill) => skill.id === turn.skillId)?.name}
+                          onEdit={(value) => edit(value, turn.skillId)}
+                        />
+                      ) : (
+                        <AssistantMessage
+                          key={turn.id}
+                          turn={turn}
+                          reconnecting={reconnecting}
+                          files={sessionFiles?.filter((file) => file.runId === turn.runId)}
+                          fileNames={fileNames}
+                          sessionId={sessionId ?? undefined}
+                          onRegenerate={
+                            index === turns.length - 1 && !live && inputOf(turn.runId)
+                              ? () => resend(turn.runId)
+                              : undefined
+                          }
+                          onRetry={
+                            turn.state === "lost"
+                              ? () => {
+                                  setTurns((current) =>
+                                    current.map((item) =>
+                                      item === turn ? { ...turn, state: "streaming" } : item,
+                                    ),
+                                  );
+                                  follow(turn.runId, turn.lastSeq);
+                                }
+                              : index === turns.length - 1 && inputOf(turn.runId)
+                                ? () => resend(turn.runId)
+                                : undefined
+                          }
+                        />
+                      ),
+                    )}
+                    {preparing && !live && (
+                      <p role="status" className="animate-pulse text-sm text-muted">
+                        {preparing}
+                      </p>
+                    )}
                   </div>
-                )}
-                {(load === "missing" || load === "error") && (
-                  <div className="mt-16 flex flex-col items-center gap-4 text-center">
-                    <p className="font-serif text-2xl font-bold">
-                      {load === "missing" ? "找不到这条对话" : "对话读取失败"}
-                    </p>
-                    <p className="max-w-sm text-sm leading-6 text-muted">
-                      {load === "missing" ? "它可能已经被删除，或者链接不完整。" : loadError}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={newChat}
-                      className="h-10 cursor-pointer rounded-full bg-ink px-5 text-sm font-medium text-on-ink transition-[opacity,transform] hover:opacity-90 active:scale-[0.97]"
-                    >
-                      开始新对话
-                    </button>
-                  </div>
-                )}
-                {turns.map((turn, index) =>
-                  turn.kind === "user" ? (
-                    <UserBubble
-                      key={turn.id}
-                      turn={turn}
-                      sessionId={sessionId ?? undefined}
-                      skillName={skills?.find((skill) => skill.id === turn.skillId)?.name}
-                      onEdit={(value) => edit(value, turn.skillId)}
-                    />
-                  ) : (
-                    <AssistantMessage
-                      key={turn.id}
-                      turn={turn}
-                      files={sessionFiles?.filter((file) => file.runId === turn.runId)}
-                      fileNames={fileNames}
-                      sessionId={sessionId ?? undefined}
-                      onRegenerate={
-                        index === turns.length - 1 && !live && inputOf(turn.runId)
-                          ? () => resend(turn.runId)
-                          : undefined
-                      }
-                      onRetry={
-                        turn.state === "lost"
-                          ? () => {
-                              setTurns((current) =>
-                                current.map((item) =>
-                                  item === turn ? { ...turn, state: "streaming" } : item,
-                                ),
-                              );
-                              follow(turn.runId, turn.lastSeq);
-                            }
-                          : index === turns.length - 1 && inputOf(turn.runId)
-                            ? () => resend(turn.runId)
-                            : undefined
-                      }
-                    />
-                  ),
-                )}
-              </div>
-            </div>
-          )}
+                </div>
+              )}
 
-          <div
-            className={cx("relative shrink-0", empty ? "mb-auto pb-8 sm:pb-12" : "pb-4 sm:pb-6")}
-          >
-            {!empty && (
               <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 -top-10 h-10 bg-gradient-to-b from-transparent to-bg"
-              />
-            )}
-            {!empty && (
-              <button
-                type="button"
-                aria-label="回到底部"
-                onClick={() => toBottom()}
                 className={cx(
-                  "absolute -top-14 left-1/2 z-10 flex size-10 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full bg-panel text-fg shadow-lift ring-1 ring-line transition-[opacity,transform] duration-200 hover:-translate-y-0.5 active:scale-95",
-                  away ? "opacity-100" : "pointer-events-none translate-y-2 opacity-0",
+                  "relative shrink-0",
+                  empty ? "mb-auto pb-8 sm:pb-12" : "pb-4 sm:pb-6",
                 )}
               >
-                <ArrowDown className="size-[18px]" aria-hidden="true" />
-              </button>
-            )}
-            <div className={cx("workbench-column", empty && "workbench-home")}>
-              <div className="composer-dock">
-                {skillsError && (
-                  <button className="text-sm text-danger" onClick={loadSkills}>
-                    技能加载失败，点击重试
+                {!empty && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-0 -top-10 h-10 bg-gradient-to-b from-transparent to-bg"
+                  />
+                )}
+                {!empty && (
+                  <button
+                    type="button"
+                    aria-label="回到底部"
+                    onClick={() => toBottom()}
+                    className={cx(
+                      "absolute -top-14 left-1/2 z-10 flex size-10 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full bg-panel text-fg shadow-lift ring-1 ring-line transition-[opacity,transform] duration-200 hover:-translate-y-0.5 active:scale-95",
+                      away ? "opacity-100" : "pointer-events-none translate-y-2 opacity-0",
+                    )}
+                  >
+                    <ArrowDown className="size-[18px]" aria-hidden="true" />
                   </button>
                 )}
-                {notice}
-                {composerBox}
-              </div>
-              {empty && (
-                <ul className="mt-4 grid w-full grid-cols-2 gap-1 sm:mt-5 md:grid-cols-4">
-                  {STARTERS.filter((starter) =>
-                    skills?.some((item) => item.id === starter.skillId),
-                  ).map((starter) => (
-                    <li key={starter.title}>
-                      <button
-                        type="button"
-                        onClick={() => edit(starter.prompt, starter.skillId)}
-                        className="starter flex h-full w-full cursor-pointer items-center gap-2.5 rounded-xl px-2 py-3 text-left transition-colors hover:bg-hover focus-visible:bg-hover lg:px-4"
-                      >
-                        <span
-                          className="starter-tile flex size-8 shrink-0 items-center justify-center rounded-lg sm:size-9"
-                          style={{ background: starter.paper, color: starter.ink }}
-                        >
-                          {starter.icon}
-                        </span>
-                        <span className="min-w-0">
-                          <span className="block text-sm font-semibold">{starter.title}</span>
-                          <span className="mt-0.5 hidden text-xs leading-5 text-muted sm:block">
-                            {starter.hint}
-                          </span>
-                        </span>
+                <div className={cx("workbench-column", empty && "workbench-home")}>
+                  <div className="composer-dock">
+                    {skillsError && (
+                      <button className="text-sm text-danger" onClick={loadSkills}>
+                        技能加载失败，点击重试
                       </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {empty && (
-                <HomeShelf
-                  sessions={sessions}
-                  onOpen={openSession}
-                  onAll={() => {
-                    setDrawer(true);
-                    loadSessions();
-                  }}
-                />
-              )}
-            </div>
-          </div>
-        </main>
+                    )}
+                    {notice}
+                    {composerBox}
+                  </div>
+                  {empty && (
+                    <ul className="mt-4 grid w-full grid-cols-2 gap-1 sm:mt-5 md:grid-cols-4">
+                      {STARTERS.filter((starter) =>
+                        skills?.some((item) => item.id === starter.skillId),
+                      ).map((starter) => (
+                        <li key={starter.title}>
+                          <button
+                            type="button"
+                            onClick={() => edit(starter.prompt, starter.skillId)}
+                            className="starter flex h-full w-full cursor-pointer items-center gap-2.5 rounded-xl px-2 py-3 text-left transition-colors hover:bg-hover focus-visible:bg-hover lg:px-4"
+                          >
+                            <span
+                              className="starter-tile flex size-8 shrink-0 items-center justify-center rounded-lg sm:size-9"
+                              style={{ background: starter.paper, color: starter.ink }}
+                            >
+                              {starter.icon}
+                            </span>
+                            <span className="min-w-0">
+                              <span className="block text-sm font-semibold">{starter.title}</span>
+                              <span className="mt-0.5 hidden text-xs leading-5 text-muted sm:block">
+                                {starter.hint}
+                              </span>
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {empty && (
+                    <HomeShelf
+                      sessions={sessions}
+                      onOpen={openSession}
+                      onAll={() => {
+                        setDrawer(true);
+                        loadSessions();
+                      }}
+                    />
+                  )}
+                </div>
+              </div>
+            </main>
+          </OpenPreview.Provider>
+          {preview && (
+            <PreviewPane
+              key={preview.url ?? preview.name + preview.text}
+              item={preview}
+              close={() => setPreview(undefined)}
+            />
+          )}
+        </div>
       </div>
 
       <SessionDrawer

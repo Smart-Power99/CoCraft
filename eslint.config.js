@@ -9,6 +9,7 @@ export default tseslint.config(
       "**/.turbo/",
       "apps/server/drizzle/",
       // The bundled LeiBox engine includes generated browser code.
+      "apps/web/src/components/leibox/ai-generating/AiImageGenerationEngine.js",
       "apps/web/src/components/leibox/deep-agent-composer/DeepAgentComposerEngine.js",
     ],
   },

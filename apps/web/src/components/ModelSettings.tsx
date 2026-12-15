@@ -54,9 +54,9 @@ export const PROTOCOLS: Record<ModelApi, { title: string; short: string; example
 };
 
 export const ghostButton =
-  "inline-flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3.5 text-[13px] font-medium text-fg ring-1 ring-line transition-[background-color,transform] duration-150 hover:bg-hover active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50";
+  "inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3.5 text-[13px] font-medium text-fg ring-1 ring-line transition-[background-color,transform] duration-150 hover:bg-hover active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50";
 export const primaryButton =
-  "inline-flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-ink px-4 text-[13px] font-medium text-on-ink transition-[opacity,transform] duration-150 hover:opacity-90 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50";
+  "inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-ink px-4 text-[13px] font-medium text-on-ink transition-[opacity,transform] duration-150 hover:opacity-90 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50";
 
 /* ---------- Categories ---------- */
 
@@ -108,27 +108,14 @@ function isNonChatModel(model: DiscoveredModel) {
   return Boolean(model.outputModalities?.length && !model.outputModalities.includes("text"));
 }
 
-/* Collage paper colors, one per provider, so cards are recognisable at a glance. */
-const MARKS = [
-  { paper: "#e8551c", ink: "#fffaf3" },
-  { paper: "#22304a", ink: "#f6f5f1" },
-  { paper: "#2e6b5e", ink: "#f4f1e8" },
-  { paper: "#f2c14e", ink: "#1c1b19" },
-  { paper: "#7a2e1d", ink: "#fbfaf7" },
-];
-
 function ProviderMark({ id, size = "md" }: { id: string; size?: "sm" | "md" }) {
-  let hash = 0;
-  for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
-  const mark = MARKS[hash % MARKS.length]!;
   return (
     <span
       aria-hidden="true"
       className={cx(
-        "grid shrink-0 place-items-center rounded-xl font-serif font-bold uppercase shadow-soft",
-        size === "md" ? "size-10 text-lg" : "size-8 text-sm",
+        "grid shrink-0 place-items-center rounded-lg bg-chip text-fg font-semibold uppercase",
+        size === "md" ? "size-8 text-sm" : "size-8 text-sm",
       )}
-      style={{ background: mark.paper, color: mark.ink, rotate: `${(hash % 5) - 2}deg` }}
     >
       {id.slice(0, 1)}
     </span>
@@ -201,7 +188,7 @@ function ProviderCard({
   const chatModels = connection.models.filter(isChat).length;
   return (
     <article className="provider-card min-w-0 border-b border-line pb-2">
-      <header className="flex items-center gap-3 py-4">
+      <header className="flex items-center gap-3 py-2.5">
         <ProviderMark id={connection.id} />
         <div className="min-w-0 flex-1">
           <h4 className="truncate text-[15px] font-semibold" title={connection.id}>
@@ -250,21 +237,18 @@ function ProviderCard({
           {test.message}
         </p>
       )}
-      <ul className="divide-y divide-line border-t border-line px-4">
+      <ul className="rounded-lg bg-sidebar px-3">
         {visible.map((model) => {
           const on = model.enabled !== false;
           return (
             <li
               key={model.id}
-              className="flex min-h-11 items-center gap-3 text-sm"
+              className="flex min-h-9 items-center gap-2 text-[13px]"
               title={model.id}
             >
               <span
                 aria-hidden="true"
-                className={cx(
-                  "size-1.5 shrink-0 rounded-full",
-                  on ? "bg-[#388572]" : "bg-faint/50",
-                )}
+                className={cx("size-1.5 shrink-0 rounded-full", on ? "bg-accent" : "bg-faint/50")}
               />
               <span className={cx("min-w-0 flex-1 truncate", !on && "text-faint")}>
                 {model.name || model.id}
@@ -337,7 +321,7 @@ function ProviderCard({
             <button
               type="button"
               aria-label="编辑服务商"
-              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium hover:bg-hover"
+              className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium hover:bg-hover"
               onClick={onEdit}
             >
               <Pencil className="size-3.5" aria-hidden="true" />
@@ -1314,10 +1298,10 @@ export function ModelsPanel({ onChange }: { onChange: () => void }) {
   });
 
   return (
-    <section className="flex min-w-0 flex-col gap-5 sm:px-2 sm:pt-2">
+    <section className="flex min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1">
-          <h3 className="text-2xl font-semibold tracking-tight">模型</h3>
+          <h3 className="text-lg font-semibold tracking-tight">模型</h3>
           {connections && (
             <p className="mt-1 text-sm text-muted">
               {connections.length} 个服务商 · {counts.all} 个模型
@@ -1334,7 +1318,7 @@ export function ModelsPanel({ onChange }: { onChange: () => void }) {
           添加服务商
         </button>
       </div>
-      <div className="sm:mt-2">
+      <div>
         <SettingsFilter
           label="模型类别"
           items={CATEGORIES.map(({ id, label }) => ({ id, label, count: counts[id] }))}
@@ -1359,7 +1343,7 @@ export function ModelsPanel({ onChange }: { onChange: () => void }) {
       {!connections && !error && (
         <div className="grid gap-4" aria-label="正在读取模型">
           {[0, 1].map((item) => (
-            <div key={item} className="h-56 animate-pulse rounded-2xl bg-hover" />
+            <div key={item} className="h-32 animate-pulse rounded-2xl bg-hover" />
           ))}
         </div>
       )}

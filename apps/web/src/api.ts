@@ -160,7 +160,11 @@ const EVENT_TYPES: RunEventType[] = [
 export function followRun(
   runId: string,
   after: number,
-  handlers: { onEvent: (event: RunEvent) => void; onLost: () => void },
+  handlers: {
+    onConnection: (retrying: boolean) => void;
+    onEvent: (event: RunEvent) => void;
+    onLost: () => void;
+  },
 ): () => void {
   const source = new EventSource(`/runs/${runId}/events?after=${after}`);
   let closed = false;
@@ -176,7 +180,9 @@ export function followRun(
       if (event.type === "run.completed") close();
     });
   }
+  source.onopen = () => handlers.onConnection(false);
   source.onerror = () => {
+    if (!closed && source.readyState === EventSource.CONNECTING) handlers.onConnection(true);
     // CLOSED means the browser gave up (e.g. 404); CONNECTING is a normal automatic retry.
     if (!closed && source.readyState === EventSource.CLOSED) {
       close();

@@ -1,3 +1,4 @@
+import { AiImageGeneration } from "./leibox/ai-generating/AiImageGeneration.tsx";
 import type { ImageModelProfile } from "@cocraft/protocol";
 import { Dialog } from "@base-ui/react/dialog";
 import { Download, LoaderCircle, X } from "lucide-react";
@@ -88,7 +89,8 @@ export function ImageDialog({
                 {error}
               </p>
             )}
-            {result && (
+            {busy && <AiImageGeneration className="mx-auto w-48 max-w-full motion-reduce:hidden" />}
+            {!busy && result && (
               <div className="overflow-hidden rounded-lg border border-line">
                 <img
                   src={result.src}
