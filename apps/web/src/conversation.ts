@@ -1,4 +1,4 @@
-import type { RunEvent, SessionMessage, SkillId } from "@cocraft/protocol";
+import type { RunEvent, SessionMessage, SkillId, ToolApproval } from "@cocraft/protocol";
 
 export interface ToolStep {
   id: string;
@@ -33,6 +33,7 @@ export interface AgentStep {
 }
 
 export interface AssistantTurn {
+  approvals?: ToolApproval[];
   usage?: import("@cocraft/protocol").ContextUsage;
   kind: "assistant";
   id: string;
@@ -89,6 +90,14 @@ function updateTool(step: AgentStep, id: string, patch: Partial<ToolStep>): Agen
 export function applyEvent(turn: AssistantTurn, event: RunEvent): AssistantTurn {
   if (event.seq <= turn.lastSeq) return turn;
   const next = { ...turn, lastSeq: event.seq };
+  if (event.type === "approval.requested")
+    return { ...next, approvals: [...(turn.approvals ?? []), event.data] };
+  if (event.type === "approval.resolved")
+    return {
+      ...next,
+      approvals: turn.approvals?.filter((a) => a.approvalId !== event.data.approvalId),
+    };
+  if (event.type === "run.completed") next.approvals = [];
   if (event.type === "context.updated") return { ...next, usage: event.data };
   if (event.type === "run.started") return { ...next, startedAt: Date.parse(event.createdAt) };
   if (event.type === "step.started") return { ...next, steps: [...turn.steps, newStep()] };

@@ -82,6 +82,8 @@ export class Extensions {
     );
   }
   allowTool(name: string) {
+    if (name === "write") name = "text_create";
+    if (name === "edit") name = "text_replace";
     return !apps.some((app) => app.tools.includes(name) && !this.enabled("app-" + app.id));
   }
   directory() {

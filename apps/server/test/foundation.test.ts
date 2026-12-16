@@ -1,0 +1,267 @@
+import { parseSkill } from "../src/skill-library.ts";
+import { accessForRun } from "../src/tool-access.ts";
+import { it, expect, vi } from "vitest";
+import { fauxToolCall, fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { provision } from "../src/auth.ts";
+import { SessionFiles } from "../src/session-files.ts";
+import { setup, expectContiguous } from "./helpers.ts";
+import { runSandbox } from "../src/sandbox.ts";
+
+async function accounts() {
+  const t = await setup({ auth: true, office: true, mcp: true });
+  async function login(name: string) {
+    await provision(t.db, name, "fixture-only");
+    const response = await t.app.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: { username: name, password: "fixture-only" },
+    });
+    return { cookie: "cocraft=" + response.cookies[0]!.value };
+  }
+  const owner = await login("alice");
+  const other = await login("bob");
+  const post = (url: string, payload: object, headers = owner) =>
+    t.app.inject({ method: "POST", url, payload, headers });
+  const session = (await post("/sessions", {})).json().id as string;
+  const start = async (input: object = {}) => {
+    const res = await post("/sessions/" + session + "/runs", {
+      input: "test",
+      interactive: true,
+      ...input,
+    });
+    expect(res.statusCode, res.body).toBe(202);
+    return res.json().id as string;
+  };
+  return { ...t, owner, other, post, session, start };
+}
+it("checks the actor and exact external invocation for every approval", async () => {
+  const t = await accounts();
+  const mcp = t.mcp.tools[0]!;
+  const spy = vi.spyOn(mcp, "execute");
+  const call = (text: string) =>
+    fauxAssistantMessage(fauxToolCall(mcp.name, { text }), { stopReason: "toolUse" });
+  t.faux.setResponses([call("first"), call("changed"), fauxAssistantMessage("done")]);
+  const run = await t.start();
+  const events = () => t.store.listEvents(run, 0);
+  const pending = (n: number) =>
+    vi.waitFor(
+      async () => {
+        const approval = (await events()).filter((e) => e.type === "approval.requested")[n];
+        if (!approval)
+          throw new Error("no approval: " + JSON.stringify((await events()).slice(-2)));
+        return approval.data;
+      },
+      { timeout: 4000 },
+    );
+  const url = "/runs/" + run + "/approvals";
+  const a = await pending(0);
+  expect(a.arguments).toEqual({ text: "first" });
+  expect(spy).not.toHaveBeenCalled();
+  const allow = { approvalId: a.approvalId, decision: "allow" };
+  expect((await t.post(url, allow, t.other)).statusCode).toBe(404);
+  expect((await t.post(url, allow)).statusCode).toBe(200);
+  const b = await pending(1);
+  expect(b.arguments).toEqual({ text: "changed" });
+  expect(b.approvalId).not.toBe(a.approvalId);
+  expect((await t.post(url, allow)).statusCode).toBe(409);
+  expect((await t.post(url, { approvalId: b.approvalId, decision: "deny" })).statusCode).toBe(200);
+  await t.finishedRun(run);
+  expect(spy).toHaveBeenCalledTimes(1);
+  expect(expectContiguous(await events())).toBe(true);
+  expect((await events())[0]).toMatchObject({
+    data: { scope: { sessionId: t.session, fileLimits: { maxFiles: 64 } } },
+  });
+  t.faux.setResponses([call("cancel")]);
+  const next = await t.start();
+  const approval = await vi.waitFor(
+    async () => {
+      const event = (await t.store.listEvents(next, 0)).find(
+        (e) => e.type === "approval.requested",
+      );
+      if (!event) throw new Error("no approval");
+      return event.data;
+    },
+    { timeout: 3000 },
+  );
+  t.runs.cancel(next);
+  expect((await t.finishedRun(next)).status).toBe("cancelled");
+  expect(
+    (
+      await t.post("/runs/" + next + "/approvals", {
+        approvalId: approval.approvalId,
+        decision: "allow",
+      })
+    ).statusCode,
+  ).toBe(409);
+  expect(spy).toHaveBeenCalledTimes(1);
+}, 30000);
+
+it("limits workspace reads to the owner and keeps edits as copies", async () => {
+  const t = await accounts();
+  const other = (await t.post("/sessions", {}, t.other)).json().id;
+  const files = new SessionFiles(t.db);
+  const foreign = "a".repeat(32);
+  await files.upload(other, foreign, "hidden.txt", Buffer.from("PRIVATE"));
+  const get = vi.spyOn(SessionFiles.prototype, "getForTool");
+  const call = (name: string, args: Record<string, string>) =>
+    fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
+  t.faux.setResponses([call("read", { fileId: foreign }), fauxAssistantMessage("blocked")]);
+  const blocked = await t.start({ sessionId: other });
+  await t.finishedRun(blocked);
+  expect(get).not.toHaveBeenCalled();
+  expect(JSON.stringify(await t.store.listEvents(blocked, 0))).not.toContain("PRIVATE");
+  get.mockRestore();
+  t.faux.setResponses([
+    call("write", { filename: "note.txt", content: "one" }),
+    call("find", { query: "note" }),
+    call("grep", { query: "one" }),
+    call("bash", { command: "cat note.txt | wc -c" }),
+    call("edit", { fileId: "note.txt", find: "one", replace: "two" }),
+    fauxAssistantMessage("done"),
+  ]);
+  const run = await t.start();
+  const done = await t.finishedRun(run);
+  const results = (await t.store.listEvents(run, 0))
+    .filter((e) => e.type === "tool.completed")
+    .map((e) => e.data);
+  expect(done.status, JSON.stringify(results)).toBe("succeeded");
+  expect(results).toHaveLength(5);
+  expect(results[2]?.text).toContain("one");
+  expect(JSON.parse(results[3]!.text).stdout.trim()).toBe("3");
+  expect(await files.list(t.session)).toHaveLength(2);
+  expect((await files.getForTool(t.session, "note.txt")).bytes.toString()).toBe("one");
+}, 30000);
+it("discards virtual shell writes and never imports host environment", async () => {
+  const first = JSON.parse(
+    await runSandbox("echo test > note; cat note; echo $HOME; command -v curl", {}),
+  );
+  expect(first.stdout).toContain("test");
+  expect(first.stdout).not.toContain("/Users/");
+  expect(first.exitCode).not.toBe(0);
+  expect(JSON.parse(await runSandbox("cat note", {})).exitCode).not.toBe(0);
+}, 15000);
+
+it("recreates a pending question from durable history without repeating writes", async () => {
+  const t = await accounts();
+  t.faux.setResponses([
+    fauxAssistantMessage(fauxToolCall("write", { filename: "one.md", content: "draft" }), {
+      stopReason: "toolUse",
+    }),
+    fauxAssistantMessage(
+      fauxToolCall("request_user_input", { questions: [{ question: "希望面向哪些读者？" }] }),
+      { stopReason: "toolUse" },
+    ),
+    ({ messages }) =>
+      fauxAssistantMessage(
+        JSON.stringify(messages.at(-1)).includes("读者A") ? "resumed" : "missing",
+      ),
+  ]);
+  const id = await t.start({ context: { memory: "never-persist", historyTurns: 0 } });
+  const question = await vi.waitFor(
+    async () => {
+      const event = (await t.store.listEvents(id, 0)).at(-1);
+      if (event?.type !== "tool.started" || event.data.toolName !== "request_user_input")
+        throw new Error("waiting");
+      return event.data;
+    },
+    { timeout: 3500 },
+  );
+  await t.runs.shutdown();
+  expect((await t.store.getRun(id))?.status).toBe("running");
+  const next = t.manager();
+  const files = new SessionFiles(t.db);
+  try {
+    expect(
+      await next.recoverInterruptedRuns(async (actor, run, input) => {
+        if (!(await t.store.ownsActiveRun(actor, run))) return;
+        return accessForRun(
+          { store: t.store, sessionFiles: files, extensions: t.extensions, tools: t.mcp.tools },
+          actor,
+          run.sessionId,
+          input,
+        );
+      }),
+    ).toEqual([]);
+    const reply = { toolCallId: question.toolCallId, answers: ["读者A"] };
+    await vi.waitFor(() => expect(next.answer(id, reply)).toBe(true));
+    expect(next.answer(id, reply)).toBe(false);
+    await next.waitForRun(id);
+    expect((await t.store.getRun(id))?.status).toBe("succeeded");
+    expect(await files.list(t.session)).toHaveLength(1);
+    const events = await t.store.listEvents(id, 0);
+    expect(events.filter((e) => e.type === "run.started")).toHaveLength(1);
+    expect(JSON.stringify(events)).not.toContain("never-persist");
+    expect(JSON.stringify(events)).toContain("resumed");
+    expect(expectContiguous(events)).toBe(true);
+  } finally {
+    await next.shutdown();
+  }
+}, 30000);
+
+it("enforces revised policies even while an external call awaits approval", async () => {
+  const t = await accounts();
+  const url = "/sessions/" + t.session + "/context";
+  const save = (policy: string, revision: number, headers = t.owner) =>
+    t.app.inject({
+      method: "PUT",
+      url,
+      headers,
+      payload: { policy, revision, rules: "独立的会话规则", memory: "项目代号红杉" },
+    });
+  expect((await save("standard", 0, t.other)).statusCode).toBe(404);
+  expect((await save("standard", 0)).statusCode).toBe(200);
+  expect((await save("standard", 0)).statusCode).toBe(409);
+  const mcp = t.mcp.tools[0]!,
+    spy = vi.spyOn(mcp, "execute");
+  let prompt = "";
+  t.faux.setResponses([
+    ({ messages }) => {
+      prompt = JSON.stringify(messages);
+      return fauxAssistantMessage(fauxToolCall(mcp.name, { text: "summary" }), {
+        stopReason: "toolUse",
+      });
+    },
+    fauxAssistantMessage("done"),
+  ]);
+  const id = await t.start();
+  const pending = await vi.waitFor(
+    async () => {
+      const event = (await t.store.listEvents(id, 0)).find((e) => e.type === "approval.requested");
+      if (!event) throw new Error("no approval");
+      return event.data;
+    },
+    { timeout: 4500 },
+  );
+  expect(prompt).toContain("独立的会话规则");
+  expect(prompt).toContain("项目代号红杉");
+  expect((await save("readonly", 1)).statusCode).toBe(200);
+  expect(
+    (
+      await t.post("/runs/" + id + "/approvals", {
+        approvalId: pending.approvalId,
+        decision: "allow",
+      })
+    ).statusCode,
+  ).toBe(200);
+  await t.finishedRun(id);
+  expect(spy).not.toHaveBeenCalled();
+  t.faux.setResponses([fauxAssistantMessage("ok")]);
+  const next = await t.start();
+  await t.finishedRun(next);
+  const e = (await t.store.listEvents(next, 0)).find((e) => e.type === "run.started");
+  expect(e?.data.scope?.tools).not.toContain("write");
+  expect(e?.data.scope?.tools).toContain("read");
+}, 30000);
+
+it("restricts an installed skill to its manifest", async () => {
+  const source =
+    "---\nname: viewer\ndescription: Read notes\ncocraft-tools: [read, grep]\n---\nReview.";
+  expect(() => parseSkill(source.replace("grep", "image_gen"))).toThrow();
+  const t = await accounts();
+  const skill = await t.extensions.skills.install(source);
+  t.faux.setResponses([fauxAssistantMessage("ok")]);
+  const id = await t.start({ skillIds: [skill.id] });
+  await t.finishedRun(id);
+  const event = (await t.store.listEvents(id, 0)).find((e) => e.type === "run.started");
+  expect(event?.data.scope?.tools.slice().sort()).toEqual(["grep", "read", "request_user_input"]);
+}, 30000);

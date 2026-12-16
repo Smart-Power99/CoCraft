@@ -6,7 +6,7 @@ import {
   type RunCompletion,
   type StoredMessage,
 } from "@cocraft/harness";
-import type { Run, RunEvent, Session } from "@cocraft/protocol";
+import type { Run, RunEvent, Session, SessionContext } from "@cocraft/protocol";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { and, asc, desc, eq, gt, isNull, max, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
@@ -106,6 +106,48 @@ export class PostgresStore implements HarnessStore {
       .$dynamic();
   }
 
+  async context(sessionId: string): Promise<SessionContext> {
+    const [row] = await this.db
+      .select()
+      .from(schema.sessionContexts)
+      .where(eq(schema.sessionContexts.sessionId, sessionId));
+    if (!row) return { rules: "", memory: "", policy: "standard", revision: 0 };
+    return { rules: row.rules, memory: row.memory, policy: row.policy, revision: row.revision };
+  }
+  async saveContext(sessionId: string, context: SessionContext) {
+    const table = schema.sessionContexts;
+    const next = { ...context, revision: context.revision + 1 };
+    const [row] =
+      context.revision === 0
+        ? await this.db
+            .insert(table)
+            .values({ ...next, sessionId })
+            .onConflictDoNothing()
+            .returning()
+        : await this.db
+            .update(table)
+            .set(next)
+            .where(and(eq(table.sessionId, sessionId), eq(table.revision, context.revision)))
+            .returning();
+    return row ? next : null;
+  }
+
+  async ownsActiveRun(actorId: string, run: Run) {
+    const [row] = await this.db
+      .select({ id: runs.id })
+      .from(runs)
+      .innerJoin(sessions, eq(sessions.id, runs.sessionId))
+      .where(
+        and(
+          eq(runs.id, run.id),
+          eq(runs.status, "running"),
+          eq(sessions.id, run.sessionId),
+          eq(sessions.ownerId, actorId),
+        ),
+      );
+    return !!row;
+  }
+
   async createRun(input: { sessionId: string; model: string }): Promise<Run> {
     if (!(await this.getSession(input.sessionId))) throw new SessionNotFoundError(input.sessionId);
     try {
@@ -176,14 +218,19 @@ export class PostgresStore implements HarnessStore {
     });
   }
 
-  async failInterruptedRuns(): Promise<string[]> {
+  async runningRuns() {
+    return (await this.db.select().from(runs).where(eq(runs.status, "running"))).map(toRun);
+  }
+
+  async failInterruptedRuns(keep: ReadonlySet<string> = new Set()): Promise<string[]> {
     return this.db.transaction(async (tx) => {
       const running = await tx
         .select({ id: runs.id })
         .from(runs)
         .where(eq(runs.status, "running"))
         .for("update");
-      for (const { id } of running) {
+      const stopped = running.filter((r) => !keep.has(r.id));
+      for (const { id } of stopped) {
         const last = await lastEvent(tx, id);
         await writeCompletion(
           tx,
@@ -195,7 +242,7 @@ export class PostgresStore implements HarnessStore {
           last?.seq ?? 0,
         );
       }
-      return running.map((row) => row.id);
+      return stopped.map((row) => row.id);
     });
   }
 }

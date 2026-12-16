@@ -7,8 +7,17 @@ export interface Skill extends SkillSummary {
   instructions: string;
   tools: string[];
 }
-const read = ["list_attachments", "read_attachment", "view_attachment"];
-const text = ["text_create", "text_replace"];
+const read = [
+  "ls",
+  "read",
+  "find",
+  "grep",
+  "bash",
+  "list_attachments",
+  "read_attachment",
+  "view_attachment",
+];
+const text = ["edit", "write", "text_create", "text_replace"];
 export function parseManifest(source: string) {
   const match = /^---\n([\s\S]+?)\n---\n([\s\S]+)$/.exec(
     source.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n"),
@@ -34,7 +43,20 @@ export function parseManifest(source: string) {
       "invalid_skill",
       "请检查 name（小写英文、数字及连字符）与 description。",
     );
-  return { name, description, instructions: match[2]!.trim() };
+  const requested: unknown = meta["cocraft-tools"];
+  if (
+    requested !== undefined &&
+    (!Array.isArray(requested) ||
+      requested.some((t) => typeof t !== "string") ||
+      new Set(requested).size !== requested.length)
+  )
+    throw new HarnessError("invalid_skill", "cocraft-tools 必须是无重复的工具名数组。");
+  return {
+    name,
+    description,
+    instructions: match[2]!.trim(),
+    requested: requested as string[] | undefined,
+  };
 }
 
 function bundle(id: string, label: string, tools: string[]): Skill {

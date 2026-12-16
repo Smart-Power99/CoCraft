@@ -1083,6 +1083,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
       />
       <SettingsDialog
         context={{
+          sessionId,
           preferences,
           update: updatePreferences,
           usage: lastUsage,

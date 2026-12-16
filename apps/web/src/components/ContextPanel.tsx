@@ -1,7 +1,8 @@
-import type { ContextPreferences, ContextUsage } from "@cocraft/protocol";
+import type { ContextPreferences, ContextUsage, SessionContext } from "@cocraft/protocol";
 import { Toggle } from "./bencho/Toggle.tsx";
 import { toast } from "../ui.tsx";
-import { useState } from "react";
+import { api, describeError } from "../api.ts";
+import { useState, useEffect } from "react";
 
 export type Preferences = {
   enabled: boolean;
@@ -54,12 +55,19 @@ export function forRun(p: Preferences): ContextPreferences {
   };
 }
 export interface ContextProps {
+  sessionId?: string | null;
   preferences: Preferences;
   update: (p: Preferences) => boolean;
   usage?: ContextUsage;
   windowSize?: number;
 }
-export function ContextPanel({ preferences: p, update, usage, windowSize }: ContextProps) {
+export function ContextPanel({
+  preferences: p,
+  update,
+  usage,
+  windowSize,
+  sessionId,
+}: ContextProps) {
   const [draft, setDraft] = useState(p.memory);
   const [confirm, ask] = useState(false);
   const count = usage?.estimatedTokens;
@@ -67,6 +75,11 @@ export function ContextPanel({ preferences: p, update, usage, windowSize }: Cont
   return (
     <section className="context-panel">
       <h3 className="text-lg font-semibold">记忆与上下文</h3>
+      {sessionId ? (
+        <SessionNotes key={sessionId} id={sessionId} />
+      ) : (
+        <p>打开一段对话后，可单独设置它的规则、记忆和工具权限。</p>
+      )}
       <div className="context-row">
         <div>
           <h4>使用本机记忆</h4>
@@ -176,11 +189,130 @@ export function ContextPanel({ preferences: p, update, usage, windowSize }: Cont
               />
               <p>
                 压缩 {usage.compressedTurns} 轮 · 排除 {usage.omittedTurns} 轮
+                {usage.sourceMessageIds?.length
+                  ? " · 引用了 " + usage.sourceMessageIds.length + " 条历史消息"
+                  : ""}
               </p>
             </>
           )}
         </div>
       )}
     </section>
+  );
+}
+
+function SessionNotes({ id }: { id: string }) {
+  const [saved, setSaved] = useState<SessionContext>();
+  const [draft, setDraft] = useState<SessionContext>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let active = true;
+    api
+      .context(id)
+      .then((data) => {
+        if (active) {
+          setSaved(data);
+          setDraft(data);
+        }
+      })
+      .catch((e) => {
+        if (active) setError(describeError(e));
+      });
+    return () => {
+      active = false;
+    };
+  }, [id, retry]);
+  if (!draft)
+    return error ? (
+      <button
+        type="button"
+        className="mt-4 text-danger"
+        onClick={() => {
+          setError("");
+          setRetry(retry + 1);
+        }}
+      >
+        {error} · 重试
+      </button>
+    ) : (
+      <p>正在读取会话设置…</p>
+    );
+  const save = async (data: SessionContext) => {
+    setError("");
+    setBusy(true);
+    try {
+      const value = await api.saveContext(id, data);
+      setSaved(value);
+      setDraft(value);
+      toast("success", "会话设置已保存");
+    } catch (e) {
+      setError(describeError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <fieldset disabled={busy} className="min-w-0">
+      <div className="context-row">
+        <h4>当前会话</h4>
+        <select
+          aria-label="会话工具权限"
+          value={draft.policy}
+          onChange={(e) =>
+            setDraft({ ...draft, policy: e.target.value as SessionContext["policy"] })
+          }
+        >
+          <option value="standard">外部调用需确认</option>
+          <option value="local">仅会话工具</option>
+          <option value="readonly">只读</option>
+        </select>
+      </div>
+      <p className="mb-3">
+        {draft.policy === "standard"
+          ? "MCP 和生图逐次确认，会话内编辑保留原件。"
+          : draft.policy === "local"
+            ? "允许生成会话文件，禁用 MCP 和生图。"
+            : "允许读取和临时沙箱计算，禁止写入成果、MCP 和生图。"}
+        对话仍使用所选模型。
+      </p>
+      <label className="text-sm">
+        会话规则
+        <textarea
+          maxLength={3000}
+          placeholder="例如，修改文档时保留原有标题层级。"
+          value={draft.rules}
+          onChange={(e) => setDraft({ ...draft, rules: e.target.value })}
+        />
+      </label>
+      <label className="text-sm">
+        会话记忆
+        <textarea
+          maxLength={3000}
+          placeholder="记录项目背景、术语或已经确定的决定。"
+          value={draft.memory}
+          onChange={(e) => setDraft({ ...draft, memory: e.target.value })}
+        />
+      </label>
+      <p>仅保存到本会话，下一轮发给模型。清空后保存即可移除。请勿填写密钥。</p>
+      {error && (
+        <div className="mt-2 text-sm text-danger" role="alert">
+          {error}
+        </div>
+      )}
+      <div className="mt-2 flex justify-end gap-3 text-xs">
+        <button disabled={saved === draft} onClick={() => setDraft(saved)}>
+          还原
+        </button>
+        <button
+          className="rounded-lg bg-fg px-3 py-2 text-bg"
+          disabled={saved === draft}
+          onClick={() => void save(draft)}
+        >
+          保存会话设置
+        </button>
+      </div>
+    </fieldset>
   );
 }

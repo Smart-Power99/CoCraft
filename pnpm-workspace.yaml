@@ -5,3 +5,5 @@ packages:
 allowBuilds:
   esbuild: true
   protobufjs: false
+  "@mongodb-js/zstd": false
+  node-liblzma: false

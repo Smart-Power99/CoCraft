@@ -1,4 +1,5 @@
-import { creationTools } from "./creation-tools.ts";
+import { accessForRun } from "./tool-access.ts";
+import { workspaceTools } from "./workspace-tools.ts";
 import { Extensions } from "./extensions.ts";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -13,8 +14,6 @@ import * as schema from "./db/schema.ts";
 import { ModelSettings, readSettingsCredentials } from "./model-settings.ts";
 import { PostgresStore } from "./db/store.ts";
 import { SessionFiles } from "./session-files.ts";
-import { officeTools } from "./office-tools.ts";
-import { attachmentTools } from "./attachment-tools.ts";
 
 const env = readEnv(process.env);
 const logger = pino({ level: env.logLevel });
@@ -47,16 +46,23 @@ const runs = new RunManager({
   gateway: () => modelSettings.gateway,
   tools: mcp.tools,
   toolsForRun: (run, acceptsImages, skillIds) => [
-    ...attachmentTools(files, run.sessionId, acceptsImages),
-    ...officeTools(files, run).filter((tool) => extensions.allowTool(tool.name)),
-    ...creationTools(files, run, modelSettings).filter((tool) => extensions.allowTool(tool.name)),
+    ...workspaceTools(files, run, acceptsImages, extensions, modelSettings),
     ...(skillIds.some((id) => id.startsWith("mcp-")) ? extensions.tools() : []),
   ],
   systemPrompt: config.systemPrompt,
   onError: (err, context) => logger.error({ err, ...context }, "run error"),
 });
 
-const interrupted = await runs.recoverInterruptedRuns();
+const interrupted = await runs.recoverInterruptedRuns(async (actor, run, input) =>
+  (await store.ownsActiveRun(actor, run))
+    ? accessForRun(
+        { store, extensions, sessionFiles: files, tools: mcp.tools },
+        actor,
+        run.sessionId,
+        input,
+      )
+    : undefined,
+);
 if (interrupted.length > 0)
   logger.warn({ runIds: interrupted }, "marked interrupted runs as failed");
 

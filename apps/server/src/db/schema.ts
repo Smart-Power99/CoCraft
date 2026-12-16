@@ -51,6 +51,16 @@ export const sessions = pgTable("sessions", {
   createdAt: createdAt(),
 });
 
+export const sessionContexts = pgTable("session_contexts", {
+  sessionId: uuid("session_id")
+    .primaryKey()
+    .references(() => sessions.id, { onDelete: "cascade" }),
+  rules: text("rules").notNull(),
+  memory: text("memory").notNull(),
+  policy: text("policy", { enum: ["standard", "local", "readonly"] }).notNull(),
+  revision: integer("revision").notNull(),
+});
+
 export const runs = pgTable(
   "runs",
   {

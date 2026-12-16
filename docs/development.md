@@ -145,4 +145,12 @@ pnpm check   # 格式、lint、类型检查和测试
 
 ### 工作台主动询问
 
-创建运行时传入 `interactive: true` 才会启用 `request_user_input`。通过 `tool.started` 展示问题，在 `POST /runs/:runId/answers` 提交 `toolCallId` 和按问题顺序排列的 `answers` 字符串数组。服务端只接受仍在等待且数量匹配的回答，过期或重复提交返回 409。等待 30 分钟后取消该轮，刷新页面可从事件流恢复问题。服务重启会中断运行。
+创建运行时传入 `interactive: true` 才会启用 `request_user_input`。通过 `tool.started` 展示问题，在 `POST /runs/:runId/answers` 提交 `toolCallId` 和按问题顺序排列的 `answers` 字符串数组。服务端只接受仍在等待且数量匹配的回答，过期或重复提交返回 409。等待 30 分钟后取消该轮，刷新页面可从事件流恢复问题。重启后仅恢复仍在原 30 分钟期限内、单独等待回答且可核验身份与事件的运行。恢复时重新读取会话设置，与原工具范围取交集。浏览器临时记忆与目标不会随重启恢复。其他未结束运行标记中断，外部调用和待审批操作不自动重试。
+
+## 会话工具与权限
+
+- 设置中的「记忆与上下文」可保存当前会话规则、记忆和权限。通过 GET 和 PUT `/sessions/:sessionId/context` 读写 `rules`、`memory`、`policy` 和 `revision`。初始版本为 0，写入冲突返回 409，需重新读取。规则与记忆从下一轮开始随提示发送给模型，避免填写密钥。压缩记录的 `sourceMessageIds` 指向原始消息。
+- `standard` 允许会话文件操作，调用 MCP 或生图前逐次审批。`local` 禁用两类外部工具，模型请求仍发往配置的服务。`readonly` 额外禁止持久写入。每次执行和审批放行后重新检查权限，放宽权限需开启新一轮。
+- 订阅运行事件，收到 `approval.requested` 后核对工具和参数，POST `/runs/:runId/approvals` 提交 `approvalId` 和 `decision`（`allow` 或 `deny`）。每次只能回答一次，结果通过 `approval.resolved` 通知。非交互客户端也须处理审批。
+- `ls`、`find`、`grep`、`read` 限于当前会话附件。`write` 与 `edit` 创建新文件并保留原件。`bash` 在独立 Node 子进程用 just-bash 解释命令，仅挂载会话文本副本到内存目录 /work，最多 2 MiB。不提供宿主机命令、联网命令或持久写入，执行预算 3 秒，进程上限 6 秒。这种隔离适合文本处理，不能承载任意原生程序。
+- 安装技能时可在 SKILL.md 的 YAML 头部添加 `cocraft-tools: [read, grep]`。省略时沿用原有文档工具集。单独选择该技能时只暴露声明的业务工具，多选取并集后再受会话权限约束。交互模式另提供提问工具。声明 MCP 或生图工具会被拒绝。

@@ -55,27 +55,30 @@ export async function githubSkill(link: string) {
 }
 
 export function parseSkill(source: string): Skill {
-  const { name, description, instructions } = parseManifest(source);
+  const { name, description, instructions, requested } = parseManifest(source);
+  const defaults = [
+    "list_attachments",
+    "read_attachment",
+    "view_attachment",
+    "word_read",
+    "excel_read",
+    "text_create",
+    "text_replace",
+    "word_create",
+    "word_replace_text",
+    "excel_create",
+    "excel_update_cells",
+    "pdf_write",
+  ];
+  const supported = new Set([...defaults, "ls", "read", "edit", "write", "find", "grep", "bash"]);
+  if (requested?.some((name) => !supported.has(name))) throw invalid("技能声明了未开放的工具。");
   return {
     id: "user-" + name,
     name,
     description,
     installed: true,
     instructions,
-    tools: [
-      "list_attachments",
-      "read_attachment",
-      "view_attachment",
-      "word_read",
-      "excel_read",
-      "text_create",
-      "text_replace",
-      "word_create",
-      "word_replace_text",
-      "excel_create",
-      "excel_update_cells",
-      "pdf_write",
-    ],
+    tools: requested ?? defaults,
   };
 }
 

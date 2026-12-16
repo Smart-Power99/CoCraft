@@ -43,5 +43,6 @@ export interface HarnessStore {
    * Fail every run still marked running, each with a final `run.completed` event.
    * Only valid while no process is executing runs (single-instance startup).
    */
-  failInterruptedRuns(): Promise<string[]>;
+  runningRuns(): Promise<Run[]>;
+  failInterruptedRuns(keep?: ReadonlySet<string>): Promise<string[]>;
 }

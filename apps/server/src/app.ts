@@ -1,3 +1,4 @@
+import { accessForRun } from "./tool-access.ts";
 import { registerAuth } from "./auth.ts";
 import type { Database } from "./db/store.ts";
 import { registerExtensions, type Extensions } from "./extensions.ts";
@@ -16,6 +17,7 @@ import {
 } from "@cocraft/harness";
 import {
   ApiError,
+  ApprovalReply,
   CreateRunBody,
   QuestionReply,
   CreateSessionBody,
@@ -28,6 +30,7 @@ import {
   Run,
   Session,
   SessionMessage,
+  SessionContext,
   SkillSummary,
   UpdateSessionBody,
   type RunEvent,
@@ -73,6 +76,8 @@ const HTTP_STATUS: Record<string, number> = {
   session_busy: 409,
   run_not_active: 409,
   question_closed: 409,
+  approval_closed: 409,
+  context_conflict: 409,
   run_service_unavailable: 503,
 };
 
@@ -324,6 +329,32 @@ export async function buildApp(deps: AppDeps) {
     }),
   );
 
+  app.get(
+    "/sessions/:sessionId/context",
+    {
+      schema: {
+        params: Type.Object({ sessionId: Id }),
+        response: { 200: SessionContext, ...errors },
+      },
+    },
+    async (request) => deps.store.context(request.params.sessionId),
+  );
+  app.put(
+    "/sessions/:sessionId/context",
+    {
+      schema: {
+        params: Type.Object({ sessionId: Id }),
+        body: SessionContext,
+        response: { 200: SessionContext, ...errors },
+      },
+    },
+    async (request) => {
+      const saved = await deps.store.saveContext(request.params.sessionId, request.body);
+      if (!saved)
+        throw new HarnessError("context_conflict", "此会话设置已在别处更新，请重新打开设置。");
+      return saved;
+    },
+  );
   app.patch(
     "/sessions/:sessionId",
     {
@@ -387,10 +418,12 @@ export async function buildApp(deps: AppDeps) {
     },
     async (request, reply) => {
       await deps.store.titleIfUntitled(request.params.sessionId, sessionTitle(request.body.input));
-      const run = await deps.runs.startRun({
-        sessionId: request.params.sessionId,
-        ...request.body,
-      });
+      const { sessionId } = request.params;
+      const access =
+        deps.auth === "test-only"
+          ? undefined
+          : await accessForRun(deps, request.account!.id, sessionId, request.body);
+      const run = await deps.runs.startRun({ ...request.body, sessionId }, access);
       return reply.status(202).send(run);
     },
   );
@@ -402,6 +435,25 @@ export async function buildApp(deps: AppDeps) {
       const run = await deps.store.getRun(request.params.runId);
       if (!run) throw new RunNotFoundError(request.params.runId);
       return run;
+    },
+  );
+
+  app.post(
+    "/runs/:runId/approvals",
+    {
+      schema: {
+        params: Type.Object({ runId: Id }),
+        body: ApprovalReply,
+        response: { 200: Type.Object({ accepted: Type.Boolean() }), ...errors },
+      },
+    },
+    async (request) => {
+      if (
+        !request.account ||
+        !deps.runs.approvals.decide(request.account.id, request.params.runId, request.body)
+      )
+        throw new HarnessError("approval_closed", "确认请求已处理或已过期。");
+      return { accepted: true };
     },
   );
 

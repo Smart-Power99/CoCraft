@@ -22,7 +22,14 @@ const messages = [
   user("继续"),
 ];
 it("compacts only historical turns, keeping tool pairs and the stored original", () => {
-  const next = prepareContext(messages, 4096, 512);
+  const next = prepareContext(
+    messages,
+    4096,
+    512,
+    {},
+    new Map(messages.map((m, i) => [m, String(i)] as const)),
+  );
+  expect(next.usage.sourceMessageIds).toEqual(["0", "1"]);
   expect(next.usage.compressedTurns).toBe(1);
   expect(next.usage.estimatedTokens).toBeLessThan(next.usage.threshold);
   expect(JSON.stringify(next.messages[0])).toContain("关键结尾");

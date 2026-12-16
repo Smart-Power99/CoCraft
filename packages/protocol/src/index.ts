@@ -33,8 +33,24 @@ export const Session = Type.Object({
 });
 export type Session = Static<typeof Session>;
 
+export const SessionContext = Type.Object(
+  {
+    rules: Type.String({ maxLength: 3000 }),
+    memory: Type.String({ maxLength: 3000 }),
+    policy: Type.Union([Type.Literal("standard"), Type.Literal("local"), Type.Literal("readonly")]),
+    revision: Type.Integer({ minimum: 0 }),
+  },
+  { additionalProperties: false },
+);
+export type SessionContext = Static<typeof SessionContext>;
+
 export const sessionFileMaxMiB = 50;
 export const sessionFileMaxBytes = sessionFileMaxMiB * 1024 * 1024;
+export const sessionFileLimits = {
+  maxFiles: 64,
+  maxBytes: 250 * 1024 * 1024,
+  maxFileBytes: sessionFileMaxBytes,
+};
 export const sessionFilesPerMessage = 10;
 export const sessionFileMime = {
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -320,14 +336,51 @@ export const ContextUsage = Type.Object({
   window: Type.Integer(),
   threshold: Type.Integer(),
   compressedTurns: Type.Integer(),
+  sourceMessageIds: Type.Optional(Type.Array(Type.String())),
   omittedTurns: Type.Integer(),
 });
 export type ContextUsage = Static<typeof ContextUsage>;
+export const ToolApproval = Type.Object({
+  approvalId: Type.String({ format: "uuid" }),
+  toolCallId: Type.String(),
+  toolName: Type.String(),
+  arguments: Type.Unknown(),
+});
+export type ToolApproval = Static<typeof ToolApproval>;
+export const ApprovalReply = Type.Object(
+  {
+    approvalId: Type.String({ format: "uuid" }),
+    decision: Type.Union([Type.Literal("allow"), Type.Literal("deny")]),
+  },
+  { additionalProperties: false },
+);
+export type ApprovalReply = Static<typeof ApprovalReply>;
+const RunScope = Type.Object({
+  contextRevision: Type.Integer(),
+  historyTurns: Type.Optional(Type.Integer()),
+  autoCompact: Type.Optional(Type.Boolean()),
+  thresholdPercent: Type.Optional(Type.Integer()),
+  interactive: Type.Boolean(),
+  actorId: Type.String(),
+  sessionId: Type.String(),
+  tools: Type.Array(Type.String()),
+  fileLimits: Type.Object({
+    maxFiles: Type.Integer(),
+    maxBytes: Type.Integer(),
+    maxFileBytes: Type.Integer(),
+  }),
+});
 export const RunEvent = Type.Union([
   event("context.updated", ContextUsage),
+  event("approval.requested", ToolApproval),
+  event("approval.resolved", ApprovalReply),
   event(
     "run.started",
-    Type.Object({ model: Type.String(), options: Type.Optional(ModelRunOptions) }),
+    Type.Object({
+      model: Type.String(),
+      options: Type.Optional(ModelRunOptions),
+      scope: Type.Optional(RunScope),
+    }),
   ),
   event("step.started", Type.Object({})),
   event("step.completed", Type.Object({})),

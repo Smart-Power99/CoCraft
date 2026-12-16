@@ -14,7 +14,12 @@ function estimate(messages: AgentMessage[]) {
     return n + Math.ceil(Buffer.byteLength(json) / 3) + images * 1500;
   }, 0);
 }
-function excerpt(messages: AgentMessage[], budget: number) {
+function excerpt(
+  messages: AgentMessage[],
+  budget: number,
+  ids: ReadonlyMap<AgentMessage, string>,
+  sources: string[],
+) {
   const lines: string[] = [];
   for (let i = messages.length - 1; i >= 0 && budget > 24; i--) {
     const m = messages[i]!;
@@ -27,6 +32,8 @@ function excerpt(messages: AgentMessage[], budget: number) {
         ? text.slice(0, Math.floor(length * 0.6)) + "…" + text.slice(-Math.floor(length * 0.4))
         : text;
     const line = (m.role === "user" ? "用户" : "助手") + "：" + part;
+    const id = ids.get(m);
+    if (id) sources.unshift(id);
     lines.unshift(line);
     budget -= line.length + 1;
   }
@@ -39,6 +46,7 @@ export function prepareContext(
   window: number,
   reserve: number,
   prefs: ContextPreferences = {},
+  ids: ReadonlyMap<AgentMessage, string> = new Map(),
 ): { messages: AgentMessage[]; usage: ContextUsage } {
   const threshold = Math.max(
     1,
@@ -57,6 +65,7 @@ export function prepareContext(
   let result = omittedTurns ? [...prefix, ...turns.flat()] : messages;
   let estimatedTokens = estimate(result);
   let compressedTurns = 0;
+  const sources: string[] = [];
   if (prefs.autoCompact !== false && estimatedTokens > threshold && turns.length > 1) {
     const keep = turns.length - 1;
     let cut = keep;
@@ -72,6 +81,8 @@ export function prepareContext(
     const summary = excerpt(
       turns.slice(0, cut).flat(),
       Math.min(4000, Math.floor((threshold - used - 100) * 0.65)),
+      ids,
+      sources,
     );
     const notes: AgentMessage[] = summary
       ? [
@@ -83,11 +94,21 @@ export function prepareContext(
         ]
       : [];
     result = [...prefix, ...notes, ...recent];
-    if (estimate(result) > threshold) result = [...prefix, ...recent];
+    if (estimate(result) > threshold) {
+      result = [...prefix, ...recent];
+      sources.length = 0;
+    }
     estimatedTokens = estimate(result);
   }
   return {
     messages: result,
-    usage: { window, threshold, compressedTurns, omittedTurns, estimatedTokens },
+    usage: {
+      window,
+      threshold,
+      compressedTurns,
+      omittedTurns,
+      estimatedTokens,
+      ...(sources.length ? { sourceMessageIds: sources } : {}),
+    },
   };
 }

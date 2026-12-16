@@ -97,6 +97,45 @@ export function creationTools(
     return files.output(run.sessionId, run.id, name, kind, Buffer.from(data));
   };
   const images = models?.listImageProfiles() ?? [];
+  const imageTool = tool(
+    "image_gen",
+    "生成图片",
+    "根据提示生成一张图片并保存到会话。仅用户要求时调用。model 可省略。可用模型：" +
+      JSON.stringify(images.map((item) => item.key)),
+    Type.Object({
+      prompt: Type.String({ minLength: 1, maxLength: 8000 }),
+      model: Type.Optional(Type.String()),
+      filename: Type.Optional(filename),
+    }),
+    async ({ prompt, model, filename }, signal) => {
+      const key = model || images[0]?.key;
+      if (!models || !key || !images.some((entry) => entry.key === key))
+        throw new Error("请先在设置中启用生图模型。");
+      const { src } = await models.generateImage({ model: key, prompt }, signal);
+      const bytes = src.startsWith("data:image/")
+        ? Buffer.from(src.slice(src.indexOf(",") + 1), "base64")
+        : await boundedDownload(src, 20000000, signal);
+      signal?.throwIfAborted();
+      const kind = bytes[0] === 137 ? "png" : bytes[0] === 255 ? "jpg" : "webp";
+      return files.output(
+        run.sessionId,
+        run.id,
+        (filename ?? "生成图片").replace(/\.(png|webp|jpe?g)$/i, ""),
+        kind,
+        bytes,
+      );
+    },
+  );
+  // Resolve the default before Pi validates the arguments and displays them for approval.
+  imageTool.prepareArguments = (args) => {
+    if (!args || typeof args !== "object" || !("prompt" in args) || typeof args.prompt !== "string")
+      throw new Error("缺少生图提示词。");
+    return {
+      ...args,
+      prompt: args.prompt,
+      ...(!("model" in args) || !args.model ? { model: images[0]?.key } : {}),
+    };
+  };
   return [
     tool(
       "text_create",
@@ -140,34 +179,6 @@ export function creationTools(
         return files.output(run.sessionId, run.id, filename, "pdf", bytes);
       },
     ),
-    tool(
-      "image_gen",
-      "生成图片",
-      "根据提示生成一张图片并保存到会话。仅用户要求时调用。model 可省略。可用模型：" +
-        JSON.stringify(images.map((item) => item.key)),
-      Type.Object({
-        prompt: Type.String({ minLength: 1, maxLength: 8000 }),
-        model: Type.Optional(Type.String()),
-        filename: Type.Optional(filename),
-      }),
-      async ({ prompt, model, filename }, signal) => {
-        const key = model || images[0]?.key;
-        if (!models || !key || !images.some((entry) => entry.key === key))
-          throw new Error("请先在设置中启用生图模型。");
-        const { src } = await models.generateImage({ model: key, prompt }, signal);
-        const bytes = src.startsWith("data:image/")
-          ? Buffer.from(src.slice(src.indexOf(",") + 1), "base64")
-          : await boundedDownload(src, 20000000, signal);
-        signal?.throwIfAborted();
-        const kind = bytes[0] === 137 ? "png" : bytes[0] === 255 ? "jpg" : "webp";
-        return files.output(
-          run.sessionId,
-          run.id,
-          (filename ?? "生成图片").replace(/\.(png|webp|jpe?g)$/i, ""),
-          kind,
-          bytes,
-        );
-      },
-    ),
+    imageTool,
   ];
 }

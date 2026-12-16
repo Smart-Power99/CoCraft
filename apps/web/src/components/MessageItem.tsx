@@ -37,6 +37,7 @@ import {
 import { copyText, cx, downloadText, IconButton, toast } from "../ui.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { MessageAttachments } from "./MessageAttachments.tsx";
+import { ApprovalCard } from "./ApprovalCard.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
 
 /* ---------- User bubble ---------- */
@@ -476,6 +477,7 @@ export function AssistantMessage({
       ? proposedPlan(answer.map((a) => a.text).join("\n"))
       : null;
   const [full, setFull] = useState(false);
+  const approval = live && !turn.stopping ? turn.approvals?.[0] : undefined;
   const question =
     live && !turn.stopping
       ? turn.steps
@@ -486,15 +488,17 @@ export function AssistantMessage({
   const status = live
     ? reconnecting
       ? "连接中断，正在重新连接…"
-      : question
-        ? "等待你的回答"
-        : nowDoing(turn, fileNames)
+      : approval
+        ? "等待你确认工具调用"
+        : question
+          ? "等待你的回答"
+          : nowDoing(turn, fileNames)
     : "";
   /* Live runs show every step; a finished run folds them away unless nothing else was said. */
   const [expanded, setExpanded] = useState<boolean | null>(null);
   const open = expanded ?? (live || (answer.length === 0 && turn.state === "succeeded"));
   return (
-    <article className="min-w-0" aria-busy={live && !question}>
+    <article className="min-w-0" aria-busy={live && !question && !approval}>
       <span className="sr-only" role="status">
         {status}
       </span>
@@ -584,6 +588,7 @@ export function AssistantMessage({
         )}
         {live &&
           !turn.stopping &&
+          !approval &&
           !reconnecting &&
           turn.steps.some((step) =>
             step.blocks.some(
@@ -593,7 +598,9 @@ export function AssistantMessage({
                 /(?:^|__)(image_gen|generate_image)$/.test(b.tool.name),
             ),
           ) && <AiImageGeneration className="w-44 max-w-full motion-reduce:hidden" />}
-        {question?.kind === "tool" && !reconnecting ? (
+        {approval && !reconnecting ? (
+          <ApprovalCard key={approval.approvalId} runId={turn.runId} approval={approval} />
+        ) : question?.kind === "tool" && !reconnecting ? (
           <QuestionCard key={question.tool.id} runId={turn.runId} tool={question.tool} />
         ) : (
           live && (

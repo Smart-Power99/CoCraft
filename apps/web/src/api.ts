@@ -1,5 +1,6 @@
 import type {
   CreateRunBody,
+  ApprovalReply,
   QuestionReply,
   GenerateImageInput,
   GeneratedImage,
@@ -12,6 +13,7 @@ import type {
   RunEventType,
   Session,
   SessionMessage,
+  SessionContext,
   SkillSummary,
   ThinkingLevel,
 } from "@cocraft/protocol";
@@ -114,6 +116,9 @@ export function sessionFileUrl(sessionId: string, fileId: string) {
 export const api = {
   filePreview: (url: string, page: number, signal?: AbortSignal) =>
     request<SessionFilePreview>(`${url}/preview?page=${page}`, { signal }),
+  context: (id: string) => request<SessionContext>(`/sessions/${id}/context`),
+  saveContext: (id: string, context: SessionContext) =>
+    request<SessionContext>(`/sessions/${id}/context`, sendJson("PUT", context)),
   sessionFiles: (sessionId: string) =>
     request<{ files: SessionFile[] }>(`/sessions/${sessionId}/files/`),
   uploadFile: (sessionId: string, fileId: string, file: File, plainText: boolean) =>
@@ -141,6 +146,8 @@ export const api = {
   startRun: (sessionId: string, body: CreateRunBody) =>
     request<Run>(`/sessions/${sessionId}/runs`, sendJson("POST", body)),
   run: (id: string) => request<Run>(`/runs/${id}`),
+  approve: (runId: string, body: ApprovalReply) =>
+    request<{ accepted: boolean }>(`/runs/${runId}/approvals`, sendJson("POST", body)),
   answer: (runId: string, body: QuestionReply) =>
     request<{ accepted: boolean }>(`/runs/${runId}/answers`, sendJson("POST", body)),
   cancelRun: (id: string) => request<Run>(`/runs/${id}/cancel`, sendJson("POST", {})),
@@ -155,6 +162,8 @@ const EVENT_TYPES: RunEventType[] = [
   "message.delta",
   "message.completed",
   "tool.started",
+  "approval.requested",
+  "approval.resolved",
   "tool.updated",
   "tool.completed",
   "run.completed",

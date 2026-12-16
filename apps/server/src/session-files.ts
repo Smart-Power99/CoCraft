@@ -4,6 +4,7 @@ import { HarnessError, SessionNotFoundError } from "@cocraft/harness";
 import {
   sessionFileKind,
   sessionFileMaxBytes,
+  sessionFileLimits,
   sessionFileMaxMiB,
   type SessionFile,
   type SessionFileKind,
@@ -150,8 +151,9 @@ export class SessionFiles {
         throw invalid("文件 ID 已存在，请重新添加附件。");
       }
       if (
-        files.length >= 64 ||
-        files.reduce((size, entry) => size + entry.size, 0) + metadata.size > 250 * 1024 * 1024
+        files.length >= sessionFileLimits.maxFiles ||
+        files.reduce((size, entry) => size + entry.size, 0) + metadata.size >
+          sessionFileLimits.maxBytes
       ) {
         throw invalid("当前对话的附件空间已满（64 个文件或 250 MB），请在新对话中继续。");
       }

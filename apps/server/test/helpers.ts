@@ -1,3 +1,4 @@
+import { workspaceTools } from "../src/workspace-tools.ts";
 import { fileURLToPath } from "node:url";
 import {
   connectMcpServers,
@@ -16,10 +17,7 @@ import { buildApp } from "../src/app.ts";
 import * as schema from "../src/db/schema.ts";
 import { PostgresStore } from "../src/db/store.ts";
 import { SessionFiles } from "../src/session-files.ts";
-import { officeTools } from "../src/office-tools.ts";
 import { Extensions } from "../src/extensions.ts";
-import { creationTools } from "../src/creation-tools.ts";
-import { attachmentTools } from "../src/attachment-tools.ts";
 
 const migrationsFolder = fileURLToPath(new URL("../drizzle", import.meta.url));
 export const echoServerPath = fileURLToPath(
@@ -69,26 +67,27 @@ export async function setup(
   const files = options.office ? new SessionFiles(db) : undefined;
   const errors: unknown[] = [];
   const extensions = new Extensions(db, { key: Buffer.alloc(32) }, [], options.trusted);
-  const runs = new RunManager({
-    resolveSkill: (id) => extensions.resolve(id),
-    skillAvailable: (id) => extensions.available(id),
-    store,
-    gateway: () => gateway,
-    tools: mcp.tools,
-    ...(files
-      ? {
-          toolsForRun: (run, acceptsImages, skillIds) => [
-            ...attachmentTools(files, run.sessionId, acceptsImages),
-            ...officeTools(files, run).filter((tool) => extensions.allowTool(tool.name)),
-            ...creationTools(files, run).filter((tool) => extensions.allowTool(tool.name)),
-            ...(skillIds.some((id) => id.startsWith("mcp-")) ? extensions.tools() : []),
-          ],
-        }
-      : {}),
-    systemPrompt: "You are a test assistant.",
-    onError: (error) => errors.push(error),
-  });
+  const manager = () =>
+    new RunManager({
+      resolveSkill: (id) => extensions.resolve(id),
+      skillAvailable: (id) => extensions.available(id),
+      store,
+      gateway: () => gateway,
+      tools: mcp.tools,
+      ...(files
+        ? {
+            toolsForRun: (run, acceptsImages, skillIds) => [
+              ...workspaceTools(files, run, acceptsImages, extensions),
+              ...(skillIds.some((id) => id.startsWith("mcp-")) ? extensions.tools() : []),
+            ],
+          }
+        : {}),
+      systemPrompt: "You are a test assistant.",
+      onError: (error) => errors.push(error),
+    });
+  const runs = manager();
   const app = await buildApp({
+    tools: mcp.tools,
     auth: options.auth ? db : "test-only",
     store,
     runs,
@@ -122,6 +121,7 @@ export async function setup(
     app,
     store,
     runs,
+    manager,
     faux,
     mcp,
     errors,
