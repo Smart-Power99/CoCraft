@@ -154,3 +154,9 @@ pnpm check   # 格式、lint、类型检查和测试
 - 订阅运行事件，收到 `approval.requested` 后核对工具和参数，POST `/runs/:runId/approvals` 提交 `approvalId` 和 `decision`（`allow` 或 `deny`）。每次只能回答一次，结果通过 `approval.resolved` 通知。非交互客户端也须处理审批。
 - `ls`、`find`、`grep`、`read` 限于当前会话附件。`write` 与 `edit` 创建新文件并保留原件。`bash` 在独立 Node 子进程用 just-bash 解释命令，仅挂载会话文本副本到内存目录 /work，最多 2 MiB。不提供宿主机命令、联网命令或持久写入，执行预算 3 秒，进程上限 6 秒。这种隔离适合文本处理，不能承载任意原生程序。
 - 安装技能时可在 SKILL.md 的 YAML 头部添加 `cocraft-tools: [read, grep]`。省略时沿用原有文档工具集。单独选择该技能时只暴露声明的业务工具，多选取并集后再受会话权限约束。交互模式另提供提问工具。声明 MCP 或生图工具会被拒绝。
+
+### 任务清单与手动续做
+
+登录后在交互式对话中使用内置技能或不指定技能，模型可调用 `update_tasks` 保存完整清单。计划模式和第三方技能不提供此工具。每次提交包含 goal 和 1 至 12 项 tasks，状态为 pending、active、blocked 或 done。任务标题唯一，同时最多一项 active，blocked 须给出 note。清单反映模型报告的进度。
+
+最后一轮存在未完成项时可选择「继续未完成的任务」。创建运行时传入 `interactive: true` 和 `checkpointRunId`，服务端从同会话已结束运行的工具结果中读取最近成功保存的清单，按当前权限重新开始推理。即使 historyTurns 为 0，也会提供清单。计划执行与续做互斥。无有效清单返回 409。续做不重放工具调用，也不恢复进程、沙箱文件或先前审批。模型仍可能重新提出调用，须核对已有成果与外部操作结果。

@@ -290,6 +290,7 @@ export const SessionMessage = Type.Union([
     role: Type.Literal("user"),
     text: Type.String(),
     planMode: Type.Optional(Type.Boolean()),
+    checkpointRunId: Type.Optional(Type.String({ format: "uuid" })),
     executePlanId: Type.Optional(Type.String()),
     skillId: Type.Optional(SkillId),
     skillIds: Type.Optional(SkillIds),
@@ -482,8 +483,33 @@ export const QuestionReply = Type.Object({
 });
 export type QuestionReply = Static<typeof QuestionReply>;
 
+export const Checkpoint = Type.Object(
+  {
+    goal: Type.String({ minLength: 1, maxLength: 180, pattern: "\\S" }),
+    tasks: Type.Array(
+      Type.Object(
+        {
+          title: Type.String({ minLength: 1, maxLength: 120, pattern: "\\S" }),
+          status: Type.Union([
+            Type.Literal("pending"),
+            Type.Literal("active"),
+            Type.Literal("done"),
+            Type.Literal("blocked"),
+          ]),
+          note: Type.Optional(Type.String({ maxLength: 240 })),
+        },
+        { additionalProperties: false },
+      ),
+      { minItems: 1, maxItems: 12 },
+    ),
+  },
+  { additionalProperties: false },
+);
+export type Checkpoint = Static<typeof Checkpoint>;
+
 export const CreateRunBody = Type.Object({
   interactive: Type.Optional(Type.Boolean()),
+  checkpointRunId: Type.Optional(Type.String({ format: "uuid" })),
   executePlanId: Type.Optional(Type.String({ format: "uuid" })),
   planMode: Type.Optional(Type.Boolean()),
   goal: Type.Optional(Type.String({ minLength: 1, maxLength: 600 })),

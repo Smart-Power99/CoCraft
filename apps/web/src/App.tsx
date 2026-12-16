@@ -465,6 +465,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
       uploads: DraftFile[] = [],
       planMode = plan,
       executePlanId?: string,
+      checkpointRunId?: string,
     ) => {
       if (!input.trim() || live || admitting.current) return;
       if (!selectedProfile) {
@@ -485,6 +486,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
         skillIds,
         planMode,
         executePlanId,
+        checkpointRunId,
       };
       const previousText = text;
       const previousFiles = files;
@@ -531,13 +533,14 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
           model: modelKey,
           context: forRun(preferences),
           planMode,
+          ...(checkpointRunId ? { checkpointRunId } : {}),
           ...(executePlanId ? { executePlanId } : {}),
           ...(goal ? { goal } : {}),
           ...(activeEffort ? { options: { thinkingLevel: activeEffort } } : {}),
           ...(skillIds.length ? { skillIds } : {}),
         });
         if (sessionFromPath() !== id) return;
-        if (executePlanId) {
+        if (executePlanId || checkpointRunId) {
           setPlan(false);
           writePref("cocraft.plan." + id, null);
         }
@@ -631,7 +634,14 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
   const resend = (runId: string) => {
     const previous = inputOf(runId);
     if (previous)
-      void send(previous.text, previous.skillIds, [], !!previous.planMode, previous.executePlanId);
+      void send(
+        previous.text,
+        previous.skillIds,
+        [],
+        !!previous.planMode,
+        previous.executePlanId,
+        previous.checkpointRunId,
+      );
   };
 
   const addFiles = useCallback(
@@ -883,17 +893,18 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
                             !live &&
                             !preparing &&
                             editingGoal === null
-                              ? () => {
+                              ? (continueTasks = false) => {
                                   if (text || files.length || chosenSkills.length) {
                                     toast("info", "请先发送或清空当前草稿。");
                                     return;
                                   }
                                   void send(
-                                    "是的，执行此计划",
+                                    continueTasks ? "继续未完成的任务" : "是的，执行此计划",
                                     inputOf(turn.runId)?.skillIds,
                                     [],
                                     false,
-                                    turn.runId,
+                                    continueTasks ? undefined : turn.runId,
+                                    continueTasks ? turn.runId : undefined,
                                   );
                                 }
                               : undefined

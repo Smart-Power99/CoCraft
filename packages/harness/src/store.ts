@@ -9,6 +9,7 @@ export interface StoredMessage {
     skillIds?: SkillId[];
     planMode?: boolean;
     executePlanId?: string;
+    checkpointRunId?: string;
   };
   createdAt: Date;
 }

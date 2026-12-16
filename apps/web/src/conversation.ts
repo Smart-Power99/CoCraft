@@ -20,6 +20,7 @@ export interface UserTurn {
   skillIds: SkillId[];
   planMode?: boolean;
   executePlanId?: string;
+  checkpointRunId?: string;
   text: string;
 }
 
@@ -226,6 +227,7 @@ export function turnsFromMessages(messages: SessionMessage[]): Turn[] {
         skillIds: message.skillIds ?? (message.skillId ? [message.skillId] : []),
         planMode: message.planMode,
         executePlanId: message.executePlanId,
+        checkpointRunId: message.checkpointRunId,
       });
       continue;
     }

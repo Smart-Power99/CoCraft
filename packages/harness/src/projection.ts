@@ -43,6 +43,7 @@ export function toSessionMessage(stored: StoredMessage): SessionMessage {
         role: "user",
         text: textOf(message.content),
         ...(message.planMode ? { planMode: true } : {}),
+        ...(message.checkpointRunId ? { checkpointRunId: message.checkpointRunId } : {}),
         ...(message.executePlanId ? { executePlanId: message.executePlanId } : {}),
         ...(message.skillIds ? { skillIds: message.skillIds } : {}),
         ...(message.skillId ? { skillId: message.skillId } : {}),

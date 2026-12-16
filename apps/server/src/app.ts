@@ -78,6 +78,7 @@ const HTTP_STATUS: Record<string, number> = {
   question_closed: 409,
   approval_closed: 409,
   context_conflict: 409,
+  checkpoint_unavailable: 409,
   run_service_unavailable: 503,
 };
 

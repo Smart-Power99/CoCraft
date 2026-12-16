@@ -265,3 +265,63 @@ it("restricts an installed skill to its manifest", async () => {
   const event = (await t.store.listEvents(id, 0)).find((e) => e.type === "run.started");
   expect(event?.data.scope?.tools.slice().sort()).toEqual(["grep", "read", "request_user_input"]);
 }, 30000);
+
+it("resumes only a successful unfinished checklist in the current session without prior history", async () => {
+  const t = await accounts();
+  const call = (tasks: Record<string, string>[]) =>
+    fauxAssistantMessage(fauxToolCall("update_tasks", { goal: "修订研究报告", tasks }), {
+      stopReason: "toolUse",
+    });
+  const done = { title: "准备底稿", status: "done", note: "draft.md" };
+  t.faux.setResponses([
+    call([done, { title: "复核附录", status: "active" }]),
+    call([
+      { title: "无效变更", status: "active" },
+      { title: "重复工作", status: "active" },
+    ]),
+    fauxAssistantMessage("paused"),
+  ]);
+  const id = await t.start();
+  await t.finishedRun(id);
+  const events = await t.store.listEvents(id, 0);
+  expect(events.filter((e) => e.type === "tool.completed").map((e) => e.data.isError)).toEqual([
+    false,
+    true,
+  ]);
+  const body = {
+    checkpointRunId: id,
+    input: "继续",
+    interactive: true,
+    context: { historyTurns: 0 },
+  };
+  const second = (await t.post("/sessions", {})).json().id;
+  expect((await t.post("/sessions/" + second + "/runs", body)).statusCode).toBe(409);
+  expect(
+    (await t.post("/sessions/" + t.session + "/runs", { ...body, planMode: true })).statusCode,
+  ).toBe(409);
+  let prompt = "";
+  t.faux.setResponses([
+    ({ messages }) => {
+      prompt = JSON.stringify(messages);
+      return call([done, { title: "复核附录", status: "done" }]);
+    },
+    fauxAssistantMessage("done"),
+  ]);
+  const next = await t.start(body);
+  await t.finishedRun(next);
+  expect(prompt).toContain("复核附录");
+  expect(prompt).toContain("draft.md");
+  expect(prompt).not.toContain("无效变更");
+  expect(
+    (await t.post("/sessions/" + t.session + "/runs", { ...body, checkpointRunId: next }))
+      .statusCode,
+  ).toBe(409);
+  const messages = (
+    await t.app.inject({
+      method: "GET",
+      headers: t.owner,
+      url: "/sessions/" + t.session + "/messages",
+    })
+  ).json().messages;
+  expect(messages).toContainEqual(expect.objectContaining({ role: "user", checkpointRunId: id }));
+}, 30000);

@@ -34,7 +34,7 @@ export async function accessForRun(
   const context = await deps.store.context(sessionId);
   function permits(policy: typeof context.policy, rawName: string) {
     const name = aliases.get(rawName) ?? rawName;
-    if (name === "request_user_input" || read.has(name)) return true;
+    if (name === "request_user_input" || name === "update_tasks" || read.has(name)) return true;
     if (policy === "readonly") return false;
     if (name === "image_gen" || name.startsWith("mcp__")) return policy === "standard";
     return create.has(name);
@@ -50,7 +50,7 @@ export async function accessForRun(
       const name = aliases.get(tool.name) ?? tool.name;
       const current = await deps.store.context(sessionId);
       if (!permits(current.policy, name)) throw new Error("当前会话规则已禁止该操作。");
-      if (name === "request_user_input") return "allow";
+      if (name === "request_user_input" || name === "update_tasks") return "allow";
       if (input.planMode && !read.has(name)) throw new Error("计划模式只允许读取。");
       const extensions = deps.extensions;
       if (extensions) {

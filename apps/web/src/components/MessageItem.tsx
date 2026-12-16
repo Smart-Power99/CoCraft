@@ -37,6 +37,7 @@ import {
 import { copyText, cx, downloadText, IconButton, toast } from "../ui.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { MessageAttachments } from "./MessageAttachments.tsx";
+import { TaskList, latestTasks } from "./TaskList.tsx";
 import { ApprovalCard } from "./ApprovalCard.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
 
@@ -111,6 +112,7 @@ const activityRow =
 type ToolVerb = readonly [LucideIcon, string, string];
 
 const toolActions = new Map<string, ToolVerb>([
+  ["update_tasks", [FileText, "正在更新任务清单", "已更新任务清单"]],
   ["request_user_input", [MessageCircleQuestion, "等待你的回答", "已确认细节"]],
   ["text_create", [FileText, "正在创建", "创建了"]],
   ["text_replace", [Pencil, "正在编辑", "编辑了"]],
@@ -313,6 +315,7 @@ function splitTurn(turn: AssistantTurn, live: boolean) {
     step.blocks.forEach((block, blockIndex) => {
       if (block.kind === "tool") {
         lastActivity = items.length;
+        if (block.tool.name === "update_tasks" && block.tool.done && !block.tool.isError) return;
         // A running call is told by the live status line; it joins the list once it ends.
         if (!(live && !block.tool.done))
           items.push({ kind: "tool", key: block.tool.id, tool: block.tool });
@@ -461,7 +464,7 @@ export function AssistantMessage({
 }: {
   turn: AssistantTurn;
   planning?: boolean;
-  onExecute?: () => void;
+  onExecute?: (continueTasks?: boolean) => void;
   reconnecting: boolean;
   files?: SessionFile[];
   /** Every file of the session by ID, so tool rows can name what they touched. */
@@ -484,7 +487,8 @@ export function AssistantMessage({
           .flatMap((s) => s.blocks)
           .find((b) => b.kind === "tool" && b.tool.name === "request_user_input" && !b.tool.done)
       : undefined;
-  const emptyReply = turn.state === "succeeded" && !answer.length && !files?.length;
+  const tasks = latestTasks(turn);
+  const emptyReply = !tasks && turn.state === "succeeded" && !answer.length && !files?.length;
   const status = live
     ? reconnecting
       ? "连接中断，正在重新连接…"
@@ -521,6 +525,15 @@ export function AssistantMessage({
           <Reveal open={open}>
             <ProcessItems items={process} live={live} files={fileNames} />
           </Reveal>
+        )}
+        {tasks && (
+          <TaskList
+            snapshot={tasks}
+            live={live}
+            onContinue={
+              !live && turn.state !== "lost" && onExecute ? () => onExecute(true) : undefined
+            }
+          />
         )}
         {plan ? (
           <>
@@ -571,7 +584,11 @@ export function AssistantMessage({
             {plan.after && <Markdown text={plan.after} />}
             {onExecute && (
               <div className="flex justify-end">
-                <button type="button" className="primary-action cursor-pointer" onClick={onExecute}>
+                <button
+                  type="button"
+                  className="primary-action cursor-pointer"
+                  onClick={() => onExecute()}
+                >
                   是的，执行此计划
                 </button>
               </div>
