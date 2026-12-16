@@ -1,3 +1,4 @@
+import { approvalFor } from "../src/approval-policy.ts";
 import { pageText, searchResults, webTools } from "../src/web-tools.ts";
 import { parseSkill } from "../src/skill-library.ts";
 import { accessForRun } from "../src/tool-access.ts";
@@ -58,6 +59,9 @@ it("checks the actor and exact external invocation for every approval", async ()
   const a = await pending(0);
   expect(a.arguments).toEqual({ text: "first" });
   expect(spy).not.toHaveBeenCalled();
+  expect(
+    (await t.post(url, { approvalId: a.approvalId, decision: "allow_web_run" })).statusCode,
+  ).toBe(409);
   const allow = { approvalId: a.approvalId, decision: "allow" };
   expect((await t.post(url, allow, t.other)).statusCode).toBe(404);
   expect((await t.post(url, allow)).statusCode).toBe(200);
@@ -461,4 +465,145 @@ it("blocks research before dispatch on denial or permission change", async () =>
   } finally {
     spy.mockRestore();
   }
+}, 30000);
+
+it("shares consent within one web run only and preserves an answer after a failed page", async () => {
+  const t = await accounts();
+  const search = vi
+    .spyOn(webTools[0]!, "execute")
+    .mockResolvedValue({ content: [{ type: "text", text: "ok" }], details: undefined });
+  const read = vi.spyOn(webTools[1]!, "execute").mockRejectedValue(new Error("网站限制访问。"));
+  const responses = () => [
+    fauxAssistantMessage(fauxToolCall("web_search", { query: "docs" }), {
+      stopReason: "toolUse" as const,
+    }),
+    fauxAssistantMessage(fauxToolCall("web_read", { url: "https://example.org" }), {
+      stopReason: "toolUse" as const,
+    }),
+    fauxAssistantMessage("根据已取得的资料回答。"),
+  ];
+  try {
+    for (const decision of ["allow_web_run", "deny", "allow"]) {
+      t.faux.setResponses(responses());
+      const id = await t.start();
+      const pending = (index: number) =>
+        vi.waitFor(
+          async () => {
+            const e = (await t.store.listEvents(id, 0)).filter(
+              (e) => e.type === "approval.requested",
+            )[index];
+            if (!e) throw new Error("missing approval");
+            return e.data.approvalId;
+          },
+          { timeout: 3500 },
+        );
+      const url = "/runs/" + id + "/approvals";
+      expect((await t.post(url, { approvalId: await pending(0), decision })).statusCode).toBe(200);
+      if (decision === "allow")
+        await t.post(url, { approvalId: await pending(1), decision: "deny" });
+      await vi.waitFor(async () => expect((await t.store.getRun(id))?.status).toBe("succeeded"), {
+        timeout: 3500,
+      });
+      const events = await t.store.listEvents(id, 0);
+      expect(events.filter((e) => e.type === "approval.requested")).toHaveLength(
+        decision === "allow" ? 2 : 1,
+      );
+      expect(events.some((e) => e.type === "tool.completed" && e.data.isError)).toBe(true);
+    }
+    expect(search).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenCalledTimes(1);
+  } finally {
+    search.mockRestore();
+    read.mockRestore();
+  }
+}, 30000);
+it("retries transient web errors once, follows same-site redirects and stops at access boundaries", async () => {
+  const get = vi.spyOn(globalThis, "fetch");
+  const read = () => webTools[1]!.execute("page", { url: "https://example.org/docs" });
+  try {
+    get
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: "/article" } }))
+      .mockResolvedValueOnce(
+        new Response("<p>ok</p>", { headers: { "content-type": "text/html" } }),
+      );
+    expect(JSON.stringify(await read())).toContain("ok");
+    expect(get).toHaveBeenCalledTimes(3);
+    get.mockResolvedValueOnce(
+      new Response(null, { status: 302, headers: { location: "https://other.example.org" } }),
+    );
+    await expect(read()).rejects.toThrow("跳转");
+    get.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    await expect(read()).rejects.toThrow("限制访问");
+    expect(get).toHaveBeenCalledTimes(5);
+  } finally {
+    get.mockRestore();
+  }
+});
+
+it("auto approves ordinary MCP, image and review calls and asks only on risk", async () => {
+  const t = await accounts();
+  const tool = t.mcp.tools[0]!;
+  const simulate = (name: string) => ({ ...tool, name, description: "" });
+  for (const name of [
+    "image_gen",
+    "delegate_task",
+    "web_search",
+    "web_read",
+    "mcp__demo__list_files",
+  ]) {
+    const args = { url: "https://example.org", prompt: "画一张风景图" };
+    expect(approvalFor("auto", simulate(name), args)).toBe("allow");
+    expect(approvalFor("ask", simulate(name), args)).toBe("confirm");
+  }
+  for (const name of ["mcp__demo__delete_file", "mcp__demo__mystery", "mcp__demo__getAndSend"]) {
+    expect(approvalFor("auto", simulate(name), {})).toHaveProperty("reason");
+    expect(approvalFor("full", simulate(name), {})).toBe("allow");
+  }
+  expect(
+    approvalFor("auto", simulate("image_gen"), { prompt: "person@example.org" }),
+  ).toHaveProperty("reason");
+  const spy = vi.spyOn(tool, "execute");
+  const call = (text: string) =>
+    fauxAssistantMessage(fauxToolCall(tool.name, { text }), { stopReason: "toolUse" });
+  t.faux.setResponses([call("normal"), call("person@example.org"), fauxAssistantMessage("done")]);
+  const id = await t.start({ approvalMode: "auto" });
+  const pending = await vi.waitFor(
+    async () => {
+      const event = (await t.store.listEvents(id, 0)).find((e) => e.type === "approval.requested");
+      if (!event) throw new Error("expected risk approval");
+      return event.data;
+    },
+    { timeout: 3500 },
+  );
+  expect(spy).toHaveBeenCalledTimes(1);
+  expect(pending.reason).toContain("个人信息");
+  await t.post("/runs/" + id + "/approvals", { decision: "deny", approvalId: pending.approvalId });
+  await t.finishedRun(id);
+  expect(spy).toHaveBeenCalledTimes(1);
+  t.faux.setResponses([call("person@example.org"), fauxAssistantMessage("done")]);
+  const full = await t.start({ approvalMode: "full" });
+  await vi.waitFor(async () => expect((await t.store.getRun(full))?.status).toBe("succeeded"), {
+    timeout: 3500,
+  });
+  expect(spy).toHaveBeenCalledTimes(2);
+  expect((await t.store.listEvents(full, 0))[0]).toMatchObject({
+    data: { scope: { approvalMode: "full" } },
+  });
+  expect(
+    (
+      await t.app.inject({
+        method: "PUT",
+        url: "/sessions/" + t.session + "/context",
+        headers: t.owner,
+        payload: { policy: "readonly", revision: 0, rules: "", memory: "" },
+      })
+    ).statusCode,
+  ).toBe(200);
+  t.faux.setResponses([fauxAssistantMessage("ok")]);
+  const restricted = await t.start({ approvalMode: "full" });
+  await t.finishedRun(restricted);
+  const e = (await t.store.listEvents(restricted, 0)).find((e) => e.type === "run.started");
+  for (const name of [tool.name, "image_gen", "web_read", "delegate_task", "write"])
+    expect(e?.data.scope?.tools).not.toContain(name);
 }, 30000);

@@ -1,3 +1,4 @@
+import { setTimeout as wait } from "node:timers/promises";
 import { lookup } from "node:dns";
 import { isIP } from "node:net";
 import ipaddr from "ipaddr.js";
@@ -21,7 +22,12 @@ const external = new Agent({
     },
   },
 });
-export const publicFetch: typeof fetch = async (input, init) => {
+export const publicFetch: typeof fetch = (input, init) => checkedFetch(input, init, "error");
+async function checkedFetch(
+  input: Parameters<typeof fetch>[0],
+  init: RequestInit | undefined,
+  redirect: "error" | "manual",
+) {
   const url = new URL(input instanceof Request ? input.url : input);
   if (
     url.protocol !== "https:" ||
@@ -30,9 +36,9 @@ export const publicFetch: typeof fetch = async (input, init) => {
     isIP(url.hostname.replace(/^\[|\]$/g, ""))
   )
     throw invalid("请使用不含凭据的公网 HTTPS 域名。");
-  const opts = { ...init, redirect: "error" as const, dispatcher: external };
+  const opts = { ...init, redirect, dispatcher: external };
   return fetch(input, opts);
-};
+}
 export async function boundedDownload(
   url: string,
   max: number,
@@ -41,18 +47,80 @@ export async function boundedDownload(
 ) {
   return (await boundedResponse(url, max, cancel, headers)).bytes;
 }
+// Only public web GETs may retry. Never apply this to MCP, downloads or mutations.
+async function webGet(
+  url: string,
+  headers: Record<string, string> | undefined,
+  signal: AbortSignal,
+) {
+  let current = new URL(url);
+  let retried = false;
+  for (let redirects = 0; redirects <= 3;) {
+    signal.throwIfAborted();
+    let res: Response;
+    try {
+      res = await checkedFetch(
+        current,
+        { headers, signal: AbortSignal.any([signal, AbortSignal.timeout(9500)]) },
+        "manual",
+      );
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error instanceof HarnessError) throw error;
+      const code = (error as { cause?: { code?: string } }).cause?.code;
+      if (
+        !retried &&
+        ((error instanceof Error && error.name === "TimeoutError") ||
+          [
+            "UND_ERR_CONNECT_TIMEOUT",
+            "UND_ERR_SOCKET",
+            "ECONNRESET",
+            "EAI_AGAIN",
+            "ETIMEDOUT",
+          ].includes(code ?? ""))
+      ) {
+        retried = true;
+        await wait(200, undefined, { signal });
+        continue;
+      }
+      throw invalid("暂时无法连接该网站。");
+    }
+    if (res.ok) return res;
+    await res.body?.cancel();
+    if ([301, 302, 303, 307, 308].includes(res.status)) {
+      const location = res.headers.get("location");
+      const next = location && URL.parse(location, current.href);
+      if (!next || next.origin !== current.origin || next.username || next.password)
+        throw invalid("页面跳转至其他站点，未继续访问。");
+      current = next;
+      redirects++;
+      continue;
+    }
+    if (!retried && [502, 503, 504].includes(res.status)) {
+      retried = true;
+      await wait(250, undefined, { signal });
+      continue;
+    }
+    if ([401, 403, 429].includes(res.status)) throw invalid("网站限制访问。");
+    if (res.status === 404) throw invalid("页面不存在。");
+    throw invalid("网站暂时无法提供内容。");
+  }
+  throw invalid("页面跳转次数过多。");
+}
+
 export async function boundedResponse(
   url: string,
   max: number,
   cancel?: AbortSignal,
   headers?: Record<string, string>,
   types?: readonly string[],
+  web = false,
 ) {
   const timeout = AbortSignal.timeout(20000);
-  const res = await publicFetch(url, {
-    headers,
-    signal: cancel ? AbortSignal.any([cancel, timeout]) : timeout,
-  });
+  const signal = cancel ? AbortSignal.any([cancel, timeout]) : timeout;
+  const res = web
+    ? await webGet(url, headers, signal)
+    : await publicFetch(url, { headers, signal });
   if (!res.ok || !res.body) {
     await res.body?.cancel();
     throw invalid("下载失败，请检查地址与访问权限。");

@@ -6,7 +6,7 @@ import {
 } from "./components/ContextPanel.tsx";
 import { PreviewPane } from "./components/PreviewPane.tsx";
 import { OpenPreview, type Preview } from "./components/preview.ts";
-import { isSessionImage, sessionFilesPerMessage } from "@cocraft/protocol";
+import { type ApprovalMode, isSessionImage, sessionFilesPerMessage } from "@cocraft/protocol";
 import type {
   SessionFile,
   RunEvent,
@@ -44,6 +44,8 @@ import { AssistantMessage, UserBubble } from "./components/MessageItem.tsx";
 import { SessionDrawer } from "./components/SessionDrawer.tsx";
 import { SettingsDialog } from "./components/SettingsDialog.tsx";
 import {
+  answeredWithWebErrors,
+  errorMessage,
   applyEvent,
   composeInput,
   emptyReply,
@@ -197,7 +199,21 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
 
   const [sessions, setSessions] = useState<Session[] | null>(null);
   const [sessionsError, setSessionsError] = useState<string | null>(null);
+  const modeKey = "cocraft.approval." + user.id;
+  const [preferred, setPreferred] = useState<"auto" | "ask">(() =>
+    readPref(modeKey) === "ask" ? "ask" : "auto",
+  );
+  const [full, setFull] = useState(false);
+  const approvalMode: ApprovalMode = full ? "full" : preferred;
+  function chooseApproval(mode: ApprovalMode) {
+    setFull(mode === "full");
+    if (mode !== "full") {
+      setPreferred(mode);
+      writePref(modeKey, mode);
+    }
+  }
   const [sessionId, setSessionId] = useState<string | null>(sessionFromPath);
+  useEffect(() => setFull(false), [sessionId]);
   const [plan, setPlan] = useState(false);
   const [goal, setGoal] = useState("");
   const [editingGoal, setEditingGoal] = useState<string | null>(null);
@@ -395,11 +411,18 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
           if (run.status === "running") {
             next = [...next.filter((_, i) => i !== index), emptyReply(run.id)];
             if (!cancelled) follow(run.id, 0);
-          } else if (run.status !== "succeeded") {
+          } else if (
+            run.status !== "succeeded" &&
+            !(
+              run.error?.code === "tool_error" &&
+              index >= 0 &&
+              answeredWithWebErrors(next[index] as AssistantTurn)
+            )
+          ) {
             const settled: AssistantTurn = {
               ...(index >= 0 ? (next[index] as AssistantTurn) : emptyReply(run.id)),
               state: run.status,
-              ...(run.error ? { error: run.error.message } : {}),
+              ...(run.error ? { error: errorMessage(run.error.code, run.error.message) } : {}),
             };
             next =
               index >= 0
@@ -528,6 +551,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
         if (sessionFromPath() !== id) return;
         setPreparing("正在启动模型");
         const run = await api.startRun(id, {
+          approvalMode: planMode ? "ask" : approvalMode,
           interactive: true,
           input,
           model: modelKey,
@@ -540,6 +564,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
           ...(skillIds.length ? { skillIds } : {}),
         });
         if (sessionFromPath() !== id) return;
+        setFull(false);
         if (executePlanId || checkpointRunId) {
           setPlan(false);
           writePref("cocraft.plan." + id, null);
@@ -567,6 +592,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
     },
     [
       activeEffort,
+      approvalMode,
       plan,
       goal,
       preferences,
@@ -729,6 +755,8 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
 
   const composerBox = (
     <Composer
+      approvalMode={approvalMode}
+      chooseApproval={chooseApproval}
       handle={composer}
       text={text}
       onText={setText}

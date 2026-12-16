@@ -1,3 +1,4 @@
+import { approvalFor } from "./approval-policy.ts";
 import { webTools } from "./web-tools.ts";
 import { aliases } from "./workspace-tools.ts";
 import type { ToolAccess } from "@cocraft/harness";
@@ -36,6 +37,8 @@ export async function accessForRun(
     deps.store.context(sessionId),
     deps.store.accountMemory(actorId),
   ]);
+  const approvalMode = input.approvalMode ?? "ask";
+
   const external = new Set(["web_search", "web_read", "delegate_task"]);
   function permits(policy: typeof context.policy, rawName: string) {
     const name = aliases.get(rawName) ?? rawName;
@@ -48,6 +51,7 @@ export async function accessForRun(
   const ids = input.skillIds ?? (input.skillId ? [input.skillId] : []);
   return {
     actorId,
+    approvalMode,
     accountMemory: profile.enabled ? profile.memory : "",
     webTools,
     context,
@@ -65,11 +69,11 @@ export async function accessForRun(
         for (const id of ids) extensions.resolve(id);
         if (!extensions.allowTool(name)) throw new Error("应用已停用。");
       }
-      if (external.has(name)) return "confirm";
+      if (external.has(name)) return approvalFor(approvalMode, tool, args);
       if (name.startsWith("mcp__")) {
         if (!deps.tools?.includes(tool) && !extensions?.tools().includes(tool))
           throw new Error("外部工具已断开或发生变化，请重新发起任务。");
-        return "confirm";
+        return approvalFor(approvalMode, tool, args);
       }
       if (!read.has(name) && !create.has(name)) throw new Error("工具未授权。");
       const files = deps.sessionFiles;
@@ -88,7 +92,7 @@ export async function accessForRun(
         throw new Error("当前对话的附件空间已满。");
       if (name === "image_gen") {
         if (extensions?.available("imagegen") === false) throw new Error("生图技能已停用。");
-        return "confirm";
+        return approvalFor(approvalMode, tool, args);
       }
       // Internal edits always create a copy. Storage rechecks byte limits under a row lock.
       return "allow";

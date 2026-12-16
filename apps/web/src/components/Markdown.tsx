@@ -145,6 +145,21 @@ const components: Components = {
     );
   },
   a({ children, href }) {
+    const label = textContent(children);
+    const bare = typeof href === "string" && /^https?:\/\//i.test(label) && URL.parse(href);
+    if (bare && bare.href === URL.parse(label)?.href && !bare.username && !bare.password) {
+      return (
+        <a
+          href={href}
+          title={href}
+          target="_blank"
+          rel="noreferrer noopener"
+          className="inline-flex max-w-full items-center rounded-full bg-chip px-2 py-0.5 align-middle text-xs !text-muted !no-underline hover:!text-fg"
+        >
+          <span className="truncate">{bare.hostname.replace(/^www\./, "")}</span>
+        </a>
+      );
+    }
     return (
       <a href={href} target="_blank" rel="noreferrer noopener">
         {children}

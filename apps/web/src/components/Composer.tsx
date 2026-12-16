@@ -4,6 +4,7 @@ import {
   sessionFileMaxBytes,
   sessionFileMaxMiB,
   sessionFilesPerMessage,
+  type ApprovalMode,
   type SessionFileKind,
   type SkillId,
   type SkillSummary,
@@ -14,6 +15,7 @@ import { availableThinkingLevels, thinkingLabels, type ModelProfile } from "../a
 import { toast } from "../ui.tsx";
 import { generateClientId } from "../lib/id.ts";
 import { Lightbulb, CircleX } from "lucide-react";
+import { ApprovalPicker } from "./ApprovalPicker.tsx";
 import { PluginPicker, SkillTokens } from "./PluginPicker.tsx";
 import { LeiBoxComposer, type LeiBoxComposerHandle } from "./leibox/LeiBoxComposer.tsx";
 
@@ -72,8 +74,12 @@ export const Composer = memo(function Composer({
   goal,
   endGoal,
   onManage,
+  approvalMode,
+  chooseApproval,
   disabled,
 }: {
+  approvalMode: ApprovalMode;
+  chooseApproval: (mode: ApprovalMode) => void;
   handle?: Ref<LeiBoxComposerHandle>;
   text: string;
   onText: (text: string) => void;
@@ -194,6 +200,11 @@ export const Composer = memo(function Composer({
               select={onSkill}
               full={!!disabled || files.length >= sessionFilesPerMessage}
               busy={!!disabled || busy}
+            />
+            <ApprovalPicker
+              value={approvalMode}
+              onChange={chooseApproval}
+              disabled={busy || !!disabled || plan}
             />
             {goal && (
               <span className="cc-goal">

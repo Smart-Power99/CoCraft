@@ -270,14 +270,14 @@ function SessionNotes({ id }: { id: string }) {
             setDraft({ ...draft, policy: e.target.value as SessionContext["policy"] })
           }
         >
-          <option value="standard">外部调用需确认</option>
+          <option value="standard">标准权限</option>
           <option value="local">仅会话工具</option>
           <option value="readonly">只读</option>
         </select>
       </div>
       <p className="mb-3">
         {draft.policy === "standard"
-          ? "搜索、网页阅读、独立复核、MCP 和生图逐次确认，会话内编辑保留原件。"
+          ? "外部调用按输入框的审批模式执行，会话内编辑保留原件。"
           : draft.policy === "local"
             ? "允许生成会话文件，禁用搜索、网页阅读、独立复核、MCP 和生图。"
             : "允许读取和临时沙箱计算，禁止写入成果和外部工具。"}

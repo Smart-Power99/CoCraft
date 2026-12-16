@@ -352,6 +352,7 @@ export const ContextUsage = Type.Object({
 });
 export type ContextUsage = Static<typeof ContextUsage>;
 export const ToolApproval = Type.Object({
+  reason: Type.Optional(Type.String()),
   approvalId: Type.String({ format: "uuid" }),
   toolCallId: Type.String(),
   toolName: Type.String(),
@@ -361,12 +362,24 @@ export type ToolApproval = Static<typeof ToolApproval>;
 export const ApprovalReply = Type.Object(
   {
     approvalId: Type.String({ format: "uuid" }),
-    decision: Type.Union([Type.Literal("allow"), Type.Literal("deny")]),
+    decision: Type.Union([
+      Type.Literal("allow"),
+      Type.Literal("allow_web_run"),
+      Type.Literal("deny"),
+    ]),
   },
   { additionalProperties: false },
 );
 export type ApprovalReply = Static<typeof ApprovalReply>;
+export const ApprovalMode = Type.Union([
+  Type.Literal("ask"),
+  Type.Literal("auto"),
+  Type.Literal("full"),
+]);
+export type ApprovalMode = Static<typeof ApprovalMode>;
+
 const RunScope = Type.Object({
+  approvalMode: Type.Optional(ApprovalMode),
   contextRevision: Type.Integer(),
   historyTurns: Type.Optional(Type.Integer()),
   autoCompact: Type.Optional(Type.Boolean()),
@@ -518,6 +531,7 @@ export const Checkpoint = Type.Object(
 export type Checkpoint = Static<typeof Checkpoint>;
 
 export const CreateRunBody = Type.Object({
+  approvalMode: Type.Optional(ApprovalMode),
   interactive: Type.Optional(Type.Boolean()),
   checkpointRunId: Type.Optional(Type.String({ format: "uuid" })),
   executePlanId: Type.Optional(Type.String({ format: "uuid" })),

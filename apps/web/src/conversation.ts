@@ -198,7 +198,18 @@ function finalState(status: "running" | "succeeded" | "failed" | "cancelled"): R
   return status === "running" ? "streaming" : status;
 }
 
-function errorMessage(code: string, message: string): string {
+export function answeredWithWebErrors(turn: AssistantTurn) {
+  const failed = turn.steps
+    .flatMap((s) => s.blocks)
+    .filter((b) => b.kind === "tool" && b.tool.isError);
+  return (
+    failed.length > 0 &&
+    failed.every((b) => b.kind === "tool" && ["web_search", "web_read"].includes(b.tool.name)) &&
+    turn.steps.at(-1)?.blocks.some((b) => b.kind === "text" && b.text.trim())
+  );
+}
+
+export function errorMessage(code: string, message: string): string {
   switch (code) {
     case "model_error":
       return `模型请求失败：${message}`;

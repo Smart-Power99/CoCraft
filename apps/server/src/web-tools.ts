@@ -1,7 +1,7 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { Parser } from "htmlparser2";
 import Type from "typebox";
-import { boundedDownload, boundedResponse, invalid } from "./external.ts";
+import { boundedResponse, invalid } from "./external.ts";
 
 const clean = (s: string) => s.replace(/\s+/g, " ").trim();
 const response = (data: unknown) => ({
@@ -106,7 +106,14 @@ const search: AgentTool<typeof query> = {
   async execute(_id, { query }, signal) {
     const url = new URL("https://cn.bing.com/search?format=rss");
     url.searchParams.set("q", query);
-    const xml = await boundedDownload(url.href, 512000, signal);
+    const { bytes: xml } = await boundedResponse(
+      url.href,
+      512000,
+      signal,
+      undefined,
+      undefined,
+      true,
+    );
     return response({ source: "Bing", results: searchResults(xml.toString("utf8")) });
   },
 };
@@ -118,7 +125,8 @@ const read: AgentTool<typeof page> = {
   name: "web_read",
   label: "阅读网页",
   parameters: page,
-  description: "读取公开 HTTPS 静态网页或文本，返回来源和前 10000 字符。不跟随跳转，不执行脚本。",
+  description:
+    "读取公开 HTTPS 静态网页或文本，返回来源和前 10000 字符。仅跟随同源跳转，不执行脚本。",
   async execute(_id, { url }, signal) {
     const target = URL.parse(url);
     if (
@@ -135,6 +143,7 @@ const read: AgentTool<typeof page> = {
       signal,
       { Accept: "text/html,text/plain" },
       ["text/html", "text/plain"],
+      true,
     );
     const raw = bytes.toString("utf8");
     const { title, text } = type === "text/plain" ? { title: "", text: raw.trim() } : pageText(raw);

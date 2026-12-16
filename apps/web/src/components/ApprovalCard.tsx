@@ -6,6 +6,11 @@ import { api, describeError } from "../api.ts";
 export function ApprovalCard({ runId, approval }: { runId: string; approval: ToolApproval }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const web =
+    !approval.reason && (approval.toolName === "web_read" || approval.toolName === "web_search");
+  const target = (approval.arguments as Record<string, unknown> | null)?.[
+    approval.toolName === "web_read" ? "url" : "query"
+  ];
   const [title, detail] = new Map([
     ["image_gen", ["允许生成图片？", "下方提示词将发送给生图服务，可能产生费用。"]],
     ["web_search", ["允许联网搜索？", "查询词将发送至 cn.bing.com。请确认不含隐私信息。"]],
@@ -41,38 +46,61 @@ export function ApprovalCard({ runId, approval }: { runId: string; approval: Too
         <ShieldQuestion size={18} className="text-accent" />
         {title}
       </h3>
-      <p className="my-2 leading-6 text-muted">{detail}</p>
+      <p className="my-2 leading-6 text-muted">
+        {approval.reason ??
+          (web ? "本轮授权涵盖 Bing 搜索和公开网页阅读，仅对本次回答有效。" : detail)}
+      </p>
       <div className="rounded-xl bg-chip p-3">
-        <code className="block text-xs font-semibold wrap-anywhere">{approval.toolName}</code>
-        <pre
-          dir="ltr"
-          className="mt-2 max-h-48 overflow-auto text-xs leading-5 whitespace-pre-wrap wrap-anywhere"
-        >
-          {JSON.stringify(approval.arguments, null, 2)}
-        </pre>
+        {web && typeof target === "string" ? (
+          <p dir="auto" className="max-h-36 overflow-auto whitespace-pre-wrap wrap-anywhere">
+            {target}
+          </p>
+        ) : (
+          <>
+            <code className="block text-xs font-semibold wrap-anywhere">{approval.toolName}</code>
+            <pre
+              dir="ltr"
+              className="mt-2 max-h-48 overflow-auto text-xs leading-5 whitespace-pre-wrap wrap-anywhere"
+            >
+              {JSON.stringify(approval.arguments, null, 2)}
+            </pre>
+          </>
+        )}
       </div>
       {error && (
         <p role="alert" className="mt-2 text-danger">
           {error}
         </p>
       )}
-      <div className="mt-3 flex justify-end gap-2">
+      <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
         <button
           type="button"
           disabled={busy}
           className="cursor-pointer rounded-full px-4 hover:bg-hover disabled:opacity-50"
           onClick={() => void decide("deny")}
         >
-          拒绝
+          {web ? "跳过联网" : "拒绝"}
         </button>
         <button
           type="button"
           disabled={busy}
-          className="primary-action"
+          className={
+            web ? "cursor-pointer rounded-full px-2 py-2 hover:bg-hover" : "primary-action"
+          }
           onClick={() => void decide("allow")}
         >
-          {busy ? "正在提交…" : "仅允许这一次"}
+          {busy ? "正在提交…" : web ? "仅这次" : "仅允许这一次"}
         </button>
+        {web && (
+          <button
+            type="button"
+            className="primary-action"
+            disabled={busy}
+            onClick={() => void decide("allow_web_run")}
+          >
+            本轮允许联网
+          </button>
+        )}
       </div>
     </section>
   );

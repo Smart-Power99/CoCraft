@@ -18,6 +18,11 @@ import {
 } from "@earendil-works/pi-mcp";
 import { ConfigError } from "./errors.ts";
 
+const descriptors = new WeakMap<AgentTool, Tool>();
+export function mcpDescriptor(tool: AgentTool) {
+  return descriptors.get(tool);
+}
+
 export interface McpTools {
   tools: AgentTool[];
   close(): Promise<void>;
@@ -66,7 +71,7 @@ export async function connectMcpServers(
       for (const tool of (await connection.listTools()).values()) {
         const name = createMcpToolName(server, tool.name, (candidate) => names.has(candidate));
         names.add(name);
-        tools.push({
+        const wrapped: AgentTool = {
           name,
           label: tool.title ?? tool.name,
           description: tool.description ?? tool.name,
@@ -84,7 +89,9 @@ export async function connectMcpServers(
               isError: result.isError === true,
             };
           },
-        });
+        };
+        descriptors.set(wrapped, tool);
+        tools.push(wrapped);
       }
     }
   } catch (error) {
@@ -121,7 +128,13 @@ class McpConnection {
     signal?.throwIfAborted();
     const { client, tools } = this.connection();
     const catalog = await waitForConnection(tools, signal);
-    if (!isDeepStrictEqual(catalog.get(tool.name)?.inputSchema, tool.inputSchema)) {
+    const actual = catalog.get(tool.name);
+    if (
+      !actual ||
+      !isDeepStrictEqual(actual.inputSchema, tool.inputSchema) ||
+      !isDeepStrictEqual(actual.annotations, tool.annotations) ||
+      actual.description !== tool.description
+    ) {
       throw new Error(
         `MCP tool "${tool.name}" on "${this.server}" changed or was removed; reload its configuration`,
       );

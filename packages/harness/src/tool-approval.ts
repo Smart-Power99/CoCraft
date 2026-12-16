@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { ApprovalReply, ToolApproval } from "@cocraft/protocol";
 
+export const isWebTool = (name: string) => name === "web_read" || name === "web_search";
+
 type Pending = {
+  web: boolean;
   actorId: string;
   runId: string;
   finish: (decision: ApprovalReply["decision"] | "cancel") => void;
@@ -14,6 +17,7 @@ export class ToolApprovals {
   decide(actorId: string, runId: string, reply: ApprovalReply) {
     const item = this.pending.get(reply.approvalId);
     if (!item || item.actorId !== actorId || item.runId !== runId) return false;
+    if (reply.decision === "allow_web_run" && !item.web) return false;
     item.finish(reply.decision);
     return true;
   }
@@ -37,7 +41,12 @@ export class ToolApprovals {
       signal?.removeEventListener("abort", abort);
       resolve(decision);
     };
-    this.pending.set(approvalId, { actorId, runId, finish });
+    this.pending.set(approvalId, {
+      actorId,
+      runId,
+      finish,
+      web: isWebTool(call.toolName) && !call.reason,
+    });
     signal?.addEventListener("abort", abort, { once: true });
     try {
       await publish({ ...call, approvalId });
