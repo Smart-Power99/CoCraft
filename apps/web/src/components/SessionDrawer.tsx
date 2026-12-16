@@ -1,3 +1,4 @@
+import { ProjectPanel } from "./ProjectPanel.tsx";
 import type { Session } from "@cocraft/protocol";
 import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
@@ -119,6 +120,7 @@ function SessionRow({
         aria-current={active ? "page" : undefined}
         className="h-10 min-w-0 flex-1 cursor-pointer truncate rounded-full pr-10 pl-4 text-left text-sm"
       >
+        {session.projectName ? session.projectName + " / " : ""}
         {title}
       </button>
       <Menu.Root>
@@ -155,6 +157,9 @@ function SessionRow({
 
 export function SessionDrawer({
   open,
+  reload,
+  onContinue,
+  canContinue,
   onOpenChange,
   sessions,
   loadError,
@@ -165,6 +170,9 @@ export function SessionDrawer({
   onDelete,
 }: {
   open: boolean;
+  reload: () => void;
+  onContinue: (id: string) => void;
+  canContinue: boolean;
   onOpenChange: (open: boolean) => void;
   sessions: Session[] | null;
   loadError: string | null;
@@ -174,11 +182,14 @@ export function SessionDrawer({
   onRename: (id: string, title: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }) {
+  const [selected, select] = useState("");
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
   const needle = query.trim().toLowerCase();
   const matches = sessions?.filter(
-    (session) => !needle || (session.title ?? "新对话").toLowerCase().includes(needle),
+    (session) =>
+      (!selected || session.projectId === selected) &&
+      (!needle || (session.title ?? "新对话").toLowerCase().includes(needle)),
   );
   const groups = matches ? groupSessions(matches) : [];
   return (
@@ -223,6 +234,17 @@ export function SessionDrawer({
             />
           </div>
           <nav aria-label="最近对话" className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
+            {open && (
+              <ProjectPanel
+                active={activeId}
+                selected={selected}
+                select={select}
+                onOpen={onOpen}
+                reload={reload}
+                onContinue={onContinue}
+                canContinue={canContinue}
+              />
+            )}
             {loadError && <p className="px-3 py-2 text-sm text-danger">{loadError}</p>}
             {needle && matches?.length === 0 && (
               <p className="px-3 py-6 text-center text-sm text-faint">

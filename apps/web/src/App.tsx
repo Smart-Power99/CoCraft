@@ -736,7 +736,10 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
     }
   };
 
-  const title = sessions?.find((item) => item.id === sessionId)?.title;
+  const currentChat = sessions?.find((item) => item.id === sessionId);
+  const title = currentChat?.projectName
+    ? currentChat.projectName + " / " + (currentChat.title ?? "新对话")
+    : currentChat?.title;
   const sessionFiles = artifacts?.sessionId === sessionId ? artifacts?.files : undefined;
   const fileNames = useMemo(
     () => new Map((sessionFiles ?? []).map((file) => [file.id, file.name])),
@@ -1110,6 +1113,22 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
       </div>
 
       <SessionDrawer
+        reload={() => {
+          loadSessions();
+          setCompletedTool({ runId: "project" });
+        }}
+        canContinue={
+          !live &&
+          !preparing &&
+          !text &&
+          !files.length &&
+          !chosenSkills.length &&
+          editingGoal === null
+        }
+        onContinue={(id) => {
+          setDrawer(false);
+          void send("继续项目中未完成的任务", [], [], false, undefined, id);
+        }}
         open={drawer}
         onOpenChange={setDrawer}
         sessions={sessions}

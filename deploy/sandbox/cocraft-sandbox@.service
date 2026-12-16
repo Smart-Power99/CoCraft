@@ -1,0 +1,24 @@
+[Unit]
+Description=CoCraft ephemeral sandbox
+After=docker.service
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/local/lib/cocraft-sandbox/runner.py
+EnvironmentFile=/etc/cocraft-sandbox.env
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+DynamicUser=yes
+SupplementaryGroups=docker
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+MemoryMax=192M
+TasksMax=48
+RuntimeMaxSec=25

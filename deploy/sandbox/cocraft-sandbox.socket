@@ -1,0 +1,14 @@
+[Unit]
+Description=CoCraft isolated command socket
+
+[Socket]
+ListenStream=/run/cocraft-sandbox/exec.sock
+SocketGroup=1000
+SocketMode=0660
+DirectoryMode=0755
+Accept=yes
+MaxConnections=3
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

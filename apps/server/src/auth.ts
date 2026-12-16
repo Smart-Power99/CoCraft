@@ -80,6 +80,8 @@ export function registerAuth(server: FastifyInstance, db: Database) {
     req.account = user;
     const personal =
       path.startsWith("/auth/") ||
+      path === "/projects" ||
+      path.startsWith("/projects/") ||
       path.startsWith("/sessions/") ||
       path === "/sessions" ||
       path.startsWith("/runs/") ||

@@ -281,6 +281,9 @@ export function Plugins({ reload, onUse }: { reload: () => void; onUse: (id: str
                           : null}
                         {entry.tools.join(" · ") || "暂无可用工具"}
                       </p>
+                      {tab === "skill" && entry.installed && (
+                        <SkillVersion key={entry.id} id={entry.id} refresh={() => void refresh()} />
+                      )}
                       <div className="flex flex-wrap gap-2">
                         {tab !== "app" && !entry.fixed && !disabled && (
                           <button
@@ -333,5 +336,77 @@ export function Plugins({ reload, onUse }: { reload: () => void; onUse: (id: str
         </>
       )}
     </section>
+  );
+}
+
+type Version = { revision: number; source: string; canRollback: boolean };
+function SkillVersion({ id, refresh }: { id: string; refresh: () => void }) {
+  const [data, set] = useState<Version>();
+  const [draft, edit] = useState("");
+  const [busy, lock] = useState(false);
+  const [error, fail] = useState("");
+  const [confirm, ask] = useState(false);
+  async function load(action: "read" | "update" | "rollback") {
+    lock(true);
+    fail("");
+    try {
+      const next = await request<Version>(
+        "/skills/" + id + (action === "rollback" ? "/rollback" : "/version"),
+        action === "read"
+          ? undefined
+          : action === "update"
+            ? sendJson("PUT", { revision: data?.revision, source: draft })
+            : sendJson("POST", { revision: data?.revision }),
+      );
+      set(next);
+      edit(next.source);
+      ask(false);
+      if (action !== "read") refresh();
+    } catch (e) {
+      fail(describeError(e));
+    } finally {
+      lock(false);
+    }
+  }
+  return (
+    <fieldset disabled={busy} className="min-w-0 space-y-2">
+      <button className={ghostButton} onClick={() => void load("read")}>
+        {data ? "重新加载 · v" + data.revision : "管理版本"}
+      </button>
+      {data && (
+        <>
+          <textarea
+            aria-label="技能源码"
+            className="block min-h-36 w-full rounded-xl bg-chip p-3 font-mono text-xs"
+            maxLength={65536}
+            value={draft}
+            onChange={(e) => {
+              edit(e.target.value);
+              ask(false);
+            }}
+          />
+          <button
+            disabled={!draft || draft === data.source}
+            className={ghostButton}
+            onClick={() => void load("update")}
+          >
+            更新技能
+          </button>
+          {data.canRollback && (
+            <button
+              className={ghostButton}
+              onClick={() => (confirm ? void load("rollback") : ask(true))}
+            >
+              {confirm ? "确认回退" : "回退上一版"}
+            </button>
+          )}
+        </>
+      )}
+      {error && (
+        <p role="alert" className="text-sm text-danger">
+          {error}
+        </p>
+      )}
+    </fieldset>
   );
 }

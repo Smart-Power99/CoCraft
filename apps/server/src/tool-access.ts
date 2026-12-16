@@ -1,3 +1,4 @@
+import { recall } from "./project-memory.ts";
 import { approvalFor } from "./approval-policy.ts";
 import { webTools } from "./web-tools.ts";
 import { aliases } from "./workspace-tools.ts";
@@ -33,9 +34,10 @@ export async function accessForRun(
   sessionId: string,
   input: CreateRunBody,
 ): Promise<ToolAccess> {
-  const [context, profile] = await Promise.all([
+  const [context, profile, project] = await Promise.all([
     deps.store.context(sessionId),
     deps.store.accountMemory(actorId),
+    deps.store.projectFor(actorId, sessionId),
   ]);
   const approvalMode = input.approvalMode ?? "ask";
 
@@ -49,8 +51,18 @@ export async function accessForRun(
     return create.has(name);
   }
   const ids = input.skillIds ?? (input.skillId ? [input.skillId] : []);
+  const installed = ids
+    .filter((id) => id.startsWith("user-"))
+    .map((id) => [id, deps.extensions?.skills.get(id)] as const);
   return {
     actorId,
+    project: project
+      ? {
+          name: project.name,
+          recall: (query) => recall(project.notes, query),
+          shares: async (other) => (await deps.store.projectFor(actorId, other))?.id === project.id,
+        }
+      : undefined,
     approvalMode,
     accountMemory: profile.enabled ? profile.memory : "",
     webTools,
@@ -67,6 +79,8 @@ export async function accessForRun(
       const extensions = deps.extensions;
       if (extensions) {
         for (const id of ids) extensions.resolve(id);
+        if (installed.some(([id, skill]) => extensions.skills.get(id) !== skill))
+          throw new Error("技能已更新，请重新发起任务。");
         if (!extensions.allowTool(name)) throw new Error("应用已停用。");
       }
       if (external.has(name)) return approvalFor(approvalMode, tool, args);

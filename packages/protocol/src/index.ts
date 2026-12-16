@@ -24,7 +24,15 @@ export const RunError = Type.Object({
 });
 export type RunError = Static<typeof RunError>;
 
+export type Project = { id: string; name: string; notes: string; revision: number };
+export type Workspace = Project & {
+  sessions: { id: string; title: string | null }[];
+  files: { sessionId: string; id: string; name: string }[];
+  checkpoints: { runId: string; sessionId: string; goal: string; remaining: string[] }[];
+};
 export const Session = Type.Object({
+  projectName: Type.Optional(Type.String()),
+  projectId: Type.Optional(Type.String()),
   id: Type.String(),
   title: Type.Union([Type.String(), Type.Null()]),
   createdAt: Type.String(),

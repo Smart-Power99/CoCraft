@@ -53,7 +53,23 @@ export const logins = pgTable("logins", {
   expires: timestamp("expires", { withTimezone: true }).notNull(),
 });
 
+export const projects = pgTable(
+  "projects",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => accounts.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    notes: text("notes").notNull().default(""),
+    revision: integer("revision").notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [index("projects_owner_idx").on(t.ownerId)],
+);
+
 export const sessions = pgTable("sessions", {
+  projectId: uuid("project_id").references(() => projects.id, { onDelete: "set null" }),
   ownerId: uuid("owner_id").references(() => accounts.id),
   id: uuid("id").primaryKey().defaultRandom(),
   title: text("title"),
@@ -156,6 +172,8 @@ export const officeFiles = pgTable(
 );
 
 export const installedSkills = pgTable("installed_skills", {
+  revision: integer("revision").notNull().default(1),
+  previousSource: text("previous_source"),
   id: text("id").primaryKey(),
   source: text("source").notNull(),
   createdAt: createdAt(),

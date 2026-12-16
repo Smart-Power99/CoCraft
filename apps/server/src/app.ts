@@ -1,3 +1,4 @@
+import { registerProjects } from "./projects.ts";
 import { accessForRun } from "./tool-access.ts";
 import { registerAuth } from "./auth.ts";
 import type { Database } from "./db/store.ts";
@@ -62,6 +63,8 @@ export interface AppDeps {
 }
 
 const HTTP_STATUS: Record<string, number> = {
+  project_not_found: 404,
+  project_conflict: 409,
   session_not_found: 404,
   run_not_found: 404,
   unknown_model: 400,
@@ -119,6 +122,7 @@ export async function buildApp(deps: AppDeps) {
 
   if (deps.auth !== "test-only") {
     registerAuth(app, deps.auth);
+    registerProjects(app, deps.auth, deps.sessionFiles);
     app.get(
       "/auth/memory",
       { schema: { response: { 200: AccountMemory } } },

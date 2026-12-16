@@ -341,6 +341,33 @@ export function registerExtensions(app: FastifyInstance, ext: Extensions) {
     { schema: { body: Type.Object({ source: Type.String({ maxLength: 65536 }) }) } },
     async (req) => ext.skills.install(req.body.source),
   );
+  const skillParams = Type.Object({ id: Type.String({ pattern: "^user-[a-z0-9-]{1,64}$" }) });
+  routes.get("/skills/:id/version", { schema: { params: skillParams } }, async (req) =>
+    ext.skills.version(req.params.id),
+  );
+  routes.put(
+    "/skills/:id/version",
+    {
+      schema: {
+        params: skillParams,
+        body: Type.Object({
+          revision: Type.Integer({ minimum: 1 }),
+          source: Type.String({ minLength: 1, maxLength: 65536 }),
+        }),
+      },
+    },
+    async (req) => ext.skills.update(req.params.id, req.body.revision, req.body.source),
+  );
+  routes.post(
+    "/skills/:id/rollback",
+    {
+      schema: {
+        params: skillParams,
+        body: Type.Object({ revision: Type.Integer({ minimum: 1 }) }),
+      },
+    },
+    async (req) => ext.skills.update(req.params.id, req.body.revision),
+  );
   routes.delete(
     "/skills/:id",
     { schema: { params: Type.Object({ id: Type.String({ pattern: "^user-[a-z0-9-]{1,64}$" }) }) } },

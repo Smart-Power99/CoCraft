@@ -96,16 +96,36 @@ export class PostgresStore implements HarnessStore {
       .select({
         id: sessions.id,
         title: sessions.title,
+        projectId: sessions.projectId,
+        projectName: schema.projects.name,
         createdAt: sessions.createdAt,
         updatedAt: sql<Date>`coalesce(${latest.at}, ${sessions.createdAt})`
           .mapWith(sessions.createdAt)
           .as("updated_at"),
       })
       .from(sessions)
+      .leftJoin(
+        schema.projects,
+        and(
+          eq(sessions.projectId, schema.projects.id),
+          eq(sessions.ownerId, schema.projects.ownerId),
+        ),
+      )
       .leftJoin(latest, eq(latest.sessionId, sessions.id))
       .$dynamic();
   }
 
+  async projectFor(ownerId: string, sessionId: string) {
+    const p = schema.projects;
+    const [row] = await this.db
+      .select({ id: p.id, name: p.name, notes: p.notes })
+      .from(sessions)
+      .innerJoin(p, eq(p.id, sessions.projectId))
+      .where(
+        and(eq(sessions.ownerId, ownerId), eq(p.ownerId, ownerId), eq(sessions.id, sessionId)),
+      );
+    return row;
+  }
   async accountMemory(accountId: string): Promise<AccountMemory> {
     const t = schema.accountMemories;
     const [row] = await this.db
@@ -310,11 +330,16 @@ function projectEvent(row: typeof runEvents.$inferSelect): RunEvent {
 }
 
 function toSession(
-  row: Omit<typeof sessions.$inferSelect, "ownerId"> & { updatedAt: Date },
+  row: Omit<typeof sessions.$inferSelect, "ownerId"> & {
+    updatedAt: Date;
+    projectName?: string | null;
+  },
 ): Session {
   return {
     id: row.id,
     title: row.title,
+    ...(row.projectName ? { projectName: row.projectName } : {}),
+    ...(row.projectId ? { projectId: row.projectId } : {}),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };

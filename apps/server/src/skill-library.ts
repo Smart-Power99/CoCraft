@@ -1,5 +1,5 @@
 import { parseManifest } from "@cocraft/harness";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { Skill } from "@cocraft/harness";
 import type { Database } from "./db/store.ts";
 import { installedSkills } from "./db/schema.ts";
@@ -113,6 +113,28 @@ export class SkillLibrary {
     if (!added.length) throw invalid("同名技能已安装。");
     this.items.set(skill.id, skill);
     return { id: skill.id };
+  }
+  async version(id: string) {
+    const [row] = await this.db.select().from(installedSkills).where(eq(installedSkills.id, id));
+    if (!row) throw invalid("找不到已安装的技能。");
+    return { source: row.source, revision: row.revision, canRollback: row.previousSource !== null };
+  }
+  async update(id: string, revision: number, source?: string) {
+    const t = installedSkills;
+    const [row] = await this.db.select().from(t).where(eq(t.id, id));
+    if (!row || row.revision !== revision) throw invalid("技能版本已改变，请重新加载。");
+    const next = source ?? row.previousSource;
+    if (!next || next === row.source) throw invalid("没有可应用的版本。");
+    const skill = parseSkill(next);
+    if (skill.id !== id) throw invalid("更新不能改变技能标识。");
+    const [saved] = await this.db
+      .update(t)
+      .set({ source: next, previousSource: row.source, revision: revision + 1 })
+      .where(and(eq(t.id, id), eq(t.revision, revision), eq(t.source, row.source)))
+      .returning({ id: t.id });
+    if (!saved) throw invalid("技能已被其他人更新。");
+    this.items.set(id, skill);
+    return { revision: revision + 1, canRollback: true, source: next };
   }
   async remove(id: string) {
     await this.db.delete(installedSkills).where(eq(installedSkills.id, id));

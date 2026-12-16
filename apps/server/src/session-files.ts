@@ -80,6 +80,17 @@ export class SessionFiles {
     return file;
   }
 
+  async copy(from: string, to: string, id: string) {
+    const row = await this.get(from, id);
+    return this.save(to, {
+      id: randomBytes(16).toString("hex"),
+      name: row.name,
+      bytes: row.bytes,
+      kind: row.kind,
+      runId: null,
+    });
+  }
+
   async upload(
     sessionId: string,
     id: string,

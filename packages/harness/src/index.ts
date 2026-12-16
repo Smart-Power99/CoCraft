@@ -1,3 +1,4 @@
+export { lastCheckpoint } from "./checkpoints.ts";
 export * from "./errors.ts";
 export * from "./mcp.ts";
 export * from "./model-gateway.ts";

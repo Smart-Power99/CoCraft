@@ -607,3 +607,97 @@ it("auto approves ordinary MCP, image and review calls and asks only on risk", a
   for (const name of [tool.name, "image_gen", "web_read", "delegate_task", "write"])
     expect(e?.data.scope?.tools).not.toContain(name);
 }, 30000);
+
+it("shares only explicit project notes, copies and checkpoints across owned sessions", async () => {
+  const t = await accounts();
+  const get = (url: string, headers = t.owner) => t.app.inject({ method: "GET", url, headers });
+  const path = "/projects/" + (await t.post("/projects", { name: "海报设计" })).json().id;
+  expect((await get(path, t.other)).statusCode).toBe(404);
+  expect((await t.post(path + "/sessions", { sessionId: t.session }, t.other)).statusCode).toBe(
+    404,
+  );
+  expect((await t.post(path + "/sessions", { sessionId: t.session })).statusCode).toBe(200);
+  const dest = (await t.post(path + "/sessions", {})).json().id;
+  const outsider = (await t.post("/sessions", {})).json().id;
+  const update = () =>
+    t.app.inject({
+      method: "PUT",
+      url: path,
+      headers: t.owner,
+      payload: { revision: 0, name: "海报设计", notes: "* 简体中文\n海报 使用暖色\n财务 月度报表" },
+    });
+  expect((await update()).statusCode).toBe(200);
+  expect((await update()).statusCode).toBe(409);
+  const files = new SessionFiles(t.db),
+    fileId = "c".repeat(32);
+  await files.upload(t.session, fileId, "brief.txt", Buffer.from("draft"));
+  expect((await t.post(path + "/copy", { from: t.session, to: outsider, fileId })).statusCode).toBe(
+    404,
+  );
+  expect(
+    (await t.post(path + "/copy", { from: t.session, to: dest, fileId }, t.other)).statusCode,
+  ).toBe(404);
+  expect((await t.post(path + "/copy", { from: t.session, to: dest, fileId })).statusCode).toBe(
+    200,
+  );
+  expect((await files.getForTool(dest, "brief.txt")).bytes.toString()).toBe("draft");
+  t.faux.setResponses([
+    fauxAssistantMessage(
+      fauxToolCall("update_tasks", {
+        goal: "海报",
+        tasks: [
+          { title: "布局", status: "done" },
+          { title: "配色", status: "active" },
+        ],
+      }),
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage("pause"),
+  ]);
+  const checkpointRunId = await t.start({ input: "不应共享的对话历史" });
+  await t.finishedRun(checkpointRunId);
+  const details = (await get(path)).json();
+  expect(details.checkpoints).toEqual([
+    { sessionId: t.session, runId: checkpointRunId, goal: "海报", remaining: ["配色"] },
+  ]);
+  const input = { input: "继续", checkpointRunId, interactive: true, context: { historyTurns: 0 } };
+  expect((await t.post("/sessions/" + outsider + "/runs", input)).statusCode).toBe(409);
+  let prompt = "";
+  t.faux.setResponses([
+    ({ messages }) => {
+      prompt = JSON.stringify(messages);
+      return fauxAssistantMessage(
+        fauxToolCall("update_tasks", { goal: "海报", tasks: [{ title: "配色", status: "done" }] }),
+        { stopReason: "toolUse" },
+      );
+    },
+    fauxAssistantMessage("done"),
+  ]);
+  const run = await t.post("/sessions/" + dest + "/runs", input);
+  expect(run.statusCode, run.body).toBe(202);
+  await t.finishedRun(run.json().id);
+  expect((await get(path)).json().checkpoints).toEqual([]);
+  expect(prompt).toContain("配色");
+  expect(prompt).toContain("简体中文");
+  expect(prompt).toContain("暖色");
+  expect(prompt).not.toContain("财务");
+  expect(prompt).not.toContain("不应共享的对话历史");
+}, 30000);
+it("validates skill upgrades, keeps disabled state and restores the previous revision", async () => {
+  const t = await accounts();
+  const source = "---\nname: viewer\ndescription: Read notes\ncocraft-tools: [read]\n---\nReview.";
+  const lib = t.extensions.skills;
+  const { id } = await lib.install(source);
+  await t.extensions.toggle("skill-" + id, false);
+  const url = "/skills/" + id + "/version";
+  expect((await t.app.inject({ method: "GET", url, headers: t.other })).statusCode).toBe(403);
+  await expect(lib.update(id, 1, source.replace("read]", "image_gen]"))).rejects.toThrow();
+  expect((await lib.version(id)).revision).toBe(1);
+  expect((await lib.update(id, 1, source.replace("read]", "grep]"))).revision).toBe(2);
+  expect(lib.get(id)?.tools).toEqual(["grep"]);
+  expect(t.extensions.available(id)).toBe(false);
+  await expect(lib.update(id, 1)).rejects.toThrow();
+  await lib.update(id, 2);
+  expect(lib.get(id)?.tools).toEqual(["read"]);
+  expect((await lib.version(id)).revision).toBe(3);
+}, 30000);

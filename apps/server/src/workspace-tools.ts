@@ -101,8 +101,9 @@ export function workspaceTools(
   const bash: AgentTool<typeof shellArgs> = {
     name: "bash",
     label: "沙箱命令",
-    description:
-      "在临时 /work 运行文本管道，如 grep、awk、sort、wc、jq。通过 fileIds 指定当前会话文本，省略时加载所有文本（总计 ≤2 MiB）。无网络或主机文件。改动随调用丢弃，永久成果请用 write。",
+    description: process.env.COCRAFT_SANDBOX_SOCKET
+      ? "在独立 Linux 容器中运行 Bash 和 Node.js。断网，无宿主机文件。仅加载 fileIds 指定的当前会话文本副本，省略时加载所有文本（总计 ≤2 MiB）。限时 8 秒，文件随调用销毁，永久成果请用 write。"
+      : "在临时 /work 运行文本管道，如 grep、awk、sort、wc、jq。通过 fileIds 指定当前会话文本，省略时加载所有文本（总计 ≤2 MiB）。无网络或主机文件。改动随调用丢弃，永久成果请用 write。",
     parameters: shellArgs,
     async execute(_id, { command, fileIds }, signal) {
       return result(await runSandbox(command, await select(fileIds, signal), signal));
