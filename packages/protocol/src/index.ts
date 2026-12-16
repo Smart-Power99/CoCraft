@@ -33,6 +33,16 @@ export const Session = Type.Object({
 });
 export type Session = Static<typeof Session>;
 
+export const AccountMemory = Type.Object(
+  {
+    enabled: Type.Boolean(),
+    memory: Type.String({ maxLength: 3000 }),
+    revision: Type.Integer({ minimum: 0, maximum: 2147483646 }),
+  },
+  { additionalProperties: false },
+);
+export type AccountMemory = Static<typeof AccountMemory>;
+
 export const SessionContext = Type.Object(
   {
     rules: Type.String({ maxLength: 3000 }),

@@ -38,6 +38,7 @@ import { copyText, cx, downloadText, IconButton, toast } from "../ui.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { MessageAttachments } from "./MessageAttachments.tsx";
 import { TaskList, latestTasks } from "./TaskList.tsx";
+import { ResearchSources } from "./ResearchSources.tsx";
 import { ApprovalCard } from "./ApprovalCard.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
 
@@ -112,6 +113,9 @@ const activityRow =
 type ToolVerb = readonly [LucideIcon, string, string];
 
 const toolActions = new Map<string, ToolVerb>([
+  ["web_search", [Search, "正在联网搜索", "搜索了"]],
+  ["web_read", [BookOpen, "正在阅读网页", "阅读了"]],
+  ["delegate_task", [Brain, "正在独立复核", "独立复核了"]],
   ["update_tasks", [FileText, "正在更新任务清单", "已更新任务清单"]],
   ["request_user_input", [MessageCircleQuestion, "等待你的回答", "已确认细节"]],
   ["text_create", [FileText, "正在创建", "创建了"]],
@@ -176,7 +180,7 @@ function toolDetail(name: string, args: unknown, files?: ReadonlyMap<string, str
   if (str("find")) parts.push(`「${clip(str("find"), 20)}」`);
   for (const key of ["query", "q", "pattern"])
     if (str(key)) parts.push(`「${clip(str(key), 32)}」`);
-  for (const key of ["command", "cmd"]) if (str(key)) parts.push(clip(str(key), 56));
+  for (const key of ["command", "cmd", "url", "task"]) if (str(key)) parts.push(clip(str(key), 56));
   if (parts.length === 0 && !toolActions.has(name)) {
     const first = Object.values(a).find((value) => typeof value === "string" && value.trim());
     if (typeof first === "string") parts.push(clip(first, 40));
@@ -629,6 +633,7 @@ export function AssistantMessage({
             </div>
           )
         )}
+        <ResearchSources turn={turn} />
         {files?.length ? (
           <MessageAttachments
             files={files.map((file) => ({ fileId: file.id, name: file.name }))}

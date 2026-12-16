@@ -50,6 +50,13 @@
       "when": 1797394110620,
       "tag": "0006_session_contexts",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797406474115,
+      "tag": "0007_account_memories",
+      "breakpoints": true
     }
   ]
 }

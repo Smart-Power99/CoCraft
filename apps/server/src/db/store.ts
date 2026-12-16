@@ -6,7 +6,7 @@ import {
   type RunCompletion,
   type StoredMessage,
 } from "@cocraft/harness";
-import type { Run, RunEvent, Session, SessionContext } from "@cocraft/protocol";
+import type { AccountMemory, Run, RunEvent, Session, SessionContext } from "@cocraft/protocol";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { and, asc, desc, eq, gt, isNull, max, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
@@ -104,6 +104,32 @@ export class PostgresStore implements HarnessStore {
       .from(sessions)
       .leftJoin(latest, eq(latest.sessionId, sessions.id))
       .$dynamic();
+  }
+
+  async accountMemory(accountId: string): Promise<AccountMemory> {
+    const t = schema.accountMemories;
+    const [row] = await this.db
+      .select({ enabled: t.enabled, memory: t.memory, revision: t.revision })
+      .from(t)
+      .where(eq(t.accountId, accountId));
+    return row ?? { enabled: false, memory: "", revision: 0 };
+  }
+  async saveAccountMemory(accountId: string, data: AccountMemory) {
+    const t = schema.accountMemories;
+    const next = { enabled: data.enabled, memory: data.memory.trim(), revision: data.revision + 1 };
+    const [row] =
+      data.revision === 0
+        ? await this.db
+            .insert(t)
+            .values({ ...next, accountId })
+            .onConflictDoNothing()
+            .returning()
+        : await this.db
+            .update(t)
+            .set(next)
+            .where(and(eq(t.accountId, accountId), eq(t.revision, data.revision)))
+            .returning();
+    return row ? next : null;
   }
 
   async context(sessionId: string): Promise<SessionContext> {

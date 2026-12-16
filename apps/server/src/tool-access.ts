@@ -1,3 +1,4 @@
+import { webTools } from "./web-tools.ts";
 import { aliases } from "./workspace-tools.ts";
 import type { ToolAccess } from "@cocraft/harness";
 import { sessionFileLimits, type CreateRunBody } from "@cocraft/protocol";
@@ -31,17 +32,24 @@ export async function accessForRun(
   sessionId: string,
   input: CreateRunBody,
 ): Promise<ToolAccess> {
-  const context = await deps.store.context(sessionId);
+  const [context, profile] = await Promise.all([
+    deps.store.context(sessionId),
+    deps.store.accountMemory(actorId),
+  ]);
+  const external = new Set(["web_search", "web_read", "delegate_task"]);
   function permits(policy: typeof context.policy, rawName: string) {
     const name = aliases.get(rawName) ?? rawName;
     if (name === "request_user_input" || name === "update_tasks" || read.has(name)) return true;
     if (policy === "readonly") return false;
-    if (name === "image_gen" || name.startsWith("mcp__")) return policy === "standard";
+    if (external.has(name) || name === "image_gen" || name.startsWith("mcp__"))
+      return policy === "standard";
     return create.has(name);
   }
   const ids = input.skillIds ?? (input.skillId ? [input.skillId] : []);
   return {
     actorId,
+    accountMemory: profile.enabled ? profile.memory : "",
+    webTools,
     context,
     permits: (name) => permits(context.policy, name),
     async check(run, tool, args) {
@@ -57,6 +65,7 @@ export async function accessForRun(
         for (const id of ids) extensions.resolve(id);
         if (!extensions.allowTool(name)) throw new Error("应用已停用。");
       }
+      if (external.has(name)) return "confirm";
       if (name.startsWith("mcp__")) {
         if (!deps.tools?.includes(tool) && !extensions?.tools().includes(tool))
           throw new Error("外部工具已断开或发生变化，请重新发起任务。");

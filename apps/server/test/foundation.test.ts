@@ -1,3 +1,4 @@
+import { pageText, searchResults, webTools } from "../src/web-tools.ts";
 import { parseSkill } from "../src/skill-library.ts";
 import { accessForRun } from "../src/tool-access.ts";
 import { it, expect, vi } from "vitest";
@@ -324,4 +325,140 @@ it("resumes only a successful unfinished checklist in the current session withou
     })
   ).json().messages;
   expect(messages).toContainEqual(expect.objectContaining({ role: "user", checkpointRunId: id }));
+}, 30000);
+
+it("isolates opt-in account memory and delegates only approved material", async () => {
+  const t = await accounts();
+  const url = "/auth/memory";
+  const save = (revision: number, enabled: boolean) =>
+    t.app.inject({
+      method: "PUT",
+      headers: t.owner,
+      url,
+      payload: { revision, enabled, memory: "偏好紫色插画" },
+    });
+  expect((await t.app.inject({ method: "GET", url })).statusCode).toBe(401);
+  expect((await save(0, true)).statusCode).toBe(200);
+  expect((await save(0, false)).statusCode).toBe(409);
+  expect((await t.app.inject({ method: "GET", url, headers: t.other })).json()).toEqual({
+    revision: 0,
+    enabled: false,
+    memory: "",
+  });
+  const prompts: string[] = [];
+  const args = { task: "核对用词", material: "旅行计划" };
+  t.faux.setResponses([
+    ({ messages }) => {
+      prompts.push(JSON.stringify(messages));
+      return fauxAssistantMessage(fauxToolCall("delegate_task", args), { stopReason: "toolUse" });
+    },
+    ({ messages }) => {
+      prompts.push(JSON.stringify(messages));
+      return fauxAssistantMessage("独立意见");
+    },
+    ({ messages }) => {
+      prompts.push(JSON.stringify(messages));
+      return fauxAssistantMessage("完成");
+    },
+  ]);
+  const id = await t.start({ input: "不应发给复核助手" });
+  const approval = await vi.waitFor(
+    async () => {
+      const e = (await t.store.listEvents(id, 0)).find((e) => e.type === "approval.requested");
+      if (!e) throw new Error("not pending");
+      return e.data;
+    },
+    { timeout: 4000 },
+  );
+  expect(prompts).toHaveLength(1);
+  expect(approval.arguments).toEqual(args);
+  expect(
+    (
+      await t.post("/runs/" + id + "/approvals", {
+        approvalId: approval.approvalId,
+        decision: "allow",
+      })
+    ).statusCode,
+  ).toBe(200);
+  await t.finishedRun(id);
+  expect(prompts[0]).toContain("偏好紫色插画");
+  expect(prompts[1]).toContain("核对用词");
+  expect(prompts[1]).not.toContain("偏好紫色插画");
+  expect(prompts[1]).not.toContain("不应发给复核助手");
+  expect(prompts[2]).toContain("独立意见");
+  const other = (await t.post("/sessions", {})).json().id;
+  for (const enabled of [true, false]) {
+    if (!enabled) expect((await save(1, false)).statusCode).toBe(200);
+    t.faux.setResponses([
+      ({ messages }) => {
+        prompts.push(JSON.stringify(messages));
+        return fauxAssistantMessage("ok");
+      },
+    ]);
+    const r = await t.post("/sessions/" + other + "/runs", { input: "hello", interactive: true });
+    await t.finishedRun(r.json().id);
+    expect(prompts.at(-1)?.includes("偏好紫色插画")).toBe(enabled);
+  }
+}, 30000);
+
+it("rejects unsafe web destinations and extracts sources without executing scripts", async () => {
+  expect(
+    pageText(
+      "<head><title>Hello</title></head><nav>links</nav><p>A &amp; B</p><script>bad</script>",
+    ),
+  ).toEqual({ title: "Hello", text: "A & B" });
+  expect(
+    searchResults(
+      "<rss><item><title>One</title><link>https://example.com</link><description>OK</description></item><item><link>javascript:alert(1)</link><title>no</title></item></rss>",
+    ),
+  ).toEqual([{ url: "https://example.com/", title: "One", snippet: "OK" }]);
+  const read = webTools.find((t) => t.name === "web_read")!;
+  for (const url of [
+    "https://127.0.0.1/",
+    "https://[::1]/",
+    "http://example.com",
+    "https://example.com:5050",
+    "https://user:pwd@example.org",
+  ])
+    await expect(read.execute("test", { url })).rejects.toThrow();
+});
+
+it("blocks research before dispatch on denial or permission change", async () => {
+  const t = await accounts();
+  const spy = vi.spyOn(webTools[0]!, "execute").mockRejectedValue(new Error("unexpected dispatch"));
+  try {
+    for (const decision of ["deny", "allow"]) {
+      t.faux.setResponses([
+        fauxAssistantMessage(fauxToolCall("web_search", { query: "test" }), {
+          stopReason: "toolUse",
+        }),
+        fauxAssistantMessage("done"),
+      ]);
+      const id = await t.start();
+      const approval = await vi.waitFor(
+        async () => {
+          const e = (await t.store.listEvents(id, 0)).find((e) => e.type === "approval.requested");
+          if (!e) throw new Error("not pending");
+          return e.data;
+        },
+        { timeout: 4000 },
+      );
+      if (decision === "allow")
+        expect(
+          (
+            await t.app.inject({
+              method: "PUT",
+              url: "/sessions/" + t.session + "/context",
+              headers: t.owner,
+              payload: { policy: "local", revision: 0, rules: "", memory: "" },
+            })
+          ).statusCode,
+        ).toBe(200);
+      await t.post("/runs/" + id + "/approvals", { approvalId: approval.approvalId, decision });
+      await t.finishedRun(id);
+      expect(spy).not.toHaveBeenCalled();
+    }
+  } finally {
+    spy.mockRestore();
+  }
 }, 30000);

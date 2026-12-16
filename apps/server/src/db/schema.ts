@@ -36,6 +36,15 @@ export const accounts = pgTable("accounts", {
   createdAt: createdAt(),
 });
 
+export const accountMemories = pgTable("account_memories", {
+  accountId: uuid("account_id")
+    .primaryKey()
+    .references(() => accounts.id, { onDelete: "cascade" }),
+  enabled: boolean("enabled").notNull(),
+  memory: text("memory").notNull(),
+  revision: integer("revision").notNull(),
+});
+
 export const logins = pgTable("logins", {
   digest: text("digest").primaryKey(),
   accountId: uuid("account_id")

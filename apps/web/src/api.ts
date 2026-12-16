@@ -14,6 +14,7 @@ import type {
   Session,
   SessionMessage,
   SessionContext,
+  AccountMemory,
   SkillSummary,
   ThinkingLevel,
 } from "@cocraft/protocol";
@@ -116,6 +117,9 @@ export function sessionFileUrl(sessionId: string, fileId: string) {
 export const api = {
   filePreview: (url: string, page: number, signal?: AbortSignal) =>
     request<SessionFilePreview>(`${url}/preview?page=${page}`, { signal }),
+  accountMemory: () => request<AccountMemory>("/auth/memory"),
+  saveAccountMemory: (value: AccountMemory) =>
+    request<AccountMemory>("/auth/memory", sendJson("PUT", value)),
   context: (id: string) => request<SessionContext>(`/sessions/${id}/context`),
   saveContext: (id: string, context: SessionContext) =>
     request<SessionContext>(`/sessions/${id}/context`, sendJson("PUT", context)),

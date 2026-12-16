@@ -1,4 +1,9 @@
-import type { ContextPreferences, ContextUsage, SessionContext } from "@cocraft/protocol";
+import type {
+  AccountMemory,
+  ContextPreferences,
+  ContextUsage,
+  SessionContext,
+} from "@cocraft/protocol";
 import { Toggle } from "./bencho/Toggle.tsx";
 import { toast } from "../ui.tsx";
 import { api, describeError } from "../api.ts";
@@ -75,6 +80,7 @@ export function ContextPanel({
   return (
     <section className="context-panel">
       <h3 className="text-lg font-semibold">记忆与上下文</h3>
+      <AccountNotes />
       {sessionId ? (
         <SessionNotes key={sessionId} id={sessionId} />
       ) : (
@@ -271,10 +277,10 @@ function SessionNotes({ id }: { id: string }) {
       </div>
       <p className="mb-3">
         {draft.policy === "standard"
-          ? "MCP 和生图逐次确认，会话内编辑保留原件。"
+          ? "搜索、网页阅读、独立复核、MCP 和生图逐次确认，会话内编辑保留原件。"
           : draft.policy === "local"
-            ? "允许生成会话文件，禁用 MCP 和生图。"
-            : "允许读取和临时沙箱计算，禁止写入成果、MCP 和生图。"}
+            ? "允许生成会话文件，禁用搜索、网页阅读、独立复核、MCP 和生图。"
+            : "允许读取和临时沙箱计算，禁止写入成果和外部工具。"}
         对话仍使用所选模型。
       </p>
       <label className="text-sm">
@@ -313,6 +319,101 @@ function SessionNotes({ id }: { id: string }) {
           保存会话设置
         </button>
       </div>
+    </fieldset>
+  );
+}
+
+function AccountNotes() {
+  const [value, setValue] = useState<AccountMemory>();
+  const [saved, setSaved] = useState<AccountMemory>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [attempt, retry] = useState(0);
+  useEffect(() => {
+    let active = true;
+    api
+      .accountMemory()
+      .then((data) => {
+        if (active) {
+          setSaved(data);
+          setValue(data);
+          setError("");
+        }
+      })
+      .catch((e) => {
+        if (active) setError(describeError(e));
+      });
+    return () => {
+      active = false;
+    };
+  }, [attempt]);
+  async function save(data: AccountMemory) {
+    setBusy(true);
+    try {
+      const result = await api.saveAccountMemory(data);
+      setValue(result);
+      setSaved(result);
+      setError("");
+      toast("success", "账号记忆已保存");
+    } catch (e) {
+      setError(describeError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <fieldset disabled={busy} className="min-w-0">
+      <div className="context-row">
+        <div>
+          <h4>账号记忆</h4>
+          <p>跨设备、跨对话使用。启用并保存后，每轮都会发送给所选模型。请勿填写密钥。</p>
+        </div>
+        {value && (
+          <Toggle
+            size="sm"
+            label="使用账号记忆"
+            checked={value.enabled}
+            onChange={(enabled) => setValue({ ...value, enabled })}
+          />
+        )}
+      </div>
+      {value && (
+        <>
+          <textarea
+            aria-label="账号记忆内容"
+            maxLength={3000}
+            placeholder="例如，项目交付物默认提供可编辑版本。"
+            value={value.memory}
+            onChange={(e) => setValue({ ...value, memory: e.target.value })}
+          />
+          <div className="flex items-center gap-3 text-xs text-muted">
+            <span className="mr-auto tabular-nums">{value.memory.length} / 3000</span>
+            <button
+              type="button"
+              disabled={!value.memory}
+              onClick={() => setValue({ ...value, memory: "", enabled: false })}
+            >
+              清空
+            </button>
+            <button
+              type="button"
+              className="rounded-lg bg-ink px-3 py-2 text-on-ink"
+              disabled={saved?.enabled === value.enabled && saved.memory === value.memory}
+              onClick={() => void save(value)}
+            >
+              保存账号记忆
+            </button>
+          </div>
+        </>
+      )}
+      {error && (
+        <p role="alert" className="text-danger">
+          {error}{" "}
+          <button type="button" disabled={busy} onClick={() => retry(attempt + 1)}>
+            重新读取
+          </button>
+        </p>
+      )}
     </fieldset>
   );
 }

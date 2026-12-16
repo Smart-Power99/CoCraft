@@ -6,7 +6,21 @@ import { api, describeError } from "../api.ts";
 export function ApprovalCard({ runId, approval }: { runId: string; approval: ToolApproval }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const image = approval.toolName === "image_gen";
+  const [title, detail] = new Map([
+    ["image_gen", ["允许生成图片？", "下方提示词将发送给生图服务，可能产生费用。"]],
+    ["web_search", ["允许联网搜索？", "查询词将发送至 cn.bing.com。请确认不含隐私信息。"]],
+    ["web_read", ["允许阅读网页？", "将访问下方地址，网址中的参数会发送至目标网站。"]],
+    [
+      "delegate_task",
+      [
+        "允许独立复核？",
+        "下方任务和材料将单独发送给当前模型，可能产生额外费用。复核助手无法读取其他对话或使用工具。",
+      ],
+    ],
+  ]).get(approval.toolName) ?? [
+    "允许调用外部工具？",
+    "下方参数将发送给 MCP 服务，可能修改外部数据。请核对工具和内容。",
+  ];
   async function decide(decision: ApprovalReply["decision"]) {
     if (busy) return;
     setBusy(true);
@@ -25,13 +39,9 @@ export function ApprovalCard({ runId, approval }: { runId: string; approval: Too
     >
       <h3 className="flex items-center gap-2 font-medium">
         <ShieldQuestion size={18} className="text-accent" />
-        {image ? "允许生成图片？" : "允许调用外部工具？"}
+        {title}
       </h3>
-      <p className="my-2 leading-6 text-muted">
-        {image
-          ? "下方提示词将发送给生图服务，可能产生费用。"
-          : "下方参数将发送给 MCP 服务，可能修改外部数据。请核对工具和内容。"}{" "}
-      </p>
+      <p className="my-2 leading-6 text-muted">{detail}</p>
       <div className="rounded-xl bg-chip p-3">
         <code className="block text-xs font-semibold wrap-anywhere">{approval.toolName}</code>
         <pre

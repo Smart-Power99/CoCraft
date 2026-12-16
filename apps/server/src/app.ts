@@ -18,6 +18,7 @@ import {
 import {
   ApiError,
   ApprovalReply,
+  AccountMemory,
   CreateRunBody,
   QuestionReply,
   CreateSessionBody,
@@ -116,7 +117,27 @@ export async function buildApp(deps: AppDeps) {
       .send({ error: { code: "internal_error", message: "Internal server error" } });
   });
 
-  if (deps.auth !== "test-only") registerAuth(app, deps.auth);
+  if (deps.auth !== "test-only") {
+    registerAuth(app, deps.auth);
+    app.get(
+      "/auth/memory",
+      { schema: { response: { 200: AccountMemory } } },
+      async (req, reply) => {
+        reply.header("cache-control", "no-store");
+        return deps.store.accountMemory(req.account!.id);
+      },
+    );
+    app.put(
+      "/auth/memory",
+      { schema: { body: AccountMemory, response: { 200: AccountMemory, 409: ApiError } } },
+      async (req, reply) => {
+        reply.header("cache-control", "no-store");
+        const saved = await deps.store.saveAccountMemory(req.account!.id, req.body);
+        if (!saved) throw new HarnessError("context_conflict", "账号记忆已更新，请重新打开设置。");
+        return saved;
+      },
+    );
+  }
   if (deps.extensions) registerExtensions(app, deps.extensions);
   if (deps.modelSettings) await registerModelSettings(app, deps.modelSettings);
   if (deps.sessionFiles) await registerSessionFileRoutes(app, deps.sessionFiles);

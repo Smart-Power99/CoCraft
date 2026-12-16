@@ -39,6 +39,15 @@ export async function boundedDownload(
   cancel?: AbortSignal,
   headers?: Record<string, string>,
 ) {
+  return (await boundedResponse(url, max, cancel, headers)).bytes;
+}
+export async function boundedResponse(
+  url: string,
+  max: number,
+  cancel?: AbortSignal,
+  headers?: Record<string, string>,
+  types?: readonly string[],
+) {
   const timeout = AbortSignal.timeout(20000);
   const res = await publicFetch(url, {
     headers,
@@ -48,6 +57,11 @@ export async function boundedDownload(
     await res.body?.cancel();
     throw invalid("下载失败，请检查地址与访问权限。");
   }
+  const type = res.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (types && !types.includes(type)) {
+    await res.body.cancel();
+    throw invalid("网页类型不支持，请提供 HTML 或纯文本页面。");
+  }
   const chunks: Uint8Array[] = [];
   let total = 0;
   for await (const chunk of res.body) {
@@ -55,5 +69,5 @@ export async function boundedDownload(
     if (total > max) throw invalid("下载文件过大。");
     chunks.push(chunk);
   }
-  return Buffer.concat(chunks);
+  return { bytes: Buffer.concat(chunks), type };
 }
