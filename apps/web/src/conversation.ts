@@ -17,7 +17,7 @@ export interface UserTurn {
   kind: "user";
   id: string;
   runId?: string;
-  skillId?: SkillId;
+  skillIds: SkillId[];
   planMode?: boolean;
   executePlanId?: string;
   text: string;
@@ -214,7 +214,7 @@ export function turnsFromMessages(messages: SessionMessage[]): Turn[] {
         id: message.id,
         runId: message.runId,
         text: message.text,
-        skillId: message.skillId,
+        skillIds: message.skillIds ?? (message.skillId ? [message.skillId] : []),
         planMode: message.planMode,
         executePlanId: message.executePlanId,
       });

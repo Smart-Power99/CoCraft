@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { Menu } from "@base-ui/react/menu";
 import {
+  Box,
   Check,
   Paperclip,
   Plus,
@@ -61,8 +62,8 @@ export function PluginPicker({
   skills: SkillSummary[] | null;
   plan: boolean;
   onMode: (mode: "plan-mode" | "goal") => void;
-  current?: string | undefined;
-  select: (id?: string) => void;
+  current: string[];
+  select: (ids: string[]) => void;
   manage: (() => void) | undefined;
   attach: () => void;
   full: boolean;
@@ -164,12 +165,18 @@ export function PluginPicker({
                         className={item}
                         label={s.name}
                         title={s.name + " · " + s.description}
-                        onClick={() => select(current === s.id ? undefined : s.id)}
+                        onClick={() =>
+                          select(
+                            current.includes(s.id)
+                              ? current.filter((id) => id !== s.id)
+                              : [...current, s.id],
+                          )
+                        }
                       >
                         <PluginIcon id={s.id} />
                         <span className="max-w-[55%] shrink-0 truncate font-medium">{s.name}</span>
                         <span className="truncate text-muted">{s.description}</span>
-                        {current === s.id && <Check className="ml-auto size-4 shrink-0" />}
+                        {current.includes(s.id) && <Check className="ml-auto size-4 shrink-0" />}
                       </Menu.Item>
                     ))}
                   </Menu.Group>
@@ -182,4 +189,31 @@ export function PluginPicker({
       </Menu.Root>
     </>
   );
+}
+
+export function SkillTokens({
+  ids,
+  skills,
+  select,
+}: {
+  ids: string[];
+  skills: SkillSummary[] | null | undefined;
+  select: (ids: string[]) => void;
+}) {
+  return ids.map((id) => {
+    const name = skills?.find((s) => s.id === id)?.name ?? id;
+    return (
+      <button
+        type="button"
+        className="cc-token"
+        key={id}
+        title={"移除 " + name}
+        aria-label={"移除 " + name}
+        onClick={() => select(ids.filter((item) => item !== id))}
+      >
+        <Box size={15} />
+        <span>{name}</span>
+      </button>
+    );
+  });
 }

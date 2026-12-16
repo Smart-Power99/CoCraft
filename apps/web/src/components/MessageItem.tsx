@@ -72,7 +72,7 @@ export function UserBubble({
         {(text || skillName) && (
           <div className="rounded-2xl rounded-tr-sm bg-bubble px-4 py-2.5">
             {(turn.planMode || skillName) && (
-              <div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-muted">
+              <div className="mb-1 flex flex-wrap items-center gap-1.5 text-xs font-medium wrap-anywhere text-muted">
                 {turn.planMode && (
                   <>
                     <Lightbulb size={14} />
@@ -95,21 +95,17 @@ export function UserBubble({
 
 /* ---------- Run process ---------- */
 
+const processLabels = {
+  waiting: "正在执行",
+  streaming: "正在执行",
+  succeeded: "已完成",
+  failed: "执行失败",
+  cancelled: "已停止",
+  lost: "连接中断",
+};
+
 const activityRow =
   "group inline-flex min-h-7 max-w-full cursor-pointer items-center gap-2 rounded-md text-left text-sm leading-5 text-muted transition-colors hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-4";
-
-function seconds(ms: number): string {
-  return `${(ms / 1000).toFixed(1)}s`;
-}
-
-/** 42s · 3m 20s · 1h 5m, the compact form used for whole-run durations. */
-export function duration(ms: number): string {
-  const total = Math.max(0, Math.round(ms / 1000));
-  if (total < 60) return `${total}s`;
-  const minutes = Math.floor(total / 60);
-  if (minutes < 60) return `${minutes}m ${total % 60}s`;
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
-}
 
 type ToolVerb = readonly [LucideIcon, string, string];
 
@@ -193,7 +189,7 @@ function toolLabel(tool: ToolStep, live: boolean, files?: ReadonlyMap<string, st
   const running = live && !tool.done;
   const failed = Boolean(tool.isError) || (!live && !tool.done);
   const [Icon, progress, completed] = action ?? [Wrench, `正在调用 ${name}`, `调用了 ${name}`];
-  const verb = running ? progress : completed;
+  const verb = failed ? progress.replace(/^正在/, "") : running ? progress : completed;
   const text = detail ? `${verb} ${detail}` : verb;
   return {
     Icon,
@@ -253,12 +249,7 @@ function ToolRow({
         <span className="flex size-5 shrink-0 items-center justify-center" aria-hidden="true">
           {failed ? <X className="size-4 text-danger" /> : <Icon className="size-4" />}
         </span>
-        <span className={cx("min-w-0 truncate", failed && "text-danger")}>{text}</span>
-        {tool.durationMs !== undefined && (
-          <span className="shrink-0 text-xs text-faint tabular-nums">
-            {seconds(tool.durationMs)}
-          </span>
-        )}
+        <span className={cx("min-w-0 wrap-anywhere", failed && "text-danger")}>{text}</span>
         <ChevronRight
           className={cx("size-3.5 shrink-0 transition-transform", open && "rotate-90")}
           aria-hidden="true"
@@ -310,6 +301,7 @@ type Item =
 /** Flatten Pi's ordered steps. The answer is the trailing run of text after the last activity. */
 function splitTurn(turn: AssistantTurn, live: boolean) {
   const items: Item[] = [];
+  let lastActivity = 0;
   turn.steps.forEach((step, stepIndex) => {
     const active = live && stepIndex === turn.steps.length - 1 && !step.done;
     if (step.thinking && step.thinkingMs !== undefined) {
@@ -319,6 +311,7 @@ function splitTurn(turn: AssistantTurn, live: boolean) {
     }
     step.blocks.forEach((block, blockIndex) => {
       if (block.kind === "tool") {
+        lastActivity = items.length;
         // A running call is told by the live status line; it joins the list once it ends.
         if (!(live && !block.tool.done))
           items.push({ kind: "tool", key: block.tool.id, tool: block.tool });
@@ -333,7 +326,7 @@ function splitTurn(turn: AssistantTurn, live: boolean) {
     });
   });
   let cut = items.length;
-  while (cut > 0 && items[cut - 1]!.kind === "text") cut--;
+  while (cut > lastActivity && items[cut - 1]!.kind === "text") cut--;
   return {
     process: items.slice(0, cut),
     answer: items.slice(cut) as Extract<Item, { kind: "text" }>[],
@@ -490,34 +483,30 @@ export function AssistantMessage({
           .find((b) => b.kind === "tool" && b.tool.name === "request_user_input" && !b.tool.done)
       : undefined;
   const emptyReply = turn.state === "succeeded" && !answer.length && !files?.length;
-  const status = live ? (reconnecting ? "连接中断，正在重新连接…" : nowDoing(turn, fileNames)) : "";
+  const status = live
+    ? reconnecting
+      ? "连接中断，正在重新连接…"
+      : question
+        ? "等待你的回答"
+        : nowDoing(turn, fileNames)
+    : "";
   /* Live runs show every step; a finished run folds them away unless nothing else was said. */
   const [expanded, setExpanded] = useState<boolean | null>(null);
-  const open = live || (expanded ?? (answer.length === 0 && turn.state === "succeeded"));
-  const took =
-    turn.startedAt !== undefined && turn.finishedAt !== undefined
-      ? turn.finishedAt - turn.startedAt
-      : undefined;
-  const failedTools = process.filter(
-    (item) => item.kind === "tool" && (item.tool.isError || !item.tool.done),
-  ).length;
+  const open = expanded ?? (live || (answer.length === 0 && turn.state === "succeeded"));
   return (
-    <article className="min-w-0" aria-busy={live}>
+    <article className="min-w-0" aria-busy={live && !question}>
       <span className="sr-only" role="status">
         {status}
       </span>
       <div className="flex flex-col gap-3">
-        {process.length > 0 && !live && (
+        {process.length > 0 && (
           <button
             type="button"
             aria-expanded={open}
             onClick={() => setExpanded(!open)}
-            className={cx(activityRow, "rise-in -mb-1")}
+            className={cx(activityRow, "process-toggle rise-in -mb-1")}
           >
-            <span className="tabular-nums">
-              {took !== undefined ? `用时 ${duration(took)}` : "处理过程"}
-            </span>
-            {failedTools > 0 && <span className="text-danger">· {failedTools} 个工具失败</span>}
+            <span>{processLabels[turn.state]}</span>
             <ChevronRight
               className={cx("size-3.5 shrink-0 transition-transform", open && "rotate-90")}
               aria-hidden="true"
@@ -578,11 +567,7 @@ export function AssistantMessage({
             {plan.after && <Markdown text={plan.after} />}
             {onExecute && (
               <div className="flex justify-end">
-                <button
-                  type="button"
-                  className="cursor-pointer rounded-full bg-[#e6f2ff] px-4 py-2 text-sm font-medium text-[#12355b] transition-colors hover:bg-[#d6eaff] dark:bg-[#193657] dark:text-[#dceeff] dark:hover:bg-[#214772]"
-                  onClick={onExecute}
-                >
+                <button type="button" className="primary-action cursor-pointer" onClick={onExecute}>
                   是的，执行此计划
                 </button>
               </div>
@@ -616,7 +601,7 @@ export function AssistantMessage({
               aria-hidden="true"
               className="flex min-h-7 min-w-0 items-center text-sm text-muted"
             >
-              <span className="live-status truncate">{status}</span>
+              <span className="live-status wrap-anywhere">{status}</span>
             </div>
           )
         )}

@@ -46,11 +46,11 @@ const runs = new RunManager({
   store,
   gateway: () => modelSettings.gateway,
   tools: mcp.tools,
-  toolsForRun: (run, acceptsImages, skillId) => [
+  toolsForRun: (run, acceptsImages, skillIds) => [
     ...attachmentTools(files, run.sessionId, acceptsImages),
     ...officeTools(files, run).filter((tool) => extensions.allowTool(tool.name)),
     ...creationTools(files, run, modelSettings).filter((tool) => extensions.allowTool(tool.name)),
-    ...(skillId?.startsWith("mcp-") ? extensions.tools() : []),
+    ...(skillIds.some((id) => id.startsWith("mcp-")) ? extensions.tools() : []),
   ],
   systemPrompt: config.systemPrompt,
   onError: (err, context) => logger.error({ err, ...context }, "run error"),

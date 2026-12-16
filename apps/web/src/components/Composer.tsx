@@ -13,8 +13,8 @@ import { memo, useEffect, useMemo, useState, type Ref } from "react";
 import { availableThinkingLevels, thinkingLabels, type ModelProfile } from "../api.ts";
 import { toast } from "../ui.tsx";
 import { generateClientId } from "../lib/id.ts";
-import { Box, Lightbulb, CircleX } from "lucide-react";
-import { PluginPicker } from "./PluginPicker.tsx";
+import { Lightbulb, CircleX } from "lucide-react";
+import { PluginPicker, SkillTokens } from "./PluginPicker.tsx";
 import { LeiBoxComposer, type LeiBoxComposerHandle } from "./leibox/LeiBoxComposer.tsx";
 
 export type DraftFile = { id: string; name: string; kind: SessionFileKind; file: File };
@@ -65,7 +65,7 @@ export const Composer = memo(function Composer({
   onEffort,
   enterSends,
   skills,
-  skillId,
+  skillIds,
   onSkill,
   onMode,
   plan,
@@ -92,13 +92,13 @@ export const Composer = memo(function Composer({
   onEffort: (level: ThinkingLevel | "") => void;
   enterSends: boolean;
   skills: SkillSummary[] | null;
-  skillId: SkillId | undefined;
+  skillIds: SkillId[];
   plan: boolean;
   goal: string;
   endGoal: () => void;
   onMode: (mode: "goal" | "plan-mode") => void;
   onManage: (() => void) | undefined;
-  onSkill: (value: SkillId | undefined) => void;
+  onSkill: (value: SkillId[]) => void;
   disabled?: boolean;
 }) {
   const [imagePreviews, setImagePreviews] = useState<Record<string, string>>({});
@@ -127,7 +127,6 @@ export const Composer = memo(function Composer({
     label: thinkingLabels[value],
   }));
 
-  const chosen = skills?.find((s) => s.id === skillId);
   return (
     <LeiBoxComposer
       handle={handle}
@@ -143,26 +142,17 @@ export const Composer = memo(function Composer({
                 Plan
               </button>
             )}
-            {chosen && (
-              <button
-                className="cc-token"
-                title={"移除 " + chosen.name}
-                onClick={() => onSkill(undefined)}
-              >
-                <Box size={16} />
-                <span>{chosen.name}</span>
-              </button>
-            )}
+            <SkillTokens ids={skillIds} skills={skills} select={onSkill} />
           </>
         ),
-        removePrefix: chosen
-          ? () => onSkill(undefined)
+        removePrefix: skillIds.length
+          ? () => onSkill(skillIds.slice(0, -1))
           : plan
             ? () => onMode("plan-mode")
             : undefined,
         placeholder: plan
           ? "描述想规划的任务…"
-          : chosen
+          : skillIds.length
             ? "输入任务…"
             : "输入 @ 选择模式，$ 选择技能，/ 查看全部…",
         sendLabel: "发送",
@@ -200,7 +190,7 @@ export const Composer = memo(function Composer({
               attach={attach}
               manage={onManage}
               skills={skills}
-              current={skillId}
+              current={skillIds}
               select={onSkill}
               full={!!disabled || files.length >= sessionFilesPerMessage}
               busy={!!disabled || busy}

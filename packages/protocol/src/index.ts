@@ -256,6 +256,7 @@ export type Usage = Static<typeof Usage>;
 
 export const SkillId = Type.String({ pattern: "^[a-z][a-z0-9-]{0,70}$" });
 export type SkillId = Static<typeof SkillId>;
+const SkillIds = Type.Array(SkillId, { minItems: 1, maxItems: 32, uniqueItems: true });
 
 export const SkillSummary = Type.Object({
   id: SkillId,
@@ -275,6 +276,7 @@ export const SessionMessage = Type.Union([
     planMode: Type.Optional(Type.Boolean()),
     executePlanId: Type.Optional(Type.String()),
     skillId: Type.Optional(SkillId),
+    skillIds: Type.Optional(SkillIds),
     createdAt: Type.String(),
   }),
   Type.Object({
@@ -437,6 +439,7 @@ export const CreateRunBody = Type.Object({
   model: Type.Optional(Type.String({ minLength: 1 })),
   options: Type.Optional(ModelRunOptions),
   skillId: Type.Optional(SkillId),
+  skillIds: Type.Optional(SkillIds),
 });
 export type CreateRunBody = Static<typeof CreateRunBody>;
 

@@ -77,11 +77,11 @@ export async function setup(
     tools: mcp.tools,
     ...(files
       ? {
-          toolsForRun: (run, acceptsImages, skillId) => [
+          toolsForRun: (run, acceptsImages, skillIds) => [
             ...attachmentTools(files, run.sessionId, acceptsImages),
             ...officeTools(files, run).filter((tool) => extensions.allowTool(tool.name)),
             ...creationTools(files, run).filter((tool) => extensions.allowTool(tool.name)),
-            ...(skillId?.startsWith("mcp-") ? extensions.tools() : []),
+            ...(skillIds.some((id) => id.startsWith("mcp-")) ? extensions.tools() : []),
           ],
         }
       : {}),

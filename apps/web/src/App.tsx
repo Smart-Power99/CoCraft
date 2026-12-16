@@ -29,7 +29,7 @@ import {
   type ModelCatalog,
 } from "./api.ts";
 import { SessionDocuments } from "./components/SessionDocuments.tsx";
-import { HomeIntro, Starters } from "./components/Home.tsx";
+import { appendPrompt, HomeIntro, Starters } from "./components/Home.tsx";
 import {
   Composer,
   readDraftFiles,
@@ -38,7 +38,7 @@ import {
 } from "./components/Composer.tsx";
 import { ImageDialog } from "./components/ImageDialog.tsx";
 import { Header, type SettingsTab, type ThemeChoice } from "./components/Header.tsx";
-import { HomeShelf } from "./components/HomeShelf.tsx";
+import { HomeShelf, Inspiration } from "./components/HomeShelf.tsx";
 import type { LeiBoxComposerHandle } from "./components/leibox/LeiBoxComposer.tsx";
 import { AssistantMessage, UserBubble } from "./components/MessageItem.tsx";
 import { SessionDrawer } from "./components/SessionDrawer.tsx";
@@ -193,7 +193,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
     },
     [user.id],
   );
-  const [chosenSkill, setChosenSkill] = useState<SkillId | undefined>(initialDraft.skill);
+  const [chosenSkills, setChosenSkills] = useState<SkillId[]>(initialDraft.skillIds);
 
   const [sessions, setSessions] = useState<Session[] | null>(null);
   const [sessionsError, setSessionsError] = useState<string | null>(null);
@@ -287,9 +287,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
       .skills()
       .then(({ skills }) => {
         setSkills(skills);
-        setChosenSkill((current) =>
-          skills.some((item) => item.id === current) ? current : undefined,
-        );
+        setChosenSkills((current) => current.filter((id) => skills.some((item) => item.id === id)));
       })
       .catch((error: unknown) => setSkillsError(describeError(error)));
   }, []);
@@ -463,7 +461,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
   const send = useCallback(
     async (
       input: string,
-      skillId?: SkillId,
+      skillIds: SkillId[] = [],
       uploads: DraftFile[] = [],
       planMode = plan,
       executePlanId?: string,
@@ -484,20 +482,20 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
         kind: "user",
         id: `local-${Date.now()}`,
         text: input,
-        skillId,
+        skillIds,
         planMode,
         executePlanId,
       };
       const previousText = text;
       const previousFiles = files;
-      const previousSkill = chosenSkill;
+      const previousSkills = chosenSkills;
       const showUserTurn = async (targetSession: string | null) => {
         await transition(() => {
           if (sessionFromPath() !== targetSession) return;
           setTurns((current) => [...current, optimistic]);
           setText("");
           setFiles([]);
-          setChosenSkill(undefined);
+          setChosenSkills([]);
         });
         requestAnimationFrame(() => toBottom(false));
       };
@@ -536,7 +534,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
           ...(executePlanId ? { executePlanId } : {}),
           ...(goal ? { goal } : {}),
           ...(activeEffort ? { options: { thinkingLevel: activeEffort } } : {}),
-          ...(skillId ? { skillId } : {}),
+          ...(skillIds.length ? { skillIds } : {}),
         });
         if (sessionFromPath() !== id) return;
         if (executePlanId) {
@@ -555,7 +553,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
           setTurns((current) => current.filter((turn) => turn !== optimistic));
           setText(previousText);
           setFiles(previousFiles);
-          setChosenSkill(previousSkill);
+          setChosenSkills(previousSkills);
           if (uploading) setAttachmentUpload({ fileId: uploading.id, error: message });
           else toast("error", message);
         }
@@ -569,7 +567,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
       plan,
       goal,
       preferences,
-      chosenSkill,
+      chosenSkills,
       files,
       follow,
       live,
@@ -606,8 +604,8 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
       return;
     }
     const attachments = files.map((file) => ({ fileId: file.id, name: file.name }));
-    void send(composeInput(text, attachments), chosenSkill, files);
-  }, [chosenSkill, files, send, text, preferences, updatePreferences]);
+    void send(composeInput(text, attachments), chosenSkills, files);
+  }, [chosenSkills, files, send, text, preferences, updatePreferences]);
 
   const stop = useCallback(() => {
     if (!live) return;
@@ -633,7 +631,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
   const resend = (runId: string) => {
     const previous = inputOf(runId);
     if (previous)
-      void send(previous.text, previous.skillId, [], !!previous.planMode, previous.executePlanId);
+      void send(previous.text, previous.skillIds, [], !!previous.planMode, previous.executePlanId);
   };
 
   const addFiles = useCallback(
@@ -653,9 +651,14 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
     setEffort("");
   }, []);
 
-  const edit = (value: string, skillId?: SkillId) => {
+  function start(prompt: string, id: string) {
+    const next = appendPrompt(text, prompt);
+    edit(next, [...new Set([...chosenSkills, id])]);
+    document.querySelector(".composer-dock")?.scrollIntoView({ block: "nearest" });
+  }
+  const edit = (value: string, skillIds: SkillId[] = []) => {
     setText(value);
-    setChosenSkill(skillId);
+    setChosenSkills(skillIds);
     requestAnimationFrame(() => composer.current?.focus());
   };
 
@@ -666,7 +669,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
     setEditingGoal(null);
     setText("");
     setFiles([]);
-    setChosenSkill(undefined);
+    setChosenSkills([]);
     transition(() => navigate(null));
   }, [navigate]);
 
@@ -735,7 +738,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
       onEffort={setEffort}
       enterSends={isDesktop}
       skills={skills}
-      skillId={chosenSkill}
+      skillIds={chosenSkills}
       plan={plan}
       goal={goal}
       endGoal={() => changeGoal("")}
@@ -747,8 +750,8 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
         }
       }}
       onManage={user.admin ? () => setSettings("plugins") : undefined}
-      onSkill={(id) => {
-        setChosenSkill(id);
+      onSkill={(ids) => {
+        setChosenSkills(ids);
         requestAnimationFrame(() => composer.current?.focus());
       }}
     />
@@ -775,15 +778,14 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
 
   return (
     <Tooltip.Provider>
-      <div className="relative flex h-dvh flex-col overflow-hidden bg-bg text-fg">
-        <div
-          aria-hidden="true"
-          className={cx(
-            "paper-grid pointer-events-none absolute inset-x-0 top-0 h-3/4 transition-opacity duration-300",
-            empty ? "opacity-100" : "opacity-0",
-          )}
-        />
+      <div
+        className={cx(
+          "relative flex h-dvh flex-col overflow-hidden bg-bg text-fg",
+          empty && "studio-home",
+        )}
+      >
         <Header
+          examples={<Inspiration skills={skills ?? []} start={start} />}
           documents={
             sessionId && sessionFiles?.length ? (
               <SessionDocuments
@@ -863,10 +865,12 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
                           key={turn.id}
                           turn={turn}
                           sessionId={sessionId ?? undefined}
-                          skillName={skills?.find((skill) => skill.id === turn.skillId)?.name}
+                          skillName={turn.skillIds
+                            .map((id) => skills?.find((skill) => skill.id === id)?.name ?? id)
+                            .join("、")}
                           onEdit={(value) => {
                             if (turn.planMode) changePlan(true);
-                            edit(value, turn.skillId);
+                            edit(value, turn.skillIds);
                           }}
                         />
                       ) : (
@@ -880,13 +884,13 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
                             !preparing &&
                             editingGoal === null
                               ? () => {
-                                  if (text || files.length || chosenSkill) {
+                                  if (text || files.length || chosenSkills.length) {
                                     toast("info", "请先发送或清空当前草稿。");
                                     return;
                                   }
                                   void send(
                                     "是的，执行此计划",
-                                    inputOf(turn.runId)?.skillId,
+                                    inputOf(turn.runId)?.skillIds,
                                     [],
                                     false,
                                     turn.runId,
@@ -977,7 +981,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
                                     plan
                                       ? "请围绕当前目标制定计划。"
                                       : "请推进当前目标，核验结果并说明进展。",
-                                    chosenSkill,
+                                    chosenSkills,
                                   )
                                 }
                               >
@@ -1039,7 +1043,9 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
                       </button>
                     )}
                   </div>
-                  {empty && <Starters skills={skills ?? []} edit={edit} />}
+                  {empty && (
+                    <Starters skills={skills ?? []} edit={start} imageName={imageModels[0]?.name} />
+                  )}
                   {empty && (
                     <HomeShelf
                       sessions={sessions}
@@ -1088,7 +1094,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
         onModelsChange={loadCatalog}
         onRetrySkills={loadSkills}
         onUseSkill={(skillId) => {
-          setChosenSkill(skillId);
+          setChosenSkills((current) => [...new Set([...current, skillId])]);
           setSettings(null);
         }}
       />

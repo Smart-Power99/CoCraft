@@ -99,6 +99,45 @@ describe("run lifecycle", () => {
     expect(users[1]).not.toHaveProperty("skillId");
   });
 
+  it("keeps ordered skill references, permits automatic built-ins and rejects unknown references", async () => {
+    const t = await setup({ office: true });
+    const id = await t.createSession();
+    const skillIds = ["excel", "word"];
+    expect(
+      (await t.startRun(id, { input: "draft", skillIds: ["excel", "excel"] })).statusCode,
+    ).toBe(400);
+    expect(
+      (await t.startRun(id, { input: "draft", skillIds: [...skillIds, "unknown"] })).statusCode,
+    ).toBe(400);
+    let prompt = "";
+    t.faux.setResponses([
+      ({ messages }: TranscriptContext) => {
+        prompt = textOf(messages.find((message) => message.role === "system")?.content);
+        return fauxAssistantMessage(
+          fauxToolCall("text_create", { filename: "notes.md", content: "摘要" }),
+          { stopReason: "toolUse" },
+        );
+      },
+      fauxAssistantMessage("done"),
+    ]);
+    const response = await t.startRun(id, {
+      input: "整理工作簿与文档，另存 Markdown 摘要",
+      skillIds,
+    });
+    expect(response.statusCode).toBe(202);
+    expect((await t.finishedRun(response.json().id)).status).toBe("succeeded");
+    expect(prompt).toContain("本轮已选择的技能：Excel 表格、Word 文档");
+    expect(prompt).toContain("文本与 Markdown");
+    const transcript = (await t.app.inject({ url: "/sessions/" + id + "/messages" })).json()
+      .messages;
+    expect(transcript[0]).toMatchObject({ skillIds });
+    expect(transcript[2]).toMatchObject({
+      role: "toolResult",
+      toolName: "text_create",
+      isError: false,
+    });
+  });
+
   it("persists both parallel tool completions with unique sequence numbers", async () => {
     const t = await setup({ mcp: true });
     const toolName = t.mcp.tools[0]!.name;

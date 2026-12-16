@@ -2,7 +2,7 @@ import { useAccount, states, type Presence } from "../Account.tsx";
 import { Menu } from "@base-ui/react/menu";
 import {
   Brain,
-  ArrowRightToLine,
+  History,
   Blocks,
   Check,
   ImagePlus,
@@ -21,9 +21,26 @@ export type SettingsTab = "models" | "plugins" | "context";
 
 export function Wordmark({ className }: { className?: string }) {
   return (
-    <span className={cx("font-serif font-bold tracking-[-0.02em]", className)}>
-      C<span className="text-[#a77d4f] dark:text-[#c9a072]">o</span>Craft
+    <span className={cx("garden-brand", className)}>
+      <svg aria-hidden="true" viewBox="-18 -18 36 36" width="30" height="30" fill="currentColor">
+        {Array.from({ length: 10 }, (_, i) => (
+          <ellipse key={i} rx="3.1" ry="8.6" cy="-8.6" transform={`rotate(${i * 36})`} />
+        ))}
+      </svg>
+      CoCraft
     </span>
+  );
+}
+
+export function HomeNav({ history, examples }: { history: () => void; examples: ReactNode }) {
+  return (
+    <nav className="garden-nav" aria-label="首页导航">
+      {examples}
+      <button type="button" onClick={history} aria-label="历史会话">
+        <History size={16} />
+        <span>历史会话</span>
+      </button>
+    </nav>
   );
 }
 
@@ -40,6 +57,7 @@ function MenuLine({ icon, children }: { icon: ReactNode; children: ReactNode }) 
 }
 
 export function Header({
+  examples,
   documents,
   title,
   onHome,
@@ -50,6 +68,7 @@ export function Header({
   theme,
   onTheme,
 }: {
+  examples: ReactNode;
   documents?: ReactNode;
   title?: string | null;
   onHome: () => void;
@@ -67,7 +86,7 @@ export function Header({
     { value: "system", label: "跟随系统", icon: <Monitor className="size-4" aria-hidden="true" /> },
   ];
   return (
-    <header className="relative z-20 flex h-16 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-6">
+    <header className="garden-header relative z-20 flex shrink-0 items-center gap-2">
       <div className="flex min-w-0 flex-1 items-center gap-1">
         <button
           type="button"
@@ -77,9 +96,13 @@ export function Header({
         >
           <Wordmark />
         </button>
-        <IconButton label="历史会话" side="bottom" onClick={onHistory}>
-          <ArrowRightToLine className="size-[18px]" aria-hidden="true" />
-        </IconButton>
+        {onNewChat ? (
+          <IconButton label="历史会话" side="bottom" onClick={onHistory}>
+            <History size={18} />
+          </IconButton>
+        ) : (
+          <HomeNav history={onHistory} examples={examples} />
+        )}
         {title && (
           <span className="ml-1 hidden min-w-0 truncate text-sm text-muted sm:block">{title}</span>
         )}

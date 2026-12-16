@@ -4,7 +4,12 @@ import type { Run, RunError, RunEvent, RunStatus, SkillId } from "@cocraft/proto
 export interface StoredMessage {
   id: string;
   runId: string;
-  message: AgentMessage & { skillId?: SkillId; planMode?: boolean; executePlanId?: string };
+  message: AgentMessage & {
+    skillId?: SkillId;
+    skillIds?: SkillId[];
+    planMode?: boolean;
+    executePlanId?: string;
+  };
   createdAt: Date;
 }
 

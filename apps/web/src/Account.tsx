@@ -1,12 +1,12 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiRequestError, request, sendJson } from "./api.ts";
 import type { SkillSummary } from "@cocraft/protocol";
-import { PluginPicker } from "./components/PluginPicker.tsx";
-import { ArrowRight, Eye, EyeOff, X, Box, ArrowRightToLine } from "lucide-react";
+import { PluginPicker, SkillTokens } from "./components/PluginPicker.tsx";
+import { ArrowRight, Eye, EyeOff, X, ArrowUpRight } from "lucide-react";
 import { Dialog } from "@base-ui/react/dialog";
-import { HomeIntro, Starters } from "./components/Home.tsx";
-import { HomeShelf } from "./components/HomeShelf.tsx";
-import { Wordmark } from "./components/Header.tsx";
+import { appendPrompt, HomeIntro, Starters } from "./components/Home.tsx";
+import { Inspiration } from "./components/HomeShelf.tsx";
+import { HomeNav, Wordmark } from "./components/Header.tsx";
 import { LeiBoxComposer, type LeiBoxComposerHandle } from "./components/leibox/LeiBoxComposer.tsx";
 import { toast, useMedia } from "./ui.tsx";
 
@@ -36,13 +36,12 @@ function broadcast() {
   }
 }
 type GuestCatalog = { models: string[]; images: string[]; skills: SkillSummary[] };
-export type GuestDraft = { text: string; model: string | undefined; skill: string | undefined };
+export type GuestDraft = { text: string; model: string | undefined; skillIds: string[] };
 export function AccountGate({ children }: { children: (draft: GuestDraft) => ReactNode }) {
   const [user, setUser] = useState<User | null>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const username = useRef<HTMLInputElement>(null);
-  const starter = useRef("");
   const composer = useRef<LeiBoxComposerHandle>(null);
   const enterSends = useMedia("(min-width: 768px) and (hover: hover)");
   const [draft, setDraft] = useState("");
@@ -50,8 +49,7 @@ export function AccountGate({ children }: { children: (draft: GuestDraft) => Rea
   const [catalogError, setCatalogError] = useState(false);
   const [retry, setRetry] = useState(0);
   const [model, setModel] = useState<string>();
-  const [skill, setSkill] = useState<string>();
-  const chosen = catalog?.skills.find((s) => s.id === skill);
+  const [skillIds, setSkillIds] = useState<string[]>([]);
   useEffect(() => {
     if (user !== null) return;
     const controller = new AbortController();
@@ -123,11 +121,20 @@ export function AccountGate({ children }: { children: (draft: GuestDraft) => Rea
   if (user)
     return (
       <Account.Provider value={{ user, change, logout, busy }}>
-        {children({ text: draft, model, skill })}
+        {children({ text: draft, model, skillIds })}
       </Account.Provider>
     );
   if (user === undefined)
     return <main className="grid h-dvh place-items-center bg-bg text-muted">正在连接…</main>;
+  function start(prompt: string, id: string) {
+    setSkillIds((current) => [...new Set([...current, id])]);
+    const next = appendPrompt(draft, prompt);
+    setDraft(next);
+    requestAnimationFrame(() => {
+      composer.current?.focus();
+      document.querySelector(".composer-dock")?.scrollIntoView({ block: "nearest" });
+    });
+  }
   function login() {
     setOpen(true);
   }
@@ -144,20 +151,16 @@ export function AccountGate({ children }: { children: (draft: GuestDraft) => Rea
         }
       }}
     >
-      <div className="relative flex min-h-dvh flex-col bg-bg text-fg">
-        <div className="paper-grid pointer-events-none absolute inset-x-0 top-0 h-3/4" />
-        <header className="relative flex h-16 shrink-0 items-center gap-3 border-b border-line px-4 sm:px-8">
-          <Wordmark className="text-[28px]" />
-          <button
-            type="button"
-            aria-label="历史会话"
-            className="cursor-pointer rounded-lg p-2 hover:bg-hover"
-            onClick={login}
-          >
-            <ArrowRightToLine size={18} />
-          </button>
-          <Dialog.Trigger className="ml-auto cursor-pointer rounded-full bg-ink px-5 py-2 text-sm font-medium text-on-ink transition-transform hover:-translate-y-0.5">
+      <div className="studio-home relative flex min-h-dvh flex-col bg-bg text-fg">
+        <header className="garden-header relative flex shrink-0 items-center justify-between">
+          <Wordmark />
+          <HomeNav
+            history={login}
+            examples={<Inspiration skills={catalog?.skills ?? []} start={start} />}
+          />
+          <Dialog.Trigger className="garden-login">
             登录
+            <ArrowUpRight size={16} />
           </Dialog.Trigger>
         </header>
         <main className="relative flex flex-1 flex-col">
@@ -176,24 +179,18 @@ export function AccountGate({ children }: { children: (draft: GuestDraft) => Rea
                   onMode: login,
                   onFiles: login,
                   enterSends,
-                  placeholder: "今天想做点什么？",
+                  placeholder: "想创作什么？写下你的想法…",
                   sendLabel: "登录后继续创作",
                   models: catalog?.models ?? [],
                   selectedModel: model ?? catalog?.models[0] ?? "",
                   onModelChange: setModel,
                   hideModelSelector: !catalog?.models.length,
-                  prefix: chosen ? (
-                    <button
-                      type="button"
-                      className="cc-token"
-                      title="移除技能"
-                      onClick={() => setSkill(undefined)}
-                    >
-                      <Box size={16} />
-                      <span>{chosen.name}</span>
-                    </button>
-                  ) : null,
-                  removePrefix: chosen ? () => setSkill(undefined) : undefined,
+                  prefix: (
+                    <SkillTokens ids={skillIds} skills={catalog?.skills} select={setSkillIds} />
+                  ),
+                  removePrefix: skillIds.length
+                    ? () => setSkillIds(skillIds.slice(0, -1))
+                    : undefined,
                   hidePermission: true,
                   hideContext: true,
                   hideAttach: true,
@@ -202,15 +199,15 @@ export function AccountGate({ children }: { children: (draft: GuestDraft) => Rea
                     <PluginPicker
                       guest
                       skills={catalog?.skills ?? null}
-                      current={skill}
+                      current={skillIds}
                       plan={false}
                       onMode={login}
                       manage={undefined}
                       attach={login}
                       full={false}
                       busy={false}
-                      select={(id) => {
-                        setSkill(id);
+                      select={(ids) => {
+                        setSkillIds(ids);
                         requestAnimationFrame(() => composer.current?.focus());
                       }}
                     />
@@ -226,19 +223,7 @@ export function AccountGate({ children }: { children: (draft: GuestDraft) => Rea
                 模型和技能加载失败，点击重试
               </button>
             )}
-            <Starters
-              skills={catalog?.skills ?? []}
-              imageName={catalog?.images[0]}
-              edit={(prompt, id) => {
-                setSkill(id);
-                if (!draft.trim() || draft === starter.current) {
-                  setDraft(prompt);
-                  starter.current = prompt;
-                }
-                requestAnimationFrame(() => composer.current?.focus());
-              }}
-            />
-            <HomeShelf sessions={[]} onAll={login} onOpen={login} />
+            <Starters skills={catalog?.skills ?? []} imageName={catalog?.images[0]} edit={start} />
           </div>
         </main>
       </div>
@@ -255,19 +240,8 @@ export function AccountGate({ children }: { children: (draft: GuestDraft) => Rea
           >
             <X size={18} />
           </Dialog.Close>
-          <Dialog.Title
-            className="flex justify-center text-[36px] leading-none font-bold"
-            aria-label="登录 CoCraft"
-          >
-            <span aria-hidden="true" className="flex -rotate-2 select-none">
-              <span className="collage-letter -rotate-3 bg-[#e8551c] font-serif text-white">C</span>
-              <span className="collage-letter rotate-6 bg-[#f2c14e] font-serif text-[#201e19] italic">
-                o
-              </span>
-              <span className="collage-letter rotate-2 bg-[#22304a] font-serif tracking-tight text-[#fffaf3]">
-                Craft
-              </span>
-            </span>
+          <Dialog.Title className="flex justify-center" aria-label="登录 CoCraft">
+            <Wordmark />
           </Dialog.Title>
           <Dialog.Description className="mt-4 mb-6 text-center text-sm text-muted">
             {draft.trim() ? "登录后，接着写你的想法" : "登录后继续创作"}
@@ -338,7 +312,7 @@ export function AccountGate({ children }: { children: (draft: GuestDraft) => Rea
             )}
             <button
               disabled={busy}
-              className="mt-7 flex h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-ink font-medium text-on-ink hover:opacity-90 disabled:opacity-60"
+              className="primary-action mt-7 flex h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-ink font-medium text-on-ink hover:opacity-90 disabled:opacity-60"
             >
               {busy ? "正在登录…" : "继续创作"}
               <ArrowRight size={18} />

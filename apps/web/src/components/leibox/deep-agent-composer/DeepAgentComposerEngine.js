@@ -29,13 +29,22 @@ function mountOriginalDeepAgent(target, initial, variant, css, tokens, dictionar
   const root = element.attachShadow({ mode: "open" });
   const style = owner.createElement("style");
   style.textContent = css + "\n" + `
-    .cc-entry{display:flex;align-items:flex-start;flex-wrap:wrap;gap:3px 8px;min-width:0}
-    .cc-entry>.relative{flex:1 1 130px;min-width:0}
+    .composer-send-btn.composer-send-btn--ready,.composer-send-btn.composer-send-btn--plan{
+      background:var(--theme-fg);box-shadow:var(--shadow);color:var(--theme-bg)}
+    .composer-send-btn.composer-send-btn--idle{background:var(--chip);color:var(--muted);opacity:1}
+    .composer-send-btn:enabled:active{transform:translateY(1px);filter:brightness(.94)}
+    .cc-entry{min-width:0;display:flow-root}
+    .cc-refs{display:flex;flex-wrap:wrap;gap:4px 6px;max-width:calc(100% - 66px);position:relative;z-index:11;pointer-events:none;overflow:hidden}
+    .cc-refs:not(:empty){margin-bottom:-24px}
+    .cc-refs>.cc-token{pointer-events:auto;height:24px;padding:0 7px;transform:translateY(var(--cc-scroll,0px))}
+    .cc-entry .composer-textarea,.cc-entry [data-message-composer-content]{text-indent:var(--cc-indent,0px);overflow-wrap:anywhere}
+    .cc-entry .composer-textarea::placeholder{text-indent:inherit}
     .cc-token,.cc-goal,.cc-goal button{display:inline-flex;align-items:center;gap:4px;cursor:pointer;line-height:24px}
-    .cc-token{font-size:14px;color:#0874df;font-weight:500;max-width:65%;white-space:nowrap}
+    .cc-token{font-size:13px;color:var(--fg);background:var(--accent-soft);border-radius:8px;font-weight:500;max-width:100%;white-space:nowrap}
     .cc-token span{overflow:hidden;text-overflow:ellipsis}
     .cc-token svg{flex-shrink:0}
-    .cc-token:hover{text-decoration:line-through}
+    .cc-token::after{content:"×";margin-left:2px;font-size:16px}
+    .cc-token:hover{filter:brightness(.94)}
     .cc-goal{position:relative;color:var(--theme-text-secondary);font-size:13px;flex-shrink:0;border-left:1px solid color-mix(in srgb,currentColor 18%,transparent);padding-left:9px}
     .cc-goal button:hover{color:var(--theme-fg)}
     .cc-goal:hover:after,.cc-goal:focus-within:after{content:"明确目标";position:absolute;bottom:calc(100% + 8px);left:50%;transform:translateX(-50%);color:white;background:#1c1e21;white-space:nowrap;border-radius:20px;padding:3px 12px;box-shadow:0 4px 16px #0002;pointer-events:none;z-index:20}
@@ -3380,6 +3389,28 @@ function mountDeepAgentComposer(target, options = {}) {
         textarea.style.height = `${nextHeight}px`;
         textarea.style.overflowY = textarea.scrollHeight > textareaMaxHeight ? "auto" : "hidden";
       }, [textareaMaxHeight]);
+      // Match the native caret and the mirror on the first line only.
+      (0, import_react20.useLayoutEffect)(() => {
+        const area = textareaRef.current;
+        const entry = area.closest(".cc-entry");
+        const refs = entry.querySelector(".cc-refs");
+        const measure = () => {
+          const last = refs.lastElementChild;
+          const inset = last ? last.offsetLeft + last.offsetWidth + 7 : 0;
+          entry.style.setProperty("--cc-indent", inset + "px");
+          resizeTextarea();
+          entry.style.setProperty("--cc-scroll", -area.scrollTop + "px");
+        };
+        measure();
+        const observer = new ResizeObserver(measure);
+        observer.observe(refs);
+        const changes = new MutationObserver(measure);
+        changes.observe(refs, {childList:true, characterData:true, subtree:true});
+        return () => {
+          observer.disconnect();
+          changes.disconnect();
+        };
+      }, [resizeTextarea]);
       (0, import_react20.useLayoutEffect)(() => {
         resizeTextarea();
       }, [draftValue, resizeTextarea]);
@@ -4155,7 +4186,7 @@ function mountDeepAgentComposer(target, options = {}) {
               ] }),
               /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(ComposerAttachmentList, { attachments, onRemove: removeAttachment }),
               (0, import_jsx_runtime25.jsxs)("div",{className:"cc-entry",children:[
-                __deepAgentBridge.options.prefix,
+                (0, import_jsx_runtime25.jsx)("div",{className:"cc-refs", children:__deepAgentBridge.options.prefix}),
               /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("div", { className: "relative w-full", children: [
                 /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(
                   "div",
@@ -4208,6 +4239,7 @@ function mountDeepAgentComposer(target, options = {}) {
                     },
                     onScroll: (event) => {
                       if (!mirrorRef.current) return;
+                      event.currentTarget.closest(".cc-entry").style.setProperty("--cc-scroll", -event.currentTarget.scrollTop + "px");
                       mirrorRef.current.scrollTop = event.currentTarget.scrollTop;
                       mirrorRef.current.scrollLeft = event.currentTarget.scrollLeft;
                     }

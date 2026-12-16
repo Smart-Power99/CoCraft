@@ -44,6 +44,7 @@ export function toSessionMessage(stored: StoredMessage): SessionMessage {
         text: textOf(message.content),
         ...(message.planMode ? { planMode: true } : {}),
         ...(message.executePlanId ? { executePlanId: message.executePlanId } : {}),
+        ...(message.skillIds ? { skillIds: message.skillIds } : {}),
         ...(message.skillId ? { skillId: message.skillId } : {}),
       };
     case "assistant":

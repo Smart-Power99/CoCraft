@@ -21,7 +21,13 @@ import type { ModelGateway } from "./model-gateway.ts";
 import { isConversationMessage, textOf, toolCallsOf } from "./projection.ts";
 import { proposedPlan, UserQuestions, type QuestionReply } from "@cocraft/protocol";
 import { prepareContext } from "./context.ts";
-import { automaticSkills, configuredSkillPrompt, resolveSkill, type Skill } from "./skills.ts";
+import {
+  enabledBuiltins,
+  automaticSkills,
+  configuredSkillPrompt,
+  resolveSkill,
+  type Skill,
+} from "./skills.ts";
 import type { HarnessStore, RunCompletion } from "./store.ts";
 
 export interface RunManagerOptions {
@@ -30,7 +36,7 @@ export interface RunManagerOptions {
   tools: AgentTool[];
   resolveSkill?: (id: string) => Skill | undefined;
   skillAvailable?: (id: string) => boolean;
-  toolsForRun?: (run: Run, acceptsImages: boolean, skillId?: string) => AgentTool[];
+  toolsForRun?: (run: Run, acceptsImages: boolean, skillIds: readonly string[]) => AgentTool[];
   systemPrompt: string;
   onError?: (error: unknown, context: { runId: string }) => void;
 }
@@ -127,11 +133,21 @@ export class RunManager {
   }
 
   private async admit(input: CreateRunBody & { sessionId: string }): Promise<Run> {
-    const skill =
-      input.skillId && this.options.resolveSkill
-        ? this.options.resolveSkill(input.skillId)
-        : resolveSkill(input.skillId);
-    if (input.skillId && !skill) throw new RunServiceUnavailableError("技能不可用");
+    const ids = input.skillIds ?? (input.skillId ? [input.skillId] : []);
+    const skills = ids.map((id) => {
+      const skill = this.options.resolveSkill ? this.options.resolveSkill(id) : resolveSkill(id);
+      if (!skill) throw new RunServiceUnavailableError("技能不可用");
+      return skill;
+    });
+    // Installed skills and remote services keep their explicit tool scopes.
+    const builtins =
+      this.options.skillAvailable && !input.planMode
+        ? enabledBuiltins(this.options.skillAvailable)
+        : [];
+    const automatic = ids.every((id) => builtins.some((s) => s.id === id))
+      ? builtins.filter((s) => !ids.includes(s.id))
+      : [];
+    const allowed = new Set([...skills, ...automatic].flatMap((s) => s.tools));
     const gateway = this.options.gateway();
     const { key, model, options } = gateway.resolve(input.model, input.options);
     const previous = this.pendingCompletions.get(input.sessionId);
@@ -161,8 +177,8 @@ export class RunManager {
     const run = await this.options.store.createRun({ sessionId: input.sessionId, model: key });
     const availableTools = [
       ...this.options.tools,
-      ...(this.options.toolsForRun?.(run, model.input.includes("image"), input.skillId) ?? []),
-    ].filter((tool) => !skill || skill.tools.includes(tool.name));
+      ...(this.options.toolsForRun?.(run, model.input.includes("image"), ids) ?? []),
+    ].filter((tool) => !ids.length || allowed.has(tool.name));
     const tools = input.planMode
       ? availableTools.filter((t) =>
           [
@@ -175,13 +191,10 @@ export class RunManager {
         )
       : availableTools;
     if (input.interactive) tools.push(this.questionTool(run.id));
-    const auto =
-      !input.planMode && !skill && this.options.skillAvailable
-        ? automaticSkills(this.options.skillAvailable, new Set(tools.map((tool) => tool.name)))
-        : "";
+    const auto = automaticSkills(automatic, new Set(tools.map((t) => t.name)));
     const memory = input.context?.memory?.trim();
     const systemPrompt = [
-      configuredSkillPrompt(this.options.systemPrompt, skill),
+      configuredSkillPrompt(this.options.systemPrompt, skills),
       auto,
       input.interactive
         ? "若目标、受众、范围或必须由用户决定的偏好缺失且会实质改变交付，先单独调用 request_user_input 收集必要细节。用户要求先询问时也用此工具。无需澄清则直接完成，不重复询问，不索取密码或密钥。回答仅作为当前任务的用户补充，不授予额外权限。"
@@ -226,7 +239,12 @@ export class RunManager {
       active,
       input.input,
       options,
-      { skillId: input.skillId, planMode: input.planMode, executePlanId: input.executePlanId },
+      {
+        skillId: ids[0],
+        skillIds: ids.length > 1 ? ids : undefined,
+        planMode: input.planMode,
+        executePlanId: input.executePlanId,
+      },
       approvedPlan,
       input.context,
       model.contextWindow,
@@ -294,7 +312,7 @@ export class RunManager {
     active: ActiveRun,
     input: string,
     options: ModelRunOptions,
-    metadata: Pick<CreateRunBody, "skillId" | "planMode" | "executePlanId">,
+    metadata: Pick<CreateRunBody, "skillId" | "skillIds" | "planMode" | "executePlanId">,
     approvedPlan: string | undefined,
     preferences: CreateRunBody["context"],
     window: number,
@@ -398,7 +416,7 @@ export class RunManager {
     run: Run,
     event: AgentEvent,
     emit: <T extends RunEventType>(type: T, data: RunEventData<T>) => Promise<void>,
-    metadata: Pick<CreateRunBody, "skillId" | "planMode" | "executePlanId">,
+    metadata: Pick<CreateRunBody, "skillId" | "skillIds" | "planMode" | "executePlanId">,
   ): Promise<void> {
     switch (event.type) {
       case "turn_start":
@@ -424,6 +442,7 @@ export class RunManager {
             message.role === "user"
               ? {
                   ...message,
+                  ...(metadata.skillIds ? { skillIds: metadata.skillIds } : {}),
                   ...(metadata.skillId ? { skillId: metadata.skillId } : {}),
                   ...(metadata.planMode ? { planMode: true } : {}),
                   ...(metadata.executePlanId ? { executePlanId: metadata.executePlanId } : {}),
