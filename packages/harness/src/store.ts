@@ -1,10 +1,20 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { Checkpoint, Run, RunError, RunEvent, RunStatus, SkillId } from "@cocraft/protocol";
+import type {
+  ActionOutcome,
+  Checkpoint,
+  Run,
+  RunError,
+  RunEvent,
+  RunStatus,
+  SkillId,
+} from "@cocraft/protocol";
 
 export interface StoredMessage {
   id: string;
   runId: string;
   message: AgentMessage & {
+    goal?: string;
+    advanceGoal?: boolean;
     skillId?: SkillId;
     skillIds?: SkillId[];
     planMode?: boolean;
@@ -33,9 +43,13 @@ export interface HarnessStore {
     model: string;
     recovery?: { parent: string; actor: string };
   }): Promise<Run>;
+  verifyOutputs(run: Run): Promise<boolean>;
   progress(
     id: string,
-  ): Promise<(Checkpoint & { files: { id: string; name: string }[] }) | undefined>;
+    includeComplete?: boolean,
+  ): Promise<
+    (Checkpoint & { outcomes: ActionOutcome[]; files: { id: string; name: string }[] }) | undefined
+  >;
   getRun(runId: string): Promise<Run | null>;
   listMessages(sessionId: string): Promise<StoredMessage[]>;
   appendMessage(input: {

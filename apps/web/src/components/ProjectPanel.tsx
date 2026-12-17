@@ -429,6 +429,9 @@ export function ProjectContext({
                     : ""}
                 {c.remaining.join(" · ")}
               </p>
+              {c.uncertain?.length ? (
+                <p className="my-1 text-xs text-accent">结果待核实 · {c.uncertain.join("、")}</p>
+              ) : null}
               {c.files?.length ? (
                 <p className="my-1 text-xs text-muted break-all">
                   续做时核验并带入 {c.files.join("、")}

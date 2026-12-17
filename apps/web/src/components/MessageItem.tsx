@@ -500,7 +500,9 @@ export function AssistantMessage({
         ? "等待你确认工具调用"
         : question
           ? "等待你的回答"
-          : nowDoing(turn, fileNames)
+          : turn.goalNext
+            ? "继续推进 · " + turn.goalNext
+            : nowDoing(turn, fileNames)
     : "";
   /* Live runs show every step; a finished run folds them away unless nothing else was said. */
   const [expanded, setExpanded] = useState<boolean | null>(null);
@@ -518,7 +520,7 @@ export function AssistantMessage({
             onClick={() => setExpanded(!open)}
             className={cx(activityRow, "process-toggle rise-in -mb-1")}
           >
-            <span>{processLabels[turn.state]}</span>
+            <span>{turn.goalPaused ? "推进已暂停" : processLabels[turn.state]}</span>
             <ChevronRight
               className={cx("size-3.5 shrink-0 transition-transform", open && "rotate-90")}
               aria-hidden="true"
@@ -642,30 +644,36 @@ export function AssistantMessage({
         ) : null}
       </div>
       {turn.state === "cancelled" && <p className="mt-2 text-sm text-faint">已停止生成</p>}
-      {(emptyReply || turn.state === "failed" || turn.state === "lost") && (
-        <div
-          role="alert"
-          className="mt-3 flex flex-wrap items-center gap-3 rounded-2xl bg-danger-soft px-4 py-3 text-sm leading-5 text-danger"
-        >
-          <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
-          <span className="min-w-0 flex-1">
-            {emptyReply
-              ? "模型未返回正文，请重试或切换模型。"
-              : turn.state === "lost"
-                ? "与服务的连接中断，暂时无法读取这次回复。"
-                : (turn.error ?? "这次回复失败了。")}
-          </span>
-          {onRetry && (
-            <button
-              type="button"
-              onClick={onRetry}
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 font-medium transition-colors hover:bg-hover active:scale-95"
-            >
-              <RotateCcw className="size-3.5" aria-hidden="true" />
-              {turn.state === "lost" ? "重新连接" : "重试"}
-            </button>
-          )}
-        </div>
+      {turn.goalPaused ? (
+        <p role="status" className="mt-2 text-sm text-muted wrap-anywhere">
+          {turn.error}
+        </p>
+      ) : (
+        (emptyReply || turn.state === "failed" || turn.state === "lost") && (
+          <div
+            role="alert"
+            className="mt-3 flex flex-wrap items-center gap-3 rounded-2xl bg-danger-soft px-4 py-3 text-sm leading-5 text-danger"
+          >
+            <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 flex-1">
+              {emptyReply
+                ? "模型未返回正文，请重试或切换模型。"
+                : turn.state === "lost"
+                  ? "与服务的连接中断，暂时无法读取这次回复。"
+                  : (turn.error ?? "这次回复失败了。")}
+            </span>
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 font-medium transition-colors hover:bg-hover active:scale-95"
+              >
+                <RotateCcw className="size-3.5" aria-hidden="true" />
+                {turn.state === "lost" ? "重新连接" : "重试"}
+              </button>
+            )}
+          </div>
+        )
       )}
       {!emptyReply && !plan && !live && turn.state !== "failed" && turn.state !== "lost" && (
         <ActionToolbar turn={turn} onRegenerate={onRegenerate} />

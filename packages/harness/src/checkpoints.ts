@@ -21,11 +21,16 @@ export const taskTool: AgentTool<typeof Checkpoint> = {
 };
 
 // A continuation may report only the remaining steps. Keep prior results and decisions.
-export function continuationTool(previous: Checkpoint): typeof taskTool {
+export function continuationTool(previous?: Checkpoint): typeof taskTool {
   let current = previous;
   return {
     ...taskTool,
     async execute(id, snapshot, signal, update) {
+      if (!current) {
+        const result = await taskTool.execute(id, snapshot, signal, update);
+        current = snapshot;
+        return result;
+      }
       const reported = new Map(snapshot.tasks.map((t) => [t.title.trim(), t]));
       const tasks = current.tasks.map((t) => {
         const next = reported.get(t.title.trim());

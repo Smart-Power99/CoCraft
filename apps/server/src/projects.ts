@@ -162,6 +162,7 @@ export function registerProjects(app: FastifyInstance, db: Database, files?: Ses
         runId: runs.id,
         sessionId: runs.sessionId,
         snapshot: runs.checkpoint,
+        outcomes: runs.outcomes,
         artifacts: runs.artifacts,
         status: runs.status,
       })
@@ -176,7 +177,14 @@ export function registerProjects(app: FastifyInstance, db: Database, files?: Ses
       )
       .orderBy(desc(runs.createdAt));
     const checkpoints: Workspace["checkpoints"] = [];
-    for (const { runId, sessionId, snapshot, artifacts, status } of rows) {
+    for (const { runId, sessionId, snapshot, artifacts, status, outcomes } of rows) {
+      const uncertain = [
+        ...new Set(
+          Object.values(outcomes)
+            .filter((o) => o.state === "unknown")
+            .map((o) => o.task || o.tool),
+        ),
+      ];
       const remaining = snapshot?.tasks.filter((t) => t.status !== "done").map((t) => t.title);
       if (snapshot && remaining?.length)
         checkpoints.push({
@@ -184,6 +192,7 @@ export function registerProjects(app: FastifyInstance, db: Database, files?: Ses
           sessionId,
           goal: snapshot.goal,
           remaining,
+          ...(uncertain.length ? { uncertain } : {}),
           ...(artifacts.length ? { files: artifacts.map((f) => f.name) } : {}),
           ...(status === "succeeded" ? {} : { recoveryStatus: status }),
         });

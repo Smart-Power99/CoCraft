@@ -18,6 +18,7 @@ export interface UserTurn {
   id: string;
   runId?: string;
   skillIds: SkillId[];
+  goal?: string;
   planMode?: boolean;
   executePlanId?: string;
   checkpointRunId?: string;
@@ -34,6 +35,8 @@ export interface AgentStep {
 }
 
 export interface AssistantTurn {
+  goalNext?: string;
+  goalPaused?: boolean;
   approvals?: ToolApproval[];
   usage?: import("@cocraft/protocol").ContextUsage;
   kind: "assistant";
@@ -98,7 +101,12 @@ export function applyEvent(turn: AssistantTurn, event: RunEvent): AssistantTurn 
       ...next,
       approvals: turn.approvals?.filter((a) => a.approvalId !== event.data.approvalId),
     };
-  if (event.type === "run.completed") next.approvals = [];
+  if (event.type === "goal.advanced") return { ...next, goalNext: event.data.next };
+  if (event.type === "run.completed") {
+    next.approvals = [];
+    next.goalPaused = event.data.error?.code === "goal_paused";
+  }
+  if (event.type === "tool.started") next.goalNext = undefined;
   if (event.type === "context.updated") return { ...next, usage: event.data };
   if (event.type === "run.started") return { ...next, startedAt: Date.parse(event.createdAt) };
   if (event.type === "step.started") return { ...next, steps: [...turn.steps, newStep()] };
@@ -213,6 +221,8 @@ export function errorMessage(code: string, message: string): string {
   switch (code) {
     case "model_error":
       return `模型请求失败：${message}`;
+    case "goal_paused":
+      return message;
     case "tool_error":
       return "工具调用失败，回复可能不完整。";
     case "interrupted":
@@ -236,6 +246,7 @@ export function turnsFromMessages(messages: SessionMessage[]): Turn[] {
         runId: message.runId,
         text: message.text,
         skillIds: message.skillIds ?? (message.skillId ? [message.skillId] : []),
+        goal: message.goal,
         planMode: message.planMode,
         executePlanId: message.executePlanId,
         checkpointRunId: message.checkpointRunId,

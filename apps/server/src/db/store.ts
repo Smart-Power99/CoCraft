@@ -14,6 +14,7 @@ import type { AccountMemory, Run, RunEvent, Session, SessionContext } from "@coc
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { inArray, and, asc, desc, eq, gt, isNull, max, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
+import { trackAction } from "./actions.ts";
 import { consolidate } from "../project-memory.ts";
 import * as schema from "./schema.ts";
 import {
@@ -212,14 +213,37 @@ export class PostgresStore implements HarnessStore {
     return !!row;
   }
 
-  async progress(id: string) {
+  track<T>(run: Run, tool: string, external: boolean, execute: () => Promise<T>) {
+    return trackAction(this.db, run, tool, external, execute);
+  }
+
+  async verifyOutputs(run: Run) {
+    // One consistent database snapshot. Never load artifact bytes into the model context.
+    const [result] = await this.db
+      .select({
+        valid: sql<boolean>`not exists (
+      select 1 from jsonb_array_elements(${runs.artifacts}) ref
+      where not exists (select 1 from office_files f where f.session_id=${runs.sessionId}
+        and f.id=ref->>'id' and f.name=ref->>'name' and encode(sha256(f.bytes),'hex')=ref->>'digest')
+    )`,
+      })
+      .from(runs)
+      .where(and(eq(runs.id, run.id), eq(runs.sessionId, run.sessionId)));
+    return result?.valid === true;
+  }
+
+  async progress(id: string, includeComplete = false) {
     const [row] = await this.db.select().from(runs).where(eq(runs.id, id));
     if (
       row &&
       Value.Check(Checkpoint, row.checkpoint) &&
-      row.checkpoint.tasks.some((t) => t.status !== "done")
+      (includeComplete || row.checkpoint.tasks.some((t) => t.status !== "done"))
     )
-      return { ...row.checkpoint, files: row.artifacts.map(({ id, name }) => ({ id, name })) };
+      return {
+        ...row.checkpoint,
+        outcomes: Object.values(row.outcomes),
+        files: row.artifacts.map(({ id, name }) => ({ id, name })),
+      };
   }
 
   async createRun(input: Parameters<HarnessStore["createRun"]>[0]): Promise<Run> {
@@ -237,6 +261,7 @@ export class PostgresStore implements HarnessStore {
             parentRunId: parent?.id,
             checkpoint: parent?.checkpoint,
             artifacts: parent?.artifacts,
+            outcomes: parent?.outcomes,
           })
           .returning();
         return toRun(row!);

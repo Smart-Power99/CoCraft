@@ -13,6 +13,7 @@ export const TERMINAL_RUN_STATUSES: readonly RunStatus[] = ["succeeded", "failed
 export const RunErrorCode = Type.Union([
   Type.Literal("model_error"),
   Type.Literal("tool_error"),
+  Type.Literal("goal_paused"),
   Type.Literal("interrupted"),
   Type.Literal("internal_error"),
 ]);
@@ -32,6 +33,12 @@ export type Project = {
   autoEnabled: boolean;
   revision: number;
 };
+export type ActionOutcome = {
+  tool: string;
+  task?: string;
+  state: "unknown" | "failed" | "returned" | "saved";
+  fileId?: string;
+};
 export type Workspace = Project & {
   sessions: { id: string; title: string | null }[];
   files: { sessionId: string; id: string; name: string }[];
@@ -42,6 +49,7 @@ export type Workspace = Project & {
     remaining: string[];
     files?: string[];
     recoveryStatus?: string;
+    uncertain?: string[];
   }[];
 };
 export const Session = Type.Object({
@@ -322,6 +330,7 @@ export const SessionMessage = Type.Union([
     runId: Type.String(),
     role: Type.Literal("user"),
     text: Type.String(),
+    goal: Type.Optional(Type.String()),
     planMode: Type.Optional(Type.Boolean()),
     checkpointRunId: Type.Optional(Type.String({ format: "uuid" })),
     executePlanId: Type.Optional(Type.String()),
@@ -431,6 +440,7 @@ export const RunEvent = Type.Union([
   ),
   event("step.started", Type.Object({})),
   event("step.completed", Type.Object({})),
+  event("goal.advanced", Type.Object({ attempt: Type.Integer(), next: Type.String() })),
   event("thinking.delta", Type.Object({ text: Type.String() })),
   event("message.delta", Type.Object({ text: Type.String() })),
   event(
@@ -563,6 +573,7 @@ export const CreateRunBody = Type.Object({
   executePlanId: Type.Optional(Type.String({ format: "uuid" })),
   planMode: Type.Optional(Type.Boolean()),
   goal: Type.Optional(Type.String({ minLength: 1, maxLength: 600 })),
+  advanceGoal: Type.Optional(Type.Boolean()),
   context: Type.Optional(ContextPreferences),
   input: Type.String({ minLength: 1 }),
   model: Type.Optional(Type.String({ minLength: 1 })),

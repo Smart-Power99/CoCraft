@@ -172,6 +172,7 @@ const EVENT_TYPES: RunEventType[] = [
   "context.updated",
   "step.started",
   "step.completed",
+  "goal.advanced",
   "thinking.delta",
   "message.delta",
   "message.completed",

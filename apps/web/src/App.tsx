@@ -6,6 +6,7 @@ import {
 } from "./components/ContextPanel.tsx";
 import { PreviewPane } from "./components/PreviewPane.tsx";
 import { OpenPreview, type Preview } from "./components/preview.ts";
+import { latestTasks } from "./components/TaskList.tsx";
 import { type ApprovalMode, isSessionImage, sessionFilesPerMessage } from "@cocraft/protocol";
 import type {
   SessionFile,
@@ -424,6 +425,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
             const settled: AssistantTurn = {
               ...(index >= 0 ? (next[index] as AssistantTurn) : emptyReply(run.id)),
               state: run.status,
+              goalPaused: run.error?.code === "goal_paused",
               ...(run.error ? { error: errorMessage(run.error.code, run.error.message) } : {}),
             };
             next =
@@ -491,6 +493,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
       planMode = plan,
       executePlanId?: string,
       checkpointRunId?: string,
+      advanceGoal = false,
     ) => {
       if (!input.trim() || live || admitting.current) return;
       if (!selectedProfile) {
@@ -507,6 +510,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
       const optimistic: UserTurn = {
         kind: "user",
         id: `local-${Date.now()}`,
+        goal: advanceGoal ? goal : undefined,
         text: input,
         skillIds,
         planMode,
@@ -562,6 +566,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
           ...(checkpointRunId ? { checkpointRunId } : {}),
           ...(executePlanId ? { executePlanId } : {}),
           ...(goal ? { goal } : {}),
+          ...(advanceGoal ? { advanceGoal: true } : {}),
           ...(activeEffort ? { options: { thinkingLevel: activeEffort } } : {}),
           ...(skillIds.length ? { skillIds } : {}),
         });
@@ -659,6 +664,12 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
   const inputOf = (runId: string) =>
     turns.find((turn): turn is UserTurn => turn.kind === "user" && turn.runId === runId);
 
+  const lastTurn = turns.at(-1);
+  const canResumeGoal =
+    lastTurn?.kind === "assistant" &&
+    lastTurn.goalPaused &&
+    inputOf(lastTurn.runId)?.goal === goal &&
+    latestTasks(lastTurn)?.tasks.some((t) => t.status !== "done");
   const resend = (runId: string) => {
     const previous = inputOf(runId);
     if (previous)
@@ -956,6 +967,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
                                     false,
                                     continueTasks ? undefined : turn.runId,
                                     continueTasks ? turn.runId : undefined,
+                                    continueTasks && !!canResumeGoal,
                                   );
                                 }
                               : undefined
@@ -1036,20 +1048,29 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
                               <Target size={15} />
                               <span className="truncate">{goal}</span>
                             </button>
-                            {!live && !preparing && !text && !files.length && (
-                              <button
-                                onClick={() =>
-                                  void send(
-                                    plan
-                                      ? "请围绕当前目标制定计划。"
-                                      : "请推进当前目标，核验结果并说明进展。",
-                                    chosenSkills,
-                                  )
-                                }
-                              >
-                                {plan ? "制定计划" : "推进目标"}
-                              </button>
-                            )}
+                            {!live &&
+                              !preparing &&
+                              !text &&
+                              !files.length &&
+                              (plan || !canResumeGoal) && (
+                                <button
+                                  onClick={() =>
+                                    void send(
+                                      plan
+                                        ? "请围绕当前目标制定计划。"
+                                        : "请推进当前目标，核验结果并说明进展。",
+                                      chosenSkills,
+                                      [],
+                                      plan,
+                                      undefined,
+                                      undefined,
+                                      !plan,
+                                    )
+                                  }
+                                >
+                                  {plan ? "制定计划" : "推进目标"}
+                                </button>
+                              )}
                           </>
                         )}
                         {editingGoal !== null && (

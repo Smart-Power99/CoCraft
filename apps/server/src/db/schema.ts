@@ -1,6 +1,7 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type {
   Checkpoint,
+  ActionOutcome,
   ModelApi,
   ManagedModel,
   SessionFileKind,
@@ -100,6 +101,7 @@ export const runs = pgTable(
     model: text("model").notNull(),
     parentRunId: uuid("parent_run_id").unique("runs_one_successor"),
     checkpoint: jsonb("checkpoint").$type<Checkpoint>(),
+    outcomes: jsonb("action_outcomes").$type<Record<string, ActionOutcome>>().notNull().default({}),
     artifacts: jsonb("artifacts")
       .$type<{ id: string; name: string; digest: string }[]>()
       .notNull()
