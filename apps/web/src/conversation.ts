@@ -1,3 +1,4 @@
+import { tokenCount } from "@cocraft/protocol";
 import type { RunEvent, SessionMessage, SkillId, ToolApproval } from "@cocraft/protocol";
 
 export interface ToolStep {
@@ -35,6 +36,8 @@ export interface AgentStep {
 }
 
 export interface AssistantTurn {
+  tokens?: number;
+  requests?: number;
   goalNext?: string;
   goalPaused?: boolean;
   approvals?: ToolApproval[];
@@ -149,6 +152,8 @@ export function applyEvent(turn: AssistantTurn, event: RunEvent): AssistantTurn 
       break;
     }
     case "message.completed":
+      next.tokens = (turn.tokens ?? 0) + tokenCount(event.data.usage);
+      next.requests = (turn.requests ?? 0) + 1;
       endThinking();
       if (event.data.text.trim() && !step.blocks.some((b) => b.kind === "text" && b.text.trim()))
         step.blocks = [...step.blocks, { kind: "text", text: event.data.text }];
@@ -265,6 +270,8 @@ export function turnsFromMessages(messages: SessionMessage[]): Turn[] {
     }
     reply.finishedAt = Date.parse(message.createdAt);
     if (message.role === "assistant") {
+      reply.tokens = (reply.tokens ?? 0) + (message.tokens ?? 0);
+      reply.requests = (reply.requests ?? 0) + 1;
       const step = { ...newStep(), done: true, thinking: message.thinking };
       if (message.text) step.blocks.push({ kind: "text", text: message.text });
       for (const call of message.toolCalls) {

@@ -4,12 +4,9 @@ import type {
   AgentMessage,
   FinishTurn,
 } from "@earendil-works/pi-agent-core";
-import type { Run, RunEvent } from "@cocraft/protocol";
+import { tokenCount, type Run, type RunEvent } from "@cocraft/protocol";
 import type { HarnessStore } from "./store.ts";
 import { textOf } from "./projection.ts";
-
-const maxTurns = 24,
-  maxAdvances = 3;
 
 // Pi owns tool scheduling. Only intervene at a natural stop or a safety boundary.
 export function goalLoop(
@@ -17,16 +14,24 @@ export function goalLoop(
   run: Run,
   events: RunEvent[],
   advance: (attempt: number, next: string) => Promise<void>,
+  budget?: number,
 ) {
-  let turns = events.filter((e) => e.type === "step.started").length;
+  // Rebuild usage after recovering a pending question. A provider reports usage only after a request.
+  let used = events.reduce(
+    (sum, e) => (e.type === "message.completed" ? sum + tokenCount(e.data.usage) : sum),
+    0,
+  );
+  const budgetReason = () =>
+    budget !== undefined && used >= budget ? "已达到本次目标的 Token 预算。" : "";
   let advances = events.filter((e) => e.type === "goal.advanced").length;
   let last = "",
-    pause = "",
+    pause = budgetReason(),
     instruction = "";
   function stop(reason: string) {
     pause = reason;
     return { action: "end" } as const;
   }
+  const consecutivePlans = new Set<string>();
   let prior: { name: string; args: unknown } | undefined;
   async function beforeToolCall({ toolCall, args, assistantMessage }: BeforeToolCallContext) {
     const calls = assistantMessage.content.filter((part) => part.type === "toolCall");
@@ -47,16 +52,24 @@ export function goalLoop(
     return undefined;
   }
   const finishTurn: FinishTurn = async ({ message, toolResults }, signal) => {
-    turns++;
+    const tokens = tokenCount(message.usage);
+    used += tokens;
+    const limit =
+      budgetReason() ||
+      (budget !== undefined && !tokens ? "模型未返回 Token 用量，无法核对预算。" : "");
     if (signal?.aborted || !["stop", "toolUse"].includes(message.stopReason)) return;
     if (toolResults.some((t) => t.isError))
       return stop(pause || "工具调用未完成。请检查执行记录和权限后再继续。");
     if (toolResults.length) {
       if (toolResults.some((t) => t.toolName === "update_tasks")) {
-        const blocked = (await store.progress(run.id))?.tasks.find((t) => t.status === "blocked");
+        const plan = await store.progress(run.id, true);
+        const blocked = plan?.tasks.find((t) => t.status === "blocked");
         if (blocked) return stop(blocked.title + " 受阻：" + blocked.note);
-      }
-      if (turns >= maxTurns) return stop("已达到本次 24 轮上限，进度已保留。");
+        const state = JSON.stringify(plan?.tasks.map((t) => [t.title.trim(), t.status]).sort());
+        if (consecutivePlans.has(state)) return stop("任务清单没有实质变化，已暂停重复更新。");
+        consecutivePlans.add(state);
+      } else consecutivePlans.clear();
+      if (limit) return stop(limit);
       return;
     }
     if (!textOf(message.content).trim()) return;
@@ -69,8 +82,7 @@ export function goalLoop(
     if (remaining?.length === 0) return;
     const blocked = remaining?.find((t) => t.status === "blocked");
     if (blocked) return stop(blocked.title + " 受阻：" + blocked.note);
-    if (turns >= maxTurns || advances >= maxAdvances)
-      return stop("已达到本次推进上限，请检查剩余步骤。");
+    if (limit) return stop(limit);
     const evidence = JSON.stringify([
       snapshot?.tasks
         .filter((t) => t.status === "done")

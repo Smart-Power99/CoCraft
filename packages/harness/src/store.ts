@@ -15,6 +15,7 @@ export interface StoredMessage {
   message: AgentMessage & {
     goal?: string;
     advanceGoal?: boolean;
+    goalTokenBudget?: number;
     skillId?: SkillId;
     skillIds?: SkillId[];
     planMode?: boolean;

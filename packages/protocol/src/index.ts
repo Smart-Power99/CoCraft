@@ -310,6 +310,9 @@ export const Usage = Type.Object({
   cacheWrite: Type.Number(),
 });
 export type Usage = Static<typeof Usage>;
+export function tokenCount(usage: Usage) {
+  return usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
+}
 
 export const SkillId = Type.String({ pattern: "^[a-z][a-z0-9-]{0,70}$" });
 export type SkillId = Static<typeof SkillId>;
@@ -342,6 +345,7 @@ export const SessionMessage = Type.Union([
     id: Type.String(),
     runId: Type.String(),
     role: Type.Literal("assistant"),
+    tokens: Type.Optional(Type.Number()),
     text: Type.String(),
     thinking: Type.String(),
     toolCalls: Type.Array(ToolCallSummary),
@@ -574,6 +578,7 @@ export const CreateRunBody = Type.Object({
   planMode: Type.Optional(Type.Boolean()),
   goal: Type.Optional(Type.String({ minLength: 1, maxLength: 600 })),
   advanceGoal: Type.Optional(Type.Boolean()),
+  goalTokenBudget: Type.Optional(Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })),
   context: Type.Optional(ContextPreferences),
   input: Type.String({ minLength: 1 }),
   model: Type.Optional(Type.String({ minLength: 1 })),

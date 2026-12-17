@@ -218,17 +218,21 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
   useEffect(() => setFull(false), [sessionId]);
   const [plan, setPlan] = useState(false);
   const [goal, setGoal] = useState("");
+  const [budget, setBudget] = useState("");
   const [editingGoal, setEditingGoal] = useState<string | null>(null);
   useLayoutEffect(() => {
     setEditingGoal(null);
     setPlan(!!sessionId && readPref("cocraft.plan." + sessionId) === "on");
+    setBudget(sessionId ? (readPref("cocraft.goalBudget." + sessionId) ?? "") : "");
     setGoal(sessionId ? (readPref("cocraft.goal." + sessionId) ?? "") : "");
   }, [sessionId]);
   function changePlan(value: boolean) {
     setPlan(value);
     if (sessionId) writePref("cocraft.plan." + sessionId, value ? "on" : null);
   }
-  function changeGoal(value: string) {
+  function changeGoal(value: string, limit = "") {
+    setBudget(limit);
+    if (sessionId) writePref("cocraft.goalBudget." + sessionId, limit || null);
     setGoal(value);
     setEditingGoal(null);
     if (sessionId) writePref("cocraft.goal." + sessionId, value || null);
@@ -540,6 +544,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
           if (sessionFromPath() !== sessionId) return;
           id = newSession.id;
           writePref("cocraft.goal." + id, goal || null);
+          writePref("cocraft.goalBudget." + id, budget || null);
           writePref("cocraft.plan." + id, plan ? "on" : null);
           skipLoad.current = id;
           navigate(id);
@@ -566,7 +571,9 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
           ...(checkpointRunId ? { checkpointRunId } : {}),
           ...(executePlanId ? { executePlanId } : {}),
           ...(goal ? { goal } : {}),
-          ...(advanceGoal ? { advanceGoal: true } : {}),
+          ...(advanceGoal
+            ? { advanceGoal: true, ...(budget ? { goalTokenBudget: Number(budget) } : {}) }
+            : {}),
           ...(activeEffort ? { options: { thinkingLevel: activeEffort } } : {}),
           ...(skillIds.length ? { skillIds } : {}),
         });
@@ -602,6 +609,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
       approvalMode,
       plan,
       goal,
+      budget,
       preferences,
       chosenSkills,
       files,
@@ -715,6 +723,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
     setDrawer(false);
     setPlan(false);
     setGoal("");
+    setBudget("");
     setEditingGoal(null);
     setText("");
     setFiles([]);
@@ -741,6 +750,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
       await api.deleteSession(id);
       writePref("cocraft.plan." + id, null);
       writePref("cocraft.goal." + id, null);
+      writePref("cocraft.goalBudget." + id, null);
       setSessions((current) => current?.filter((item) => item.id !== id) ?? null);
       if (id === sessionId) newChat();
       toast("success", "对话已删除");
@@ -1047,6 +1057,11 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
                             <button title={goal} onClick={() => setEditingGoal(goal)}>
                               <Target size={15} />
                               <span className="truncate">{goal}</span>
+                              {budget && (
+                                <span className="shrink-0">
+                                  {Number(budget).toLocaleString()} Token
+                                </span>
+                              )}
                             </button>
                             {!live &&
                               !preparing &&
@@ -1077,7 +1092,11 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
                           <form
                             onSubmit={(e) => {
                               e.preventDefault();
-                              if (editingGoal.trim()) changeGoal(editingGoal.trim());
+                              if (editingGoal.trim())
+                                changeGoal(
+                                  editingGoal.trim(),
+                                  String(new FormData(e.currentTarget).get("budget") ?? ""),
+                                );
                             }}
                           >
                             <Target size={16} />
@@ -1092,6 +1111,19 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
                                 if (e.key === "Escape") setEditingGoal(null);
                               }}
                             />
+                            <label className="goal-budget">
+                              每次推进 Token 预算
+                              <input
+                                aria-label="每次推进 Token 预算"
+                                name="budget"
+                                type="number"
+                                min="1"
+                                step="1"
+                                max={Number.MAX_SAFE_INTEGER}
+                                defaultValue={budget}
+                                placeholder="不限"
+                              />
+                            </label>
                             <button disabled={!editingGoal.trim()}>确定</button>
                             <button
                               type="button"
@@ -1105,6 +1137,16 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
                       </div>
                     )}
                     {composerBox}
+                    {lastTurn?.kind === "assistant" &&
+                      inputOf(lastTurn.runId)?.goal &&
+                      !!lastTurn.requests && (
+                        <p className="mt-1 text-center text-[11px] text-muted tabular-nums">
+                          本次推进 · {lastTurn.requests} 次请求 ·{" "}
+                          {lastTurn.tokens
+                            ? lastTurn.tokens.toLocaleString() + " Token"
+                            : "用量未返回"}
+                        </p>
+                      )}
                     {lastUsage && (
                       <button
                         className="mx-auto mt-1 flex cursor-pointer items-center gap-2 text-[11px] tabular-nums text-muted hover:text-fg"

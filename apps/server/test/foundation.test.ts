@@ -1055,7 +1055,7 @@ it("pauses stalled and blocked goals without extending ordinary chat or plan mod
   ).toBe(400);
 }, 30000);
 
-it("bounds goal requests, suppresses duplicate writes and stops on denied side effects", async () => {
+it("suppresses duplicate writes and stops on denied side effects", async () => {
   const t = await accounts();
   const goal = "准备材料",
     input = { goal, advanceGoal: true, approvalMode: "full" };
@@ -1085,14 +1085,60 @@ it("bounds goal requests, suppresses duplicate writes and stops on denied side e
   });
   expect((await t.finishedRun(denied)).error?.code).toBe("goal_paused");
   expect(spy).not.toHaveBeenCalled();
+}, 30000);
+
+it("keeps advancing while results grow, unless the user sets a token budget", async () => {
+  const t = await accounts();
+  const goal = "校阅十个章节",
+    input = { goal, advanceGoal: true };
+  const update = (completed: number) =>
+    fauxAssistantMessage(
+      fauxToolCall("update_tasks", {
+        goal,
+        tasks: Array.from({ length: 10 }, (_, i) => ({
+          title: "章节" + i,
+          status: i < completed ? "done" : i === completed ? "active" : "pending",
+        })),
+      }),
+      { stopReason: "toolUse" },
+    );
+  const responses = [update(0)];
+  for (let n = 1; n <= 10; n++) {
+    responses.push(
+      fauxAssistantMessage("阶段小结"),
+      fauxAssistantMessage(
+        fauxToolCall("text_create", { filename: n + ".txt", content: "章节" + n }),
+        { stopReason: "toolUse" },
+      ),
+      update(n),
+    );
+  }
+  responses.push(fauxAssistantMessage("已完成"));
+  t.faux.setResponses(responses);
+  const id = await t.start(input);
+  expect((await t.finishedRun(id)).error).toBeNull();
+  const events = await t.store.listEvents(id, 0);
+  expect(events.filter((e) => e.type === "step.started")).toHaveLength(32);
+  expect(events.filter((e) => e.type === "goal.advanced")).toHaveLength(10);
+  expect((await t.store.progress(id, true))?.files).toHaveLength(10);
+  t.faux.setResponses([update(0), fauxAssistantMessage("不应调用")]);
+  const limited = await t.start({ ...input, goalTokenBudget: 1 });
+  expect((await t.finishedRun(limited)).error).toMatchObject({
+    code: "goal_paused",
+    message: expect.stringContaining("预算"),
+  });
+  expect(
+    (await t.store.listEvents(limited, 0)).filter((e) => e.type === "step.started"),
+  ).toHaveLength(1);
+  expect((await t.store.progress(limited))?.tasks).toHaveLength(10);
   t.faux.setResponses(
-    Array.from({ length: 25 }, (_, i) =>
-      call("update_tasks", { goal, tasks: [{ title: "整理", status: "active", note: String(i) }] }),
+    ["处理中", "仍在处理"].map((note) =>
+      fauxAssistantMessage(
+        fauxToolCall("update_tasks", { goal, tasks: [{ title: "整理", status: "active", note }] }),
+        { stopReason: "toolUse" },
+      ),
     ),
   );
-  const cap = await t.start(input);
-  expect((await t.finishedRun(cap)).error?.message).toContain("24");
-  expect((await t.store.listEvents(cap, 0)).filter((e) => e.type === "step.started")).toHaveLength(
-    24,
-  );
+  const stalled = await t.start(input);
+  expect((await t.finishedRun(stalled)).error?.message).toContain("没有实质变化");
 }, 30000);

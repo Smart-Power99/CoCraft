@@ -208,6 +208,8 @@ export class RunManager {
       !input.planMode &&
       ids.every((id) => builtins.some((s) => s.id === id));
     const trackTasks = interactiveBuiltin && (!resume || resume.tools.includes(taskTool.name));
+    if (input.goalTokenBudget !== undefined && !input.advanceGoal)
+      throw new HarnessError("invalid_goal", "Token 预算仅适用于推进目标。");
     if (input.advanceGoal && (!trackTasks || !input.goal?.trim() || input.executePlanId))
       throw new HarnessError("invalid_goal", "自动推进需要持续目标和可执行的内置工具。");
     let checkpoint;
@@ -374,6 +376,7 @@ export class RunManager {
       {
         goal: input.goal,
         advanceGoal: input.advanceGoal,
+        goalTokenBudget: input.goalTokenBudget,
         skillId: ids[0],
         skillIds: ids.length > 1 ? ids : undefined,
         planMode: input.planMode,
@@ -476,6 +479,7 @@ export class RunManager {
           },
           goal: user.goal,
           advanceGoal: user.advanceGoal,
+          goalTokenBudget: user.goalTokenBudget,
           skillIds: user.skillIds,
           skillId: user.skillId,
           planMode: user.planMode,
@@ -528,6 +532,7 @@ export class RunManager {
       CreateRunBody,
       | "goal"
       | "advanceGoal"
+      | "goalTokenBudget"
       | "skillId"
       | "skillIds"
       | "planMode"
@@ -634,8 +639,12 @@ export class RunManager {
           ...(Object.keys(options).length > 0 ? { options } : {}),
         });
       const goal = metadata.advanceGoal
-        ? goalLoop(store, run, resume ? await store.listEvents(run.id, 0) : [], (attempt, next) =>
-            enqueue(() => emit("goal.advanced", { attempt, next })),
+        ? goalLoop(
+            store,
+            run,
+            resume ? await store.listEvents(run.id, 0) : [],
+            (attempt, next) => enqueue(() => emit("goal.advanced", { attempt, next })),
+            metadata.goalTokenBudget,
           )
         : undefined;
       if (goal) {
@@ -699,7 +708,7 @@ export class RunManager {
           });
           await emit("step.completed", {});
           active.agent.state.messages = [...active.agent.state.messages, result];
-          if (!active.stop) await active.agent.continue();
+          if (!active.stop && !goal?.pause) await active.agent.continue();
         } else await active.agent.prompt(input);
         // Pi can surface a listener rejection as an assistant error. Check the original queue.
         await agentEvents;
@@ -753,6 +762,7 @@ export class RunManager {
       CreateRunBody,
       | "goal"
       | "advanceGoal"
+      | "goalTokenBudget"
       | "skillId"
       | "skillIds"
       | "planMode"
@@ -787,7 +797,13 @@ export class RunManager {
                   ...(metadata.skillIds ? { skillIds: metadata.skillIds } : {}),
                   ...(metadata.skillId ? { skillId: metadata.skillId } : {}),
                   ...(metadata.planMode ? { planMode: true } : {}),
-                  ...(metadata.advanceGoal ? { advanceGoal: true, goal: metadata.goal } : {}),
+                  ...(metadata.advanceGoal
+                    ? {
+                        advanceGoal: true,
+                        goal: metadata.goal,
+                        goalTokenBudget: metadata.goalTokenBudget,
+                      }
+                    : {}),
                   ...(metadata.checkpointRunId
                     ? { checkpointRunId: metadata.checkpointRunId }
                     : {}),
