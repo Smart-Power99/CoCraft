@@ -1176,9 +1176,22 @@ button.shelf-note:hover .shelf-note-body {
   background: var(--press);
 }
 .mode-strip form {
+  flex-wrap: wrap;
   width: 100%;
   background: var(--panel);
   border: 1px solid var(--line);
+}
+.goal-budget {
+  order: 1;
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+.goal-budget input {
+  text-align: right;
 }
 .mode-strip form input:focus-visible {
   outline: 1px solid var(--line);

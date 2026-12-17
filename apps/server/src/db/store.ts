@@ -1,4 +1,5 @@
 import {
+  HarnessError,
   textOf,
   SessionBusyError,
   SessionNotFoundError,
@@ -7,13 +8,23 @@ import {
   type RunCompletion,
   type StoredMessage,
 } from "@cocraft/harness";
+import { Checkpoint, sessionFileLimits } from "@cocraft/protocol";
+import Value from "typebox/value";
 import type { AccountMemory, Run, RunEvent, Session, SessionContext } from "@cocraft/protocol";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import { and, asc, desc, eq, gt, isNull, max, sql } from "drizzle-orm";
+import { inArray, and, asc, desc, eq, gt, isNull, max, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
+import { trackAction } from "./actions.ts";
 import { consolidate } from "../project-memory.ts";
 import * as schema from "./schema.ts";
-import { runEvents, runs, sessionMessages, sessions } from "./schema.ts";
+import {
+  officeFiles,
+  sessionContexts,
+  runEvents,
+  runs,
+  sessionMessages,
+  sessions,
+} from "./schema.ts";
 
 export type Database = PgDatabase<PgQueryResultHKT, typeof schema>;
 
@@ -202,14 +213,59 @@ export class PostgresStore implements HarnessStore {
     return !!row;
   }
 
-  async createRun(input: { sessionId: string; model: string }): Promise<Run> {
+  track<T>(run: Run, tool: string, external: boolean, execute: () => Promise<T>) {
+    return trackAction(this.db, run, tool, external, execute);
+  }
+
+  async verifyOutputs(run: Run) {
+    // One consistent database snapshot. Never load artifact bytes into the model context.
+    const [result] = await this.db
+      .select({
+        valid: sql<boolean>`not exists (
+      select 1 from jsonb_array_elements(${runs.artifacts}) ref
+      where not exists (select 1 from office_files f where f.session_id=${runs.sessionId}
+        and f.id=ref->>'id' and f.name=ref->>'name' and encode(sha256(f.bytes),'hex')=ref->>'digest')
+    )`,
+      })
+      .from(runs)
+      .where(and(eq(runs.id, run.id), eq(runs.sessionId, run.sessionId)));
+    return result?.valid === true;
+  }
+
+  async progress(id: string, includeComplete = false) {
+    const [row] = await this.db.select().from(runs).where(eq(runs.id, id));
+    if (
+      row &&
+      Value.Check(Checkpoint, row.checkpoint) &&
+      (includeComplete || row.checkpoint.tasks.some((t) => t.status !== "done"))
+    )
+      return {
+        ...row.checkpoint,
+        outcomes: Object.values(row.outcomes),
+        files: row.artifacts.map(({ id, name }) => ({ id, name })),
+      };
+  }
+
+  async createRun(input: Parameters<HarnessStore["createRun"]>[0]): Promise<Run> {
     if (!(await this.getSession(input.sessionId))) throw new SessionNotFoundError(input.sessionId);
     try {
-      const [row] = await this.db
-        .insert(runs)
-        .values({ sessionId: input.sessionId, model: input.model, status: "running" })
-        .returning();
-      return toRun(row!);
+      return await this.db.transaction(async (tx) => {
+        const { sessionId, model, recovery } = input;
+        const parent = recovery ? await claimCheckpoint(tx, sessionId, recovery) : undefined;
+        const [row] = await tx
+          .insert(runs)
+          .values({
+            sessionId,
+            model,
+            status: "running",
+            parentRunId: parent?.id,
+            checkpoint: parent?.checkpoint,
+            artifacts: parent?.artifacts,
+            outcomes: parent?.outcomes,
+          })
+          .returning();
+        return toRun(row!);
+      });
     } catch (error) {
       if (pgErrorCode(error) === UNIQUE_VIOLATION) throw new SessionBusyError(input.sessionId);
       throw error;
@@ -240,7 +296,28 @@ export class PostgresStore implements HarnessStore {
     runId: string;
     message: AgentMessage;
   }): Promise<void> {
-    await this.db.insert(sessionMessages).values(input);
+    const m = input.message;
+    if (m.role !== "toolResult" || m.toolName !== "update_tasks" || m.isError) {
+      await this.db.insert(sessionMessages).values(input);
+      return;
+    }
+    const snapshot: unknown = JSON.parse(textOf(m.content));
+    if (!Value.Check(Checkpoint, snapshot)) throw new Error("任务清单格式无效");
+    await this.db.transaction(async (tx) => {
+      await tx.insert(sessionMessages).values(input);
+      const [current] = await tx
+        .select({ previous: runs.checkpoint })
+        .from(runs)
+        .where(eq(runs.id, input.runId))
+        .for("update");
+      const previous = current?.previous;
+      await tx
+        .update(runs)
+        .set({
+          checkpoint: { ...snapshot, agreements: snapshot.agreements ?? previous?.agreements },
+        })
+        .where(eq(runs.id, input.runId));
+    });
   }
 
   async appendEvent(event: RunEvent): Promise<void> {
@@ -414,4 +491,91 @@ function pgErrorCode(error: unknown): string | undefined {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+// Lock the parent before checking its successor. Imports and admission commit together.
+async function claimCheckpoint(
+  tx: Parameters<Parameters<Database["transaction"]>[0]>[0],
+  sessionId: string,
+  recovery: NonNullable<Parameters<HarnessStore["createRun"]>[0]["recovery"]>,
+) {
+  const unavailable = (message = "任务已被接手或不再可用。") =>
+    new HarnessError("checkpoint_unavailable", message);
+  const [source] = await tx.select().from(runs).where(eq(runs.id, recovery.parent)).for("update");
+  if (
+    !source?.checkpoint ||
+    source.status === "running" ||
+    !source.checkpoint.tasks.some((t) => t.status !== "done")
+  )
+    throw unavailable();
+  const scope = await tx
+    .select()
+    .from(sessions)
+    .where(
+      and(
+        eq(sessions.ownerId, recovery.actor),
+        inArray(sessions.id, [sessionId, source.sessionId]),
+      ),
+    )
+    .orderBy(sessions.id)
+    .for("update");
+  const dest = scope.find((s) => s.id === sessionId);
+  const origin = scope.find((s) => s.id === source.sessionId);
+  if (
+    !dest ||
+    !origin ||
+    (dest.id !== origin.id && (!dest.projectId || dest.projectId !== origin.projectId))
+  )
+    throw unavailable();
+  if ((await tx.select({ id: runs.id }).from(runs).where(eq(runs.parentRunId, source.id))).length)
+    throw unavailable();
+  if (source.artifacts.length) {
+    const [context] = await tx
+      .select()
+      .from(sessionContexts)
+      .where(eq(sessionContexts.sessionId, sessionId))
+      .for("update");
+    const existing = await tx
+      .select({ id: officeFiles.id, size: officeFiles.size })
+      .from(officeFiles)
+      .where(eq(officeFiles.sessionId, sessionId));
+    let count = existing.length,
+      size = existing.reduce((n, f) => n + f.size, 0);
+    for (const ref of source.artifacts) {
+      const match = and(
+        eq(officeFiles.id, ref.id),
+        eq(officeFiles.name, ref.name),
+        sql`encode(sha256(${officeFiles.bytes}),'hex')=${ref.digest}`,
+      );
+      const [file] = await tx
+        .select({ size: officeFiles.size })
+        .from(officeFiles)
+        .where(and(eq(officeFiles.sessionId, origin.id), match))
+        .for("share");
+      if (!file) throw unavailable("成果缺失或已变更，请核对原对话：" + ref.name);
+      if (existing.some((f) => f.id === ref.id)) {
+        if (
+          !(
+            await tx
+              .select({ id: officeFiles.id })
+              .from(officeFiles)
+              .where(and(eq(officeFiles.sessionId, sessionId), match))
+              .for("share")
+          ).length
+        )
+          throw unavailable("目标对话的成果版本冲突：" + ref.name);
+        continue;
+      }
+      if (context?.policy === "readonly") throw unavailable("只读对话无法导入任务成果。");
+      size += file.size;
+      if (++count > sessionFileLimits.maxFiles || size > sessionFileLimits.maxBytes)
+        throw unavailable("对话附件空间不足。");
+      // Copy in PostgreSQL so large artifacts never leave the database.
+      await tx.execute(sql`insert into office_files (session_id,id,name,kind,size,bytes)
+                select ${sessionId},id,name,kind,size,bytes from office_files
+                where session_id=${origin.id} and id=${ref.id}`);
+    }
+  }
+
+  return source;
 }

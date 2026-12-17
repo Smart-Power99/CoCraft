@@ -1,3 +1,5 @@
+import { eq } from "drizzle-orm";
+import { accounts as accountsTable, officeFiles } from "../src/db/schema.ts";
 import { consolidate } from "../src/project-memory.ts";
 import { approvalFor } from "../src/approval-policy.ts";
 import { pageText, searchResults, webTools } from "../src/web-tools.ts";
@@ -795,4 +797,348 @@ it("limits folder changes to the owner and keeps conversations and files on dele
   expect(await t.store.getSession(t.session)).toMatchObject({ id: t.session });
   expect((await t.store.getSession(t.session))?.projectId).toBeUndefined();
   expect((await files.get(t.session, file.id)).bytes.toString()).toBe("keep");
+}, 30000);
+
+it("recovers interrupted outputs exactly once, gates side effects and continues after cancellation", async () => {
+  const t = await accounts();
+  const path = "/projects/" + (await t.post("/projects", { name: "接手" })).json().id;
+  await t.post(path + "/sessions", { sessionId: t.session });
+  const dest = async () => (await t.post(path + "/sessions", {})).json().id as string;
+  const b = await dest(),
+    c = await dest();
+  const files = new SessionFiles(t.db);
+  const run = await t.store.createRun({ sessionId: t.session, model: "fixture" });
+  const tasks = [
+    { title: "草稿", status: "done" },
+    { title: "校对", status: "active" },
+  ];
+  await t.store.appendMessage({
+    sessionId: t.session,
+    runId: run.id,
+    message: {
+      role: "toolResult",
+      toolCallId: "snapshot",
+      toolName: "update_tasks",
+      content: [
+        { type: "text", text: JSON.stringify({ goal: "公告", agreements: "只用中文", tasks }) },
+      ],
+      isError: false,
+      timestamp: Date.now(),
+    },
+  });
+  const bytes = Buffer.from("原始正文");
+  const file = await t.store.track(run, "text_create", false, () =>
+    files.output(t.session, run.id, "draft.txt", "text", bytes),
+  );
+  const tool = t.mcp.tools[0]!;
+  await expect(
+    t.store.track(run, tool.name, true, async () => {
+      throw Error("private upstream response");
+    }),
+  ).rejects.toThrow();
+  const original = await t.store.progress(run.id);
+  expect(original?.outcomes).toEqual(
+    expect.arrayContaining([
+      { tool: "text_create", state: "saved", task: "校对", fileId: file.id },
+      { tool: tool.name, state: "unknown", task: "校对" },
+    ]),
+  );
+  expect(await t.runs.recoverInterruptedRuns()).toContain(run.id);
+  const submit = (session: string, checkpointRunId = run.id, headers = t.owner) =>
+    t.post(
+      "/sessions/" + session + "/runs",
+      { input: "继续", interactive: true, checkpointRunId, approvalMode: "full" },
+      headers,
+    );
+  expect((await submit(b, run.id, t.other)).statusCode).toBe(404);
+  await t.store.saveContext(b, { policy: "readonly", revision: 0, rules: "", memory: "" });
+  expect((await submit(b)).statusCode).toBe(409);
+  await t.store.saveContext(b, { policy: "standard", revision: 1, rules: "", memory: "" });
+  const where = eq(officeFiles.id, file.id);
+  await t.db
+    .update(officeFiles)
+    .set({ bytes: Buffer.from("篡改正文") })
+    .where(where);
+  expect((await submit(b)).statusCode).toBe(409);
+  const [removed] = await t.db.delete(officeFiles).where(where).returning();
+  expect((await submit(b)).statusCode).toBe(409);
+  expect(await files.list(b)).toEqual([]);
+  await t.db.insert(officeFiles).values({ ...removed!, bytes });
+  const spy = vi.spyOn(tool, "execute");
+  const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
+    fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
+  t.faux.setResponses([call(tool.name, { text: "external" })]);
+  const replies = await Promise.all([submit(b), submit(c)]);
+  expect(replies.map((r) => r.statusCode).sort()).toEqual([202, 409]);
+  const id = replies.find((r) => r.statusCode === 202)!.json().id;
+  const winner = replies[0]!.statusCode === 202 ? b : c;
+  expect((await files.get(winner, file.id)).bytes.toString()).toBe("原始正文");
+  await vi.waitFor(
+    async () =>
+      expect((await t.store.listEvents(id, 0)).some((e) => e.type === "approval.requested")).toBe(
+        true,
+      ),
+    { timeout: 4000 },
+  );
+  const approval = (await t.store.listEvents(id, 0)).find((e) => e.type === "approval.requested");
+  expect(approval?.data.reason).toContain("执行结果未知");
+  t.runs.cancel(id);
+  expect((await t.finishedRun(id)).status).toBe("cancelled");
+  expect((await t.store.progress(id))?.outcomes).toHaveLength(2);
+  expect(spy).not.toHaveBeenCalled();
+  let prompt = "";
+  t.faux.setResponses([
+    () => call("read_attachment", { fileId: file.id }),
+    ({ messages }) => {
+      prompt = JSON.stringify(messages);
+      return call("update_tasks", {
+        goal: "公告",
+        tasks: tasks.map((t) => ({ ...t, status: "done" })),
+      });
+    },
+    fauxAssistantMessage("完成"),
+  ]);
+  const next = await submit(winner === b ? c : b, id);
+  expect(next.statusCode, next.body).toBe(202);
+  expect((await t.finishedRun(next.json().id)).status).toBe("succeeded");
+  expect(prompt).toContain("只用中文");
+  expect(prompt).toContain("原始正文");
+  expect(prompt).toContain("unknown");
+  expect(prompt).not.toContain("private upstream response");
+  expect(
+    (await t.app.inject({ method: "GET", url: path, headers: t.owner })).json().checkpoints,
+  ).toEqual([]);
+}, 30000);
+
+it("attributes parallel writes and reuses only verified copies after a stale checklist", async () => {
+  const t = await accounts();
+  const files = new SessionFiles(t.db);
+  const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
+    fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
+  const draft = { filename: "memo.txt", content: "固定内容" };
+  t.faux.setResponses([
+    call("update_tasks", { goal: "报告", tasks: [{ title: "写初稿", status: "active" }] }),
+    call("text_create", draft),
+    fauxAssistantMessage("暂停"),
+  ]);
+  const first = await t.start();
+  await t.finishedRun(first);
+  const progress = await t.store.progress(first);
+  const id = progress?.files[0]?.id;
+  expect(id).toBeTruthy();
+  expect(progress?.outcomes).toEqual([
+    { tool: "text_create", state: "saved", task: "写初稿", fileId: id },
+  ]);
+  t.faux.setResponses([
+    call("text_create", draft),
+    call("text_create", { ...draft, content: "修订内容" }),
+    fauxAssistantMessage("已修订"),
+  ]);
+  const next = await t.start({ checkpointRunId: first });
+  await t.finishedRun(next);
+  expect(await files.list(t.session)).toHaveLength(2);
+  expect((await t.store.progress(next))?.outcomes.filter((o) => o.fileId === id)).toHaveLength(2);
+  const run = await t.store.createRun({
+    sessionId: t.session,
+    model: "fixture",
+    recovery: {
+      parent: next,
+      actor: (
+        await t.db.select().from(accountsTable).where(eq(accountsTable.username, "alice"))
+      )[0]!.id,
+    },
+  });
+  const [a, b] = await Promise.all(
+    ["a", "b"].map((name) =>
+      t.store.track(run, name, false, () =>
+        files.output(t.session, run.id, name + ".txt", "text", Buffer.from(name)),
+      ),
+    ),
+  );
+  await expect(
+    t.store.track(run, "pdf_write", false, async () => {
+      throw Error("invalid");
+    }),
+  ).rejects.toThrow();
+  await t.store.track(run, "mcp__fixture", true, async () => "private");
+  expect((await t.store.progress(run.id))?.outcomes).toEqual(
+    expect.arrayContaining([
+      { tool: "a", state: "saved", task: "写初稿", fileId: a!.id },
+      { tool: "b", state: "saved", task: "写初稿", fileId: b!.id },
+      { tool: "pdf_write", state: "failed", task: "写初稿" },
+      { tool: "mcp__fixture", state: "returned", task: "写初稿" },
+    ]),
+  );
+  await t.runs.recoverInterruptedRuns();
+}, 30000);
+
+it("advances an explicit goal through Pi, verifies its artifact and leaves only one user turn", async () => {
+  const t = await accounts();
+  const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
+    fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
+  const goal = "整理公告";
+  const plan = call("update_tasks", {
+    goal,
+    tasks: [
+      { title: "起草", status: "active" },
+      { title: "复核", status: "pending" },
+    ],
+  });
+  let reminder = "";
+  t.faux.setResponses([
+    plan,
+    call("text_create", { filename: "notice.txt", content: "测试公告" }),
+    fauxAssistantMessage("已写初稿"),
+    ({ messages }) => {
+      reminder = JSON.stringify(messages.at(-1));
+      return call("read_attachment", { fileId: "notice.txt" });
+    },
+    ({ messages }) => {
+      expect(JSON.stringify(messages.at(-1))).toContain("测试公告");
+      return call("update_tasks", {
+        goal,
+        tasks: [
+          { title: "起草", status: "done" },
+          { title: "复核", status: "done" },
+        ],
+      });
+    },
+    fauxAssistantMessage("复核完成"),
+  ]);
+  const id = await t.start({ goal, advanceGoal: true, context: { historyTurns: 0 } });
+  const run = await t.finishedRun(id);
+  expect(run.error).toBeNull();
+  expect(reminder).toContain("核验已有成果");
+  expect(reminder).toContain("notice.txt");
+  expect((await t.store.listEvents(id, 0)).filter((e) => e.type === "goal.advanced")).toHaveLength(
+    1,
+  );
+  expect(
+    (await t.store.listMessages(t.session)).filter((m) => m.message.role === "user"),
+  ).toHaveLength(1);
+  expect(await t.store.progress(id)).toBeUndefined();
+  expect((await t.store.progress(id, true))?.files).toHaveLength(1);
+}, 30000);
+
+it("pauses stalled and blocked goals without extending ordinary chat or plan mode", async () => {
+  const t = await accounts();
+  const goal = "整理公告";
+  const plan = (status: string) =>
+    fauxAssistantMessage(
+      fauxToolCall("update_tasks", { goal, tasks: [{ title: "审核", status, note: "等待原件" }] }),
+      { stopReason: "toolUse" },
+    );
+  const end = () => fauxAssistantMessage("待继续");
+  for (const [advanceGoal, status, count] of [
+    [false, "active", 0],
+    [true, "active", 1],
+    [true, "blocked", 0],
+  ] as const) {
+    t.faux.setResponses([plan(status), end(), end()]);
+    const id = await t.start({ goal, advanceGoal });
+    const run = await t.finishedRun(id);
+    expect(run.error?.code).toBe(advanceGoal ? "goal_paused" : undefined);
+    expect(
+      (await t.store.listEvents(id, 0)).filter((e) => e.type === "goal.advanced"),
+    ).toHaveLength(count);
+  }
+  expect(
+    (
+      await t.post("/sessions/" + t.session + "/runs", {
+        input: "继续",
+        goal,
+        interactive: true,
+        advanceGoal: true,
+        planMode: true,
+      })
+    ).statusCode,
+  ).toBe(400);
+}, 30000);
+
+it("suppresses duplicate writes and stops on denied side effects", async () => {
+  const t = await accounts();
+  const goal = "准备材料",
+    input = { goal, advanceGoal: true, approvalMode: "full" };
+  const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
+    fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
+  const plan = () => call("update_tasks", { goal, tasks: [{ title: "整理", status: "active" }] });
+  const write = () => call("text_create", { filename: "report.txt", content: "一份" });
+  t.faux.setResponses([plan(), write(), write()]);
+  const duplicate = await t.start(input);
+  expect((await t.finishedRun(duplicate)).error?.message).toContain("重复操作");
+  expect(await new SessionFiles(t.db).list(t.session)).toHaveLength(1);
+  const tool = t.mcp.tools[0]!;
+  const spy = vi.spyOn(tool, "execute");
+  t.faux.setResponses([plan(), call(tool.name, { text: "external" })]);
+  const denied = await t.start(input);
+  const approval = await vi.waitFor(
+    async () => {
+      const e = (await t.store.listEvents(denied, 0)).find((e) => e.type === "approval.requested");
+      if (!e) throw Error("no approval");
+      return e.data;
+    },
+    { timeout: 3000 },
+  );
+  await t.post("/runs/" + denied + "/approvals", {
+    decision: "deny",
+    approvalId: approval.approvalId,
+  });
+  expect((await t.finishedRun(denied)).error?.code).toBe("goal_paused");
+  expect(spy).not.toHaveBeenCalled();
+}, 30000);
+
+it("keeps advancing while results grow, unless the user sets a token budget", async () => {
+  const t = await accounts();
+  const goal = "校阅十个章节",
+    input = { goal, advanceGoal: true };
+  const update = (completed: number) =>
+    fauxAssistantMessage(
+      fauxToolCall("update_tasks", {
+        goal,
+        tasks: Array.from({ length: 10 }, (_, i) => ({
+          title: "章节" + i,
+          status: i < completed ? "done" : i === completed ? "active" : "pending",
+        })),
+      }),
+      { stopReason: "toolUse" },
+    );
+  const responses = [update(0)];
+  for (let n = 1; n <= 10; n++) {
+    responses.push(
+      fauxAssistantMessage("阶段小结"),
+      fauxAssistantMessage(
+        fauxToolCall("text_create", { filename: n + ".txt", content: "章节" + n }),
+        { stopReason: "toolUse" },
+      ),
+      update(n),
+    );
+  }
+  responses.push(fauxAssistantMessage("已完成"));
+  t.faux.setResponses(responses);
+  const id = await t.start(input);
+  expect((await t.finishedRun(id)).error).toBeNull();
+  const events = await t.store.listEvents(id, 0);
+  expect(events.filter((e) => e.type === "step.started")).toHaveLength(32);
+  expect(events.filter((e) => e.type === "goal.advanced")).toHaveLength(10);
+  expect((await t.store.progress(id, true))?.files).toHaveLength(10);
+  t.faux.setResponses([update(0), fauxAssistantMessage("不应调用")]);
+  const limited = await t.start({ ...input, goalTokenBudget: 1 });
+  expect((await t.finishedRun(limited)).error).toMatchObject({
+    code: "goal_paused",
+    message: expect.stringContaining("预算"),
+  });
+  expect(
+    (await t.store.listEvents(limited, 0)).filter((e) => e.type === "step.started"),
+  ).toHaveLength(1);
+  expect((await t.store.progress(limited))?.tasks).toHaveLength(10);
+  t.faux.setResponses(
+    ["处理中", "仍在处理"].map((note) =>
+      fauxAssistantMessage(
+        fauxToolCall("update_tasks", { goal, tasks: [{ title: "整理", status: "active", note }] }),
+        { stopReason: "toolUse" },
+      ),
+    ),
+  );
+  const stalled = await t.start(input);
+  expect((await t.finishedRun(stalled)).error?.message).toContain("没有实质变化");
 }, 30000);

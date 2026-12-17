@@ -1,4 +1,5 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import { tokenCount } from "@cocraft/protocol";
 import type { SessionMessage, ToolCallSummary } from "@cocraft/protocol";
 import type { StoredMessage } from "./store.ts";
 
@@ -42,6 +43,7 @@ export function toSessionMessage(stored: StoredMessage): SessionMessage {
         ...base,
         role: "user",
         text: textOf(message.content),
+        ...(message.advanceGoal ? { goal: message.goal } : {}),
         ...(message.planMode ? { planMode: true } : {}),
         ...(message.checkpointRunId ? { checkpointRunId: message.checkpointRunId } : {}),
         ...(message.executePlanId ? { executePlanId: message.executePlanId } : {}),
@@ -54,6 +56,7 @@ export function toSessionMessage(stored: StoredMessage): SessionMessage {
         role: "assistant",
         text: textOf(message.content),
         thinking: thinkingOf(message),
+        tokens: tokenCount(message.usage),
         toolCalls: toolCallsOf(message),
         stopReason: message.stopReason,
       };

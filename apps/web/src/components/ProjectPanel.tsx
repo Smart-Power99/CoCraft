@@ -421,7 +421,23 @@ export function ProjectContext({
               >
                 {c.goal}
               </button>
-              <p className="my-1 text-xs text-muted">{c.remaining.join(" · ")}</p>
+              <p className="my-1 text-xs text-muted">
+                {c.recoveryStatus === "cancelled"
+                  ? "已取消 · "
+                  : c.recoveryStatus
+                    ? "运行中断 · "
+                    : ""}
+                {c.remaining.join(" · ")}
+              </p>
+              {c.uncertain?.length ? (
+                <p className="my-1 text-xs text-accent">结果待核实 · {c.uncertain.join("、")}</p>
+              ) : null}
+              {c.files?.length ? (
+                <p className="my-1 text-xs text-muted break-all">
+                  续做时核验并带入 {c.files.join("、")}
+                </p>
+              ) : null}
+
               <button
                 disabled={!canContinue}
                 className={action}

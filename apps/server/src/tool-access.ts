@@ -39,7 +39,8 @@ export async function accessForRun(
     deps.store.accountMemory(actorId),
     deps.store.projectFor(actorId, sessionId),
   ]);
-  const approvalMode = input.approvalMode ?? "ask";
+  const approvalMode =
+    input.checkpointRunId || input.advanceGoal ? "ask" : (input.approvalMode ?? "ask");
 
   const external = new Set(["web_search", "web_read", "delegate_task"]);
   function permits(policy: typeof context.policy, rawName: string) {
@@ -69,6 +70,11 @@ export async function accessForRun(
     webTools,
     context,
     permits: (name) => permits(context.policy, name),
+    invoke(run, raw, execute) {
+      const name = aliases.get(raw) ?? raw;
+      const remote = name === "image_gen" || name === "delegate_task" || name.startsWith("mcp__");
+      return remote || create.has(name) ? deps.store.track(run, name, remote, execute) : execute();
+    },
     async check(run, tool, args) {
       if (run.sessionId !== sessionId || !(await deps.store.ownsActiveRun(actorId, run)))
         throw new Error("当前账号无权操作此对话。");
@@ -76,6 +82,8 @@ export async function accessForRun(
       const current = await deps.store.context(sessionId);
       if (!permits(current.policy, name)) throw new Error("当前会话规则已禁止该操作。");
       if (name === "request_user_input" || name === "update_tasks") return "allow";
+      if (input.advanceGoal && !read.has(name) && !(await deps.store.progress(run.id)))
+        throw new Error("请先保存未完成的任务清单再执行。");
       if (input.planMode && !read.has(name)) throw new Error("计划模式只允许读取。");
       const extensions = deps.extensions;
       if (extensions) {
@@ -84,11 +92,21 @@ export async function accessForRun(
           throw new Error("技能已更新，请重新发起任务。");
         if (!extensions.allowTool(name)) throw new Error("应用已停用。");
       }
-      if (external.has(name)) return approvalFor(approvalMode, tool, args);
+      const approval = async () => {
+        const decision = approvalFor(approvalMode, tool, args);
+        if (!input.checkpointRunId || decision === "allow") return decision;
+        const prior = (await deps.store.progress(run.id))?.outcomes.filter((o) => o.tool === name);
+        if (!prior?.length) return decision;
+        const notice = prior.some((o) => o.state === "unknown")
+          ? "此前同一工具的执行结果未知，请先核实，避免重复扣费或写入。"
+          : "此前已调用过同一工具，请确认需要再次执行。";
+        return { reason: notice + (typeof decision === "object" ? decision.reason : "") };
+      };
+      if (external.has(name)) return approval();
       if (name.startsWith("mcp__")) {
         if (!deps.tools?.includes(tool) && !extensions?.tools().includes(tool))
           throw new Error("外部工具已断开或发生变化，请重新发起任务。");
-        return approvalFor(approvalMode, tool, args);
+        return approval();
       }
       if (!read.has(name) && !create.has(name)) throw new Error("工具未授权。");
       const files = deps.sessionFiles;
@@ -107,9 +125,9 @@ export async function accessForRun(
         throw new Error("当前对话的附件空间已满。");
       if (name === "image_gen") {
         if (extensions?.available("imagegen") === false) throw new Error("生图技能已停用。");
-        return approvalFor(approvalMode, tool, args);
+        return approval();
       }
-      // Internal edits always create a copy. Storage rechecks byte limits under a row lock.
+      // Storage rechecks quotas and reuses identical outputs under a session lock.
       return "allow";
     },
   };

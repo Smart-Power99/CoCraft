@@ -13,6 +13,7 @@ export const TERMINAL_RUN_STATUSES: readonly RunStatus[] = ["succeeded", "failed
 export const RunErrorCode = Type.Union([
   Type.Literal("model_error"),
   Type.Literal("tool_error"),
+  Type.Literal("goal_paused"),
   Type.Literal("interrupted"),
   Type.Literal("internal_error"),
 ]);
@@ -32,10 +33,24 @@ export type Project = {
   autoEnabled: boolean;
   revision: number;
 };
+export type ActionOutcome = {
+  tool: string;
+  task?: string;
+  state: "unknown" | "failed" | "returned" | "saved";
+  fileId?: string;
+};
 export type Workspace = Project & {
   sessions: { id: string; title: string | null }[];
   files: { sessionId: string; id: string; name: string }[];
-  checkpoints: { runId: string; sessionId: string; goal: string; remaining: string[] }[];
+  checkpoints: {
+    runId: string;
+    sessionId: string;
+    goal: string;
+    remaining: string[];
+    files?: string[];
+    recoveryStatus?: string;
+    uncertain?: string[];
+  }[];
 };
 export const Session = Type.Object({
   projectName: Type.Optional(Type.String()),
@@ -295,6 +310,9 @@ export const Usage = Type.Object({
   cacheWrite: Type.Number(),
 });
 export type Usage = Static<typeof Usage>;
+export function tokenCount(usage: Usage) {
+  return usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
+}
 
 export const SkillId = Type.String({ pattern: "^[a-z][a-z0-9-]{0,70}$" });
 export type SkillId = Static<typeof SkillId>;
@@ -315,6 +333,7 @@ export const SessionMessage = Type.Union([
     runId: Type.String(),
     role: Type.Literal("user"),
     text: Type.String(),
+    goal: Type.Optional(Type.String()),
     planMode: Type.Optional(Type.Boolean()),
     checkpointRunId: Type.Optional(Type.String({ format: "uuid" })),
     executePlanId: Type.Optional(Type.String()),
@@ -326,6 +345,7 @@ export const SessionMessage = Type.Union([
     id: Type.String(),
     runId: Type.String(),
     role: Type.Literal("assistant"),
+    tokens: Type.Optional(Type.Number()),
     text: Type.String(),
     thinking: Type.String(),
     toolCalls: Type.Array(ToolCallSummary),
@@ -424,6 +444,7 @@ export const RunEvent = Type.Union([
   ),
   event("step.started", Type.Object({})),
   event("step.completed", Type.Object({})),
+  event("goal.advanced", Type.Object({ attempt: Type.Integer(), next: Type.String() })),
   event("thinking.delta", Type.Object({ text: Type.String() })),
   event("message.delta", Type.Object({ text: Type.String() })),
   event(
@@ -524,6 +545,9 @@ export type QuestionReply = Static<typeof QuestionReply>;
 
 export const Checkpoint = Type.Object(
   {
+    agreements: Type.Optional(
+      Type.String({ maxLength: 600, description: "本任务关键约定，勿包含凭据或私密对话" }),
+    ),
     goal: Type.String({ minLength: 1, maxLength: 180, pattern: "\\S" }),
     tasks: Type.Array(
       Type.Object(
@@ -553,6 +577,8 @@ export const CreateRunBody = Type.Object({
   executePlanId: Type.Optional(Type.String({ format: "uuid" })),
   planMode: Type.Optional(Type.Boolean()),
   goal: Type.Optional(Type.String({ minLength: 1, maxLength: 600 })),
+  advanceGoal: Type.Optional(Type.Boolean()),
+  goalTokenBudget: Type.Optional(Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })),
   context: Type.Optional(ContextPreferences),
   input: Type.String({ minLength: 1 }),
   model: Type.Optional(Type.String({ minLength: 1 })),

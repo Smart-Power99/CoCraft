@@ -2,10 +2,10 @@ import type { FastifyInstance } from "fastify";
 import type { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import Type from "typebox";
 import { and, inArray, desc, eq, isNull, ne, sql } from "drizzle-orm";
-import { HarnessError, lastCheckpoint } from "@cocraft/harness";
+import { HarnessError } from "@cocraft/harness";
 import type { Workspace } from "@cocraft/protocol";
 import type { Database } from "./db/store.ts";
-import { projects, sessions, officeFiles, sessionMessages as messages, runs } from "./db/schema.ts";
+import { projects, sessions, officeFiles, runs } from "./db/schema.ts";
 import type { SessionFiles } from "./session-files.ts";
 
 const id = Type.String({ format: "uuid" });
@@ -159,51 +159,42 @@ export function registerProjects(app: FastifyInstance, db: Database, files?: Ses
       .limit(200);
     const rows = await db
       .select({
-        id: messages.id,
-        sessionId: messages.sessionId,
-        runId: messages.runId,
-        message: messages.message,
-        createdAt: messages.createdAt,
+        runId: runs.id,
+        sessionId: runs.sessionId,
+        snapshot: runs.checkpoint,
+        outcomes: runs.outcomes,
+        artifacts: runs.artifacts,
+        status: runs.status,
       })
-      .from(messages)
-      .innerJoin(sessions, eq(sessions.id, messages.sessionId))
-      .innerJoin(runs, eq(runs.id, messages.runId))
+      .from(runs)
+      .innerJoin(sessions, eq(sessions.id, runs.sessionId))
       .where(
         and(
           scope,
           ne(runs.status, "running"),
-          sql`${messages.message}->>'role' = 'toolResult' and ${messages.message}->>'toolName' = 'update_tasks' and ${messages.message}->>'isError'='false'`,
+          sql`${runs.checkpoint} is not null and not exists (select 1 from runs child where child.parent_run_id = ${runs.id})`,
         ),
       )
-      .orderBy(desc(messages.id))
-      .limit(200);
-    const seen = new Set<string>();
-    const parents = rows.length
-      ? await db
-          .select({ id: sql<string>`${messages.message}->>'checkpointRunId'` })
-          .from(messages)
-          .where(
-            and(
-              inArray(
-                messages.runId,
-                rows.map((r) => r.runId),
-              ),
-              sql`${messages.message}->>'role'='user'`,
-            ),
-          )
-      : [];
-    const replaced = new Set(parents.map((r) => r.id));
+      .orderBy(desc(runs.createdAt));
     const checkpoints: Workspace["checkpoints"] = [];
-    for (const row of rows) {
-      if (seen.has(row.runId) || replaced.has(row.runId)) continue;
-      seen.add(row.runId);
-      const snapshot = lastCheckpoint([{ ...row, id: String(row.id) }], row.runId);
-      if (snapshot)
+    for (const { runId, sessionId, snapshot, artifacts, status, outcomes } of rows) {
+      const uncertain = [
+        ...new Set(
+          Object.values(outcomes)
+            .filter((o) => o.state === "unknown")
+            .map((o) => o.task || o.tool),
+        ),
+      ];
+      const remaining = snapshot?.tasks.filter((t) => t.status !== "done").map((t) => t.title);
+      if (snapshot && remaining?.length)
         checkpoints.push({
-          runId: row.runId,
-          sessionId: row.sessionId,
+          runId,
+          sessionId,
           goal: snapshot.goal,
-          remaining: snapshot.tasks.filter((t) => t.status !== "done").map((t) => t.title),
+          remaining,
+          ...(uncertain.length ? { uncertain } : {}),
+          ...(artifacts.length ? { files: artifacts.map((f) => f.name) } : {}),
+          ...(status === "succeeded" ? {} : { recoveryStatus: status }),
         });
     }
     return { ...info, sessions: chats, files: assets, checkpoints };

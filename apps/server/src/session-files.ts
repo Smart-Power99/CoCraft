@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { finished } from "node:stream/promises";
 import { HarnessError, SessionNotFoundError } from "@cocraft/harness";
 import {
@@ -9,11 +9,12 @@ import {
   type SessionFile,
   type SessionFileKind,
 } from "@cocraft/protocol";
-import { and, asc, desc, eq, or } from "drizzle-orm";
+import { sql, and, asc, desc, eq, or } from "drizzle-orm";
 import Type from "typebox";
 import { fromBufferPromise } from "yauzl";
 import sharp from "sharp";
-import { officeFiles, sessions } from "./db/schema.ts";
+import { savedOutcome } from "./db/actions.ts";
+import { runs, officeFiles, sessions } from "./db/schema.ts";
 import type { Database } from "./db/store.ts";
 
 export const attachmentReference = Type.String({
@@ -158,6 +159,42 @@ export class SessionFiles {
         .where(eq(sessions.id, sessionId))
         .for("update");
       if (!session) throw new SessionNotFoundError(sessionId);
+      const digest = file.runId ? createHash("sha256").update(file.bytes).digest("hex") : "";
+      // Reuse byte-identical task outputs only on continuation, never a same-name upload.
+      if (file.runId) {
+        const [run] = await tx
+          .select({ parent: runs.parentRunId, refs: runs.artifacts })
+          .from(runs)
+          .where(
+            and(eq(runs.id, file.runId), eq(runs.sessionId, sessionId), eq(runs.status, "running")),
+          )
+          .for("update");
+        if (!run) throw invalid("任务已结束或成果与任务不匹配");
+        const prior =
+          run.parent && run.refs.find((ref) => ref.name === file.name && ref.digest === digest);
+        if (prior) {
+          const [stored] = await tx
+            .select(fields)
+            .from(officeFiles)
+            .where(
+              and(
+                eq(officeFiles.sessionId, sessionId),
+                eq(officeFiles.id, prior.id),
+                eq(officeFiles.name, file.name),
+                eq(officeFiles.kind, file.kind),
+                sql`encode(sha256(${officeFiles.bytes}),'hex')=${digest}`,
+              ),
+            );
+          if (!stored) throw invalid("已有成果发生变化，请先核对文件。");
+          await tx
+            .update(runs)
+            .set({
+              outcomes: sql`${runs.outcomes} || ${JSON.stringify(savedOutcome(file.runId, prior.id))}::jsonb`,
+            })
+            .where(eq(runs.id, file.runId));
+          return stored;
+        }
+      }
       const files = await tx
         .select(fields)
         .from(officeFiles)
@@ -179,6 +216,22 @@ export class SessionFiles {
         throw invalid("当前对话的附件空间已满（64 个文件或 250 MB），请在新对话中继续。");
       }
       await tx.insert(officeFiles).values({ ...metadata, sessionId, bytes: file.bytes });
+      if (file.runId) {
+        const ref = {
+          id: file.id,
+          name: file.name,
+          digest,
+        };
+        const updated = await tx
+          .update(runs)
+          .set({
+            outcomes: sql`${runs.outcomes} || ${JSON.stringify(savedOutcome(file.runId, file.id))}::jsonb`,
+            artifacts: sql`${runs.artifacts} || ${JSON.stringify([ref])}::jsonb`,
+          })
+          .where(and(eq(runs.id, file.runId), eq(runs.sessionId, sessionId)))
+          .returning({ id: runs.id });
+        if (!updated.length) throw invalid("成果与任务不匹配");
+      }
       return metadata;
     });
   }
