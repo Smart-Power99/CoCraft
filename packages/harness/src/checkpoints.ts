@@ -1,8 +1,5 @@
 import { Checkpoint } from "@cocraft/protocol";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
-import Value from "typebox/value";
-import { textOf } from "./projection.ts";
-import type { StoredMessage } from "./store.ts";
 
 export const taskTool: AgentTool<typeof Checkpoint> = {
   name: "update_tasks",
@@ -23,13 +20,28 @@ export const taskTool: AgentTool<typeof Checkpoint> = {
   },
 };
 
-// Only successful tool results persisted by Pi count. Never trust a proposed call.
-export function lastCheckpoint(rows: StoredMessage[], runId: string) {
-  const row = rows.findLast(
-    ({ runId: id, message: m }) =>
-      id === runId && m.role === "toolResult" && m.toolName === "update_tasks" && !m.isError,
-  );
-  if (row?.message.role !== "toolResult") return;
-  const data: unknown = JSON.parse(textOf(row.message.content));
-  if (Value.Check(Checkpoint, data) && data.tasks.some((t) => t.status !== "done")) return data;
+// A continuation may report only the remaining steps. Keep prior results and decisions.
+export function continuationTool(previous: Checkpoint): typeof taskTool {
+  let current = previous;
+  return {
+    ...taskTool,
+    async execute(id, snapshot, signal, update) {
+      const reported = new Map(snapshot.tasks.map((t) => [t.title.trim(), t]));
+      const tasks = current.tasks.map((t) => {
+        const next = reported.get(t.title.trim());
+        if (!next) return t;
+        if (t.status === "done" && next.status !== "done")
+          throw new Error("已完成步骤不能重新执行，请新增修订步骤。");
+        return { ...t, ...next };
+      });
+      const known = new Set(current.tasks.map((t) => t.title.trim()));
+      tasks.push(...snapshot.tasks.filter((t) => !known.has(t.title.trim())));
+      if (tasks.length > 12 || reported.size !== snapshot.tasks.length)
+        throw new Error("请保留原步骤名称，最多 12 项且不能重复。");
+      const merged = { ...snapshot, tasks, agreements: snapshot.agreements ?? current.agreements };
+      const result = await taskTool.execute(id, merged, signal, update);
+      current = merged;
+      return result;
+    },
+  };
 }

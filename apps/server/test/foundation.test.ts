@@ -1,3 +1,5 @@
+import { eq } from "drizzle-orm";
+import { officeFiles } from "../src/db/schema.ts";
 import { consolidate } from "../src/project-memory.ts";
 import { approvalFor } from "../src/approval-policy.ts";
 import { pageText, searchResults, webTools } from "../src/web-tools.ts";
@@ -795,4 +797,96 @@ it("limits folder changes to the owner and keeps conversations and files on dele
   expect(await t.store.getSession(t.session)).toMatchObject({ id: t.session });
   expect((await t.store.getSession(t.session))?.projectId).toBeUndefined();
   expect((await files.get(t.session, file.id)).bytes.toString()).toBe("keep");
+}, 30000);
+
+it("recovers interrupted outputs exactly once, gates side effects and continues after cancellation", async () => {
+  const t = await accounts();
+  const path = "/projects/" + (await t.post("/projects", { name: "接手" })).json().id;
+  await t.post(path + "/sessions", { sessionId: t.session });
+  const dest = async () => (await t.post(path + "/sessions", {})).json().id as string;
+  const b = await dest(),
+    c = await dest();
+  const files = new SessionFiles(t.db);
+  const run = await t.store.createRun({ sessionId: t.session, model: "fixture" });
+  const tasks = [
+    { title: "草稿", status: "done" },
+    { title: "校对", status: "active" },
+  ];
+  await t.store.appendMessage({
+    sessionId: t.session,
+    runId: run.id,
+    message: {
+      role: "toolResult",
+      toolCallId: "snapshot",
+      toolName: "update_tasks",
+      content: [
+        { type: "text", text: JSON.stringify({ goal: "公告", agreements: "只用中文", tasks }) },
+      ],
+      isError: false,
+      timestamp: Date.now(),
+    },
+  });
+  const bytes = Buffer.from("原始正文");
+  const file = await files.output(t.session, run.id, "draft.txt", "text", bytes);
+  expect(await t.runs.recoverInterruptedRuns()).toContain(run.id);
+  const submit = (session: string, checkpointRunId = run.id, headers = t.owner) =>
+    t.post(
+      "/sessions/" + session + "/runs",
+      { input: "继续", interactive: true, checkpointRunId, approvalMode: "full" },
+      headers,
+    );
+  expect((await submit(b, run.id, t.other)).statusCode).toBe(404);
+  await t.store.saveContext(b, { policy: "readonly", revision: 0, rules: "", memory: "" });
+  expect((await submit(b)).statusCode).toBe(409);
+  await t.store.saveContext(b, { policy: "standard", revision: 1, rules: "", memory: "" });
+  const where = eq(officeFiles.id, file.id);
+  await t.db
+    .update(officeFiles)
+    .set({ bytes: Buffer.from("篡改正文") })
+    .where(where);
+  expect((await submit(b)).statusCode).toBe(409);
+  const [removed] = await t.db.delete(officeFiles).where(where).returning();
+  expect((await submit(b)).statusCode).toBe(409);
+  expect(await files.list(b)).toEqual([]);
+  await t.db.insert(officeFiles).values({ ...removed!, bytes });
+  const tool = t.mcp.tools[0]!;
+  const spy = vi.spyOn(tool, "execute");
+  const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
+    fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
+  t.faux.setResponses([call(tool.name, { text: "external" })]);
+  const replies = await Promise.all([submit(b), submit(c)]);
+  expect(replies.map((r) => r.statusCode).sort()).toEqual([202, 409]);
+  const id = replies.find((r) => r.statusCode === 202)!.json().id;
+  const winner = replies[0]!.statusCode === 202 ? b : c;
+  expect((await files.get(winner, file.id)).bytes.toString()).toBe("原始正文");
+  await vi.waitFor(
+    async () =>
+      expect((await t.store.listEvents(id, 0)).some((e) => e.type === "approval.requested")).toBe(
+        true,
+      ),
+    { timeout: 4000 },
+  );
+  t.runs.cancel(id);
+  expect((await t.finishedRun(id)).status).toBe("cancelled");
+  expect(spy).not.toHaveBeenCalled();
+  let prompt = "";
+  t.faux.setResponses([
+    () => call("read_attachment", { fileId: file.id }),
+    ({ messages }) => {
+      prompt = JSON.stringify(messages);
+      return call("update_tasks", {
+        goal: "公告",
+        tasks: tasks.map((t) => ({ ...t, status: "done" })),
+      });
+    },
+    fauxAssistantMessage("完成"),
+  ]);
+  const next = await submit(winner === b ? c : b, id);
+  expect(next.statusCode, next.body).toBe(202);
+  expect((await t.finishedRun(next.json().id)).status).toBe("succeeded");
+  expect(prompt).toContain("只用中文");
+  expect(prompt).toContain("原始正文");
+  expect(
+    (await t.app.inject({ method: "GET", url: path, headers: t.owner })).json().checkpoints,
+  ).toEqual([]);
 }, 30000);

@@ -35,7 +35,14 @@ export type Project = {
 export type Workspace = Project & {
   sessions: { id: string; title: string | null }[];
   files: { sessionId: string; id: string; name: string }[];
-  checkpoints: { runId: string; sessionId: string; goal: string; remaining: string[] }[];
+  checkpoints: {
+    runId: string;
+    sessionId: string;
+    goal: string;
+    remaining: string[];
+    files?: string[];
+    recoveryStatus?: string;
+  }[];
 };
 export const Session = Type.Object({
   projectName: Type.Optional(Type.String()),
@@ -524,6 +531,9 @@ export type QuestionReply = Static<typeof QuestionReply>;
 
 export const Checkpoint = Type.Object(
   {
+    agreements: Type.Optional(
+      Type.String({ maxLength: 600, description: "本任务关键约定，勿包含凭据或私密对话" }),
+    ),
     goal: Type.String({ minLength: 1, maxLength: 180, pattern: "\\S" }),
     tasks: Type.Array(
       Type.Object(

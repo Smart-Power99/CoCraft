@@ -39,7 +39,7 @@ export async function accessForRun(
     deps.store.accountMemory(actorId),
     deps.store.projectFor(actorId, sessionId),
   ]);
-  const approvalMode = input.approvalMode ?? "ask";
+  const approvalMode = input.checkpointRunId ? "ask" : (input.approvalMode ?? "ask");
 
   const external = new Set(["web_search", "web_read", "delegate_task"]);
   function permits(policy: typeof context.policy, rawName: string) {

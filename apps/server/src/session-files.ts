@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { finished } from "node:stream/promises";
 import { HarnessError, SessionNotFoundError } from "@cocraft/harness";
 import {
@@ -9,11 +9,11 @@ import {
   type SessionFile,
   type SessionFileKind,
 } from "@cocraft/protocol";
-import { and, asc, desc, eq, or } from "drizzle-orm";
+import { sql, and, asc, desc, eq, or } from "drizzle-orm";
 import Type from "typebox";
 import { fromBufferPromise } from "yauzl";
 import sharp from "sharp";
-import { officeFiles, sessions } from "./db/schema.ts";
+import { runs, officeFiles, sessions } from "./db/schema.ts";
 import type { Database } from "./db/store.ts";
 
 export const attachmentReference = Type.String({
@@ -179,6 +179,19 @@ export class SessionFiles {
         throw invalid("当前对话的附件空间已满（64 个文件或 250 MB），请在新对话中继续。");
       }
       await tx.insert(officeFiles).values({ ...metadata, sessionId, bytes: file.bytes });
+      if (file.runId) {
+        const ref = {
+          id: file.id,
+          name: file.name,
+          digest: createHash("sha256").update(file.bytes).digest("hex"),
+        };
+        const updated = await tx
+          .update(runs)
+          .set({ artifacts: sql`${runs.artifacts} || ${JSON.stringify([ref])}::jsonb` })
+          .where(and(eq(runs.id, file.runId), eq(runs.sessionId, sessionId)))
+          .returning({ id: runs.id });
+        if (!updated.length) throw invalid("成果与任务不匹配");
+      }
       return metadata;
     });
   }
