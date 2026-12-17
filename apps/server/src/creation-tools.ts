@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { PDFDocument, type PDFPage } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import Type from "typebox";
-import { sessionFileKind, type Run } from "@cocraft/protocol";
+import { sessionFileMime, sessionFileKind, type Run } from "@cocraft/protocol";
 import { tool } from "./office-tools.ts";
 import { attachmentReference, type SessionFiles } from "./session-files.ts";
 import type { ModelSettings } from "./model-settings.ts";
@@ -100,18 +100,34 @@ export function creationTools(
   const imageTool = tool(
     "image_gen",
     "生成图片",
-    "根据提示生成一张图片并保存到会话。仅用户要求时调用。model 可省略。可用模型：" +
+    "根据提示生成图片。图片编辑、图生图时必须把用户指定的当前对话附件 ID 或完整文件名按顺序传入 imageIds，第一张是原图。结果另存。仅用户要求时调用。model 可省略。可用模型：" +
       JSON.stringify(images.map((item) => item.key)),
     Type.Object({
       prompt: Type.String({ minLength: 1, maxLength: 8000 }),
       model: Type.Optional(Type.String()),
+      imageIds: Type.Optional(
+        Type.Array(attachmentReference, { minItems: 1, maxItems: 4, uniqueItems: true }),
+      ),
       filename: Type.Optional(filename),
     }),
-    async ({ prompt, model, filename }, signal) => {
+    async ({ prompt, model, filename, imageIds }, signal) => {
       const key = model || images[0]?.key;
       if (!models || !key || !images.some((entry) => entry.key === key))
         throw new Error("请先在设置中启用生图模型。");
-      const { src } = await models.generateImage({ model: key, prompt }, signal);
+      const references: Blob[] = [];
+      let size = 0;
+      for (const id of imageIds ?? []) {
+        signal?.throwIfAborted();
+        const file = await files.getForTool(run.sessionId, id);
+        if (!["png", "jpg", "webp"].includes(file.kind))
+          throw new Error("参考图仅支持 PNG、JPEG 或 WebP。");
+        size += file.bytes.length;
+        if (size > 32 * 1024 * 1024) throw new Error("参考图总大小不能超过 32 MB。");
+        references.push(
+          new Blob([new Uint8Array(file.bytes)], { type: sessionFileMime[file.kind] }),
+        );
+      }
+      const { src } = await models.generateImage({ model: key, prompt }, signal, references);
       const bytes = src.startsWith("data:image/")
         ? Buffer.from(src.slice(src.indexOf(",") + 1), "base64")
         : await boundedDownload(src, 20000000, signal);
@@ -120,7 +136,10 @@ export function creationTools(
       return files.output(
         run.sessionId,
         run.id,
-        (filename ?? "生成图片").replace(/\.(png|webp|jpe?g)$/i, ""),
+        (filename ?? (references.length ? "编辑图片" : "生成图片")).replace(
+          /\.(png|webp|jpe?g)$/i,
+          "",
+        ),
         kind,
         bytes,
       );

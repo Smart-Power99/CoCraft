@@ -16,6 +16,8 @@ const fields = {
   name: projects.name,
   revision: projects.revision,
   notes: projects.notes,
+  autoNotes: projects.autoNotes,
+  autoEnabled: projects.autoEnabled,
 };
 const missing = () => new HarnessError("project_not_found", "找不到这个项目或项目资料。");
 const conflict = () =>
@@ -45,6 +47,24 @@ export function registerProjects(app: FastifyInstance, db: Database, files?: Ses
       .returning(fields);
     return row!;
   });
+  api.patch("/projects/:id", { schema: { params, body: Type.Object({ name }) } }, async (req) => {
+    const [row] = await db
+      .update(projects)
+      .set({ name: req.body.name.trim(), revision: sql`${projects.revision}+1` })
+      .where(owned(req.account!.id, req.params.id))
+      .returning({ id: projects.id, name: projects.name });
+    if (!row) throw missing();
+    return row;
+  });
+  api.delete("/projects/:id", { schema: { params } }, async (req, reply) => {
+    // sessions.project_id uses ON DELETE SET NULL. Files remain attached to their chats.
+    const [row] = await db
+      .delete(projects)
+      .where(owned(req.account!.id, req.params.id))
+      .returning({ id: projects.id });
+    if (!row) throw missing();
+    return reply.code(204).send();
+  });
   api.put(
     "/projects/:id",
     {
@@ -53,6 +73,8 @@ export function registerProjects(app: FastifyInstance, db: Database, files?: Ses
         body: Type.Object({
           name,
           notes: Type.String({ maxLength: 24000 }),
+          autoEnabled: Type.Optional(Type.Boolean()),
+          clearAuto: Type.Optional(Type.Boolean()),
           revision: Type.Integer({ minimum: 0 }),
         }),
       },
@@ -61,7 +83,13 @@ export function registerProjects(app: FastifyInstance, db: Database, files?: Ses
       const { name, notes, revision } = req.body;
       const [row] = await db
         .update(projects)
-        .set({ name: name.trim(), notes, revision: revision + 1 })
+        .set({
+          name: name.trim(),
+          notes,
+          autoEnabled: req.body.autoEnabled,
+          ...(req.body.clearAuto ? { autoNotes: [] } : {}),
+          revision: revision + 1,
+        })
         .where(and(owned(req.account!.id, req.params.id), eq(projects.revision, revision)))
         .returning(fields);
       if (!row) throw conflict();

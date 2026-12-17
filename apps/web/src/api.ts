@@ -125,11 +125,21 @@ export const api = {
     request<SessionContext>(`/sessions/${id}/context`, sendJson("PUT", context)),
   sessionFiles: (sessionId: string) =>
     request<{ files: SessionFile[] }>(`/sessions/${sessionId}/files/`),
-  uploadFile: (sessionId: string, fileId: string, file: File, plainText: boolean) =>
+  uploadFile: (
+    sessionId: string,
+    fileId: string,
+    file: File,
+    plainText: boolean,
+    authored = false,
+  ) =>
     request<SessionFile>(
       sessionFileUrl(sessionId, fileId) +
         "?" +
-        new URLSearchParams({ name: file.name, ...(plainText ? { format: "text/plain" } : {}) }),
+        new URLSearchParams({
+          name: file.name,
+          ...(authored ? { authored: "1" } : {}),
+          ...(plainText ? { format: "text/plain" } : {}),
+        }),
       {
         method: "PUT",
         headers: { "content-type": "application/octet-stream" },

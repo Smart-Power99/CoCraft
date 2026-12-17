@@ -40,8 +40,8 @@ const STARTERS: {
     skillId: "imagegen",
     icon: <ImagePlus className="size-5" aria-hidden="true" />,
     title: "生成图片",
-    hint: "保存到对话",
-    prompt: "请生成一张图片，主题是：",
+    hint: "文生图与图片编辑",
+    prompt: "请帮我生成或编辑图片：",
   },
   {
     skillId: "excel",

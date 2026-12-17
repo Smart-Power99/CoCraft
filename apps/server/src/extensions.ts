@@ -37,7 +37,7 @@ const apps = [
   {
     id: "images",
     name: "图像生成",
-    description: "在对话和生图窗口中调用已配置的图像模型。",
+    description: "在对话中生成图片、编辑原图或融合参考图。",
     tools: ["image_gen"],
     skills: ["imagegen"],
   },

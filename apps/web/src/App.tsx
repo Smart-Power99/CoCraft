@@ -28,6 +28,7 @@ import {
   sessionFileUrl,
   type ModelCatalog,
 } from "./api.ts";
+import { FileBrowser } from "./components/FileBrowser.tsx";
 import { SessionDocuments } from "./components/SessionDocuments.tsx";
 import { appendPrompt, HomeIntro, Starters } from "./components/Home.tsx";
 import {
@@ -36,11 +37,11 @@ import {
   type AttachmentUpload,
   type DraftFile,
 } from "./components/Composer.tsx";
-import { ImageDialog } from "./components/ImageDialog.tsx";
 import { Header, type SettingsTab, type ThemeChoice } from "./components/Header.tsx";
 import { HomeShelf, Inspiration } from "./components/HomeShelf.tsx";
 import type { LeiBoxComposerHandle } from "./components/leibox/LeiBoxComposer.tsx";
 import { AssistantMessage, UserBubble } from "./components/MessageItem.tsx";
+import { ProjectContext } from "./components/ProjectPanel.tsx";
 import { SessionDrawer } from "./components/SessionDrawer.tsx";
 import { SettingsDialog } from "./components/SettingsDialog.tsx";
 import {
@@ -239,18 +240,19 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
   const [text, setText] = useState(initialDraft.text);
   const [files, setFiles] = useState<DraftFile[]>([]);
   const [preparing, setPreparing] = useState("");
+  const [browse, setBrowse] = useState(false);
   const [preview, setPreview] = useState<Preview>();
   const [completedTool, setCompletedTool] = useState<{ runId: string }>();
   const [reconnecting, setReconnecting] = useState(false);
   useEffect(() => {
     setPreview(undefined);
+    setBrowse(false);
     setCompletedTool(undefined);
   }, [sessionId]);
   const [attachmentUpload, setAttachmentUpload] = useState<AttachmentUpload>();
   const [artifacts, setArtifacts] = useState<{ sessionId: string; files: SessionFile[] }>();
   const admitting = useRef(false);
   const [drawer, setDrawer] = useState(false);
-  const [imageDialog, setImageDialog] = useState(false);
   const [settings, setSettings] = useState<SettingsTab | null>(null);
 
   const composer = useRef<LeiBoxComposerHandle>(null);
@@ -828,11 +830,30 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
         <Header
           examples={<Inspiration skills={skills ?? []} start={start} />}
           documents={
-            sessionId && sessionFiles?.length ? (
+            sessionId ? (
               <SessionDocuments
                 key={sessionId}
                 sessionId={sessionId}
-                files={sessionFiles}
+                files={sessionFiles ?? []}
+                onBrowse={() => setBrowse(true)}
+                onEditImage={
+                  skills?.some((s) => s.id === "imagegen") && imageModels.length
+                    ? (file) => {
+                        const ref =
+                          sessionFiles?.filter((f) => f.name === file.name).length === 1
+                            ? file.name
+                            : file.name + "（附件 ID " + file.id + "）";
+                        setPreview(undefined);
+                        setBrowse(false);
+                        start(
+                          "请编辑当前对话中的图片「" + ref + "」，保留原图并另存。修改要求：",
+                          "imagegen",
+                        );
+                      }
+                    : undefined
+                }
+                onPreview={setPreview}
+                onFiles={addFiles}
                 onSaved={(file) =>
                   setArtifacts((current) =>
                     current?.sessionId === sessionId
@@ -850,7 +871,6 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
             loadSessions();
           }}
           onNewChat={empty ? undefined : newChat}
-          onGenerateImage={imageModels.length ? () => setImageDialog(true) : undefined}
           onSettings={setSettings}
           theme={theme}
           onTheme={setTheme}
@@ -1109,6 +1129,18 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
               close={() => setPreview(undefined)}
             />
           )}
+          {sessionId && browse && (
+            <FileBrowser
+              key={sessionId}
+              sessionId={sessionId}
+              files={sessionFiles ?? []}
+              projectId={currentChat?.projectId}
+              selected={preview?.url}
+              close={() => setBrowse(false)}
+              onPreview={setPreview}
+              refresh={() => setCompletedTool({ runId: "project" })}
+            />
+          )}
         </div>
       </div>
 
@@ -1116,18 +1148,6 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
         reload={() => {
           loadSessions();
           setCompletedTool({ runId: "project" });
-        }}
-        canContinue={
-          !live &&
-          !preparing &&
-          !text &&
-          !files.length &&
-          !chosenSkills.length &&
-          editingGoal === null
-        }
-        onContinue={(id) => {
-          setDrawer(false);
-          void send("继续项目中未完成的任务", [], [], false, undefined, id);
         }}
         open={drawer}
         onOpenChange={setDrawer}
@@ -1140,6 +1160,30 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
         onDelete={deleteSession}
       />
       <SettingsDialog
+        project={
+          currentChat?.projectId && (
+            <ProjectContext
+              selected={currentChat.projectId}
+              key={currentChat.projectId}
+              onOpen={(id) => {
+                setSettings(null);
+                openSession(id);
+              }}
+              canContinue={
+                !live &&
+                !preparing &&
+                !text &&
+                !files.length &&
+                !chosenSkills.length &&
+                editingGoal === null
+              }
+              onContinue={(id) => {
+                setSettings(null);
+                void send("继续项目中未完成的任务", [], [], false, undefined, id);
+              }}
+            />
+          )
+        }
         context={{
           sessionId,
           preferences,
@@ -1157,8 +1201,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
           setSettings(null);
         }}
       />
-      <ImageDialog open={imageDialog} onOpenChange={setImageDialog} models={imageModels} />
-      {!settings && !imageDialog && <Toasts />}
+      {!settings && <Toasts />}
     </Tooltip.Provider>
   );
 }

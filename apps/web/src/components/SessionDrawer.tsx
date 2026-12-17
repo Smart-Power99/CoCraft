@@ -1,8 +1,17 @@
+import { request, sendJson, describeError } from "../api.ts";
 import { ProjectPanel } from "./ProjectPanel.tsx";
 import type { Session } from "@cocraft/protocol";
 import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
-import { ArrowLeftToLine, MoreHorizontal, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import {
+  Folder,
+  ArrowLeftToLine,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+} from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { cx } from "../ui.tsx";
 import { Seek } from "./bencho/Seek.tsx";
@@ -32,22 +41,70 @@ const menuItem =
 
 function SessionRow({
   session,
+  reload,
   active,
   onOpen,
   onRename,
   onDelete,
 }: {
   session: Session;
+  reload: () => void;
   active: boolean;
   onOpen: () => void;
   onRename: (title: string) => Promise<void>;
   onDelete: () => Promise<void>;
 }) {
   const [mode, setMode] = useState<"view" | "rename" | "confirm">("view");
+  const [choices, setChoices] = useState<{ id: string; name: string }[]>();
+  const [problem, fail] = useState("");
+  async function assign(id?: string) {
+    setBusy(true);
+    fail("");
+    try {
+      if (!id) {
+        setChoices(await request("/projects"));
+        return;
+      }
+      await request("/projects/" + id + "/sessions", sendJson("POST", { sessionId: session.id }));
+      setChoices(undefined);
+      reload();
+    } catch (e) {
+      fail(describeError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const title = session.title ?? "新对话";
 
+  if (choices || problem)
+    return (
+      <fieldset disabled={busy} className="rounded-xl bg-hover p-2 text-sm">
+        <p className="truncate p-1">{title}</p>
+        {problem && <p className="text-danger">{problem}</p>}
+        {choices?.length === 0 && <p className="text-muted">请先新建项目</p>}
+        {choices?.map((p) => (
+          <button
+            className={menuItem + " w-full hover:bg-panel"}
+            key={p.id}
+            onClick={() => void assign(p.id)}
+          >
+            <Folder size={15} />
+            <span className="truncate">{p.name}</span>
+          </button>
+        ))}
+        <button
+          className={menuItem}
+          onClick={() => {
+            setChoices(undefined);
+            fail("");
+          }}
+        >
+          取消
+        </button>
+      </fieldset>
+    );
   const rename = async (event: FormEvent) => {
     event.preventDefault();
     const value = draft.trim();
@@ -143,6 +200,12 @@ function SessionRow({
                 <Pencil className="size-4 text-muted" aria-hidden="true" />
                 重命名
               </Menu.Item>
+              {!session.projectId && (
+                <Menu.Item className={menuItem} onClick={() => void assign()}>
+                  <Folder size={16} />
+                  加入项目
+                </Menu.Item>
+              )}
               <Menu.Item className={cx(menuItem, "text-danger")} onClick={() => setMode("confirm")}>
                 <Trash2 className="size-4" aria-hidden="true" />
                 删除
@@ -158,8 +221,6 @@ function SessionRow({
 export function SessionDrawer({
   open,
   reload,
-  onContinue,
-  canContinue,
   onOpenChange,
   sessions,
   loadError,
@@ -171,8 +232,6 @@ export function SessionDrawer({
 }: {
   open: boolean;
   reload: () => void;
-  onContinue: (id: string) => void;
-  canContinue: boolean;
   onOpenChange: (open: boolean) => void;
   sessions: Session[] | null;
   loadError: string | null;
@@ -182,14 +241,13 @@ export function SessionDrawer({
   onRename: (id: string, title: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }) {
-  const [selected, select] = useState("");
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
   const needle = query.trim().toLowerCase();
-  const matches = sessions?.filter(
-    (session) =>
-      (!selected || session.projectId === selected) &&
-      (!needle || (session.title ?? "新对话").toLowerCase().includes(needle)),
+  const matches = sessions?.filter((session) =>
+    needle
+      ? [session.title ?? "新对话", session.projectName].join(" ").toLowerCase().includes(needle)
+      : !session.projectId,
   );
   const groups = matches ? groupSessions(matches) : [];
   return (
@@ -234,15 +292,22 @@ export function SessionDrawer({
             />
           </div>
           <nav aria-label="最近对话" className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
-            {open && (
+            {open && !needle && (
               <ProjectPanel
                 active={activeId}
-                selected={selected}
-                select={select}
+                sessions={sessions ?? []}
+                renderSession={(session) => (
+                  <SessionRow
+                    reload={reload}
+                    session={{ ...session, projectName: "" }}
+                    active={session.id === activeId}
+                    onOpen={() => onOpen(session.id)}
+                    onRename={(title) => onRename(session.id, title)}
+                    onDelete={() => onDelete(session.id)}
+                  />
+                )}
                 onOpen={onOpen}
                 reload={reload}
-                onContinue={onContinue}
-                canContinue={canContinue}
               />
             )}
             {loadError && <p className="px-3 py-2 text-sm text-danger">{loadError}</p>}
@@ -276,6 +341,7 @@ export function SessionDrawer({
                   {group.items.map((session) => (
                     <li key={session.id}>
                       <SessionRow
+                        reload={reload}
                         session={session}
                         active={session.id === activeId}
                         onOpen={() => onOpen(session.id)}

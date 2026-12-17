@@ -66,7 +66,7 @@ function bundle(id: string, label: string, tools: string[]): Skill {
   return { ...meta, id, name: label, tools };
 }
 const builtins: Skill[] = [
-  bundle("imagegen", "imagegen", ["image_gen"]),
+  bundle("imagegen", "imagegen", ["image_gen", "list_attachments"]),
   bundle("text", "文本与 Markdown", [...read, ...text]),
   bundle("word", "Word 文档", [...read, "word_read", "word_create", "word_replace_text"]),
   bundle("excel", "Excel 表格", [...read, "excel_read", "excel_create", "excel_update_cells"]),

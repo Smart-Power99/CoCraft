@@ -31,33 +31,69 @@ export async function generateProviderImage(
   model: string,
   prompt: string,
   cancel?: AbortSignal,
+  references: Blob[] = [],
 ): Promise<GeneratedImage> {
   if (!prompt.trim()) throw new HarnessError("invalid_model_connection", "Enter an image prompt");
   const base = new URL(provider.baseUrl);
+  const seedream = /(?:^|[/_-])seedream(?:[-_.]|$)/i.test(model);
   const modelScope = base.hostname === "api-inference.modelscope.cn";
   const prefix = modelScope && base.pathname === "/" ? base.origin + "/v1" : provider.baseUrl;
   const timeout = AbortSignal.timeout(120_000);
   const signal = cancel ? AbortSignal.any([timeout, cancel]) : timeout;
-  const headers = {
-    "content-type": "application/json",
+  const auth: Record<string, string> = {
     ...(provider.apiKey ? { authorization: "Bearer " + provider.apiKey } : {}),
   };
 
+  const headers = { "content-type": "application/json", ...auth };
   async function request(path: string, options: RequestInit): Promise<ImageResponse> {
     const response = await fetch(prefix + path, { ...options, redirect: "error", signal });
     if (!response.ok) {
       await response.body?.cancel();
-      throw new ProviderError("Image service returned HTTP " + response.status);
+      throw new ProviderError(
+        references.length
+          ? "图片编辑请求失败（HTTP " + response.status + "），请检查模型与服务是否支持参考图。"
+          : "Image service returned HTTP " + response.status,
+      );
     }
     return (await response.json()) as ImageResponse;
   }
 
   try {
-    const initial = await request("/images/generations", {
-      method: "POST",
-      headers: modelScope ? { ...headers, "X-ModelScope-Async-Mode": "true" } : headers,
-      body: JSON.stringify(modelScope ? { model, prompt } : { model, prompt, n: 1 }),
-    });
+    let form: FormData | undefined;
+    const encoded: string[] = [];
+    if (references.length && modelScope)
+      throw new ProviderError(
+        "当前 ModelScope 异步生图连接未接入图片编辑，请选择支持 /images/edits 的模型。",
+      );
+    if (references.length && seedream) {
+      for (const ref of references)
+        encoded.push(
+          "data:" + ref.type + ";base64," + Buffer.from(await ref.arrayBuffer()).toString("base64"),
+        );
+    } else if (references.length) {
+      form = new FormData();
+      form.set("model", model);
+      form.set("prompt", prompt);
+      for (const [i, image] of references.entries())
+        form.append(
+          references.length === 1 ? "image" : "image[]",
+          image,
+          "reference-" + (i + 1) + "." + image.type.split("/")[1],
+        );
+    }
+    const initial = form
+      ? await request("/images/edits", { method: "POST", headers: auth, body: form })
+      : await request("/images/generations", {
+          method: "POST",
+          headers: modelScope ? { ...headers, "X-ModelScope-Async-Mode": "true" } : headers,
+          body: JSON.stringify(
+            encoded.length
+              ? { model, prompt, image: encoded.length === 1 ? encoded[0] : encoded }
+              : modelScope
+                ? { model, prompt }
+                : { model, prompt, n: 1 },
+          ),
+        });
 
     if (modelScope) {
       if (typeof initial.task_id !== "string" || !/^[\w-]{1,160}$/.test(initial.task_id))

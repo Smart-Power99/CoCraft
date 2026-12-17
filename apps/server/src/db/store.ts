@@ -1,4 +1,5 @@
 import {
+  textOf,
   SessionBusyError,
   SessionNotFoundError,
   type HarnessStore,
@@ -10,6 +11,7 @@ import type { AccountMemory, Run, RunEvent, Session, SessionContext } from "@coc
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { and, asc, desc, eq, gt, isNull, max, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
+import { consolidate } from "../project-memory.ts";
 import * as schema from "./schema.ts";
 import { runEvents, runs, sessionMessages, sessions } from "./schema.ts";
 
@@ -118,7 +120,13 @@ export class PostgresStore implements HarnessStore {
   async projectFor(ownerId: string, sessionId: string) {
     const p = schema.projects;
     const [row] = await this.db
-      .select({ id: p.id, name: p.name, notes: p.notes })
+      .select({
+        id: p.id,
+        name: p.name,
+        notes: p.notes,
+        autoNotes: p.autoNotes,
+        autoEnabled: p.autoEnabled,
+      })
       .from(sessions)
       .innerJoin(p, eq(p.id, sessions.projectId))
       .where(
@@ -251,12 +259,40 @@ export class PostgresStore implements HarnessStore {
   async completeRun(input: RunCompletion): Promise<RunCompletedEvent> {
     return this.db.transaction(async (tx) => {
       const [run] = await tx
-        .select({ status: runs.status })
+        .select({ status: runs.status, sessionId: runs.sessionId })
         .from(runs)
         .where(eq(runs.id, input.runId))
         .for("update");
       if (!run) throw new Error(`Run ${input.runId} does not exist`);
       const last = await lastEvent(tx, input.runId);
+      if (run.status === "running" && input.status === "succeeded") {
+        const p = schema.projects,
+          m = sessionMessages;
+        const [row] = await tx
+          .select({ id: p.id, notes: p.notes, auto: p.autoNotes, message: m.message })
+          .from(sessions)
+          .innerJoin(p, and(eq(sessions.projectId, p.id), eq(sessions.ownerId, p.ownerId)))
+          .innerJoin(m, eq(m.sessionId, sessions.id))
+          .where(
+            and(
+              eq(sessions.id, run.sessionId),
+              eq(p.autoEnabled, true),
+              eq(m.runId, input.runId),
+              sql`${m.message}->>'role' = 'user'`,
+            ),
+          )
+          .orderBy(asc(m.id))
+          .limit(1)
+          .for("update", { of: p });
+        if (row?.message.role === "user") {
+          const autoNotes = consolidate(row.auto, row.notes, textOf(row.message.content));
+          if (autoNotes !== row.auto)
+            await tx
+              .update(p)
+              .set({ autoNotes, revision: sql`${p.revision}+1` })
+              .where(eq(p.id, row.id));
+        }
+      }
       if (run.status === "running") return writeCompletion(tx, input, last?.seq ?? 0);
       if (last?.type !== "run.completed")
         throw new Error(`Run ${input.runId} is missing its terminal event`);

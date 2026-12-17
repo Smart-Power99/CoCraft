@@ -1,0 +1,1 @@
+ALTER TABLE "office_files" ADD COLUMN "authored" boolean DEFAULT false NOT NULL;

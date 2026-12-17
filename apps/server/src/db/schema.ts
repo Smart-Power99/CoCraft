@@ -62,6 +62,8 @@ export const projects = pgTable(
       .references(() => accounts.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
     notes: text("notes").notNull().default(""),
+    autoNotes: jsonb("auto_notes").$type<string[]>().notNull().default([]),
+    autoEnabled: boolean("auto_enabled").notNull().default(true),
     revision: integer("revision").notNull().default(0),
     createdAt: createdAt(),
   },
@@ -161,6 +163,7 @@ export const officeFiles = pgTable(
       .notNull()
       .references(() => sessions.id, { onDelete: "cascade" }),
     id: text("id").notNull(),
+    authored: boolean("authored").notNull().default(false),
     runId: uuid("run_id").references(() => runs.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
     kind: text("kind").$type<SessionFileKind>().notNull(),

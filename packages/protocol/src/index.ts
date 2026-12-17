@@ -24,7 +24,14 @@ export const RunError = Type.Object({
 });
 export type RunError = Static<typeof RunError>;
 
-export type Project = { id: string; name: string; notes: string; revision: number };
+export type Project = {
+  id: string;
+  name: string;
+  notes: string;
+  autoNotes: string[];
+  autoEnabled: boolean;
+  revision: number;
+};
 export type Workspace = Project & {
   sessions: { id: string; title: string | null }[];
   files: { sessionId: string; id: string; name: string }[];
@@ -85,6 +92,7 @@ export const sessionFileMime = {
 export const SessionFileKind = Type.Enum(Object.keys(sessionFileMime) as SessionFileKind[]);
 export type SessionFileKind = keyof typeof sessionFileMime;
 export const SessionFile = Type.Object({
+  authored: Type.Optional(Type.Boolean()),
   id: Type.String(),
   name: Type.String(),
   kind: SessionFileKind,

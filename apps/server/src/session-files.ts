@@ -29,6 +29,7 @@ const fields = {
   kind: officeFiles.kind,
   size: officeFiles.size,
   runId: officeFiles.runId,
+  authored: officeFiles.authored,
 };
 
 export class SessionFiles {
@@ -97,6 +98,7 @@ export class SessionFiles {
     filename: string,
     bytes: Buffer,
     format?: "text/plain",
+    authored = false,
   ): Promise<SessionFile> {
     const name = cleanOfficeName(filename);
     assertFileSize(bytes);
@@ -107,7 +109,7 @@ export class SessionFiles {
       );
     }
     await validateFile(bytes, kind);
-    return this.save(sessionId, { id, name, kind, bytes, runId: null });
+    return this.save(sessionId, { id, name, kind, bytes, authored, runId: null });
   }
 
   async output(
@@ -130,7 +132,14 @@ export class SessionFiles {
 
   private async save(
     sessionId: string,
-    file: { id: string; name: string; kind: SessionFileKind; bytes: Buffer; runId: string | null },
+    file: {
+      id: string;
+      name: string;
+      kind: SessionFileKind;
+      bytes: Buffer;
+      authored?: boolean;
+      runId: string | null;
+    },
   ): Promise<SessionFile> {
     assertFileSize(file.bytes);
     const metadata = {
@@ -139,6 +148,7 @@ export class SessionFiles {
       kind: file.kind,
       size: file.bytes.length,
       runId: file.runId,
+      authored: file.authored ?? false,
     };
     return this.db.transaction(async (tx) => {
       // Serialize quota checks with other uploads, generated files and session deletion.

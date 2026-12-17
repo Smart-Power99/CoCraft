@@ -189,6 +189,7 @@ export class ModelSettings {
   generateImage(
     { model: key, prompt }: GenerateImageInput,
     signal?: AbortSignal,
+    references?: Blob[],
   ): Promise<GeneratedImage> {
     const item = this.availableModels().find(
       (entry) => entry.key === key && entry.model.kind === "image",
@@ -205,6 +206,7 @@ export class ModelSettings {
       item.model.id,
       prompt.trim(),
       signal,
+      references,
     );
   }
 

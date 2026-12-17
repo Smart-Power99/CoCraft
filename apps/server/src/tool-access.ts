@@ -59,7 +59,8 @@ export async function accessForRun(
     project: project
       ? {
           name: project.name,
-          recall: (query) => recall(project.notes, query),
+          recall: (query) =>
+            recall(project.notes, query, project.autoEnabled ? project.autoNotes : []),
           shares: async (other) => (await deps.store.projectFor(actorId, other))?.id === project.id,
         }
       : undefined,

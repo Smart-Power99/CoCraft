@@ -49,6 +49,7 @@ export async function registerSessionFileRoutes(app: FastifyInstance, files: Ses
             querystring: Type.Object({
               name: Type.String({ minLength: 1, maxLength: 180 }),
               format: Type.Optional(Type.Literal("text/plain")),
+              authored: Type.Optional(Type.Literal("1")),
             }),
             response: {
               200: SessionFile,
@@ -71,6 +72,7 @@ export async function registerSessionFileRoutes(app: FastifyInstance, files: Ses
             request.query.name,
             request.body,
             request.query.format,
+            request.query.authored === "1",
           );
         },
       );

@@ -24,6 +24,7 @@ const TABS: { id: SettingsTab; label: string; icon: ReactNode }[] = [
 export function SettingsDialog({
   tab,
   context,
+  project,
   onTab,
   onClose,
   onModelsChange,
@@ -31,6 +32,7 @@ export function SettingsDialog({
   onRetrySkills,
 }: {
   context: ContextProps;
+  project: ReactNode;
   tab: SettingsTab | null;
   onTab: (tab: SettingsTab) => void;
   onClose: () => void;
@@ -78,7 +80,12 @@ export function SettingsDialog({
               ))}
             </nav>
             <div className="settings-body min-h-0 min-w-0 flex-1 overflow-y-auto p-4 sm:p-6">
-              {tab === "context" && <ContextPanel {...context} />}
+              {tab === "context" && (
+                <>
+                  <ContextPanel {...context} />
+                  {project}
+                </>
+              )}
               {tab === "models" && <ModelsPanel onChange={onModelsChange} />}
               {tab === "plugins" && (
                 <Plugins

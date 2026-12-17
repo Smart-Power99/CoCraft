@@ -1,3 +1,4 @@
+import { consolidate } from "../src/project-memory.ts";
 import { approvalFor } from "../src/approval-policy.ts";
 import { pageText, searchResults, webTools } from "../src/web-tools.ts";
 import { parseSkill } from "../src/skill-library.ts";
@@ -700,4 +701,98 @@ it("validates skill upgrades, keeps disabled state and restores the previous rev
   await lib.update(id, 2);
   expect(lib.get(id)?.tools).toEqual(["read"]);
   expect((await lib.version(id)).revision).toBe(3);
+}, 30000);
+
+it("keeps concise project decisions across conversations and respects opt out", async () => {
+  const t = await accounts();
+  const path = "/projects/" + (await t.post("/projects", { name: "设计" })).json().id;
+  await t.post(path + "/sessions", { sessionId: t.session });
+  const dest = (await t.post(path + "/sessions", {})).json().id;
+  const get = async () =>
+    (await t.app.inject({ method: "GET", url: path, headers: t.owner })).json();
+  async function turn(input: string) {
+    t.faux.setResponses([fauxAssistantMessage("主色为白色")]);
+    await t.finishedRun(await t.start({ input }));
+  }
+  await turn("项目主色为暖灰色。");
+  await turn("这次主色为黑色");
+  await turn("项目主色为暖灰色");
+  expect((await get()).revision).toBe(1);
+  await turn("主色改为松绿色");
+  expect((await get()).autoNotes).toEqual(["主色：松绿色"]);
+  let prompt = "";
+  t.faux.setResponses([
+    ({ messages }) => {
+      prompt = JSON.stringify(messages);
+      return fauxAssistantMessage("ok");
+    },
+  ]);
+  const run = await t.post("/sessions/" + dest + "/runs", {
+    input: "主色是什么？",
+    interactive: true,
+  });
+  await t.finishedRun(run.json().id);
+  expect(prompt).toContain("松绿色");
+  expect(
+    (
+      await t.app.inject({
+        method: "PUT",
+        url: path,
+        headers: t.owner,
+        payload: {
+          revision: 2,
+          name: "设计",
+          notes: "* 手写",
+          autoEnabled: false,
+          clearAuto: true,
+        },
+      })
+    ).statusCode,
+  ).toBe(200);
+  await turn("默认语言是中文");
+  expect(await get()).toMatchObject({ autoNotes: [], notes: "* 手写", revision: 3 });
+}, 30000);
+
+it("rejects transient and sensitive project notes and preserves explicit notes", () => {
+  const prior = ["主色：深灰"];
+  for (const text of [
+    "今天主色为红色",
+    "主色为黑色？",
+    "目标是生成一份周报",
+    "技术栈：password",
+    "示例。主色为绿色",
+    "请不要记住。主色为蓝色",
+    "项目主色为深灰",
+    "<attachment>主色为白色",
+  ]) {
+    expect(consolidate(prior, "", text)).toBe(prior);
+  }
+  expect(consolidate(prior, "* 主色为奶白", "主色为深黑")).toBe(prior);
+  expect(consolidate(prior, "", "项目技术栈：React Native")).toEqual([
+    "技术栈：React Native",
+    ...prior,
+  ]);
+});
+
+it("limits folder changes to the owner and keeps conversations and files on delete", async () => {
+  const t = await accounts();
+  const path = "/projects/" + (await t.post("/projects", { name: "设计" })).json().id;
+  await t.post(path + "/sessions", { sessionId: t.session });
+  const files = new SessionFiles(t.db);
+  const file = await files.upload(t.session, "a".repeat(32), "note.txt", Buffer.from("keep"));
+  const change = (method: "DELETE" | "PATCH", headers = t.owner) =>
+    t.app.inject({
+      url: path,
+      headers,
+      method,
+      ...(method === "PATCH" ? { payload: { name: " 新设计 " } } : {}),
+    });
+  expect((await change("PATCH", t.other)).statusCode).toBe(404);
+  expect((await change("DELETE", t.other)).statusCode).toBe(404);
+  expect((await change("PATCH")).json().name).toBe("新设计");
+  expect((await t.store.getSession(t.session))?.projectName).toBe("新设计");
+  expect((await change("DELETE")).statusCode).toBe(204);
+  expect(await t.store.getSession(t.session)).toMatchObject({ id: t.session });
+  expect((await t.store.getSession(t.session))?.projectId).toBeUndefined();
+  expect((await files.get(t.session, file.id)).bytes.toString()).toBe("keep");
 }, 30000);

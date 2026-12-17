@@ -5,7 +5,6 @@ import {
   History,
   Blocks,
   Check,
-  ImagePlus,
   Monitor,
   Moon,
   Sparkles,
@@ -63,7 +62,7 @@ export function Header({
   onHome,
   onHistory,
   onNewChat,
-  onGenerateImage,
+
   onSettings,
   theme,
   onTheme,
@@ -74,7 +73,7 @@ export function Header({
   onHome: () => void;
   onHistory: () => void;
   onNewChat?: () => void;
-  onGenerateImage?: () => void;
+
   onSettings: (tab: SettingsTab) => void;
   theme: ThemeChoice;
   onTheme: (theme: ThemeChoice) => void;
@@ -108,11 +107,6 @@ export function Header({
         )}
       </div>
       {documents}
-      {onGenerateImage && (
-        <IconButton label="生成图片" side="bottom" onClick={onGenerateImage}>
-          <ImagePlus className="size-[18px]" aria-hidden="true" />
-        </IconButton>
-      )}
       {onNewChat && (
         <IconButton label="新对话" side="bottom" onClick={onNewChat}>
           <SquarePen className="size-[18px]" aria-hidden="true" />

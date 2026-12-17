@@ -111,3 +111,38 @@ it("persists app and skill switches and enforces them before run admission", asy
   await patch("skill-imagegen", true);
   expect((await t.app.inject({ url: "/skills" })).body).toContain("imagegen");
 });
+
+it("edits only session images, passing actual bytes and saving a new file", async () => {
+  const t = await setup({ office: true });
+  const sessionId = await t.createSession(),
+    other = await t.createSession();
+  const run = await t.store.createRun({ sessionId, model: "faux/alpha" });
+  const files = new SessionFiles(t.db);
+  const png = async (background: string) =>
+    sharp({ create: { width: 3, height: 3, channels: 3, background } })
+      .png()
+      .toBuffer();
+  const original = await png("red"),
+    edited = await png("green");
+  const source = await files.upload(sessionId, "a".repeat(32), "red.png", original);
+  await files.upload(other, "b".repeat(32), "private.png", original);
+  await files.upload(sessionId, "c".repeat(32), "text.txt", Buffer.from("hello"));
+  let count = 0;
+  const tool = creationTools(files, run, {
+    listImageProfiles: () => [{ key: "test", name: "test" }],
+    generateImage: async (_, __, refs) => {
+      count++;
+      expect(refs?.[0]?.type).toBe("image/png");
+      expect(Buffer.from(await refs![0]!.arrayBuffer())).toEqual(original);
+      return { src: "data:image/png;base64," + edited.toString("base64") };
+    },
+  }).find((t) => t.name === "image_gen")!;
+  const edit = (id: string) => tool.execute("edit", { prompt: "green", imageIds: [id] } as never);
+  await expect(edit("private.png")).rejects.toThrow();
+  await expect(edit("text.txt")).rejects.toThrow();
+  await edit(source.id);
+  expect(count).toBe(1);
+  const output = (await files.list(sessionId)).find((f) => f.runId === run.id)!;
+  expect((await files.get(sessionId, output.id)).bytes).toEqual(edited);
+  expect((await files.get(sessionId, source.id)).bytes).toEqual(original);
+});

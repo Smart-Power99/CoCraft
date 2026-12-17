@@ -12,7 +12,7 @@ export function ApprovalCard({ runId, approval }: { runId: string; approval: Too
     approval.toolName === "web_read" ? "url" : "query"
   ];
   const [title, detail] = new Map([
-    ["image_gen", ["允许生成图片？", "下方提示词将发送给生图服务，可能产生费用。"]],
+    ["image_gen", ["允许生成图片？", "提示词及指定的参考图将发送给生图服务，可能产生费用。"]],
     ["web_search", ["允许联网搜索？", "查询词将发送至 cn.bing.com。请确认不含隐私信息。"]],
     ["web_read", ["允许阅读网页？", "将访问下方地址，网址中的参数会发送至目标网站。"]],
     [
