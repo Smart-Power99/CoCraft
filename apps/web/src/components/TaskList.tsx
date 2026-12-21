@@ -1,5 +1,13 @@
 import type { Checkpoint } from "@cocraft/protocol";
-import { Circle, CircleCheck, CircleDot, CircleAlert, ArrowRight } from "lucide-react";
+import {
+  ChevronRight,
+  ListChecks,
+  Circle,
+  CircleCheck,
+  CircleDot,
+  CircleAlert,
+  ArrowRight,
+} from "lucide-react";
 import type { AssistantTurn } from "../conversation.ts";
 
 export function latestTasks(turn: AssistantTurn): Checkpoint | undefined {
@@ -32,32 +40,94 @@ export function TaskList({
   live: boolean;
   onContinue?: () => void;
 }) {
-  const complete = snapshot.tasks.every((t) => t.status === "done");
-  return (
-    <section
-      aria-label="任务清单"
-      className="max-w-xl rounded-2xl border border-line bg-panel px-4 py-3 text-sm"
-    >
-      <details open={!complete}>
-        <summary className="cursor-pointer font-medium wrap-anywhere">{snapshot.goal}</summary>
-        <ol className="mt-3 space-y-2.5">
-          {snapshot.tasks.map(({ title, status, note }) => {
-            const [Icon, label, color] = states[status];
-            return (
-              <li key={title} className="flex items-start gap-2">
-                <Icon aria-hidden className={"mt-0.5 size-4 shrink-0 " + color} />
-                <div className="min-w-0 flex-1 wrap-anywhere">
-                  <span className={status === "done" ? "text-muted" : ""}>{title}</span>
-                  {note && <p className="mt-0.5 text-xs leading-5 text-muted">{note}</p>}
-                </div>
-                <span className="shrink-0 text-xs leading-5 text-muted">
-                  {status === "active" && !live ? "待继续" : label}
-                </span>
-              </li>
-            );
-          })}
-        </ol>
+  const done = snapshot.tasks.filter((t) => t.status === "done").length;
+  const complete = done === snapshot.tasks.length;
+  const blocked = snapshot.tasks.find((t) => t.status === "blocked");
+  const current = blocked ?? snapshot.tasks.find((t) => t.status === "active");
+  const failed = snapshot.review?.some((r) => !r.passed);
+  const checks =
+    snapshot.criteria?.length || snapshot.review?.length ? (
+      <details
+        open={snapshot.review?.some((r) => !r.passed)}
+        className="mt-2 border-t border-line pt-2 text-xs text-muted wrap-anywhere"
+      >
+        <summary className="group/check flex cursor-pointer list-none items-center gap-1 [&::-webkit-details-marker]:hidden">
+          <ChevronRight size={13} className="group-open/check:rotate-90" />
+          {snapshot.review
+            ? "文件验收 · " +
+              snapshot.review.filter((r) => r.passed).length +
+              "/" +
+              snapshot.review.length +
+              " 通过"
+            : "验收标准 · " + snapshot.criteria?.length + " 个文件"}
+        </summary>
+        {(snapshot.review ?? snapshot.criteria)?.map((item) => {
+          const rule = snapshot.criteria?.find((c) => c.filename === item.filename);
+          return (
+            <div key={item.filename} className="mt-2 leading-5">
+              <span className="font-medium text-fg">{item.filename}</span>
+              {rule?.reviewFocus && <p>独立复核 · {rule.reviewFocus}</p>}
+              {rule?.contains && <p>必须包含「{rule.contains.join("、")}」</p>}
+              {rule?.excludes && <p>不得包含「{rule.excludes.join("、")}」</p>}
+              {"detail" in item && (
+                <p className={item.passed ? "" : "text-danger"}>{item.detail}</p>
+              )}
+            </div>
+          );
+        })}
       </details>
+    ) : null;
+  return (
+    <section aria-label="任务清单" className="min-w-0 w-full text-[13px] text-muted">
+      <details className="group/plan">
+        <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg py-1 hover:text-fg [&::-webkit-details-marker]:hidden">
+          <ListChecks size={16} className="shrink-0" />
+          <span className="shrink-0 font-medium">执行计划</span>
+          <span className="shrink-0 tabular-nums">
+            {done}/{snapshot.tasks.length}
+          </span>
+          <ChevronRight
+            size={14}
+            className="shrink-0 transition-transform group-open/plan:rotate-90"
+          />
+          {current && (
+            <span className={"truncate group-open/plan:hidden " + (blocked ? "text-danger" : "")}>
+              {blocked ? "受阻 · " : live ? "" : "待继续 · "}
+              {current.title}
+            </span>
+          )}
+        </summary>
+        <div className="ml-2 mt-1 border-l border-line pl-4">
+          <p className="mb-2 leading-5 wrap-anywhere">{snapshot.goal}</p>
+          <ol className="space-y-2">
+            {snapshot.tasks.map(({ title, status, note }) => {
+              const [Icon, label, color] = states[status];
+              return (
+                <li key={title} className="flex items-start gap-2 text-fg">
+                  <Icon aria-hidden className={"mt-0.5 size-3.5 shrink-0 " + color} />
+                  <div className="min-w-0 flex-1 wrap-anywhere">
+                    <span className={status === "done" ? "text-muted" : ""}>{title}</span>
+                    {note && !(snapshot.review?.length && note.startsWith("验收未通过：")) && (
+                      <p className="mt-0.5 text-xs leading-5 text-muted">{note}</p>
+                    )}
+                  </div>
+                  <span
+                    className={
+                      status === "pending" || status === "done"
+                        ? "sr-only"
+                        : "shrink-0 text-xs leading-5 " + color
+                    }
+                  >
+                    {status === "active" && !live ? "待继续" : label}
+                  </span>
+                </li>
+              );
+            })}
+          </ol>
+          {!failed && checks}
+        </div>
+      </details>
+      {failed && checks}
       {!complete && onContinue && (
         <button
           type="button"

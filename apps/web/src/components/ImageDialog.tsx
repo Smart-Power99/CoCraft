@@ -60,7 +60,11 @@ export function ImageDialog({
                 <span className="select-field-label">生图模型</span>
                 <GenieSelect
                   label="生图模型"
-                  options={models.map((item) => ({ value: item.key, label: item.name }))}
+                  options={models.map((item) => ({
+                    value: item.key,
+                    label: item.name,
+                    group: item.provider,
+                  }))}
                   value={model}
                   onChange={setChoice}
                   disabled={busy}

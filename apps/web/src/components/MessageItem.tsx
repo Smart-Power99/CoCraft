@@ -1,5 +1,6 @@
 import { AiImageGeneration } from "./leibox/ai-generating/AiImageGeneration.tsx";
-import { proposedPlan, type SessionFile } from "@cocraft/protocol";
+import { TeamFace, faceName } from "./TeamFace.tsx";
+import { presetFor, agentBody, proposedPlan, type SessionFile } from "@cocraft/protocol";
 import {
   BookOpen,
   Brain,
@@ -24,7 +25,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import {
   isLive,
   replyText,
@@ -39,6 +40,9 @@ import { Markdown } from "./Markdown.tsx";
 import { MessageAttachments } from "./MessageAttachments.tsx";
 import { TaskList, latestTasks } from "./TaskList.tsx";
 import { ResearchSources } from "./ResearchSources.tsx";
+import { activityRow, Reveal } from "./Activity.tsx";
+import { assignments, isTeamTool } from "../team.ts";
+import { TeamActivity } from "./TeamActivity.tsx";
 import { ApprovalCard } from "./ApprovalCard.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
 
@@ -55,7 +59,7 @@ export function UserBubble({
   sessionId?: string;
   onEdit: (text: string) => void;
 }) {
-  const { text, files } = splitInput(turn.text);
+  const { text, files } = splitInput(agentBody(turn.text));
   return (
     <div className="group flex min-w-0 justify-end gap-1.5">
       <div className="flex shrink-0 items-start gap-0.5 pt-1.5 opacity-0 transition-opacity duration-200 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100">
@@ -107,15 +111,12 @@ const processLabels = {
   lost: "连接中断",
 };
 
-const activityRow =
-  "group inline-flex min-h-7 max-w-full cursor-pointer items-center gap-2 rounded-md text-left text-sm leading-5 text-muted transition-colors hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-4";
-
 type ToolVerb = readonly [LucideIcon, string, string];
 
 const toolActions = new Map<string, ToolVerb>([
   ["web_search", [Search, "正在联网搜索", "搜索了"]],
   ["web_read", [BookOpen, "正在阅读网页", "阅读了"]],
-  ["delegate_task", [Brain, "正在独立复核", "独立复核了"]],
+  ["review_file", [Brain, "正在独立复核文件", "独立复核了文件"]],
   ["update_tasks", [FileText, "正在更新任务清单", "已更新任务清单"]],
   ["request_user_input", [MessageCircleQuestion, "等待你的回答", "已确认细节"]],
   ["text_create", [FileText, "正在创建", "创建了"]],
@@ -191,7 +192,10 @@ function toolDetail(name: string, args: unknown, files?: ReadonlyMap<string, str
 
 function toolLabel(tool: ToolStep, live: boolean, files?: ReadonlyMap<string, string>) {
   const name = tool.name.replace(/^mcp__[^_]+__/, "");
-  const action = toolActions.get(name.toLowerCase());
+  const action: ToolVerb | undefined =
+    tool.name === "delegate_task"
+      ? [Brain, "正在安排分工", "已安排分工"]
+      : toolActions.get(name.toLowerCase());
   const detail = toolDetail(name.toLowerCase(), tool.args, files);
   const running = live && !tool.done;
   const failed = Boolean(tool.isError) || (!live && !tool.done);
@@ -285,21 +289,6 @@ function ToolRow({
   );
 }
 
-function Reveal({ open, children }: { open: boolean; children: ReactNode }) {
-  return (
-    <div
-      className={cx(
-        "grid transition-[grid-template-rows,opacity] duration-300 ease-[cubic-bezier(0.2,0,0,1)]",
-        open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
-      )}
-    >
-      <div className="min-w-0 overflow-hidden" inert={!open}>
-        {children}
-      </div>
-    </div>
-  );
-}
-
 type Item =
   | { kind: "thinking"; key: string; step: AgentStep }
   | { kind: "text"; key: string; text: string; streaming: boolean }
@@ -321,7 +310,7 @@ function splitTurn(turn: AssistantTurn, live: boolean) {
         lastActivity = items.length;
         if (block.tool.name === "update_tasks" && block.tool.done && !block.tool.isError) return;
         // A running call is told by the live status line; it joins the list once it ends.
-        if (!(live && !block.tool.done))
+        if (isTeamTool(block.tool) || !(live && !block.tool.done))
           items.push({ kind: "tool", key: block.tool.id, tool: block.tool });
       } else if (block.text.trim()) {
         items.push({
@@ -346,27 +335,35 @@ function nowDoing(turn: AssistantTurn, files?: ReadonlyMap<string, string>): str
   if (turn.stopping) return "正在停止";
   const step = turn.steps.at(-1);
   if (!step) return "正在连接模型";
-  const running = step.blocks.filter(
+  const running = step.blocks.findLast(
     (block): block is Extract<typeof block, { kind: "tool" }> =>
       block.kind === "tool" && !block.tool.done,
   );
-  if (running.length)
-    return running.map((block) => toolLabel(block.tool, true, files).text).join(" · ");
-  if (step.textOpen) return "正在撰写回答";
+  if (running) return toolLabel(running.tool, true, files).text;
+  // The streaming answer itself is the current activity.
+  if (step.textOpen) return "";
   if (step.thinking && step.thinkingMs === undefined && !step.done) {
-    return "思考中";
+    return "正在思考";
   }
   if (step.done || step.blocks.some((block) => block.kind === "tool")) return "正在整理结果";
   return "等待模型响应";
 }
 
+function pendingQuestion(turn: AssistantTurn) {
+  if (!isLive(turn) || turn.stopping) return;
+  for (const step of turn.steps)
+    for (const block of step.blocks)
+      if (block.kind === "tool" && block.tool.name === "request_user_input" && !block.tool.done)
+        return block;
+}
+
 function ProcessItems({
   items,
-  live,
+  turn,
   files,
 }: {
   items: Item[];
-  live: boolean;
+  turn: AssistantTurn;
   files?: ReadonlyMap<string, string>;
 }) {
   return (
@@ -375,7 +372,7 @@ function ProcessItems({
         item.kind === "thinking" ? (
           <ThinkingRow key={item.key} step={item.step} />
         ) : item.kind === "tool" ? (
-          <ToolRow key={item.key} tool={item.tool} live={live} files={files} />
+          <ToolRow key={item.key} tool={item.tool} live={isLive(turn)} files={files} />
         ) : (
           <div key={item.key} className="process-text">
             <Markdown text={item.text} streaming={item.streaming} />
@@ -457,6 +454,7 @@ function ActionToolbar({
 
 export function AssistantMessage({
   turn,
+  lead,
   planning,
   onExecute,
   onRegenerate,
@@ -467,6 +465,7 @@ export function AssistantMessage({
   sessionId,
 }: {
   turn: AssistantTurn;
+  lead?: string;
   planning?: boolean;
   onExecute?: (continueTasks?: boolean) => void;
   reconnecting: boolean;
@@ -485,53 +484,92 @@ export function AssistantMessage({
       : null;
   const [full, setFull] = useState(false);
   const approval = live && !turn.stopping ? turn.approvals?.[0] : undefined;
-  const question =
-    live && !turn.stopping
-      ? turn.steps
-          .flatMap((s) => s.blocks)
-          .find((b) => b.kind === "tool" && b.tool.name === "request_user_input" && !b.tool.done)
-      : undefined;
+  const question = pendingQuestion(turn);
   const tasks = latestTasks(turn);
+  // Keep all previous versions in the file browser, but deliver only the checked copy by name.
+  const reviewed = new Map(tasks?.review?.map((r) => [r.filename, r]));
+  const deliverables = files?.filter((file) => {
+    const result = reviewed.get(file.name);
+    return !result || (result.passed && result.fileId === file.id);
+  });
+  const jobs = assignments(turn);
+  const team = jobs.length > 0;
+  const log =
+    team || presetFor(lead)
+      ? process.filter(
+          (item) =>
+            item.kind === "thinking" ||
+            (item.kind === "tool" &&
+              (!isTeamTool(item.tool) ||
+                (item.tool.name === "delegate_task" && item.tool.isError))),
+        )
+      : process;
+  const delivery = answer.map((item) => item.text).join("\n");
+  const activity = new Set<string>();
+  for (const step of turn.steps)
+    for (const b of step.blocks) {
+      if (b.kind !== "tool" || !b.tool.done || b.tool.isError) continue;
+      const name = b.tool.name;
+      if (name === "delegate_task" || name === "review_file") continue;
+      else if (name.startsWith("word_")) activity.add("Word");
+      else if (name.startsWith("excel_")) activity.add("Excel");
+      else if (name === "pdf_write") activity.add("PDF");
+      else if (name === "image_gen") activity.add("图像");
+      else if (["write", "edit", "text_create", "text_replace"].includes(name))
+        activity.add("文本编辑");
+      else if (name === "web_search" || name === "web_read") activity.add("资料检索");
+    }
   const emptyReply = !tasks && turn.state === "succeeded" && !answer.length && !files?.length;
-  const status = live
-    ? reconnecting
+  const active = jobs.filter((job) => job.state === "执行中" || job.state === "处理中");
+  const status = !live
+    ? ""
+    : reconnecting
       ? "连接中断，正在重新连接…"
-      : approval
-        ? "等待你确认工具调用"
-        : question
-          ? "等待你的回答"
-          : turn.goalNext
-            ? "继续推进 · " + turn.goalNext
-            : nowDoing(turn, fileNames)
-    : "";
+      : turn.stopping
+        ? "正在停止"
+        : approval || question
+          ? ""
+          : active.length > 1
+            ? active.length + " 人并行 · " + active.map((j) => faceName(j.label)).join("、")
+            : active.length
+              ? faceName(active[0]!.label) + " · " + (active[0]!.progress?.phase || "执行中")
+              : nowDoing(turn, fileNames);
   /* Live runs show every step; a finished run folds them away unless nothing else was said. */
   const [expanded, setExpanded] = useState<boolean | null>(null);
   const open = expanded ?? (live || (answer.length === 0 && turn.state === "succeeded"));
   return (
     <article className="min-w-0" aria-busy={live && !question && !approval}>
-      <span className="sr-only" role="status">
-        {status}
-      </span>
       <div className="flex flex-col gap-3">
-        {process.length > 0 && (
-          <button
-            type="button"
-            aria-expanded={open}
-            onClick={() => setExpanded(!open)}
-            className={cx(activityRow, "process-toggle rise-in -mb-1")}
-          >
-            <span>{turn.goalPaused ? "推进已暂停" : processLabels[turn.state]}</span>
-            <ChevronRight
-              className={cx("size-3.5 shrink-0 transition-transform", open && "rotate-90")}
-              aria-hidden="true"
-            />
-          </button>
+        {lead && !presetFor(lead) && !team && <span className="text-sm text-muted">{lead}</span>}
+        {presetFor(lead) && !team && (
+          <div className="flex items-center gap-2 text-sm font-medium">
+            <TeamFace label="队长" size={30} />
+            队长
+          </div>
         )}
-        {process.length > 0 && (
-          <Reveal open={open}>
-            <ProcessItems items={process} live={live} files={fileNames} />
-          </Reveal>
+        {log.length > 0 && (
+          <>
+            <button
+              type="button"
+              aria-expanded={open}
+              onClick={() => setExpanded(!open)}
+              className={cx(activityRow, "process-toggle self-start")}
+            >
+              <span className="truncate">
+                {turn.goalPaused ? "推进已暂停" : processLabels[turn.state]}
+                {!live && activity.size > 1 ? " · " + [...activity].join(" / ") : ""}
+              </span>
+              <ChevronRight
+                className={cx("size-3.5 shrink-0 transition-transform", open && "rotate-90")}
+                aria-hidden="true"
+              />
+            </button>
+            <Reveal open={open}>
+              <ProcessItems items={log} turn={turn} files={fileNames} />
+            </Reveal>
+          </>
         )}
+        {team && <TeamActivity turn={turn} lead={lead} answer={delivery} />}
         {tasks && (
           <TaskList
             snapshot={tasks}
@@ -625,28 +663,32 @@ export function AssistantMessage({
           <ApprovalCard key={approval.approvalId} runId={turn.runId} approval={approval} />
         ) : question?.kind === "tool" && !reconnecting ? (
           <QuestionCard key={question.tool.id} runId={turn.runId} tool={question.tool} />
-        ) : (
-          live && (
-            <div
-              aria-hidden="true"
-              className="flex min-h-7 min-w-0 items-center text-sm text-muted"
-            >
-              <span className="live-status wrap-anywhere">{status}</span>
-            </div>
-          )
-        )}
+        ) : null}
         <ResearchSources turn={turn} />
-        {files?.length ? (
+        {deliverables?.length ? (
           <MessageAttachments
-            files={files.map((file) => ({ fileId: file.id, name: file.name }))}
+            files={deliverables.map((file) => ({ fileId: file.id, name: file.name }))}
             sessionId={sessionId}
           />
         ) : null}
+        {status && (
+          <span
+            role="status"
+            className={cx(
+              "w-fit max-w-full text-sm leading-7 text-muted wrap-anywhere",
+              !turn.stopping && !reconnecting && "live-status",
+            )}
+          >
+            {status}
+          </span>
+        )}
       </div>
       {turn.state === "cancelled" && <p className="mt-2 text-sm text-faint">已停止生成</p>}
       {turn.goalPaused ? (
         <p role="status" className="mt-2 text-sm text-muted wrap-anywhere">
-          {turn.error}
+          {tasks?.review?.some((r) => !r.passed) && turn.error?.includes("验收未通过：")
+            ? "已暂停修订，草稿保留在对话文件中。"
+            : turn.error}
         </p>
       ) : (
         (emptyReply || turn.state === "failed" || turn.state === "lost") && (

@@ -2,7 +2,7 @@ import { useAccount } from "../Account.tsx";
 import type { SkillId } from "@cocraft/protocol";
 import { Dialog } from "@base-ui/react/dialog";
 import { ContextPanel, type ContextProps } from "./ContextPanel.tsx";
-import { Brain, Blocks, SlidersHorizontal, X } from "lucide-react";
+import { Bot, Brain, Blocks, SlidersHorizontal, X } from "lucide-react";
 import { type ReactNode } from "react";
 import { Plugins } from "./Plugins.tsx";
 import { cx, Toasts } from "../ui.tsx";
@@ -17,6 +17,7 @@ const TABS: { id: SettingsTab; label: string; icon: ReactNode }[] = [
     label: "模型",
     icon: <SlidersHorizontal className="size-4" aria-hidden="true" />,
   },
+  { id: "agents", label: "Agents", icon: <Bot size={16} /> },
   { id: "context", label: "上下文", icon: <Brain size={16} /> },
   { id: "plugins", label: "插件", icon: <Blocks className="size-4" aria-hidden="true" /> },
 ];
@@ -25,6 +26,7 @@ export function SettingsDialog({
   tab,
   context,
   project,
+  agents,
   onTab,
   onClose,
   onModelsChange,
@@ -33,6 +35,7 @@ export function SettingsDialog({
 }: {
   context: ContextProps;
   project: ReactNode;
+  agents: ReactNode;
   tab: SettingsTab | null;
   onTab: (tab: SettingsTab) => void;
   onClose: () => void;
@@ -61,25 +64,31 @@ export function SettingsDialog({
               aria-label="设置分类"
               className="flex shrink-0 gap-1 bg-sidebar p-2 sm:w-36 sm:flex-col sm:border-r sm:border-line sm:px-3 sm:py-4 max-sm:border-b max-sm:border-line"
             >
-              {TABS.filter((t) => user.admin || t.id === "context").map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-current={tab === item.id ? "page" : undefined}
-                  onClick={() => onTab(item.id)}
-                  className={cx(
-                    "flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-lg px-3 text-[13px] transition-colors max-sm:flex-1 max-sm:justify-center max-sm:px-1",
-                    tab === item.id
-                      ? "bg-chip font-medium text-fg"
-                      : "text-muted hover:bg-hover hover:text-fg",
-                  )}
-                >
-                  {item.icon}
-                  {item.label}
-                </button>
-              ))}
+              {TABS.filter((t) => user.admin || t.id === "context" || t.id === "agents").map(
+                (item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-current={tab === item.id ? "page" : undefined}
+                    onClick={() => onTab(item.id)}
+                    className={cx(
+                      "flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-lg px-3 text-[13px] transition-colors max-sm:flex-1 max-sm:justify-center max-sm:px-1",
+                      tab === item.id
+                        ? "bg-chip font-medium text-fg"
+                        : "text-muted hover:bg-hover hover:text-fg",
+                    )}
+                  >
+                    <span className="max-sm:hidden">{item.icon}</span>
+                    {item.label}
+                  </button>
+                ),
+              )}
             </nav>
-            <div className="settings-body min-h-0 min-w-0 flex-1 overflow-y-auto p-4 sm:p-6">
+            <div
+              key={tab}
+              className="settings-body min-h-0 min-w-0 flex-1 overflow-y-auto p-4 sm:p-6"
+            >
+              {tab === "agents" && agents}
               {tab === "context" && (
                 <>
                   <ContextPanel {...context} />

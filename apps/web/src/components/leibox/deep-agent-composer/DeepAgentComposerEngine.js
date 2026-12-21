@@ -1318,7 +1318,7 @@ function mountDeepAgentComposer(target, options = {}) {
     }) {
       const { containerRef, containerProps, indicatorStyle } = useSlidingIndicator({
         hoverSelector: `[${MENU_ITEM_ATTR}]`,
-        activeSelector: `[${MENU_ITEM_ATTR}="${activeId}"]`
+        activeSelector: `[${MENU_ITEM_ATTR}="${CSS.escape(activeId)}"]`
       });
       return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { ref: containerRef, ...containerProps, className: cn("relative w-full overflow-hidden", className), ...rest, children: [
         children,
@@ -2032,7 +2032,7 @@ function mountDeepAgentComposer(target, options = {}) {
         const play = () => {
           timeline?.kill();
           resize?.kill();
-          const reduced = prefersReducedMotion() || first && open;
+          const reduced = prefersReducedMotion() || first && open || panel.querySelector("[data-menu-item]") !== null;
           if (reduced) {
             import_gsap6.default.set(shell, {
               width: open ? expanded.width : closed.width,
@@ -2172,9 +2172,11 @@ function mountDeepAgentComposer(target, options = {}) {
       ) }) });
     }
     var import_jsx_runtime15 = require2("react/jsx-runtime");
+    function modelInfo(id) {
+      return __deepAgentBridge.options.modelInfo?.find(item => item.key === id);
+    }
     function modelLabel(id) {
-      if (!id) return "";
-      return id;
+      return modelInfo(id)?.name ?? id ?? "";
     }
     var MODEL_MENU = {
       padX: "px-3",
@@ -2199,6 +2201,11 @@ function mountDeepAgentComposer(target, options = {}) {
     }) {
       const morphLayoutId = (0, import_react13.useId)().replace(/:/g, "");
       const selectedThinkingOption = thinkingOptions.find((option) => option.id === selectedThinking);
+      const revealSelection = (0, import_react13.useCallback)((list) => {
+        if (!open || !list || !selectedModel) return;
+        const row = list.querySelector(`[${MENU_ITEM_ATTR}="${CSS.escape(selectedModel)}"]`);
+        if (row) list.scrollTop = Math.max(0, row.offsetTop + row.offsetHeight - list.clientHeight);
+      }, [open, selectedModel]);
       const pillModel = selectedModel ? modelLabel(selectedModel) : selectModelLabel;
       const trigger = /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(HoverInfo, { content: `${selectModelLabel}${selectedThinkingOption ? " / " + selectedThinkingOption.label : ""}`, children: /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(
         TintButton,
@@ -2231,7 +2238,8 @@ function mountDeepAgentComposer(target, options = {}) {
           children: /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "py-2", children: [
             /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: cn(MODEL_MENU.padX, "pb-1"), children: [
               /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { className: MODEL_MENU.section, children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { className: "font-medium text-text-base", children: "\u6A21\u578B" }) }),
-              /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { className: "max-h-[96px] overflow-y-auto", children: models.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { className: "rounded-lg px-2.5 py-2 text-[12px] text-text-secondary", children: noModelsLabel }) : /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(SlidingMenuList, { activeId: selectedModel, pillClassName: MODEL_MENU.pill, className: "w-full py-0.5", children: models.map((id) => {
+              /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { ref: revealSelection, className: "overflow-y-auto", style: {maxHeight:"min(240px, 36vh)"}, children: models.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { className: "rounded-lg px-2.5 py-2 text-[12px] text-text-secondary", children: noModelsLabel }) : /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(SlidingMenuList, { activeId: selectedModel, pillClassName: MODEL_MENU.pill, className: "w-full py-0.5", children: Array.from(Map.groupBy(models, id => modelInfo(id)?.provider), ([provider, ids]) => {
+                const rows = ids.map((id) => {
                 const selected = id === selectedModel;
                 return /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(
                   ListItem,
@@ -2251,6 +2259,12 @@ function mountDeepAgentComposer(target, options = {}) {
                   },
                   id
                 );
+                });
+                if (!provider) return rows;
+                return (0, import_jsx_runtime15.jsxs)("div", {role:"group", "aria-label":provider, children:[
+                  (0, import_jsx_runtime15.jsx)("div", {className:"text-text-secondary", style:{padding:"7px 10px 2px",fontSize:10,fontWeight:400,letterSpacing:"0.02em",overflowWrap:"anywhere"},children:provider}),
+                  rows
+                ]}, provider);
               }) }) })
             ] }),
             thinkingOptions.length > 0 && (0, import_jsx_runtime15.jsx)("div", { className: MODEL_MENU.divider }),
@@ -3258,7 +3272,7 @@ function mountDeepAgentComposer(target, options = {}) {
         try {
           const view = await setChatModel(id);
           setSelectedModel(view.chat_model);
-          message.success(t2("composer.modelSwitched", { model: view.chat_model }));
+          message.success(t2("composer.modelSwitched", { model: modelLabel(view.chat_model) }));
         } catch (e) {
           setSelectedModel(prev);
           message.error(t2("composer.modelSwitchFailed"));
@@ -3422,10 +3436,10 @@ function mountDeepAgentComposer(target, options = {}) {
           const argQuery = firstSpace >= 0 ? body.slice(firstSpace + 1).trim().toLowerCase() : "";
           const exactArgCommand = firstSpace < 0 && (commandName === "model" || commandName === "thinking");
           if (commandName === "model" && (firstSpace >= 0 || exactArgCommand)) {
-            const choices = models.filter((id) => id.toLowerCase().includes(argQuery)).map((id) => ({
+            const choices = models.filter((id) => [modelLabel(id),modelInfo(id)?.provider].some(v=>v?.toLowerCase().includes(argQuery))).map((id) => ({
               id: `slash-arg.model.${id}`,
-              title: id,
-              description: id === selectedModel ? "\u5F53\u524D\u6A21\u578B" : "\u5207\u6362\u5230\u8FD9\u4E2A DeepSeek \u6A21\u578B",
+              title: modelLabel(id),
+              description: modelInfo(id)?.provider ?? (id === selectedModel ? "\u5F53\u524D\u6A21\u578B" : "\u5207\u6362\u5230\u8FD9\u4E2A DeepSeek \u6A21\u578B"),
               category: "\u6A21\u578B",
               shortcut: null,
               insertText: `/model ${id} `

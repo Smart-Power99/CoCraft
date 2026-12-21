@@ -509,6 +509,30 @@ describe("conversations", () => {
     });
   });
 
+  it("names a session after the first answer but keeps a rename during generation", async () => {
+    const t = await setup();
+    const summary = fauxAssistantMessage("## 南京三日游路线与预约攻略\n\n正文");
+    const first = await t.createSession();
+    const other = await t.createSession();
+    t.faux.setResponses([
+      summary,
+      async () => {
+        await t.app.inject({
+          method: "PATCH",
+          url: "/sessions/" + other,
+          payload: { title: "我自己的名称" },
+        });
+        return summary;
+      },
+    ]);
+    for (const id of [first, other]) {
+      const run = (await t.startRun(id, { input: "请帮我规划一下南京三天怎么玩" })).json() as Run;
+      await t.finishedRun(run.id);
+      expect(((await t.app.inject({ url: "/sessions/" + id })).json() as Session).title).toBe(
+        id === first ? "南京三日游路线与预约攻略" : "我自己的名称",
+      );
+    }
+  });
   it("titles, lists, renames and deletes sessions", async () => {
     const t = await setup();
     t.faux.setResponses([fauxAssistantMessage("一"), fauxAssistantMessage("二")]);
@@ -519,7 +543,7 @@ describe("conversations", () => {
 
     const listed = (await t.app.inject({ url: "/sessions" })).json() as { sessions: Session[] };
     expect(listed.sessions.map((session) => session.id)).toEqual([older, newer]);
-    expect(listed.sessions[0]).toMatchObject({ title: "帮我写一首" });
+    expect(listed.sessions[0]).toMatchObject({ title: "秋天的诗" });
     expect(listed.sessions[1]).toMatchObject({ title: null });
     expect(Date.parse(listed.sessions[0]!.updatedAt)).toBeGreaterThanOrEqual(
       Date.parse(listed.sessions[0]!.createdAt),

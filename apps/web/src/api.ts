@@ -14,12 +14,14 @@ import type {
   Session,
   SessionMessage,
   SessionContext,
+  AgentRoster,
   AccountMemory,
   SkillSummary,
   ThinkingLevel,
 } from "@cocraft/protocol";
 
 export interface ModelProfile {
+  provider?: string;
   key: string;
   name: string;
   api: string;
@@ -117,6 +119,8 @@ export function sessionFileUrl(sessionId: string, fileId: string) {
 export const api = {
   filePreview: (url: string, page: number, signal?: AbortSignal) =>
     request<SessionFilePreview>(`${url}/preview?page=${page}`, { signal }),
+  agents: () => request<AgentRoster>("/auth/agents"),
+  saveAgents: (value: AgentRoster) => request<AgentRoster>("/auth/agents", sendJson("PUT", value)),
   accountMemory: () => request<AccountMemory>("/auth/memory"),
   saveAccountMemory: (value: AccountMemory) =>
     request<AccountMemory>("/auth/memory", sendJson("PUT", value)),
@@ -164,6 +168,8 @@ export const api = {
     request<{ accepted: boolean }>(`/runs/${runId}/approvals`, sendJson("POST", body)),
   answer: (runId: string, body: QuestionReply) =>
     request<{ accepted: boolean }>(`/runs/${runId}/answers`, sendJson("POST", body)),
+  finishTeam: (runId: string, batchId: string) =>
+    request<{ accepted: boolean }>(`/runs/${runId}/team/finish`, sendJson("POST", { batchId })),
   cancelRun: (id: string) => request<Run>(`/runs/${id}/cancel`, sendJson("POST", {})),
 };
 

@@ -353,14 +353,14 @@ it("isolates opt-in account memory and delegates only approved material", async 
     memory: "",
   });
   const prompts: string[] = [];
-  const args = { task: "核对用词", material: "旅行计划" };
+  const args = { role: "planner", task: "核对用词", material: "旅行计划" };
   t.faux.setResponses([
     ({ messages }) => {
       prompts.push(JSON.stringify(messages));
       return fauxAssistantMessage(fauxToolCall("delegate_task", args), { stopReason: "toolUse" });
     },
-    ({ messages }) => {
-      prompts.push(JSON.stringify(messages));
+    (context) => {
+      prompts.push(JSON.stringify(context));
       return fauxAssistantMessage("独立意见");
     },
     ({ messages }) => {
@@ -390,6 +390,7 @@ it("isolates opt-in account memory and delegates only approved material", async 
   await t.finishedRun(id);
   expect(prompts[0]).toContain("偏好紫色插画");
   expect(prompts[1]).toContain("核对用词");
+  expect(prompts[1]).toContain("你负责策划");
   expect(prompts[1]).not.toContain("偏好紫色插画");
   expect(prompts[1]).not.toContain("不应发给复核助手");
   expect(prompts[2]).toContain("独立意见");
@@ -1142,3 +1143,738 @@ it("keeps advancing while results grow, unless the user sets a token budget", as
   const stalled = await t.start(input);
   expect((await t.finishedRun(stalled)).error?.message).toContain("没有实质变化");
 }, 30000);
+
+it("reopens a failed delivery, repairs a same-name copy and verifies the new version against pinned criteria", async () => {
+  const t = await accounts();
+  const goal = "交付公告",
+    filename = "notice.txt";
+  const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
+    fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
+  const criteria = [{ filename, contains: ["周五"], excludes: ["待定"] }];
+  const finish = () =>
+    call("update_tasks", {
+      goal,
+      criteria: [{ filename }],
+      tasks: [{ title: "公告", status: "done" }],
+    });
+  let feedback = "";
+  t.faux.setResponses([
+    call("update_tasks", { goal, criteria, tasks: [{ title: "公告", status: "active" }] }),
+    call("text_create", { filename, content: "日期待定" }),
+    finish(),
+    ({ messages }) => {
+      feedback = JSON.stringify(messages.at(-1));
+      return call("text_replace", { fileId: filename, filename, find: "待定", replace: "周五" });
+    },
+    finish(),
+    fauxAssistantMessage("复验通过"),
+  ]);
+  const id = await t.start({ goal, advanceGoal: true });
+  const run = await t.finishedRun(id);
+  expect(run.error).toBeNull();
+  expect(feedback).toContain("缺少「周五」");
+  expect(feedback).toContain("仍包含「待定」");
+  const plan = await t.store.progress(id, true);
+  expect(plan?.criteria).toEqual(criteria);
+  expect(plan?.files).toHaveLength(2);
+  expect(plan?.review).toMatchObject([{ filename, passed: true, fileId: plan!.files[1]!.id }]);
+  expect(plan?.tasks).toEqual([{ title: "公告", status: "done" }]);
+  expect((await new SessionFiles(t.db).get(t.session, plan!.files[1]!.id)).bytes.toString()).toBe(
+    "日期周五",
+  );
+}, 30000);
+
+it("rejects unrelated copies, stops repeated defects and keeps criteria when another chat repairs the output", async () => {
+  const t = await accounts();
+  const goal = "交付说明",
+    filename = "说明.txt";
+  const path = "/projects/" + (await t.post("/projects", { name: "验收项目" })).json().id;
+  await t.post(path + "/sessions", { sessionId: t.session });
+  const dest = (await t.post(path + "/sessions", {})).json().id;
+  await new SessionFiles(t.db).upload(t.session, "b".repeat(32), filename, Buffer.from("合格"));
+  const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
+    fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
+  const criteria = [{ filename, contains: ["合格"] }];
+  const done = () => call("update_tasks", { goal, tasks: [{ title: "整理", status: "done" }] });
+  t.faux.setResponses([
+    call("update_tasks", { goal, criteria, tasks: [{ title: "整理", status: "active" }] }),
+    done(),
+    call("list_attachments", {}),
+    done(),
+  ]);
+  const id = await t.start({ goal, advanceGoal: true });
+  expect((await t.finishedRun(id)).error?.code).toBe("goal_paused");
+  expect((await t.store.progress(id))?.review).toMatchObject([
+    { passed: false, detail: "尚未产出指定文件" },
+  ]);
+  t.faux.setResponses([
+    call("text_create", { filename, content: "合格" }),
+    done(),
+    fauxAssistantMessage("完成"),
+  ]);
+  const next = await t.post("/sessions/" + dest + "/runs", {
+    input: "继续",
+    checkpointRunId: id,
+    interactive: true,
+  });
+  expect(next.statusCode).toBe(202);
+  expect((await t.finishedRun(next.json().id)).error).toBeNull();
+  expect((await t.store.progress(next.json().id, true))?.review).toMatchObject([{ passed: true }]);
+}, 30000);
+
+it("combines Office and HTML checks, ignoring invisible script text", async () => {
+  const t = await accounts();
+  const goal = "发布资料";
+  const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
+    fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
+  const criteria = ["计划.docx", "排期.xlsx", "首页.html"].map((filename) => ({
+    filename,
+    contains: ["周五"],
+    excludes: ["草稿"],
+  }));
+  const plan = (status: string) =>
+    call("update_tasks", { goal, tasks: [{ title: "制作", status }], criteria });
+  t.faux.setResponses([
+    plan("active"),
+    call("word_create", { filename: "计划.docx", paragraphs: ["周五"] }),
+    call("excel_create", { filename: "排期.xlsx", sheet: "安排", rows: [["周五"]] }),
+    call("text_create", { filename: "首页.html", content: "<script>草稿</script><h1>周五</h1>" }),
+    plan("done"),
+    fauxAssistantMessage("已完成"),
+  ]);
+  const id = await t.start({ goal, advanceGoal: true });
+  const run = await t.finishedRun(id);
+  expect(run.error).toBeNull();
+  const results = (await t.store.progress(id, true))?.review;
+  expect(results?.map((r) => r.passed)).toEqual([true, true, true]);
+}, 30000);
+
+it("requires independent review of each exact revision and isolates the reviewer", async () => {
+  const t = await accounts();
+  const filename = "审稿.txt",
+    focus = "能否确定集合地点",
+    goal = "交付通知";
+  const criteria = [{ filename, reviewFocus: focus }];
+  const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
+    fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
+  const plan = (status: string) =>
+    call("update_tasks", { goal, criteria, tasks: [{ title: "发布前检查", status }] });
+  const prompts: string[] = [];
+  const review = async () => {
+    const file = (await new SessionFiles(t.db).list(t.session)).at(-1)!;
+    return call("review_file", { filename, fileId: file.id, focus });
+  };
+  const result = (passed: boolean) =>
+    fauxAssistantMessage(JSON.stringify({ passed, reason: passed ? "地点明确" : "缺少集合地点" }));
+  t.faux.setResponses([
+    plan("active"),
+    call("text_create", { filename, content: "周五集合" }),
+    review,
+    ({ messages }) => {
+      prompts.push(JSON.stringify(messages));
+      return result(false);
+    },
+    plan("done"),
+    ({ messages }) => {
+      expect(JSON.stringify(messages.at(-1))).toContain("缺少集合地点");
+      return call("text_create", { filename, content: "周五在北门集合" });
+    },
+    plan("done"),
+    async ({ messages }) => {
+      expect(JSON.stringify(messages.at(-1))).toContain("待独立复核");
+      return review();
+    },
+    ({ messages }) => {
+      prompts.push(JSON.stringify(messages));
+      return result(true);
+    },
+    plan("done"),
+    fauxAssistantMessage("交付"),
+  ]);
+  const id = await t.start({
+    input: "仅主助手可见的内容",
+    goal,
+    advanceGoal: true,
+    approvalMode: "full",
+  });
+  const pending = async (index: number) =>
+    vi.waitFor(
+      async () => {
+        const event = (await t.store.listEvents(id, 0)).filter(
+          (e) => e.type === "approval.requested",
+        )[index];
+        if (!event) throw Error("缺少复核审批");
+        return event.data;
+      },
+      { timeout: 4500 },
+    );
+  const first = await pending(0);
+  expect(prompts).toHaveLength(0);
+  const reply = (approvalId: string) =>
+    t.post("/runs/" + id + "/approvals", { approvalId, decision: "allow" });
+  expect((await reply(first.approvalId)).statusCode).toBe(200);
+  const second = await pending(1);
+  expect(second.arguments).not.toEqual(first.arguments);
+  expect(prompts).toHaveLength(1);
+  expect((await reply(second.approvalId)).statusCode).toBe(200);
+  expect((await t.finishedRun(id)).error).toBeNull();
+  expect(prompts[0]).toContain("周五集合");
+  expect(prompts[1]).toContain("周五在北门集合");
+  expect(prompts.join("")).not.toContain("仅主助手可见的内容");
+  expect(prompts.join("")).not.toContain("update_tasks");
+  const final = await t.store.progress(id, true);
+  expect(final?.review).toMatchObject([
+    { passed: true, detail: "独立复核通过 · 地点明确", fileId: final!.files[1]!.id },
+  ]);
+}, 30000);
+
+it("withholds file content after denial or revoked policy and rejects malformed reviews", async () => {
+  const t = await accounts();
+  const filename = "说明.txt",
+    focus = "检查内容",
+    goal = "发布说明";
+  const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
+    fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
+  let sent = 0;
+  for (const scenario of ["deny", "invalid", "revoked"]) {
+    t.faux.setResponses([
+      call("update_tasks", {
+        goal,
+        criteria: [{ filename, reviewFocus: focus }],
+        tasks: [{ title: "检查", status: "active" }],
+      }),
+      call("text_create", { filename, content: "待审正文" }),
+      async () =>
+        call("review_file", {
+          filename,
+          fileId: (await new SessionFiles(t.db).list(t.session)).at(-1)!.id,
+          focus,
+        }),
+      () => {
+        sent++;
+        return fauxAssistantMessage("看起来不错");
+      },
+    ]);
+    const id = await t.start({ goal, advanceGoal: true });
+    const approvalId = await vi.waitFor(
+      async () => {
+        const event = (await t.store.listEvents(id, 0)).find(
+          (e) => e.type === "approval.requested",
+        );
+        if (!event) throw Error("缺少审批");
+        return event.data.approvalId;
+      },
+      { timeout: 4000 },
+    );
+    if (scenario === "revoked")
+      await t.store.saveContext(t.session, {
+        policy: "readonly",
+        revision: 0,
+        rules: "",
+        memory: "",
+      });
+    await t.post("/runs/" + id + "/approvals", {
+      approvalId,
+      decision: scenario === "deny" ? "deny" : "allow",
+    });
+    expect((await t.finishedRun(id)).error?.code).toBe("goal_paused");
+    expect(sent).toBe(scenario === "deny" ? 0 : 1);
+    expect((await t.store.progress(id))?.tasks[0]?.status).toBe("active");
+  }
+}, 30000);
+
+it("isolates agents, rejects stale edits and applies only the named lead", async () => {
+  const t = await accounts();
+  const url = "/auth/agents";
+  const a = { face: "🦊", name: "小橘", instructions: "先整理版面约束" };
+  const save = (revision: number, agents: (typeof a)[]) =>
+    t.app.inject({ method: "PUT", url, headers: t.owner, payload: { revision, agents } });
+  expect((await t.app.inject({ method: "GET", url })).statusCode).toBe(401);
+  expect((await save(0, [a, a])).statusCode).toBe(409);
+  expect((await save(0, [{ ...a, instructions: " " }])).statusCode).toBe(400);
+  expect((await save(0, [a])).json()).toEqual({ revision: 1, agents: [a] });
+  expect((await save(0, [])).statusCode).toBe(409);
+  expect((await t.app.inject({ method: "GET", url, headers: t.other })).json().agents).toEqual([]);
+  const input = "@【🦊 小橘】 整理提案";
+  const other = (await t.post("/sessions", {}, t.other)).json().id;
+  expect((await t.post("/sessions/" + other + "/runs", { input }, t.other)).statusCode).toBe(409);
+  const prompts: string[] = [];
+  t.faux.setResponses(
+    [1, 2].map(() => (ctx) => {
+      prompts.push(JSON.stringify(ctx));
+      return fauxAssistantMessage("完成");
+    }),
+  );
+  await t.finishedRun(await t.start({ input }));
+  await t.finishedRun(await t.start());
+  expect(prompts[0]).toContain(a.instructions);
+  expect(prompts[1]).not.toContain(a.instructions);
+  expect((await save(1, [])).statusCode).toBe(200);
+  expect((await t.post("/sessions/" + t.session + "/runs", { input })).statusCode).toBe(409);
+});
+
+it("routes a saved team to its own models and skills without sharing chat or tools", async () => {
+  const t = await accounts();
+  const lead = {
+    name: "主编",
+    face: "🦊",
+    instructions: "整合访谈",
+    model: "faux/beta",
+    skillIds: ["word"],
+    members: ["作者"],
+  };
+  const writer = {
+    name: "作者",
+    face: "🐼",
+    instructions: "以短句为主",
+    model: "faux/alpha",
+    skillIds: ["text"],
+    policy: "readonly",
+  };
+  const put = (agents: object[], revision = 0) =>
+    t.app.inject({
+      method: "PUT",
+      url: "/auth/agents",
+      headers: t.owner,
+      payload: { agents, revision },
+    });
+  expect((await put([lead])).statusCode).toBe(409);
+  expect((await put([lead, writer])).statusCode).toBe(200);
+  const args = {
+    jobs: [{ title: "起草", member: "🐼 作者", task: "起草引言", material: "一场展览", needs: [] }],
+  };
+  const seen: string[] = [];
+  t.faux.setResponses([
+    (ctx, _opts, _s, m) => {
+      seen.push(m.id, JSON.stringify(ctx));
+      return fauxAssistantMessage(fauxToolCall("delegate_task", args), { stopReason: "toolUse" });
+    },
+    (ctx, _opts, _s, m) => {
+      seen.push(m.id, JSON.stringify(ctx));
+      return fauxAssistantMessage("展览开幕");
+    },
+    () => fauxAssistantMessage("已汇总"),
+  ]);
+  const id = await t.start({ input: "@【🦊 主编】 私有背景", approvalMode: "full" });
+  const waitApproval = (run: string) =>
+    vi.waitFor(
+      async () => {
+        const e = (await t.store.listEvents(run, 0)).find((e) => e.type === "approval.requested");
+        if (!e) throw new Error("not pending");
+        return e.data;
+      },
+      { timeout: 3500 },
+    );
+  const decision = await waitApproval(id);
+  expect(decision.reason).toContain("faux/alpha");
+  expect(seen).toHaveLength(2);
+  await t.post("/runs/" + id + "/approvals", {
+    approvalId: decision.approvalId,
+    decision: "allow",
+  });
+  expect((await t.finishedRun(id)).model).toBe("faux/beta");
+  expect(seen[0]).toBe("beta");
+  expect(seen[1]).toContain("本轮已选择的技能：Word 文档");
+  expect(seen[2]).toBe("alpha");
+  expect(seen[3]).toContain("以短句为主");
+  expect(seen[3]).toContain("文本与 Markdown");
+  expect(seen[3]).not.toMatch(/私有背景|整合访谈|delegate_task/);
+  t.faux.setResponses([
+    fauxAssistantMessage(fauxToolCall("delegate_task", args), { stopReason: "toolUse" }),
+    fauxAssistantMessage("停止"),
+  ]);
+  const changed = await t.start({ input: "@【🦊 主编】 再写" });
+  const pending = await waitApproval(changed);
+  expect((await put([writer], 1)).statusCode).toBe(200);
+  await t.post("/runs/" + changed + "/approvals", {
+    approvalId: pending.approvalId,
+    decision: "allow",
+  });
+  await t.finishedRun(changed);
+  expect(JSON.stringify(await t.store.listEvents(changed, 0))).toContain("配置已变化");
+  const access = await accessForRun(
+    { store: t.store },
+    (await t.db.select().from(accountsTable)).find((a) => a.username === "alice")!.id,
+    t.session,
+    { input: "@【🐼 作者】 草稿" },
+  );
+  expect(access.permits("text_create")).toBe(false);
+  expect(access.permits("delegate_task")).toBe(false);
+  expect(access.permits("read_attachment")).toBe(true);
+}, 15000);
+
+it("schedules isolated parallel members, declared handoffs and blocked successors", async () => {
+  const t = await accounts();
+  const agents = [
+    { name: "主编", face: "🦊", instructions: "组织任务", members: ["作者", "策划"] },
+    { name: "作者", face: "🐼", instructions: "写作", memberTools: ["save_draft"] },
+    {
+      name: "策划",
+      face: "🦉",
+      instructions: "分析",
+      policy: "readonly",
+      memberTools: ["search_material"],
+    },
+  ];
+  expect(
+    (
+      await t.app.inject({
+        method: "PUT",
+        url: "/auth/agents",
+        headers: t.owner,
+        payload: { agents, revision: 0 },
+      })
+    ).statusCode,
+  ).toBe(200);
+  const call = (afterFirst: boolean) =>
+    fauxAssistantMessage(
+      fauxToolCall("delegate_task", {
+        jobs: [
+          { member: "🐼 作者", task: "撰写", title: "初稿", material: "原稿", needs: [] },
+          {
+            member: "🦉 策划",
+            task: "修订",
+            title: "复核",
+            material: "节日",
+            needs: afterFirst ? ["🐼 作者"] : [],
+          },
+        ],
+      }),
+      { stopReason: "toolUse" },
+    );
+  async function run() {
+    const id = await t.start({ input: "@【🦊 主编】 秘密背景" });
+    const approval = await vi.waitFor(
+      async () => {
+        const e = (await t.store.listEvents(id, 0)).find((e) => e.type === "approval.requested");
+        if (!e) throw new Error("no approval");
+        return e.data;
+      },
+      { timeout: 3500 },
+    );
+    expect(approval.reason).toContain("检索材料");
+    await t.post("/runs/" + id + "/approvals", {
+      approvalId: approval.approvalId,
+      decision: "allow",
+    });
+    await t.finishedRun(id);
+    const events = await t.store.listEvents(id, 0);
+    expect(events.filter((e) => e.type === "approval.requested")).toHaveLength(1);
+    const result = events.find((e) => e.type === "tool.completed");
+    if (!result) throw new Error("no result");
+    return {
+      jobs: JSON.parse(result.data.text).jobs,
+      updates: events.filter((e) => e.type === "tool.updated").map((e) => e.data.text),
+    };
+  }
+  let active = 0,
+    max = 0;
+  const seen: string[] = [];
+  async function work(ctx: unknown) {
+    seen.push(JSON.stringify(ctx));
+    max = Math.max(++active, max);
+    await new Promise((r) => setTimeout(r, 80));
+    active--;
+    return fauxAssistantMessage("并行结果");
+  }
+  const done = fauxAssistantMessage("汇总");
+  t.faux.setResponses([call(false), work, work, done]);
+  const parallel = await run();
+  expect(max).toBe(2);
+  expect(parallel.jobs).toMatchObject([{ status: "succeeded" }, { status: "succeeded" }]);
+  expect(parallel.updates.some((u) => u.match(/running/g)?.length === 2)).toBe(true);
+  expect(seen.join()).not.toContain("秘密背景");
+  expect(seen.find((x) => x.includes("原稿"))).not.toMatch(/节日|search_material/);
+  expect(seen.find((x) => x.includes("节日"))).not.toMatch(/原稿|save_draft/);
+  let handoff = "";
+  t.faux.setResponses([
+    call(true),
+    fauxAssistantMessage(fauxToolCall("save_draft", { markdown: "草稿正文" }), {
+      stopReason: "toolUse",
+    }),
+    fauxAssistantMessage("交接结果"),
+    (ctx) => {
+      handoff = JSON.stringify(ctx);
+      return fauxAssistantMessage(fauxToolCall("search_material", { query: "节日" }), {
+        stopReason: "toolUse",
+      });
+    },
+    fauxAssistantMessage("核对通过"),
+    done,
+  ]);
+  expect((await run()).jobs).toMatchObject([
+    { draft: "草稿正文", used: ["生成草稿"], actions: ["已接收任务", "已生成草稿"] },
+    {
+      status: "succeeded",
+      used: ["检索材料"],
+      actions: ["已收到 🐼 作者 的交付", "检索材料 · 返回 1 行"],
+    },
+  ]);
+  expect(handoff).toContain("草稿正文");
+  expect(handoff).toContain("交接结果");
+  expect(handoff).not.toContain("原稿");
+  t.faux.setResponses([call(true), work, work, done]);
+  const auto = await t.start({ input: "@【🦊 主编】 继续创作", approvalMode: "auto" });
+  expect((await t.finishedRun(auto)).status).toBe("succeeded");
+  const log = await t.store.listEvents(auto, 0);
+  expect(log.some((e) => e.type === "approval.requested")).toBe(false);
+  expect(log.some((e) => e.type === "tool.completed" && e.data.text.includes("并行结果"))).toBe(
+    true,
+  );
+  t.faux.setResponses([call(true), fauxAssistantMessage(""), done]);
+  expect((await run()).jobs).toMatchObject([{ status: "failed" }, { status: "blocked" }]);
+  t.faux.setResponses([
+    call(true),
+    async () => {
+      await t.app.inject({
+        method: "PUT",
+        url: "/auth/agents",
+        headers: t.owner,
+        payload: { agents: [], revision: 1 },
+      });
+      return fauxAssistantMessage("已完成");
+    },
+    done,
+  ]);
+  expect((await run()).jobs).toMatchObject([{ status: "succeeded" }, { status: "failed" }]);
+}, 20000);
+it("lets the coordinator assemble a team from one goal and join only named results", async () => {
+  const t = await accounts();
+  const jobs = ["路线", "游戏", "预算", "复核"].map((member, i) => ({
+    member,
+    title: "准备" + member,
+    task: "完成" + member,
+    material: "材料" + i,
+    needs: i === 3 ? ["路线", "游戏"] : [],
+  }));
+  const call = fauxAssistantMessage(fauxToolCall("delegate_task", { jobs }), {
+    stopReason: "toolUse",
+  });
+  let active = 0,
+    peak = 0;
+  const contexts: string[] = [];
+  async function work(ctx: unknown) {
+    const data = JSON.stringify(ctx);
+    contexts.push(data);
+    peak = Math.max(peak, ++active);
+    await new Promise((r) => setTimeout(r, 60));
+    active--;
+    return fauxAssistantMessage("交付" + data.match(/材料(\d)/)?.[1]);
+  }
+  t.faux.setResponses([call, work, work, work, work, fauxAssistantMessage("家长群邀请")]);
+  const input = "@【✦ 自动团队】 做一份亲子活动邀请";
+  const id = await t.start({ input });
+  const approval = await vi.waitFor(
+    async () => {
+      const event = (await t.store.listEvents(id, 0)).find((e) => e.type === "approval.requested");
+      if (!event) throw new Error("no pending approval");
+      return event.data;
+    },
+    { timeout: 3800 },
+  );
+  expect(contexts).toHaveLength(0);
+  expect(approval.arguments).toEqual({ jobs });
+  expect(
+    (
+      await t.post(
+        "/runs/" + id + "/approvals",
+        { approvalId: approval.approvalId, decision: "allow" },
+        t.other,
+      )
+    ).statusCode,
+  ).not.toBe(200);
+  expect(contexts).toHaveLength(0);
+  await t.post("/runs/" + id + "/approvals", {
+    approvalId: approval.approvalId,
+    decision: "allow",
+  });
+  expect((await t.finishedRun(id)).status).toBe("succeeded");
+  expect(peak).toBe(3);
+  expect(contexts).toHaveLength(4);
+  expect(contexts[3]).toContain("交付0");
+  expect(contexts[3]).toContain("交付1");
+  expect(contexts[3]).not.toMatch(/交付2|材料0|材料1|亲子活动邀请/);
+  const events = await t.store.listEvents(id, 0);
+  expect(events.filter((e) => e.type === "approval.requested")).toHaveLength(1);
+  const completed = events.find((e) => e.type === "tool.completed");
+  if (!completed) throw new Error("missing team");
+  expect(JSON.parse(completed.data.text).jobs.map((j: { status: string }) => j.status)).toEqual(
+    Array(4).fill("succeeded"),
+  );
+  const agents = [
+    ...jobs.map(({ member }) => ({ name: member, face: "🐼", instructions: "负责" + member })),
+    { name: "主控", face: "🦊", instructions: "自行组织", members: jobs.map((j) => j.member) },
+  ];
+  expect(
+    (
+      await t.app.inject({
+        method: "PUT",
+        url: "/auth/agents",
+        headers: t.owner,
+        payload: { agents, revision: 0 },
+      })
+    ).statusCode,
+  ).toBe(200);
+  const mixed = async (member: string) =>
+    t.app.inject({
+      method: "PUT",
+      url: "/auth/agents",
+      headers: t.owner,
+      payload: {
+        revision: 1,
+        agents: [agents[0], { ...agents.at(-1), members: ["路线", member] }],
+      },
+    });
+  expect((await mixed("✦不存在")).statusCode).toBe(409);
+  expect((await mixed("✦文字编辑")).statusCode).toBe(200);
+}, 15000);
+
+it("automatically approves low-risk team batches but asks before sending personal data", async () => {
+  const t = await accounts();
+  const input = "@【✦ 自动团队】 准备邀请";
+  const batch = (material: string) =>
+    fauxAssistantMessage(
+      fauxToolCall("delegate_task", {
+        jobs: [{ member: "策划", title: "确认主题", task: "概括活动", material, needs: [] }],
+      }),
+      { stopReason: "toolUse" },
+    );
+  t.faux.setResponses([
+    batch("亲子市集"),
+    fauxAssistantMessage("活动主题"),
+    batch("核对场地"),
+    fauxAssistantMessage("地点明确"),
+    fauxAssistantMessage("完成"),
+  ]);
+  const id = await t.start({ input, approvalMode: "auto" });
+  expect((await t.finishedRun(id)).status).toBe("succeeded");
+  const events = await t.store.listEvents(id, 0);
+  expect(events.filter((e) => e.type === "approval.requested")).toHaveLength(0);
+  expect(
+    events.filter((e) => e.type === "tool.completed" && e.data.text.includes("succeeded")),
+  ).toHaveLength(2);
+  t.faux.setResponses([batch("contact@example.org"), fauxAssistantMessage("已跳过")]);
+  const second = await t.start({ input, approvalMode: "auto" });
+  const approval = await vi.waitFor(
+    async () => {
+      const event = (await t.store.listEvents(second, 0)).find(
+        (e) => e.type === "approval.requested",
+      );
+      if (!event) throw Error("no approval");
+      return event.data;
+    },
+    { timeout: 3500 },
+  );
+  expect(approval.reason).toContain("个人信息");
+  await t.post("/runs/" + second + "/approvals", {
+    approvalId: approval.approvalId,
+    decision: "deny",
+  });
+  await t.finishedRun(second);
+}, 15000);
+
+it("lets only the owner close the current team batch, preserving completed work and skipping dependents", async () => {
+  const t = await accounts();
+  const jobs = [
+    { member: "编辑", task: "校对", needs: ["作者"] },
+    { member: "策划", task: "定位", needs: [] },
+    { member: "作者", task: "写稿", needs: [] },
+  ];
+  const call = fauxAssistantMessage(fauxToolCall("delegate_task", { jobs }), {
+    stopReason: "toolUse",
+  });
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let delivered = "";
+  t.faux.setResponses([
+    call,
+    fauxAssistantMessage("保留策划"),
+    async () => {
+      await hold;
+      return fauxAssistantMessage("不应交付");
+    },
+    (ctx) => {
+      delivered = JSON.stringify(ctx);
+      return fauxAssistantMessage("依据现有结果完成");
+    },
+  ]);
+  const id = await t.start({ input: "@【✦ 自动团队】 准备文案", approvalMode: "auto" });
+  try {
+    const batchId = await vi.waitFor(
+      async () => {
+        const updates = (await t.store.listEvents(id, 0)).filter((e) => e.type === "tool.updated");
+        const recent = updates.at(-1);
+        if (!recent) throw Error("no activity");
+        const jobs = JSON.parse(recent.data.text).jobs;
+        if (jobs[1].status !== "succeeded" || jobs[2].status !== "running")
+          throw Error("not ready");
+        return jobs[1].batchId;
+      },
+      { timeout: 4000 },
+    );
+    const url = "/runs/" + id + "/team/finish";
+    expect((await t.post(url, { batchId }, t.other)).statusCode).not.toBe(200);
+    expect((await t.post(url, { batchId: crypto.randomUUID() })).statusCode).not.toBe(200);
+    expect((await t.post(url, { batchId })).statusCode).toBe(200);
+    expect((await t.post(url, { batchId })).statusCode).not.toBe(200);
+    await vi.waitFor(() => expect(delivered).toContain("保留策划"), { timeout: 3000 });
+  } finally {
+    release();
+  }
+  expect((await t.finishedRun(id)).status).toBe("succeeded");
+  expect(delivered).toContain("保留策划");
+  expect(delivered).not.toContain("不应交付");
+  const result = (await t.store.listEvents(id, 0)).find((e) => e.type === "tool.completed");
+  expect(JSON.parse(result!.data.text).jobs).toMatchObject([
+    { status: "cancelled" },
+    { status: "succeeded" },
+    { status: "cancelled" },
+  ]);
+}, 15000);
+
+it("uses account role instructions in automatic and fixed teams and restores the default", async () => {
+  const t = await accounts();
+  const role = {
+    name: "✦资料研究",
+    face: "🦊",
+    instructions: "按证据编号R18对照",
+    memberTools: ["search_material", "save_draft"],
+  };
+  const lead = { name: "调研组", face: "🐼", instructions: "组织调研", members: [role.name] };
+  const save = (agents: object[], revision: number) =>
+    t.app.inject({
+      method: "PUT",
+      url: "/auth/agents",
+      headers: t.owner,
+      payload: { agents, revision },
+    });
+  expect((await save([{ ...role, members: ["调研组"] }, lead], 0)).statusCode).not.toBe(200);
+  expect((await save([role, lead], 0)).statusCode).toBe(200);
+  const others = await t.app.inject({ method: "GET", url: "/auth/agents", headers: t.other });
+  expect(others.json().agents).toEqual([]);
+  for (const [i, label] of ["✦ 研究决策", "🐼 调研组", "✦ 自动团队"].entries()) {
+    if (i === 2) expect((await save([lead], 1)).statusCode).toBe(200);
+    let seen = "";
+    t.faux.setResponses([
+      fauxAssistantMessage(
+        fauxToolCall("delegate_task", {
+          jobs: [{ member: "资料研究", task: "提取证据", needs: [] }],
+        }),
+        { stopReason: "toolUse" },
+      ),
+      (ctx) => {
+        seen = JSON.stringify(ctx);
+        return fauxAssistantMessage("摘要");
+      },
+      fauxAssistantMessage("结论"),
+    ]);
+    const id = await t.start({ input: "@【" + label + "】 核实信息", approvalMode: "auto" });
+    expect((await t.finishedRun(id)).status).toBe("succeeded");
+    expect(seen).toContain(i === 2 ? "一手材料" : "证据编号R18");
+    expect((await t.store.listEvents(id, 0)).some((e) => e.type === "approval.requested")).toBe(
+      false,
+    );
+  }
+}, 20000);

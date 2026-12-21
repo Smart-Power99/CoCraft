@@ -1,6 +1,8 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type {
   ActionOutcome,
+  FileOpinion,
+  FileReviewRequest,
   Checkpoint,
   Run,
   RunError,
@@ -44,6 +46,13 @@ export interface HarnessStore {
     model: string;
     recovery?: { parent: string; actor: string };
   }): Promise<Run>;
+  reviewMaterial(run: Run, request: FileReviewRequest, signal?: AbortSignal): Promise<string>;
+  recordReview(run: Run, request: FileReviewRequest, opinion: FileOpinion): Promise<void>;
+  inspectOutputs(
+    run: Run,
+    criteria: Checkpoint["criteria"],
+    signal?: AbortSignal,
+  ): Promise<NonNullable<Checkpoint["review"]>>;
   verifyOutputs(run: Run): Promise<boolean>;
   progress(
     id: string,

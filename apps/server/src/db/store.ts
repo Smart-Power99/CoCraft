@@ -14,7 +14,10 @@ import type { AccountMemory, Run, RunEvent, Session, SessionContext } from "@coc
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { inArray, and, asc, desc, eq, gt, isNull, max, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
+import type { FileReviewRequest, FileOpinion } from "@cocraft/protocol";
+import { inspectOutputs, reviewMaterial, recordReview } from "../verification.ts";
 import { trackAction } from "./actions.ts";
+import { sessionTitle } from "../session-title.ts";
 import { consolidate } from "../project-memory.ts";
 import * as schema from "./schema.ts";
 import {
@@ -69,14 +72,6 @@ export class PostgresStore implements HarnessStore {
     return (await this.getSession(sessionId))!;
   }
 
-  /** Name an untitled session; an existing title is kept. */
-  async titleIfUntitled(sessionId: string, title: string): Promise<void> {
-    await this.db
-      .update(sessions)
-      .set({ title })
-      .where(and(eq(sessions.id, sessionId), isNull(sessions.title)));
-  }
-
   /** Delete a session and its runs, events and messages. A running session cannot be deleted. */
   async deleteSession(sessionId: string): Promise<void> {
     await this.db.transaction(async (tx) => {
@@ -109,6 +104,11 @@ export class PostgresStore implements HarnessStore {
       .select({
         id: sessions.id,
         title: sessions.title,
+        // During the first run, show the topic without claiming the manual title field.
+        opening: sql<AgentMessage | null>`case when ${sessions.title} is null then (
+          select sm.message from session_messages sm where sm.session_id = ${sessions.id}
+          and sm.message->>'role' = 'user' order by sm.id limit 1
+        ) end`,
         projectId: sessions.projectId,
         projectName: schema.projects.name,
         createdAt: sessions.createdAt,
@@ -144,6 +144,31 @@ export class PostgresStore implements HarnessStore {
         and(eq(sessions.ownerId, ownerId), eq(p.ownerId, ownerId), eq(sessions.id, sessionId)),
       );
     return row;
+  }
+  async agentRoster(accountId: string) {
+    const t = schema.accountAgents;
+    const [data] = await this.db
+      .select({ agents: t.agents, revision: t.revision })
+      .from(t)
+      .where(eq(t.accountId, accountId));
+    return data ?? { agents: [], revision: 0 };
+  }
+  async saveAgentRoster(accountId: string, data: import("@cocraft/protocol").AgentRoster) {
+    const t = schema.accountAgents;
+    const next = { agents: data.agents, revision: data.revision + 1 };
+    const [saved] =
+      data.revision === 0
+        ? await this.db
+            .insert(t)
+            .values({ accountId, ...next })
+            .onConflictDoNothing()
+            .returning()
+        : await this.db
+            .update(t)
+            .set(next)
+            .where(and(eq(t.accountId, accountId), eq(t.revision, data.revision)))
+            .returning();
+    return saved ? next : null;
   }
   async accountMemory(accountId: string): Promise<AccountMemory> {
     const t = schema.accountMemories;
@@ -215,6 +240,16 @@ export class PostgresStore implements HarnessStore {
 
   track<T>(run: Run, tool: string, external: boolean, execute: () => Promise<T>) {
     return trackAction(this.db, run, tool, external, execute);
+  }
+
+  reviewMaterial(run: Run, request: FileReviewRequest, signal?: AbortSignal) {
+    return reviewMaterial(this.db, run, request, signal);
+  }
+  recordReview(run: Run, request: FileReviewRequest, opinion: FileOpinion) {
+    return recordReview(this.db, run, request, opinion);
+  }
+  async inspectOutputs(run: Run, criteria: Checkpoint["criteria"], signal?: AbortSignal) {
+    return inspectOutputs(this.db, run, criteria, signal);
   }
 
   async verifyOutputs(run: Run) {
@@ -345,6 +380,40 @@ export class PostgresStore implements HarnessStore {
       if (run.status === "running" && input.status === "succeeded") {
         const p = schema.projects,
           m = sessionMessages;
+        const [opening] = await tx
+          .select({ message: m.message })
+          .from(sessions)
+          .innerJoin(m, eq(m.sessionId, sessions.id))
+          .where(
+            and(
+              eq(sessions.id, run.sessionId),
+              isNull(sessions.title),
+              sql`${m.message}->>'role' = 'user'`,
+            ),
+          )
+          .orderBy(asc(m.id))
+          .limit(1);
+        if (opening?.message.role === "user") {
+          const [lastReply] = await tx
+            .select({ message: m.message })
+            .from(m)
+            .where(
+              and(
+                eq(m.sessionId, run.sessionId),
+                eq(m.runId, input.runId),
+                sql`${m.message}->>'role' = 'assistant'`,
+              ),
+            )
+            .orderBy(desc(m.id))
+            .limit(1);
+          const answer =
+            lastReply?.message.role === "assistant" ? textOf(lastReply.message.content) : "";
+          const title = sessionTitle(textOf(opening.message.content), answer);
+          await tx
+            .update(sessions)
+            .set({ title })
+            .where(and(eq(sessions.id, run.sessionId), isNull(sessions.title)));
+        }
         const [row] = await tx
           .select({ id: p.id, notes: p.notes, auto: p.autoNotes, message: m.message })
           .from(sessions)
@@ -445,12 +514,15 @@ function projectEvent(row: typeof runEvents.$inferSelect): RunEvent {
 function toSession(
   row: Omit<typeof sessions.$inferSelect, "ownerId"> & {
     updatedAt: Date;
+    opening?: AgentMessage | null;
     projectName?: string | null;
   },
 ): Session {
   return {
     id: row.id,
-    title: row.title,
+    title:
+      row.title ??
+      (row.opening?.role === "user" ? sessionTitle(textOf(row.opening.content)) : null),
     ...(row.projectName ? { projectName: row.projectName } : {}),
     ...(row.projectId ? { projectId: row.projectId } : {}),
     createdAt: row.createdAt.toISOString(),

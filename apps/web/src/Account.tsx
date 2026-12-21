@@ -5,8 +5,8 @@ import { PluginPicker, SkillTokens } from "./components/PluginPicker.tsx";
 import { ArrowRight, Eye, EyeOff, X, ArrowUpRight } from "lucide-react";
 import { Dialog } from "@base-ui/react/dialog";
 import { appendPrompt, HomeIntro, Starters } from "./components/Home.tsx";
-import { Inspiration } from "./components/HomeShelf.tsx";
-import { HomeNav, Wordmark } from "./components/Header.tsx";
+
+import { Wordmark } from "./components/Header.tsx";
 import { LeiBoxComposer, type LeiBoxComposerHandle } from "./components/leibox/LeiBoxComposer.tsx";
 import { toast, useMedia } from "./ui.tsx";
 
@@ -35,8 +35,17 @@ function broadcast() {
     /* storage unavailable */
   }
 }
-type GuestCatalog = { models: string[]; images: string[]; skills: SkillSummary[] };
-export type GuestDraft = { text: string; model: string | undefined; skillIds: string[] };
+type GuestCatalog = {
+  providers?: string[];
+  models: string[];
+  images: string[];
+  skills: SkillSummary[];
+};
+export type GuestDraft = {
+  text: string;
+  model: { name: string; provider?: string; index: number } | undefined;
+  skillIds: string[];
+};
 export function AccountGate({ children }: { children: (draft: GuestDraft) => ReactNode }) {
   const [user, setUser] = useState<User | null>();
   const [busy, setBusy] = useState(false);
@@ -49,6 +58,13 @@ export function AccountGate({ children }: { children: (draft: GuestDraft) => Rea
   const [catalogError, setCatalogError] = useState(false);
   const [retry, setRetry] = useState(0);
   const [model, setModel] = useState<string>();
+  const choices =
+    catalog?.models.map((name, i) => ({
+      key: String(i),
+      name,
+      provider: catalog.providers?.[i],
+    })) ?? [];
+  const chosen = model !== undefined ? choices[Number(model)] : undefined;
   const [skillIds, setSkillIds] = useState<string[]>([]);
   useEffect(() => {
     if (user !== null) return;
@@ -121,7 +137,13 @@ export function AccountGate({ children }: { children: (draft: GuestDraft) => Rea
   if (user)
     return (
       <Account.Provider value={{ user, change, logout, busy }}>
-        {children({ text: draft, model, skillIds })}
+        {children({
+          text: draft,
+          model: chosen
+            ? { name: chosen.name, provider: chosen.provider, index: Number(chosen.key) }
+            : undefined,
+          skillIds,
+        })}
       </Account.Provider>
     );
   if (user === undefined)
@@ -153,11 +175,15 @@ export function AccountGate({ children }: { children: (draft: GuestDraft) => Rea
     >
       <div className="studio-home relative flex min-h-dvh flex-col bg-bg text-fg">
         <header className="garden-header relative flex shrink-0 items-center justify-between">
-          <Wordmark />
-          <HomeNav
-            history={login}
-            examples={<Inspiration skills={catalog?.skills ?? []} start={start} />}
-          />
+          <button
+            type="button"
+            className="cursor-pointer"
+            title="历史会话"
+            aria-label="历史会话"
+            onClick={login}
+          >
+            <Wordmark />
+          </button>
           <Dialog.Trigger className="garden-login">
             登录
             <ArrowUpRight size={16} />
@@ -181,8 +207,9 @@ export function AccountGate({ children }: { children: (draft: GuestDraft) => Rea
                   enterSends,
                   placeholder: "想创作什么？写下你的想法…",
                   sendLabel: "登录后继续创作",
-                  models: catalog?.models ?? [],
-                  selectedModel: model ?? catalog?.models[0] ?? "",
+                  models: choices.map((m) => m.key),
+                  modelInfo: choices,
+                  selectedModel: chosen?.key ?? choices[0]?.key ?? "",
                   onModelChange: setModel,
                   hideModelSelector: !catalog?.models.length,
                   prefix: (

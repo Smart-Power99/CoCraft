@@ -1,3 +1,12 @@
+import { TeamBar } from "./components/TeamBar.tsx";
+import { Agents } from "./components/Agents.tsx";
+import {
+  presetFor,
+  agentLabel,
+  type AgentProfile,
+  agentBody,
+  agentMention,
+} from "@cocraft/protocol";
 import {
   readPreferences,
   savePreferences,
@@ -39,7 +48,7 @@ import {
   type DraftFile,
 } from "./components/Composer.tsx";
 import { Header, type SettingsTab, type ThemeChoice } from "./components/Header.tsx";
-import { HomeShelf, Inspiration } from "./components/HomeShelf.tsx";
+import { HomeShelf } from "./components/HomeShelf.tsx";
 import type { LeiBoxComposerHandle } from "./components/leibox/LeiBoxComposer.tsx";
 import { AssistantMessage, UserBubble } from "./components/MessageItem.tsx";
 import { ProjectContext } from "./components/ProjectPanel.tsx";
@@ -172,7 +181,12 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [modelKey, setModelKey] = useState<string>(() => readPref("cocraft.model") ?? "");
   const [effort, setEffort] = useState<ThinkingLevel | "">("");
-  const selectedProfile = catalog?.profiles.find((profile) => profile.key === modelKey);
+  const [text, setText] = useState(initialDraft.text);
+  const [picked, setPicked] = useState<AgentProfile>();
+  const mentioned = agentMention(text);
+  const bound = picked && agentLabel(picked) === mentioned ? picked : undefined;
+  const effectiveKey = bound?.model ?? modelKey;
+  const selectedProfile = catalog?.profiles.find((profile) => profile.key === effectiveKey);
   const effortOptions = availableThinkingLevels(selectedProfile);
   const defaultEffort = selectedProfile?.defaults.thinkingLevel;
   const activeEffort =
@@ -242,7 +256,6 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
   const [load, setLoad] = useState<Load>("idle");
   const [loadError, setLoadError] = useState("");
 
-  const [text, setText] = useState(initialDraft.text);
   const [files, setFiles] = useState<DraftFile[]>([]);
   const [preparing, setPreparing] = useState("");
   const [browse, setBrowse] = useState(false);
@@ -283,7 +296,12 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
         setCatalogError(null);
         const requested = guestModel.current;
         guestModel.current = undefined;
-        const selected = next.profiles.find((p) => p.name === requested);
+        const matches = (p: ModelCatalog["profiles"][number]) =>
+          p.name === requested?.name && p.provider === requested?.provider;
+        const selected = requested
+          ? (next.profiles.find((p, i) => i === requested.index && matches(p)) ??
+            next.profiles.find(matches))
+          : undefined;
         if (requested && !selected) toast("info", "所选模型已不可用，请重新选择。");
         setModelKey(
           (current) =>
@@ -440,6 +458,8 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
         }
         if (cancelled) return;
         setTurns(next);
+        const saved = lastUser && presetFor(agentMention(lastUser.text));
+        if (saved) setText((current) => current || "@【" + saved.label + "】 ");
         setLoad("idle");
         requestAnimationFrame(() => toBottom(false));
       } catch (error) {
@@ -500,6 +520,10 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
       advanceGoal = false,
     ) => {
       if (!input.trim() || live || admitting.current) return;
+      if (!selectedProfile && bound?.model) {
+        toast("error", "绑定的模型不可用，请编辑 Agent 后重试。");
+        return;
+      }
       if (!selectedProfile) {
         toast("error", "还没有可用的对话模型，请先在设置里添加。");
         return;
@@ -528,7 +552,13 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
         await transition(() => {
           if (sessionFromPath() !== targetSession) return;
           setTurns((current) => [...current, optimistic]);
-          setText("");
+          const preset = presetFor(agentMention(input));
+          const retained =
+            preset?.label ??
+            (bound?.members?.length && agentMention(input) === agentLabel(bound)
+              ? agentLabel(bound)
+              : undefined);
+          setText(retained ? "@【" + retained + "】 " : "");
           setFiles([]);
           setChosenSkills([]);
         });
@@ -565,7 +595,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
           approvalMode: planMode ? "ask" : approvalMode,
           interactive: true,
           input,
-          model: modelKey,
+          model: effectiveKey,
           context: forRun(preferences),
           planMode,
           ...(checkpointRunId ? { checkpointRunId } : {}),
@@ -616,7 +646,8 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
       follow,
       live,
       loadSessions,
-      modelKey,
+      effectiveKey,
+      bound,
       navigate,
       selectedProfile,
       sessionId,
@@ -626,6 +657,10 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
   );
 
   const submit = useCallback(() => {
+    if (agentMention(text.trim()) && !agentBody(text.trim()).trim() && !files.length) {
+      toast("info", "请告诉 Agent 要完成的任务。");
+      return;
+    }
     const note = /^记住[：:]\s*([\s\S]+)$/.exec(text.trim())?.[1]?.trim();
     if (note) {
       if (files.length) {
@@ -733,7 +768,10 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
 
   const openSession = (id: string) => {
     setDrawer(false);
-    if (id !== sessionId) navigate(id);
+    if (id !== sessionId) {
+      setText((current) => (presetFor(agentMention(current)) ? agentBody(current) : current));
+      navigate(id);
+    }
   };
 
   const renameSession = async (id: string, title: string) => {
@@ -796,7 +834,9 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
       stopping={Boolean(live?.stopping)}
       onStop={stop}
       profiles={profiles}
-      modelKey={modelKey}
+      bound={bound}
+      manageAgents={() => setSettings("agents")}
+      modelKey={effectiveKey}
       onModel={chooseModel}
       effort={activeEffort ?? ""}
       onEffort={setEffort}
@@ -849,7 +889,6 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
         )}
       >
         <Header
-          examples={<Inspiration skills={skills ?? []} start={start} />}
           documents={
             sessionId ? (
               <SessionDocuments
@@ -905,6 +944,23 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
                 empty && "overflow-y-auto",
               )}
             >
+              {!empty && (
+                <TeamBar
+                  key={sessionId}
+                  turns={turns}
+                  draft={mentioned}
+                  resume={(label) => {
+                    changePlan(false);
+                    edit("@【" + label + "】 " + agentBody(text), chosenSkills);
+                  }}
+                  editing={settings === "agents"}
+                  settings={() => setSettings("agents")}
+                  choose={(a) => {
+                    setPicked(a);
+                    edit("@【" + agentLabel(a) + "】 " + agentBody(text), chosenSkills);
+                  }}
+                />
+              )}
               {empty ? (
                 <HomeIntro />
               ) : (
@@ -959,6 +1015,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
                         <AssistantMessage
                           key={turn.id}
                           turn={turn}
+                          lead={agentMention(inputOf(turn.runId)?.text ?? "")}
                           planning={!!inputOf(turn.runId)?.planMode}
                           onExecute={
                             index === turns.length - 1 &&
@@ -1009,7 +1066,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
                       ),
                     )}
                     {preparing && !live && (
-                      <p role="status" className="animate-pulse text-sm text-muted">
+                      <p role="status" className="live-status w-fit text-sm text-muted">
                         {preparing}
                       </p>
                     )}
@@ -1223,6 +1280,21 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
         onDelete={deleteSession}
       />
       <SettingsDialog
+        agents={
+          <Agents
+            auto={(label) => {
+              setPicked(undefined);
+              changePlan(false);
+              edit("@【" + label + "】 " + agentBody(text), chosenSkills);
+              setSettings(null);
+            }}
+            choose={(a) => {
+              setPicked(a);
+              setText("@【" + agentLabel(a) + "】 " + agentBody(text));
+              setSettings(null);
+            }}
+          />
+        }
         project={
           currentChat?.projectId && (
             <ProjectContext
