@@ -1,5 +1,5 @@
 import { AiImageGeneration } from "./leibox/ai-generating/AiImageGeneration.tsx";
-import { TeamFace } from "./TeamFace.tsx";
+import { TeamFace, faceName } from "./TeamFace.tsx";
 import { presetFor, agentBody, proposedPlan, type SessionFile } from "@cocraft/protocol";
 import {
   BookOpen,
@@ -335,15 +335,15 @@ function nowDoing(turn: AssistantTurn, files?: ReadonlyMap<string, string>): str
   if (turn.stopping) return "正在停止";
   const step = turn.steps.at(-1);
   if (!step) return "正在连接模型";
-  const running = step.blocks.filter(
+  const running = step.blocks.findLast(
     (block): block is Extract<typeof block, { kind: "tool" }> =>
       block.kind === "tool" && !block.tool.done,
   );
-  if (running.length)
-    return running.map((block) => toolLabel(block.tool, true, files).text).join(" · ");
-  if (step.textOpen) return "正在撰写回答";
+  if (running) return toolLabel(running.tool, true, files).text;
+  // The streaming answer itself is the current activity.
+  if (step.textOpen) return "";
   if (step.thinking && step.thinkingMs === undefined && !step.done) {
-    return "思考中";
+    return "正在思考";
   }
   if (step.done || step.blocks.some((block) => block.kind === "tool")) return "正在整理结果";
   return "等待模型响应";
@@ -520,32 +520,20 @@ export function AssistantMessage({
       else if (name === "web_search" || name === "web_read") activity.add("资料检索");
     }
   const emptyReply = !tasks && turn.state === "succeeded" && !answer.length && !files?.length;
-  const waiting = !turn.stopping && (approval || question);
-  const label =
-    reconnecting && live
+  const active = jobs.filter((job) => job.state === "执行中" || job.state === "处理中");
+  const status = !live
+    ? ""
+    : reconnecting
       ? "连接中断，正在重新连接…"
-      : turn.stopping && live
+      : turn.stopping
         ? "正在停止"
-        : waiting
-          ? approval
-            ? "等待你确认工具调用"
-            : "等待你的回答"
-          : turn.goalPaused
-            ? "推进已暂停"
-            : processLabels[turn.state];
-  const heading = (
-    <span
-      role="status"
-      className={cx(
-        "truncate",
-        live && !waiting && !reconnecting && !turn.stopping && "live-status",
-      )}
-      title={live && !waiting && !reconnecting ? nowDoing(turn, fileNames) : undefined}
-    >
-      {label}
-      {!live && activity.size > 1 ? " · " + [...activity].join(" / ") : ""}
-    </span>
-  );
+        : approval || question
+          ? ""
+          : active.length > 1
+            ? active.length + " 人并行 · " + active.map((j) => faceName(j.label)).join("、")
+            : active.length
+              ? faceName(active[0]!.label) + " · " + (active[0]!.progress?.phase || "执行中")
+              : nowDoing(turn, fileNames);
   /* Live runs show every step; a finished run folds them away unless nothing else was said. */
   const [expanded, setExpanded] = useState<boolean | null>(null);
   const open = expanded ?? (live || (answer.length === 0 && turn.state === "succeeded"));
@@ -559,35 +547,27 @@ export function AssistantMessage({
             队长
           </div>
         )}
-        {(live || log.length > 0) && (
-          <div
-            className={cx(
-              "flex min-h-7 items-center text-sm text-muted",
-              live && "sticky top-0 z-10 bg-bg py-1",
-            )}
-          >
-            {log.length > 0 ? (
-              <button
-                type="button"
-                aria-expanded={open}
-                onClick={() => setExpanded(!open)}
-                className={cx(activityRow, "process-toggle")}
-              >
-                {heading}
-                <ChevronRight
-                  className={cx("size-3.5 shrink-0 transition-transform", open && "rotate-90")}
-                  aria-hidden="true"
-                />
-              </button>
-            ) : (
-              heading
-            )}
-          </div>
-        )}
         {log.length > 0 && (
-          <Reveal open={open}>
-            <ProcessItems items={log} turn={turn} files={fileNames} />
-          </Reveal>
+          <>
+            <button
+              type="button"
+              aria-expanded={open}
+              onClick={() => setExpanded(!open)}
+              className={cx(activityRow, "process-toggle self-start")}
+            >
+              <span className="truncate">
+                {turn.goalPaused ? "推进已暂停" : processLabels[turn.state]}
+                {!live && activity.size > 1 ? " · " + [...activity].join(" / ") : ""}
+              </span>
+              <ChevronRight
+                className={cx("size-3.5 shrink-0 transition-transform", open && "rotate-90")}
+                aria-hidden="true"
+              />
+            </button>
+            <Reveal open={open}>
+              <ProcessItems items={log} turn={turn} files={fileNames} />
+            </Reveal>
+          </>
         )}
         {team && <TeamActivity turn={turn} lead={lead} answer={delivery} />}
         {tasks && (
@@ -691,6 +671,17 @@ export function AssistantMessage({
             sessionId={sessionId}
           />
         ) : null}
+        {status && (
+          <span
+            role="status"
+            className={cx(
+              "w-fit max-w-full text-sm leading-7 text-muted wrap-anywhere",
+              !turn.stopping && !reconnecting && "live-status",
+            )}
+          >
+            {status}
+          </span>
+        )}
       </div>
       {turn.state === "cancelled" && <p className="mt-2 text-sm text-faint">已停止生成</p>}
       {turn.goalPaused ? (

@@ -4,7 +4,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { X, Workflow, Download, CornerDownRight, Wrench, CircleCheck } from "lucide-react";
 import { ApprovalCard } from "./ApprovalCard.tsx";
 import { useState } from "react";
-import { ChevronRight, Check, Clock3, CircleAlert, LoaderCircle, ArrowUpRight } from "lucide-react";
+import { ChevronRight, Check, Clock3, CircleAlert, ArrowUpRight } from "lucide-react";
 import { isLive, type AssistantTurn } from "../conversation.ts";
 import { cx, downloadText } from "../ui.tsx";
 import { TeamFace, faceName } from "./TeamFace.tsx";
@@ -78,7 +78,7 @@ export function MemberRow({
   const { title, flow, state, label, result, progress: p } = job;
   const active = state === "执行中" || state === "处理中";
   const issue = ["失败", "已中断", "未完成", "需修订", "待核对"].includes(state);
-  const Icon = issue ? CircleAlert : returned(job) ? Check : active ? LoaderCircle : Clock3;
+  const Icon = issue ? CircleAlert : returned(job) ? Check : Clock3;
   const status =
     state === "已交回"
       ? "已交付"
@@ -121,16 +121,9 @@ export function MemberRow({
                   issue ? "text-danger" : active ? "text-accent" : "text-muted",
                 )}
               >
-                <Icon
-                  size={13}
-                  className={
-                    active
-                      ? "motion-safe:animate-spin"
-                      : returned(job) && !issue
-                        ? "text-emerald-600"
-                        : ""
-                  }
-                />
+                {!active && (
+                  <Icon size={13} className={returned(job) && !issue ? "text-emerald-600" : ""} />
+                )}
                 {status}
               </span>
               <ChevronRight
