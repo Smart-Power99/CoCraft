@@ -14,6 +14,7 @@ export type DeepAgentComposerOptions = MotionOptions & {
   onValueChange?: (value: string) => void;
   disabled?: boolean;
   models?: string[];
+  modelInfo?: { key: string; name: string; provider?: string }[];
   selectedModel?: string;
   onModelChange?: (model: string) => void;
   busy?: boolean;

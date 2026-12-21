@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
-import { ArrowUpRight, Lightbulb, X, History, MessageSquareText } from "lucide-react";
+import { ArrowUpRight, Dices, X, History, MessageSquareText } from "lucide-react";
 import type { Session, SkillSummary, SkillId } from "@cocraft/protocol";
 import { PluginIcon } from "./PluginPicker.tsx";
 
@@ -54,9 +54,9 @@ export function Inspiration({
   const current = available.find((e) => e[0] === pick) ?? available[0];
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
-      <Dialog.Trigger className="inspire-open" aria-label="创作灵感">
-        <Lightbulb size={17} />
-        <span>创作灵感</span>
+      <Dialog.Trigger className="garden-suggestion inspire-open" aria-label="创意灵感">
+        <Dices size={17} />
+        <span>创意灵感</span>
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/25 backdrop-blur-sm" />
@@ -90,16 +90,31 @@ export function Inspiration({
                   ))}
                 </div>
                 <p aria-live="polite">{current[2]}</p>
-                <button
-                  className="primary-action"
-                  onClick={() => {
-                    setOpen(false);
-                    start(current[2], current[0]);
-                  }}
-                >
-                  使用这个示例
-                  <ArrowUpRight size={16} />
-                </button>
+                <div className="flex items-center gap-2">
+                  {available.length > 1 && (
+                    <button
+                      type="button"
+                      className="inspire-open flex cursor-pointer items-center gap-2 rounded-full p-2 text-sm hover:bg-chip"
+                      onClick={() => {
+                        const rest = available.filter((e) => e !== current);
+                        setPick(rest[Math.floor(Math.random() * rest.length)]![0]);
+                      }}
+                    >
+                      <Dices size={17} />
+                      换个灵感
+                    </button>
+                  )}
+                  <button
+                    className="primary-action"
+                    onClick={() => {
+                      setOpen(false);
+                      start(current[2], current[0]);
+                    }}
+                  >
+                    使用这个示例
+                    <ArrowUpRight size={16} />
+                  </button>
+                </div>
               </>
             ) : (
               <p>暂无可用技能，请稍后再试。</p>

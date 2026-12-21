@@ -1,4 +1,9 @@
 import {
+  autoTeamLabel,
+  presetFor,
+  agentMention,
+  type AgentProfile,
+  agentBody,
   isSessionImage,
   sessionFileKind,
   sessionFileMaxBytes,
@@ -10,11 +15,12 @@ import {
   type SkillSummary,
   type ThinkingLevel,
 } from "@cocraft/protocol";
-import { memo, useEffect, useMemo, useState, type Ref } from "react";
+import { memo, useEffect, useState, useLayoutEffect, useRef, useMemo, type Ref } from "react";
 import { availableThinkingLevels, thinkingLabels, type ModelProfile } from "../api.ts";
 import { toast } from "../ui.tsx";
 import { generateClientId } from "../lib/id.ts";
 import { Lightbulb, CircleX } from "lucide-react";
+
 import { ApprovalPicker } from "./ApprovalPicker.tsx";
 import { PluginPicker, SkillTokens } from "./PluginPicker.tsx";
 import { LeiBoxComposer, type LeiBoxComposerHandle } from "./leibox/LeiBoxComposer.tsx";
@@ -48,8 +54,71 @@ export function readDraftFiles(files: File[], existing: number): DraftFile[] {
   return accepted;
 }
 
-export const Composer = memo(function Composer({
+type ComposerProps = {
+  approvalMode: ApprovalMode;
+  chooseApproval: (mode: ApprovalMode) => void;
+  handle?: Ref<LeiBoxComposerHandle>;
+  bound?: AgentProfile;
+  manageAgents: () => void;
+  text: string;
+  onText: (text: string) => void;
+  files: DraftFile[];
+  attachmentUpload?: AttachmentUpload;
+  onFiles: (files: File[]) => void;
+  onRemoveFile: (id: string) => void;
+  onSubmit: () => void;
+  busy: boolean;
+  stopping: boolean;
+  onStop: () => void;
+  profiles: ModelProfile[];
+  modelKey: string;
+  onModel: (key: string) => void;
+  effort: ThinkingLevel | "";
+  onEffort: (level: ThinkingLevel | "") => void;
+  enterSends: boolean;
+  skills: SkillSummary[] | null;
+  skillIds: SkillId[];
+  plan: boolean;
+  goal: string;
+  endGoal: () => void;
+  onMode: (mode: "goal" | "plan-mode") => void;
+  onManage: (() => void) | undefined;
+  onSkill: (value: SkillId[]) => void;
+  disabled?: boolean;
+};
+// Keep the motion surface stable across token updates. Handlers always use the last committed turn.
+export function Composer(props: ComposerProps) {
+  const latest = useRef(props);
+  useLayoutEffect(() => {
+    latest.current = props;
+  });
+  const handlers = useMemo(
+    () => ({
+      manageAgents: () => latest.current.manageAgents(),
+      onFiles: (f: File[]) => latest.current.onFiles(f),
+      onRemoveFile: (id: string) => latest.current.onRemoveFile(id),
+      onSubmit: () => latest.current.onSubmit(),
+      onStop: () => latest.current.onStop(),
+      onMode: (mode: "plan-mode" | "goal") => latest.current.onMode(mode),
+      endGoal: () => latest.current.endGoal(),
+      onManage: () => latest.current.onManage?.(),
+      onSkill: (ids: SkillId[]) => latest.current.onSkill(ids),
+      chooseApproval: (m: ApprovalMode) => latest.current.chooseApproval(m),
+    }),
+    [],
+  );
+  return (
+    <ComposerSurface
+      {...props}
+      {...handlers}
+      onManage={props.onManage ? handlers.onManage : undefined}
+    />
+  );
+}
+const ComposerSurface = memo(function ComposerSurface({
   handle,
+  bound,
+  manageAgents,
   text,
   onText,
   files,
@@ -77,36 +146,7 @@ export const Composer = memo(function Composer({
   approvalMode,
   chooseApproval,
   disabled,
-}: {
-  approvalMode: ApprovalMode;
-  chooseApproval: (mode: ApprovalMode) => void;
-  handle?: Ref<LeiBoxComposerHandle>;
-  text: string;
-  onText: (text: string) => void;
-  files: DraftFile[];
-  attachmentUpload?: AttachmentUpload;
-  onFiles: (files: File[]) => void;
-  onRemoveFile: (id: string) => void;
-  onSubmit: () => void;
-  busy: boolean;
-  stopping: boolean;
-  onStop: () => void;
-  profiles: ModelProfile[];
-  modelKey: string;
-  onModel: (key: string) => void;
-  effort: ThinkingLevel | "";
-  onEffort: (level: ThinkingLevel | "") => void;
-  enterSends: boolean;
-  skills: SkillSummary[] | null;
-  skillIds: SkillId[];
-  plan: boolean;
-  goal: string;
-  endGoal: () => void;
-  onMode: (mode: "goal" | "plan-mode") => void;
-  onManage: (() => void) | undefined;
-  onSkill: (value: SkillId[]) => void;
-  disabled?: boolean;
-}) {
+}: ComposerProps) {
   const [imagePreviews, setImagePreviews] = useState<Record<string, string>>({});
   useEffect(() => {
     const entries = files
@@ -118,15 +158,10 @@ export const Composer = memo(function Composer({
     };
   }, [files]);
 
-  // The composer lists models by label; fall back to the full key when names collide.
-  const labels = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const profile of profiles) counts.set(profile.name, (counts.get(profile.name) ?? 0) + 1);
-    return profiles.map((profile) => ({
-      key: profile.key,
-      label: counts.get(profile.name)! > 1 ? profile.key : profile.name,
-    }));
-  }, [profiles]);
+  const lead = agentMention(text);
+  const body = agentBody(text);
+  const auto = !!presetFor(lead);
+  const enableTeam = () => onText("@【" + autoTeamLabel + "】 " + body);
   const selected = profiles.find((profile) => profile.key === modelKey);
   const efforts = availableThinkingLevels(selected).map((value) => ({
     value,
@@ -134,104 +169,145 @@ export const Composer = memo(function Composer({
   }));
 
   return (
-    <LeiBoxComposer
-      handle={handle}
-      options={{
-        text,
-        onTextChange: onText,
-        onMode,
-        prefix: (
-          <>
-            {plan && (
-              <button className="cc-token" title="退出计划模式" onClick={() => onMode("plan-mode")}>
-                <Lightbulb size={17} />
-                Plan
-              </button>
-            )}
-            <SkillTokens ids={skillIds} skills={skills} select={onSkill} />
-          </>
-        ),
-        removePrefix: skillIds.length
-          ? () => onSkill(skillIds.slice(0, -1))
-          : plan
-            ? () => onMode("plan-mode")
-            : undefined,
-        placeholder: plan
-          ? "描述想规划的任务…"
-          : skillIds.length
-            ? "输入任务…"
-            : "输入 @ 选择模式，$ 选择技能，/ 查看全部…",
-        sendLabel: "发送",
-        stopLabel: stopping ? "正在停止" : "停止生成",
-        onSubmit: () => onSubmit(),
-        busy,
-        stopping,
-        onStop: busy ? onStop : undefined,
-        attachments: files.map((file) => {
-          const upload = attachmentUpload?.fileId === file.id ? attachmentUpload : undefined;
-          return {
-            id: file.id,
-            name: file.name,
-            previewUrl: imagePreviews[file.id] ?? "",
-            kind: isSessionImage(file.kind) ? "image" : file.kind === "text" ? "text" : "file",
-            status: upload ? (upload.error ? "error" : "uploading") : "uploaded",
-            error: upload?.error,
-          };
-        }),
-        onFiles: (incoming) => {
-          if (!disabled) onFiles(incoming);
-        },
-        onRemoveAttachment: (id) => {
-          if (!disabled) onRemoveFile(id);
-        },
-        onNotice: (kind, message) => toast(kind === "warning" ? "info" : kind, message),
-        enterSends,
-        hidePermission: true,
-        hideAttach: true,
-        toolbarAction: (attach) => (
-          <>
-            <PluginPicker
-              plan={plan}
-              onMode={onMode}
-              attach={attach}
-              manage={onManage}
-              skills={skills}
-              current={skillIds}
-              select={onSkill}
-              full={!!disabled || files.length >= sessionFilesPerMessage}
-              busy={!!disabled || busy}
-            />
-            <ApprovalPicker
-              value={approvalMode}
-              onChange={chooseApproval}
-              disabled={busy || !!disabled || plan}
-            />
-            {goal && (
-              <span className="cc-goal">
-                <button aria-label="结束目标" onClick={endGoal}>
-                  <CircleX size={15} />
+    <>
+      <LeiBoxComposer
+        handle={handle}
+        options={{
+          text: body,
+          onTextChange: (value) => onText(lead ? "@【" + lead + "】 " + value : value),
+          onMode,
+          prefix: (
+            <>
+              {lead && (
+                <button className="cc-token" title="移除主助手" onClick={() => onText(body)}>
+                  <span
+                    style={{
+                      maxWidth: "min(160px,40vw)",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {lead}
+                    {bound?.members?.length ? " +" + bound.members.length : ""}
+                  </span>
                 </button>
-                <button aria-label="明确目标" onClick={() => onMode("goal")}>
-                  目标
+              )}
+              {plan && (
+                <button
+                  className="cc-token"
+                  title="退出计划模式"
+                  onClick={() => onMode("plan-mode")}
+                >
+                  <Lightbulb size={17} />
+                  Plan
                 </button>
-              </span>
-            )}
-          </>
-        ),
-        hideContext: true,
-        attachDisabled: disabled || files.length >= sessionFilesPerMessage,
-        hideModelSelector: labels.length === 0,
-        models: labels.map((item) => item.label),
-        selectedModel: labels.find((item) => item.key === modelKey)?.label ?? "",
-        onModelChange: (label) => {
-          const found = labels.find((item) => item.label === label);
-          if (found) onModel(found.key);
-        },
-        efforts,
-        value: effort,
-        onValueChange: (value) => onEffort(value as ThinkingLevel | ""),
-        disabled,
-      }}
-    />
+              )}
+              <SkillTokens ids={skillIds} skills={skills} select={onSkill} />
+            </>
+          ),
+          removePrefix: skillIds.length
+            ? () => onSkill(skillIds.slice(0, -1))
+            : plan
+              ? () => onMode("plan-mode")
+              : lead
+                ? () => onText(body)
+                : undefined,
+          placeholder: auto
+            ? "说说想完成的事，团队会自动分工…"
+            : lead
+              ? "告诉主助手要做什么…"
+              : plan
+                ? "描述想规划的任务…"
+                : skillIds.length
+                  ? "输入任务…"
+                  : "输入 @ 选择模式，$ 选择技能，/ 查看全部…",
+          sendLabel: "发送",
+          stopLabel: stopping ? "正在停止" : "停止生成",
+          onSubmit: () => onSubmit(),
+          busy,
+          stopping,
+          onStop: busy ? onStop : undefined,
+          attachments: files.map((file) => {
+            const upload = attachmentUpload?.fileId === file.id ? attachmentUpload : undefined;
+            return {
+              id: file.id,
+              name: file.name,
+              previewUrl: imagePreviews[file.id] ?? "",
+              kind: isSessionImage(file.kind) ? "image" : file.kind === "text" ? "text" : "file",
+              status: upload ? (upload.error ? "error" : "uploading") : "uploaded",
+              error: upload?.error,
+            };
+          }),
+          onFiles: (incoming) => {
+            if (!disabled) onFiles(incoming);
+          },
+          onRemoveAttachment: (id) => {
+            if (!disabled) onRemoveFile(id);
+          },
+          onNotice: (kind, message) => toast(kind === "warning" ? "info" : kind, message),
+          enterSends,
+          hidePermission: true,
+          hideAttach: true,
+          toolbarAction: (attach) => (
+            <>
+              <PluginPicker
+                agents={manageAgents}
+                team={enableTeam}
+                plan={plan}
+                onMode={onMode}
+                attach={attach}
+                manage={onManage}
+                skills={skills}
+                current={skillIds}
+                select={onSkill}
+                full={!!disabled || files.length >= sessionFilesPerMessage}
+                busy={!!disabled || busy}
+              />
+              {bound?.model && (
+                <span
+                  className="cc-token"
+                  title={bound.model}
+                  style={{
+                    maxWidth: "26vw",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {selected?.name ?? bound.model}
+                </span>
+              )}
+              <ApprovalPicker
+                value={approvalMode}
+                onChange={chooseApproval}
+                disabled={busy || !!disabled || plan}
+              />
+              {goal && (
+                <span className="cc-goal">
+                  <button aria-label="结束目标" onClick={endGoal}>
+                    <CircleX size={15} />
+                  </button>
+                  <button aria-label="明确目标" onClick={() => onMode("goal")}>
+                    目标
+                  </button>
+                </span>
+              )}
+            </>
+          ),
+          hideContext: true,
+          attachDisabled: disabled || files.length >= sessionFilesPerMessage,
+          hideModelSelector: !profiles.length || !!bound?.model,
+          models: profiles.map((p) => p.key),
+          modelInfo: profiles,
+          selectedModel: modelKey,
+          onModelChange: onModel,
+          efforts,
+          value: effort,
+          onValueChange: (value) => onEffort(value as ThinkingLevel | ""),
+          disabled,
+        }}
+      />
+    </>
   );
 });

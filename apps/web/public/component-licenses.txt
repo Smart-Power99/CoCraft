@@ -268,3 +268,7 @@ SOFTWARE.
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+
+Team avatars (unchanged) from Open Vetta, revision 96d62aed2093bb70540af50ef5c60ddfdc402844
+https://github.com/openvetta/open-vetta/tree/96d62aed2093bb70540af50ef5c60ddfdc402844/apps/desktop/src/renderer/public/agent-team-avatars
+Copyright 2026 Vetta, Apache-2.0. See team/LICENSE.txt and team/NOTICE.txt.

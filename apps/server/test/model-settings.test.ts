@@ -184,6 +184,35 @@ it("manages encrypted credentials and runs a configured model with remote MCP", 
       models: ["demo/fixture-chat"],
       images: [{ key: "demo/fixture-image", name: "图片测试" }],
     });
+    const displayName = "云端 AI · XyZ / 华东 #1 + 🚀";
+    const rename = (name: string) =>
+      server.inject({
+        method: "PUT",
+        url: root + "/demo",
+        payload: {
+          api: connection.api,
+          baseUrl: connection.baseUrl,
+          model: connection.model,
+          displayName: name,
+        },
+      });
+    expect((await rename("   ")).statusCode).toBe(400);
+    expect((await rename(displayName)).json()).toMatchObject({
+      id: "demo",
+      displayName,
+      hasKey: true,
+    });
+    expect((await workbench()).json()).toMatchObject({
+      profiles: [{ key: "demo/fixture-chat", name: "工作台模型", provider: displayName }],
+      images: [{ key: "demo/fixture-image", name: "图片测试", provider: displayName }],
+    });
+    expect((await ModelSettings.open(db, base, credentials)).list()[0]?.displayName).toBe(
+      displayName,
+    );
+    expect((await server.inject({ url: "/guest/catalog" })).json()).toMatchObject({
+      models: ["工作台模型"],
+      providers: [displayName],
+    });
     const setAll = async (enabled: boolean) => {
       const reply = await server.inject({
         method: "PATCH",

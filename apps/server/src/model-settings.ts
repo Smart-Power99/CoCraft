@@ -128,6 +128,7 @@ export class ModelSettings {
       }
       const { api, baseUrl, apiKey } = this.draft(id, input, updated.filter(isChatModel));
       const row: ConnectionRow = {
+        displayName: input.displayName?.trim() ?? prior?.displayName ?? null,
         id,
         api,
         baseUrl,
@@ -141,7 +142,13 @@ export class ModelSettings {
         .values(row)
         .onConflictDoUpdate({
           target: modelConnections.id,
-          set: { api, baseUrl, model: row.model, sealedKey: row.sealedKey },
+          set: {
+            displayName: row.displayName,
+            api,
+            baseUrl,
+            model: row.model,
+            sealedKey: row.sealedKey,
+          },
         });
       this.rows = next;
       this.gateway = gateway;
@@ -172,18 +179,25 @@ export class ModelSettings {
   }
 
   listWorkbenchProfiles() {
-    const enabled = new Set(
+    const enabled = new Map(
       this.availableModels()
         .filter(({ model }) => isChatModel(model))
-        .map(({ key }) => key),
+        .map(({ key, row }) => [key, row]),
     );
-    return this.gateway.listProfiles().filter((profile) => enabled.has(profile.key));
+    return this.gateway.listProfiles().flatMap((profile) => {
+      const row = enabled.get(profile.key);
+      return row ? [{ ...profile, provider: row.displayName ?? row.id }] : [];
+    });
   }
 
-  listImageProfiles() {
+  listImageProfiles(): import("@cocraft/protocol").ImageModelProfile[] {
     return this.availableModels()
       .filter(({ model }) => model.kind === "image")
-      .map(({ key, model }) => ({ key, name: model.name ?? model.id }));
+      .map(({ key, model, row }) => ({
+        key,
+        name: model.name ?? model.id,
+        provider: row.displayName ?? row.id,
+      }));
   }
 
   generateImage(
@@ -371,7 +385,14 @@ function findManaged(row: ConnectionRow, modelId?: string): ManagedModel {
 
 function projectConnection(row: ConnectionRow): ModelConnection {
   const { id, api, baseUrl, sealedKey } = row;
-  return { id, api, baseUrl, models: modelsOf(row), hasKey: sealedKey !== null };
+  return {
+    id,
+    ...(row.displayName ? { displayName: row.displayName } : {}),
+    api,
+    baseUrl,
+    models: modelsOf(row),
+    hasKey: sealedKey !== null,
+  };
 }
 
 function connectionIdentity({ id, api, baseUrl }: Address): Buffer {

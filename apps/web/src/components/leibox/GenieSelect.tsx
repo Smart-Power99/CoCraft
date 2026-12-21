@@ -5,6 +5,7 @@ export interface GenieOption<Value extends string> {
   value: Value;
   label: string;
   detail?: string;
+  group?: string;
 }
 
 /** Anchored pull-out motion while Base UI manages the listbox and keyboard focus. */
@@ -61,19 +62,38 @@ export function GenieSelect<Value extends string>({
         >
           <Select.Popup className="genie-popup genie-options">
             <Select.List className="genie-options-list">
-              {options.map((option) => (
-                <Select.Item key={option.value} value={option.value} className="genie-option">
-                  <span className="min-w-0">
-                    <Select.ItemText className="block break-words">{option.label}</Select.ItemText>
-                    {option.detail && (
-                      <span className="block break-all text-xs text-muted">{option.detail}</span>
-                    )}
-                  </span>
-                  <Select.ItemIndicator className="text-accent">
-                    <Check className="size-4" aria-hidden="true" />
-                  </Select.ItemIndicator>
-                </Select.Item>
-              ))}
+              {Array.from(
+                Map.groupBy(options, (o) => o.group),
+                ([group, entries]) => {
+                  const items = entries.map((option) => (
+                    <Select.Item key={option.value} value={option.value} className="genie-option">
+                      <span className="min-w-0">
+                        <Select.ItemText className="block break-words">
+                          {option.label}
+                        </Select.ItemText>
+                        {option.detail && (
+                          <span className="block break-all text-xs text-muted">
+                            {option.detail}
+                          </span>
+                        )}
+                      </span>
+                      <Select.ItemIndicator className="text-accent">
+                        <Check className="size-4" aria-hidden="true" />
+                      </Select.ItemIndicator>
+                    </Select.Item>
+                  ));
+                  return group ? (
+                    <Select.Group key={group}>
+                      <Select.GroupLabel className="px-3 pt-2 pb-1 text-[10px] font-normal wrap-anywhere text-muted">
+                        {group}
+                      </Select.GroupLabel>
+                      {items}
+                    </Select.Group>
+                  ) : (
+                    items
+                  );
+                },
+              )}
             </Select.List>
           </Select.Popup>
         </Select.Positioner>

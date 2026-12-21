@@ -1,6 +1,8 @@
 import { useRef, useState } from "react";
 import { Menu } from "@base-ui/react/menu";
 import {
+  Bot,
+  Users,
   Box,
   Check,
   Paperclip,
@@ -48,6 +50,8 @@ const item =
 const group = "px-3 pb-1 pt-2 text-[13px] font-medium text-muted";
 export function PluginPicker({
   guest = false,
+  team,
+  agents,
   skills,
   current,
   plan,
@@ -59,6 +63,8 @@ export function PluginPicker({
   busy,
 }: {
   guest?: boolean;
+  agents?: () => void;
+  team?: () => void;
   skills: SkillSummary[] | null;
   plan: boolean;
   onMode: (mode: "plan-mode" | "goal") => void;
@@ -137,6 +143,18 @@ export function PluginPicker({
                     <Target size={17} />
                     目标<span className="text-muted">明确目标</span>
                   </Menu.Item>
+                  {agents && (
+                    <Menu.Item className={item} disabled={busy} onClick={agents}>
+                      <Bot size={17} />
+                      Agents<span className="text-muted">选择或新建 Agent</span>
+                    </Menu.Item>
+                  )}
+                  {team && !plan && (
+                    <Menu.Item className={item} disabled={busy} onClick={team}>
+                      <Users size={17} />
+                      自动组队<span className="truncate text-muted">按目标分工并整合成果</span>
+                    </Menu.Item>
+                  )}
                   <Menu.GroupLabel className={group}>添加</Menu.GroupLabel>
                   <Menu.Item disabled={full} className={item} onClick={attach}>
                     <Paperclip size={17} />

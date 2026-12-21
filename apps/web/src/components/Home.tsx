@@ -1,3 +1,4 @@
+import { Inspiration } from "./HomeShelf.tsx";
 import type { ReactNode } from "react";
 import type { SkillId, SkillSummary } from "@cocraft/protocol";
 import { Code2, FileText, Sheet, ImagePlus } from "lucide-react";
@@ -68,6 +69,9 @@ export function Starters({
 }) {
   return (
     <ul className="garden-starts">
+      <li>
+        <Inspiration skills={skills ?? []} start={edit} />
+      </li>
       {STARTERS.filter((s) => !skills || skills.some((item) => item.id === s.skillId)).map((s) => (
         <li key={s.skillId}>
           <CopilotChatSuggestionPill

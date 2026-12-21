@@ -1,3 +1,5 @@
+import { SelectField } from "./SelectField.tsx";
+import { generateClientId } from "../lib/id.ts";
 import { SettingsFilter } from "./SettingsFilter.tsx";
 import type {
   DiscoveredModel,
@@ -25,7 +27,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { describeError, effortLevels, request, sendJson, thinkingLabels } from "../api.ts";
 import { cx, IconButton, toast } from "../ui.tsx";
 import { LabelInput } from "./bencho/LabelInput.tsx";
@@ -117,7 +119,7 @@ function ProviderMark({ id, size = "md" }: { id: string; size?: "sm" | "md" }) {
         size === "md" ? "size-8 text-sm" : "size-8 text-sm",
       )}
     >
-      {id.slice(0, 1)}
+      {Array.from(id)[0]}
     </span>
   );
 }
@@ -189,10 +191,13 @@ function ProviderCard({
   return (
     <article className="provider-card min-w-0 border-b border-line pb-2">
       <header className="flex items-center gap-3 py-2.5">
-        <ProviderMark id={connection.id} />
+        <ProviderMark id={connection.displayName ?? connection.id} />
         <div className="min-w-0 flex-1">
-          <h4 className="truncate text-[15px] font-semibold" title={connection.id}>
-            {connection.id}
+          <h4
+            className="truncate text-[15px] font-semibold"
+            title={connection.displayName ?? connection.id}
+          >
+            {connection.displayName ?? connection.id}
           </h4>
           <p className="truncate text-xs text-muted">{PROTOCOLS[connection.api].short}</p>
         </div>
@@ -201,7 +206,7 @@ function ProviderCard({
         </span>
         <Toggle
           size="sm"
-          label={`启用 ${connection.id} 的全部模型`}
+          label={`启用 ${connection.displayName ?? connection.id} 的全部模型`}
           checked={enabled > 0}
           busy={busy}
           onChange={onToggle}
@@ -442,16 +447,6 @@ function omit<T>(record: Record<string, T>, key: string): Record<string, T> {
   const next = { ...record };
   delete next[key];
   return next;
-}
-
-/** A select laid out like LabelInput: same height, radius, ring and lifted label. */
-function SelectField({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="select-field">
-      <span className="select-field-label">{label}</span>
-      {children}
-    </div>
-  );
 }
 
 function CapabilityChip({
@@ -707,7 +702,9 @@ function ProviderEditor({
   editing: ModelConnection | null;
   onDone: (changed: boolean) => void;
 }) {
-  const [id, setId] = useState(editing?.id ?? "");
+  const [id] = useState(() => editing?.id ?? "provider-" + generateClientId());
+  const initialName = editing?.displayName ?? editing?.id ?? "";
+  const [displayName, setDisplayName] = useState(initialName);
   const [api, setApi] = useState<ModelApi>(editing?.api ?? "openai-completions");
   const [baseUrl, setBaseUrl] = useState(editing?.baseUrl ?? "");
   const [apiKey, setApiKey] = useState("");
@@ -735,10 +732,9 @@ function ProviderEditor({
   };
 
   const connectionId = () => {
-    const value = editing?.id ?? id.trim();
-    if (!/^[a-z][a-z0-9-]{0,47}$/.test(value))
-      throw new Error("服务商标识用小写字母开头，只含小写字母、数字和连字符。");
-    return value;
+    if (!displayName.trim()) throw new Error("请填写服务商名称。");
+    if (Array.from(displayName.trim()).length > 80) throw new Error("服务商名称最多 80 个字符。");
+    return id;
   };
 
   const patchRow = (key: string, patch: Partial<DraftModel>) => {
@@ -865,6 +861,7 @@ function ProviderEditor({
     }
     const addressChanged =
       !editing ||
+      displayName.trim() !== initialName ||
       editing.api !== api ||
       editing.baseUrl !== baseUrl.trim() ||
       clearKey ||
@@ -882,6 +879,9 @@ function ProviderEditor({
       // The first write carries the address and key; later writes reuse what it saved.
       for (const [index, { row, model }] of writes.entries()) {
         const body: ModelConnectionInput = {
+          ...(index === 0 && displayName.trim() !== initialName
+            ? { displayName: displayName.trim() }
+            : {}),
           ...(index === 0 ? address() : { api, baseUrl: baseUrl.trim() }),
           model,
           ...(row.original ? { previousModelId: row.original.id } : {}),
@@ -931,10 +931,10 @@ function ProviderEditor({
         <IconButton label="返回服务商列表" onClick={() => onDone(saved)}>
           <ArrowLeft className="size-[18px]" aria-hidden="true" />
         </IconButton>
-        {editing && <ProviderMark id={editing.id} size="sm" />}
+        {editing && <ProviderMark id={editing.displayName ?? editing.id} size="sm" />}
         <div className="min-w-0">
           <h3 className="truncate text-xl font-semibold">
-            {editing ? `编辑 ${editing.id}` : "添加服务商"}
+            {editing ? `编辑 ${editing.displayName ?? editing.id}` : "添加服务商"}
           </h3>
         </div>
       </div>
@@ -942,15 +942,13 @@ function ProviderEditor({
       <fieldset disabled={locked} className="grid min-w-0 gap-4 md:grid-cols-2">
         <legend className="mb-3 text-[15px] font-semibold">连接配置</legend>
         <LabelInput
-          label="服务商标识"
-          mono
-          value={editing?.id ?? id}
-          disabled={Boolean(editing)}
-          placeholder="例如 modelscope"
-          hint={editing ? "标识保存后不能修改。" : "用作模型前缀，小写字母开头。"}
+          label="服务商名称"
+          value={displayName}
+          placeholder="例如 云端 AI · OpenAI / 华东"
+          hint="仅用于显示，可使用中文、大小写字母和符号。"
           required
           onValue={(value) => {
-            setId(value);
+            setDisplayName(value);
             setError("");
           }}
         />
@@ -1219,7 +1217,12 @@ export function ModelsPanel({ onChange }: { onChange: () => void }) {
         await request<ModelConnection>(`${ROOT}/${connection.id}`, sendJson("PATCH", { enabled })),
       );
       onChange();
-      toast("success", enabled ? `${connection.id} 已启用` : `${connection.id} 已暂停`);
+      toast(
+        "success",
+        enabled
+          ? `${connection.displayName ?? connection.id} 已启用`
+          : `${connection.displayName ?? connection.id} 已暂停`,
+      );
     } catch (failure) {
       toast("error", describeError(failure));
     } finally {
@@ -1255,7 +1258,7 @@ export function ModelsPanel({ onChange }: { onChange: () => void }) {
       await request(`${ROOT}/${connection.id}`, sendJson("DELETE"));
       setConnections((current) => current?.filter((item) => item.id !== connection.id) ?? null);
       onChange();
-      toast("success", `${connection.id} 已删除`);
+      toast("success", `${connection.displayName ?? connection.id} 已删除`);
     } catch (failure) {
       toast("error", describeError(failure));
     }
@@ -1286,8 +1289,8 @@ export function ModelsPanel({ onChange }: { onChange: () => void }) {
 
   const needle = query.trim().toLowerCase();
   const visible = (connections ?? []).flatMap((connection) => {
-    const match = [connection.id, connection.baseUrl].some((value) =>
-      value.toLowerCase().includes(needle),
+    const match = [connection.displayName ?? connection.id, connection.id, connection.baseUrl].some(
+      (value) => value.toLowerCase().includes(needle),
     );
     const shown = connection.models.filter(
       (model) =>

@@ -3,6 +3,7 @@ import { Menu } from "@base-ui/react/menu";
 import {
   Brain,
   History,
+  Bot,
   Blocks,
   Check,
   Monitor,
@@ -16,7 +17,7 @@ import type { ReactNode } from "react";
 import { cx, IconButton, Tip } from "../ui.tsx";
 
 export type ThemeChoice = "light" | "dark" | "system";
-export type SettingsTab = "models" | "plugins" | "context";
+export type SettingsTab = "agents" | "models" | "plugins" | "context";
 
 export function Wordmark({ className }: { className?: string }) {
   return (
@@ -28,18 +29,6 @@ export function Wordmark({ className }: { className?: string }) {
       </svg>
       CoCraft
     </span>
-  );
-}
-
-export function HomeNav({ history, examples }: { history: () => void; examples: ReactNode }) {
-  return (
-    <nav className="garden-nav" aria-label="首页导航">
-      {examples}
-      <button type="button" onClick={history} aria-label="历史会话">
-        <History size={16} />
-        <span>历史会话</span>
-      </button>
-    </nav>
   );
 }
 
@@ -56,7 +45,6 @@ function MenuLine({ icon, children }: { icon: ReactNode; children: ReactNode }) 
 }
 
 export function Header({
-  examples,
   documents,
   title,
   onHome,
@@ -67,7 +55,6 @@ export function Header({
   theme,
   onTheme,
 }: {
-  examples: ReactNode;
   documents?: ReactNode;
   title?: string | null;
   onHome: () => void;
@@ -89,8 +76,9 @@ export function Header({
       <div className="flex min-w-0 flex-1 items-center gap-1">
         <button
           type="button"
-          onClick={onHome}
-          aria-label="CoCraft 首页"
+          onClick={onNewChat ? onHome : onHistory}
+          title={onNewChat ? "CoCraft 首页" : "历史会话"}
+          aria-label={onNewChat ? "CoCraft 首页" : "历史会话"}
           className="cursor-pointer rounded-lg px-1.5 py-1 text-[26px] leading-none text-fg transition-opacity hover:opacity-75 sm:text-[28px]"
         >
           <Wordmark />
@@ -99,9 +87,7 @@ export function Header({
           <IconButton label="历史会话" side="bottom" onClick={onHistory}>
             <History size={18} />
           </IconButton>
-        ) : (
-          <HomeNav history={onHistory} examples={examples} />
-        )}
+        ) : null}
         {title && (
           <span className="ml-1 hidden min-w-0 truncate text-sm text-muted sm:block">{title}</span>
         )}
@@ -185,6 +171,9 @@ export function Header({
                     </Menu.Item>
                   </>
                 )}
+                <Menu.Item className={menuItem} onClick={() => onSettings("agents")}>
+                  <MenuLine icon={<Bot size={16} />}>Agents</MenuLine>
+                </Menu.Item>
                 <Menu.Item className={menuItem} onClick={() => onSettings("context")}>
                   <MenuLine icon={<Brain size={16} />}>记忆与上下文</MenuLine>
                 </Menu.Item>

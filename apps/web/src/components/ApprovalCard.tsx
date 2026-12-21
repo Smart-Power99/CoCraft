@@ -1,25 +1,51 @@
+import { TeamFace, faceName } from "./TeamFace.tsx";
+import { memberName } from "../team.ts";
 import { useState } from "react";
 import { ShieldQuestion } from "lucide-react";
-import type { ApprovalReply, ToolApproval } from "@cocraft/protocol";
+import type { TeamPlan, ApprovalReply, ToolApproval } from "@cocraft/protocol";
 import { api, describeError } from "../api.ts";
 
 export function ApprovalCard({ runId, approval }: { runId: string; approval: ToolApproval }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const delegation =
+    approval.toolName === "delegate_task"
+      ? (approval.arguments as Record<string, unknown> | null)
+      : null;
+  const jobs = delegation?.jobs as TeamPlan["jobs"] | undefined;
+  const partner = delegation?.partner as
+    { member: string; task: string; material: string; afterFirst: boolean } | undefined;
+  const review =
+    approval.toolName === "review_file"
+      ? (approval.arguments as Record<string, unknown> | null)
+      : null;
   const web =
     !approval.reason && (approval.toolName === "web_read" || approval.toolName === "web_search");
   const target = (approval.arguments as Record<string, unknown> | null)?.[
     approval.toolName === "web_read" ? "url" : "query"
   ];
   const [title, detail] = new Map([
+    [
+      "review_file",
+      [
+        "允许复核此版本？",
+        "仅将提取的正文（最多 6000 字符）和复核重点发送给当前模型，另计用量。复核助手无法查看对话或使用工具。",
+      ],
+    ],
     ["image_gen", ["允许生成图片？", "提示词及指定的参考图将发送给生图服务，可能产生费用。"]],
     ["web_search", ["允许联网搜索？", "查询词将发送至 cn.bing.com。请确认不含隐私信息。"]],
     ["web_read", ["允许阅读网页？", "将访问下方地址，网址中的参数会发送至目标网站。"]],
     [
       "delegate_task",
       [
-        "允许独立复核？",
-        "下方任务和材料将单独发送给当前模型，可能产生额外费用。复核助手无法读取其他对话或使用工具。",
+        jobs
+          ? "启动这次分工？"
+          : partner
+            ? partner.afterFirst
+              ? "允许依次交接？"
+              : "允许并行委派？"
+            : "允许委派" + memberName(delegation) + "？",
+        "下方任务和材料将单独发送给当前模型，可能产生额外费用。独立助手无法读取其他对话或使用工具。",
       ],
     ],
   ]).get(approval.toolName) ?? [
@@ -51,7 +77,63 @@ export function ApprovalCard({ runId, approval }: { runId: string; approval: Too
           (web ? "本轮授权涵盖 Bing 搜索和公开网页阅读，仅对本次回答有效。" : detail)}
       </p>
       <div className="rounded-xl bg-chip p-3">
-        {web && typeof target === "string" ? (
+        {jobs ? (
+          <div className="max-h-[36dvh] divide-y divide-line overflow-auto">
+            {jobs.map((j) => (
+              <details key={j.member} className="py-2">
+                <summary className="group flex cursor-pointer list-none items-center gap-2 wrap-anywhere [&::-webkit-details-marker]:hidden">
+                  <TeamFace label={j.member} />
+                  <span className="min-w-0 flex-1">
+                    <strong className="font-medium">{faceName(j.member)}</strong> · {j.title}
+                    {j.needs.length > 0 && (
+                      <span className="block pl-4 text-xs text-muted">
+                        接收 {j.needs.join("、")} 的成果
+                      </span>
+                    )}
+                  </span>
+                  <span aria-hidden="true" className="text-muted group-open:rotate-90">
+                    ›
+                  </span>
+                </summary>
+                <div className="mt-2 space-y-1 whitespace-pre-wrap wrap-anywhere">
+                  <p>{j.task}</p>
+                  <p className="text-xs text-muted">发送材料</p>
+                  <p>{j.material || "无"}</p>
+                </div>
+              </details>
+            ))}
+          </div>
+        ) : delegation &&
+          typeof delegation.task === "string" &&
+          typeof delegation.material === "string" ? (
+          <div className="space-y-1 wrap-anywhere whitespace-pre-wrap">
+            {partner && <strong>{memberName(delegation)}</strong>}
+            <p>{delegation.task}</p>
+            <p className="text-xs text-muted">随任务发送的材料</p>
+            <p className="max-h-44 overflow-auto">{delegation.material || "无"}</p>
+            {partner && (
+              <>
+                <strong className="block border-t border-line pt-2">{partner.member}</strong>
+                <p>{partner.task}</p>
+                <p className="text-xs text-muted">
+                  随任务发送的材料{partner.afterFirst ? "（另附前序成果）" : ""}
+                </p>
+                <p className="max-h-44 overflow-auto">{partner.material || "无"}</p>
+              </>
+            )}
+          </div>
+        ) : review &&
+          typeof review.filename === "string" &&
+          typeof review.fileId === "string" &&
+          typeof review.focus === "string" ? (
+          <div className="wrap-anywhere">
+            <strong>{review.filename}</strong>
+            <span className="ml-2 text-xs text-muted" title={review.fileId}>
+              版本 {review.fileId.slice(0, 8)}
+            </span>
+            <p className="mt-1 max-h-36 overflow-auto whitespace-pre-wrap">{review.focus}</p>
+          </div>
+        ) : web && typeof target === "string" ? (
           <p dir="auto" className="max-h-36 overflow-auto whitespace-pre-wrap wrap-anywhere">
             {target}
           </p>

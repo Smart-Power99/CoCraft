@@ -1,3 +1,4 @@
+import { resolveMember } from "@cocraft/protocol";
 import { registerProjects } from "./projects.ts";
 import { accessForRun } from "./tool-access.ts";
 import { registerAuth } from "./auth.ts";
@@ -19,6 +20,7 @@ import {
 import {
   ApiError,
   ApprovalReply,
+  AgentRoster,
   AccountMemory,
   CreateRunBody,
   QuestionReply,
@@ -123,6 +125,40 @@ export async function buildApp(deps: AppDeps) {
 
   if (deps.auth !== "test-only") {
     registerAuth(app, deps.auth);
+    app.get("/auth/agents", { schema: { response: { 200: AgentRoster } } }, async (req, reply) => {
+      reply.header("cache-control", "no-store");
+      return deps.store.agentRoster(req.account!.id);
+    });
+    app.put(
+      "/auth/agents",
+      { schema: { body: AgentRoster, response: { 200: AgentRoster, 409: ApiError } } },
+      async (req, reply) => {
+        reply.header("cache-control", "no-store");
+        const names = req.body.agents.map((a) => a.name.toLowerCase());
+        if (new Set(names).size !== names.length)
+          throw new HarnessError("context_conflict", "Agent 名称重复。");
+        if (names.filter((n) => !n.startsWith("✦")).length > 32)
+          throw new HarnessError("context_conflict", "自建角色与团队最多 32 个。");
+        for (const a of req.body.agents) {
+          if (a.name.startsWith("✦") && a.members?.length)
+            throw new HarnessError("context_conflict", "默认角色不能再委派成员。");
+          if (a.members?.some((name) => name === a.name || !resolveMember(req.body.agents, name)))
+            throw new HarnessError(
+              "context_conflict",
+              "团队成员不存在或与主助手重复，请检查配置。",
+            );
+          if (a.members?.length && a.policy && a.policy !== "standard")
+            throw new HarnessError(
+              "context_conflict",
+              "委派需要允许外部调用，请调整主助手权限或移除成员。",
+            );
+        }
+        const saved = await deps.store.saveAgentRoster(req.account!.id, req.body);
+        if (!saved)
+          throw new HarnessError("context_conflict", "成员列表已更新，请重新打开 Agents。");
+        return saved;
+      },
+    );
     registerProjects(app, deps.auth, deps.sessionFiles);
     app.get(
       "/auth/memory",
@@ -167,6 +203,7 @@ export async function buildApp(deps: AppDeps) {
         response: {
           200: Type.Object({
             models: Type.Array(Type.String()),
+            providers: Type.Optional(Type.Array(Type.String())),
             images: Type.Array(Type.String()),
             skills: Type.Array(SkillSummary),
           }),
@@ -181,7 +218,8 @@ export async function buildApp(deps: AppDeps) {
           ? []
           : (deps.modelSettings?.listImageProfiles() ?? []);
       return {
-        models: [...new Set(models.map((m) => m.name))].slice(0, 4),
+        models: models.slice(0, 4).map((m) => m.name),
+        ...(models.length ? { providers: models.slice(0, 4).map((m) => m.provider) } : {}),
         images: [...new Set(images.map((m) => m.name))].slice(0, 3),
         skills: skillCatalog.filter(
           (skill) =>
@@ -221,6 +259,7 @@ export async function buildApp(deps: AppDeps) {
                 key: Type.String(),
                 name: Type.String(),
                 api: Type.String(),
+                provider: Type.Optional(Type.String()),
                 acceptsImages: Type.Boolean(),
                 contextWindow: Type.Integer(),
                 maxTokens: Type.Integer(),
@@ -444,7 +483,6 @@ export async function buildApp(deps: AppDeps) {
       },
     },
     async (request, reply) => {
-      await deps.store.titleIfUntitled(request.params.sessionId, sessionTitle(request.body.input));
       const { sessionId } = request.params;
       const access =
         deps.auth === "test-only"
@@ -500,6 +538,24 @@ export async function buildApp(deps: AppDeps) {
     },
   );
 
+  app.post(
+    "/runs/:runId/team/finish",
+    {
+      schema: {
+        params: Type.Object({ runId: Id }),
+        body: Type.Object({ batchId: Id }, { additionalProperties: false }),
+        response: { 200: Type.Object({ accepted: Type.Boolean() }), ...errors },
+      },
+    },
+    async (request) => {
+      if (
+        !request.account ||
+        !deps.runs.finishTeam(request.account.id, request.params.runId, request.body.batchId)
+      )
+        throw new RunNotActiveError(request.params.runId);
+      return { accepted: true };
+    },
+  );
   app.post(
     "/runs/:runId/cancel",
     { schema: { params: Type.Object({ runId: Id }), response: { 202: Run, ...errors } } },
@@ -594,17 +650,4 @@ export async function buildApp(deps: AppDeps) {
   );
 
   return app;
-}
-
-/** First line of the opening message, shortened for the conversation list. */
-function sessionTitle(input: string): string {
-  const line = input.trim().split("\n", 1)[0]!.replace(/\s+/g, " ");
-  const name =
-    /^<(?:session-file|office-file) id="[a-f0-9]{32}">([^<]*)<\/(?:session-file|office-file)>$/.exec(
-      line,
-    )?.[1];
-  const title =
-    name?.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&") ?? line;
-  const chars = [...title];
-  return chars.length > 40 ? `${chars.slice(0, 40).join("")}…` : title || "新对话";
 }

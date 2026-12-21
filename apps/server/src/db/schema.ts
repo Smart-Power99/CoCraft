@@ -1,6 +1,7 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type {
   Checkpoint,
+  FileOpinion,
   ActionOutcome,
   ModelApi,
   ManagedModel,
@@ -36,6 +37,14 @@ export const accounts = pgTable("accounts", {
     .notNull()
     .default("online"),
   createdAt: createdAt(),
+});
+
+export const accountAgents = pgTable("account_agents", {
+  accountId: uuid("account_id")
+    .primaryKey()
+    .references(() => accounts.id, { onDelete: "cascade" }),
+  agents: jsonb("agents").$type<import("@cocraft/protocol").AgentProfile[]>().notNull(),
+  revision: integer("revision").notNull(),
 });
 
 export const accountMemories = pgTable("account_memories", {
@@ -103,7 +112,9 @@ export const runs = pgTable(
     checkpoint: jsonb("checkpoint").$type<Checkpoint>(),
     outcomes: jsonb("action_outcomes").$type<Record<string, ActionOutcome>>().notNull().default({}),
     artifacts: jsonb("artifacts")
-      .$type<{ id: string; name: string; digest: string }[]>()
+      .$type<
+        { id: string; name: string; digest: string; opinion?: FileOpinion & { focus: string } }[]
+      >()
       .notNull()
       .default([]),
     error: jsonb("error").$type<RunError>(),
@@ -153,6 +164,7 @@ export const runEvents = pgTable(
 );
 
 export const modelConnections = pgTable("model_connections", {
+  displayName: text("display_name"),
   id: text("id").primaryKey(),
   api: text("api").$type<ModelApi>().notNull(),
   baseUrl: text("base_url").notNull(),

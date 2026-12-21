@@ -70,8 +70,9 @@ export function ApprovalPicker({
             </div>
             {help && (
               <p className="mx-2.5 mb-1 rounded-xl bg-chip p-2.5 text-xs leading-5 text-muted">
-                仅适用于已启用的工具。只读、仅会话和沙箱限制始终生效，不能访问电脑上的任意文件。帮我批准会自动联网、生图、独立复核和调用低风险
-                MCP，可能产生费用。前两档按账号保存在本机，完全访问仅限下一轮。
+                仅适用于已启用的工具。只读、仅会话和沙箱限制始终生效，不能访问电脑上的任意文件。帮我批准会自动处理同模型低风险分工、联网、生图和低风险
+                MCP
+                调用，可能产生费用。跨模型分工、文件复核和恢复任务中的外部操作仍需确认。前两档按账号保存在本机，完全访问仅限下一轮。
               </p>
             )}
             <Menu.RadioGroup value={value} onValueChange={(v) => onChange(v as ApprovalMode)}>
