@@ -50,7 +50,7 @@ import {
 import { Header, type SettingsTab, type ThemeChoice } from "./components/Header.tsx";
 import { HomeShelf } from "./components/HomeShelf.tsx";
 import type { LeiBoxComposerHandle } from "./components/leibox/LeiBoxComposer.tsx";
-import { AssistantMessage, RunStatus, UserBubble } from "./components/MessageItem.tsx";
+import { AssistantMessage, UserBubble } from "./components/MessageItem.tsx";
 import { ProjectContext } from "./components/ProjectPanel.tsx";
 import { SessionDrawer } from "./components/SessionDrawer.tsx";
 import { SettingsDialog } from "./components/SettingsDialog.tsx";
@@ -1065,6 +1065,11 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
                         />
                       ),
                     )}
+                    {preparing && !live && (
+                      <p role="status" className="live-status w-fit text-sm text-muted">
+                        {preparing}
+                      </p>
+                    )}
                   </div>
                 </div>
               )}
@@ -1096,13 +1101,6 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
                 )}
                 <div className={cx("workbench-column", empty && "workbench-home")}>
                   <div className="composer-dock">
-                    {live ? (
-                      <RunStatus turn={live} reconnecting={reconnecting} files={fileNames} />
-                    ) : preparing ? (
-                      <p role="status" className="live-status w-fit pb-2 text-sm text-muted">
-                        {preparing}
-                      </p>
-                    ) : null}
                     {skillsError && (
                       <button className="text-sm text-danger" onClick={loadSkills}>
                         技能加载失败，点击重试
