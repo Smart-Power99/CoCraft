@@ -1099,7 +1099,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
                     {live ? (
                       <RunStatus turn={live} reconnecting={reconnecting} files={fileNames} />
                     ) : preparing ? (
-                      <p role="status" className="animate-pulse pb-2 text-sm text-muted">
+                      <p role="status" className="live-status w-fit pb-2 text-sm text-muted">
                         {preparing}
                       </p>
                     ) : null}

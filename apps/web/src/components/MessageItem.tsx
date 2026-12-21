@@ -4,7 +4,6 @@ import { presetFor, agentBody, proposedPlan, type SessionFile } from "@cocraft/p
 import {
   BookOpen,
   Brain,
-  LoaderCircle,
   MessageCircleQuestion,
   Lightbulb,
   Maximize,
@@ -384,15 +383,10 @@ export function RunStatus({
             : turn.goalNext
               ? "继续推进 · " + turn.goalNext
               : nowDoing(turn, files));
-  const Icon = waiting ? MessageCircleQuestion : LoaderCircle;
   return (
     <div role="status" className="flex min-w-0 items-center gap-2 px-2 pb-2 text-sm text-muted">
-      <Icon
-        size={15}
-        aria-hidden="true"
-        className={cx("shrink-0", !waiting && "motion-safe:animate-spin")}
-      />
-      <span className="truncate" title={status}>
+      {waiting && <MessageCircleQuestion size={15} aria-hidden="true" className="shrink-0" />}
+      <span className={cx("truncate", !waiting && "live-status")} title={status}>
         {status}
       </span>
     </div>
