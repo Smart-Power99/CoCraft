@@ -130,7 +130,16 @@ export async function inspectOutputs(
       results.push({ filename, passed: false, detail: "尚未产出指定文件" });
       continue;
     }
-    const file = await verifiedFile(db, run, ref);
+    const file = await findVerifiedFile(db, run, ref);
+    if (!file) {
+      results.push({
+        filename,
+        fileId: ref.id,
+        passed: false,
+        detail: "成果缺失或已变更，请先核对原件。",
+      });
+      continue;
+    }
     try {
       const result = await check(file.bytes, file.kind, rule, signal);
       if (result.passed && rule.reviewFocus) {
@@ -155,7 +164,7 @@ export async function inspectOutputs(
 }
 
 type Artifact = (typeof runs.$inferSelect)["artifacts"][number];
-async function verifiedFile(db: Database, run: Run, ref: Artifact) {
+async function findVerifiedFile(db: Database, run: Run, ref: Artifact) {
   const filename = ref.name;
   const [file] = await db
     .select({ bytes: officeFiles.bytes, kind: officeFiles.kind })
@@ -168,8 +177,6 @@ async function verifiedFile(db: Database, run: Run, ref: Artifact) {
         sql`encode(sha256(${officeFiles.bytes}),'hex')=${ref.digest}`,
       ),
     );
-  if (!file) throw new Error("成果缺失或已变更，请先核对原件。");
-
   return file;
 }
 
@@ -184,7 +191,8 @@ async function reviewTarget(db: Database, run: Run, request: FileReviewRequest, 
   if (!source || !ref || ref.id !== request.fileId || !rule || rule.reviewFocus !== request.focus)
     throw new Error("复核目标或版本已改变，请重新核对。");
   if (ref.opinion) throw new Error("本版本已有复核结论，请查看验收明细或先修订。");
-  const file = await verifiedFile(db, run, ref);
+  const file = await findVerifiedFile(db, run, ref);
+  if (!file) throw new Error("成果缺失或已变更，请先核对原件。");
   return { ref, rule, file, refs: source.refs };
 }
 

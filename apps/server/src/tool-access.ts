@@ -1,4 +1,4 @@
-import { queryScope } from "./query-scope.ts";
+import { conversationScope, offline } from "./query-scope.ts";
 import { createHash } from "node:crypto";
 import { teamText } from "./verification.ts";
 import { resolveMember, plannedTeam } from "@cocraft/protocol";
@@ -132,10 +132,21 @@ export async function accessForRun(
       notice: labels.length ? "发送附件正文：" + labels.join("；") + "。" : "",
     };
   }
-  const query = mention
-    ? undefined
-    : await queryScope(deps.store, deps.extensions, sessionId, input);
+  const automatic =
+    input.interactive &&
+    !input.planMode &&
+    !input.executePlanId &&
+    !input.advanceGoal &&
+    !input.checkpointRunId &&
+    !mention &&
+    !input.skillId &&
+    !input.skillIds?.length;
+  const scope = automatic ? await conversationScope(deps.store, sessionId, input) : undefined;
+  const query = scope?.query ? { prior: scope.prior, reset: scope.reset } : undefined;
+  const localOnly = offline.test(input.input);
+  const discoverable = new Map<string, Parameters<ToolAccess["check"]>[1]>();
   const reference =
+    !query &&
     project &&
     deps.sessionFiles &&
     input.interactive &&
@@ -156,10 +167,13 @@ export async function accessForRun(
   const external = new Set(["web_search", "web_read", "delegate_task", "review_file"]);
   function permits(policy: typeof context.policy, rawName: string) {
     const name = aliases.get(rawName) ?? rawName;
+    if (name === "load_skill") return !!scope;
+    if (localOnly && (external.has(name) || name.startsWith("mcp__") || name === "image_gen"))
+      return false;
+    if (deps.extensions?.allowTool(name) === false) return false;
     if (query) {
       if (name === "request_user_input" || (read.has(name) && name !== "bash")) return true;
-      if (name !== "web_read" && name !== "web_search" && !query.tools.some((t) => t.name === name))
-        return false;
+      if (name !== "web_read" && name !== "web_search" && !discoverable.has(name)) return false;
     }
     if (name === "request_user_input" || name === "update_tasks" || read.has(name)) return true;
     if (policy === "readonly" || agent?.policy === "readonly") return false;
@@ -174,6 +188,44 @@ export async function accessForRun(
       ...(agent?.skillIds ?? []),
     ]),
   ];
+  const discovery: ToolAccess["discovery"] = scope
+    ? { entries: [], recent: scope.recent, fresh: scope.fresh }
+    : undefined;
+  const ext = deps.extensions;
+  if (discovery && ext) {
+    for (const info of ext.catalog()) {
+      const remote = info.id.startsWith("mcp-");
+      if (remote && (context.policy !== "standard" || localOnly)) continue;
+      const skill = ext.resolve(info.id);
+      if (!skill) continue;
+      if (remote) {
+        // Discovery never grants mutation rights. The actual request still goes through approvalFor.
+        const candidates = ext
+          .tools()
+          .filter((t) => skill.tools.includes(t.name) && approvalFor("auto", t, {}) === "allow");
+        if (!candidates.length) continue;
+        for (const tool of candidates) discoverable.set(tool.name, tool);
+        discovery.entries.push({
+          skill: {
+            ...skill,
+            description: candidates
+              .map((t) => t.label + " " + t.description.slice(0, 64))
+              .join(" · "),
+            tools: candidates.map((t) => t.name),
+          },
+          remote: candidates,
+          valid: () => candidates.every((t) => ext.tools().includes(t)),
+        });
+      } else {
+        discovery.entries.push({
+          skill,
+          remote: [],
+          valid: () =>
+            ext.available(skill.id) && (!skill.installed || ext.skills.get(skill.id) === skill),
+        });
+      }
+    }
+  }
   const installed = ids
     .filter((id) => id.startsWith("user-"))
     .map((id) => [id, deps.extensions?.skills.get(id)] as const);
@@ -201,6 +253,7 @@ export async function accessForRun(
     approvalMode,
     accountMemory: profile.enabled ? profile.memory : "",
     query,
+    discovery,
     webTools,
     context: {
       ...context,
@@ -224,10 +277,11 @@ export async function accessForRun(
       if (roster && (await deps.store.agentRoster(actorId)).revision !== roster.revision)
         throw new Error("Agent 配置已变化，请重新发起任务。");
       const current = await deps.store.context(sessionId);
-      if (query && name.startsWith("mcp__") && !query.tools.includes(tool))
+      if (query && name.startsWith("mcp__") && discoverable.get(name) !== tool)
         throw new Error("查询工具已变化，请重新选择。");
       if (!permits(current.policy, name)) throw new Error("当前会话规则已禁止该操作。");
-      if (name === "request_user_input" || name === "update_tasks") return "allow";
+      if (name === "request_user_input" || name === "update_tasks" || name === "load_skill")
+        return "allow";
       if (input.advanceGoal && !read.has(name) && !(await deps.store.progress(run.id)))
         throw new Error("请先保存未完成的任务清单再执行。");
       if (input.planMode && !read.has(name)) throw new Error("计划模式只允许读取。");

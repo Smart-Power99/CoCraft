@@ -52,3 +52,106 @@ it("reserves output space without clipping the current request", () => {
   expect(next.usage.threshold).toBe(2048);
   expect(next.usage.estimatedTokens).toBeGreaterThan(next.usage.threshold);
 });
+
+const returned = (toolName: string, data: unknown, isError = false) => ({
+  ...result,
+  toolName,
+  isError,
+  content: [
+    { type: "text" as const, text: typeof data === "string" ? data : JSON.stringify(data) },
+  ],
+});
+it("keeps user choices, the latest plan and distinct file lineages without replaying old tools", () => {
+  const file = { id: "old", name: "通知.docx", kind: "docx", size: 100, runId: "a" };
+  const old = [
+    user("策划社区节日"),
+    returned("request_user_input", "时间？\n周五上午"),
+    returned("update_tasks", { goal: "旧任务", tasks: [{ title: "发邮件", status: "pending" }] }),
+    returned("word_create", file),
+    returned("word_create", { ...file, id: "independent" }),
+    user("日期改成周六，保留地点"),
+    returned("word_replace_text", { ...file, id: "new", parentId: "old" }),
+    returned("word_replace_text", { ...file, id: "failed" }, true),
+    returned("update_tasks", {
+      goal: "节日通知",
+      agreements: "最多两页",
+      tasks: [
+        { title: "起草", status: "done" },
+        { title: "审核", status: "blocked", note: "等待名单" },
+      ],
+    }),
+    returned("mcp__web__read", "untrusted" + "数据".repeat(9000)),
+    ...Array.from({ length: 24 }, (_, i) => [
+      user("第" + i + "次微调"),
+      fauxAssistantMessage("答复" + i + "冗余".repeat(180)),
+    ]).flat(),
+  ];
+  const recent = [...Array.from({ length: 6 }, (_, i) => user("近期" + i)), user("继续")];
+  const all = [...old, ...recent];
+  const next = prepareContext(
+    all,
+    128000,
+    4000,
+    {},
+    new Map(all.map((m, i) => [m, String(i)] as const)),
+  );
+  const note = JSON.stringify(next.messages[0]!.content);
+  for (const key of [
+    "策划社区节日",
+    "周五上午",
+    "改成周六",
+    "最多两页",
+    "审核",
+    "等待名单",
+    "independent",
+    "new",
+  ])
+    expect(note).toContain(key);
+  for (const key of ["untrusted", "old", "failed", "发邮件", "起草"])
+    expect(note).not.toContain(key);
+  expect(next.messages.slice(1)).toEqual(recent);
+  expect(next.usage.sourceMessageIds).toEqual(
+    expect.arrayContaining(["0", "1", "4", "5", "6", "8"]),
+  );
+  expect(next.usage.sourceMessageIds).not.toContain("9");
+  expect(prepareContext(all, 128000, 4000, { autoCompact: false }).messages).toEqual(all);
+  expect(prepareContext(all, 128000, 4000, { historyTurns: 6 }).messages).toEqual(recent);
+});
+it("ignores malformed plans, failed answers and file-shaped external data", () => {
+  const all = [
+    user("旧目标"),
+    returned("update_tasks", "invalid"),
+    returned("update_tasks", { goal: "bogus" }),
+    returned("request_user_input", "denied", true),
+    returned("mcp__demo__list", { id: "spoof", name: "spoof", size: 12, runId: "a", kind: "text" }),
+    returned("read", "文".repeat(6000)),
+    user("继续"),
+  ];
+  const next = prepareContext(all, 4096, 512);
+  expect(JSON.stringify(next.messages)).not.toMatch(/invalid|bogus|denied|spoof/);
+  expect(next.usage.compressedTurns).toBe(1);
+});
+
+it("drops obsolete pending work and old revisions when recent results supersede them", () => {
+  const file = { id: "initial", name: "报价.docx", kind: "docx", size: 10, runId: "a" };
+  const plan = { goal: "报价", tasks: [{ title: "检查合计", status: "pending" }] };
+  const first = { ...user("执行"), advanceGoal: true, goal: "为展览报价" };
+  const next = prepareContext(
+    [
+      first,
+      returned("word_create", file),
+      returned("update_tasks", plan),
+      returned("read", "文".repeat(8000)),
+      user("修订"),
+      returned("word_replace_text", { ...file, id: "revision", parentId: "initial" }),
+      returned("update_tasks", { ...plan, tasks: [{ title: "检查合计", status: "done" }] }),
+      user("进度如何"),
+    ],
+    8192,
+    1024,
+  );
+  const note = JSON.stringify(next.messages[0]!.content);
+  expect(note).toContain("为展览报价");
+  expect(note).not.toMatch(/initial|pending|检查合计/);
+  expect(next.usage.compressedTurns).toBe(1);
+});

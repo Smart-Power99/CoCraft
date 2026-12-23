@@ -390,3 +390,104 @@ it("carries a selected rail lookup through a transfer request and restart withou
     await remote.close();
   }
 }, 20000);
+
+it("discovers a read service, invokes on demand and forgets it on topic change", async () => {
+  const remote = await openRemote("get_forecast");
+  try {
+    const url = remote.config.remote.url;
+    const t = await setup({ auth: true, office: true, trusted: [url] });
+    await provision(t.db, "forecast", "fixture-only", true);
+    const login = await t.app.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: { username: "forecast", password: "fixture-only" },
+    });
+    const headers = { cookie: "cocraft=" + login.cookies[0]!.value };
+    const post = (url: string, payload: object) =>
+      t.app.inject({ method: "POST", url, payload, headers });
+    expect((await post("/mcp", { id: "weather", url, token: KEY })).statusCode).toBe(200);
+    const session = (await post("/sessions", {})).json().id;
+    const tool = "mcp__weather__get_forecast";
+    const send = async (input: string, extra: object = {}) => {
+      const res = await post("/sessions/" + session + "/runs", {
+        input,
+        interactive: true,
+        approvalMode: "auto",
+        ...extra,
+      });
+      expect(res.statusCode, res.body).toBe(202);
+      const run = await t.finishedRun(res.json().id);
+      expect(run.status).toBe("succeeded");
+      const events = await t.store.listEvents(run.id, 0);
+      return events.find((e) => e.type === "run.started")?.data.scope?.tools ?? [];
+    };
+    const seen: string[] = [];
+    t.faux.setResponses([
+      ({ messages }) => {
+        seen.push(JSON.stringify(messages));
+        return fauxAssistantMessage(fauxToolCall("load_skill", { id: "mcp-weather" }), {
+          stopReason: "toolUse",
+        });
+      },
+      ({ messages }) => {
+        seen.push(JSON.stringify(messages));
+        return fauxAssistantMessage(fauxToolCall(tool, { text: "today" }), {
+          stopReason: "toolUse",
+        });
+      },
+      fauxAssistantMessage("done"),
+    ]);
+    const initial = await send("查一下杭州天气");
+    expect(initial).toContain("load_skill");
+    expect(initial).not.toContain(tool);
+    expect(initial).not.toContain("pdf_write");
+    expect(seen[0]).toContain("mcp-weather");
+    expect(seen[0]).not.toContain(KEY);
+    expect(seen[1]).toContain(tool);
+    expect(remote.attempts).toEqual(["today"]);
+    t.faux.setResponses([
+      fauxAssistantMessage(fauxToolCall(tool, { text: "tomorrow" }), { stopReason: "toolUse" }),
+      fauxAssistantMessage("ok"),
+    ]);
+    expect(await send("那明天呢？")).toContain(tool);
+    expect(remote.attempts).toEqual(["today", "tomorrow"]);
+    t.faux.setResponses([
+      fauxAssistantMessage("ok"),
+      fauxAssistantMessage("ok"),
+      fauxAssistantMessage("ok"),
+    ]);
+    expect(await send("另外，帮我写一篇短文")).not.toContain(tool);
+    expect(await send("帮我查天气，不要联网")).not.toContain("web_search");
+    expect(await send("查天气", { skillId: "mcp-weather" })).not.toContain("load_skill");
+    t.faux.setResponses([
+      ({ messages }) => {
+        seen.push(JSON.stringify(messages));
+        return fauxAssistantMessage(fauxToolCall("load_skill", { id: "mcp-weather" }), {
+          stopReason: "toolUse",
+        });
+      },
+      async () => {
+        await t.extensions.toggle("mcp-weather", false);
+        return fauxAssistantMessage(fauxToolCall(tool, { text: "revoked" }), {
+          stopReason: "toolUse",
+        });
+      },
+      fauxAssistantMessage("服务已停用"),
+    ]);
+    const fresh = await send("换个话题，查一下上海天气，不用生成 PDF");
+    expect(fresh).not.toContain("pdf_write");
+    expect(seen.at(-1)).not.toContain("杭州天气");
+    t.faux.setResponses([
+      ({ messages }) => {
+        seen.push(JSON.stringify(messages));
+        return fauxAssistantMessage("好的");
+      },
+    ]);
+    await send("把刚才的内容整理一下");
+    expect(seen.at(-1)).toContain("上海天气");
+    expect(seen.at(-1)).not.toContain("杭州天气");
+    expect(remote.attempts).toEqual(["today", "tomorrow"]);
+  } finally {
+    await remote.close();
+  }
+}, 25000);

@@ -155,7 +155,17 @@ export function applyEvent(turn: AssistantTurn, event: RunEvent): AssistantTurn 
       next.tokens = (turn.tokens ?? 0) + tokenCount(event.data.usage);
       next.requests = (turn.requests ?? 0) + 1;
       endThinking();
-      if (event.data.text.trim() && !step.blocks.some((b) => b.kind === "text" && b.text.trim()))
+      // A verified final response supersedes the streamed draft, including a withdrawn claim.
+      if (
+        event.data.stopReason === "stop" &&
+        !event.data.toolCalls.length &&
+        step.blocks.every((b) => b.kind === "text")
+      )
+        step.blocks = event.data.text.trim() ? [{ kind: "text", text: event.data.text }] : [];
+      else if (
+        event.data.text.trim() &&
+        !step.blocks.some((b) => b.kind === "text" && b.text.trim())
+      )
         step.blocks = [...step.blocks, { kind: "text", text: event.data.text }];
       step.textOpen = false;
       break;

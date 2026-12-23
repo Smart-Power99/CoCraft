@@ -1,4 +1,5 @@
 export * from "./errors.ts";
+export { startsNewTopic } from "./context.ts";
 export * from "./mcp.ts";
 export * from "./model-gateway.ts";
 export { discoverProviderModels, normalizeProviderUrl } from "./model-discovery.ts";

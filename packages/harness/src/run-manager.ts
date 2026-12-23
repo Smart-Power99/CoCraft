@@ -5,7 +5,10 @@ import {
   roleCatalog,
   roleBrief,
 } from "@cocraft/protocol";
+import { skillDirectory } from "./discovery.ts";
 import { continuationTool } from "./checkpoints.ts";
+import { deliveryCheck } from "./delivery.ts";
+import { toolRecovery } from "./tool-recovery.ts";
 import { goalLoop } from "./goal.ts";
 import { delegateTool, fileReviewTool, TeamRun } from "./delegate.ts";
 import Value from "typebox/value";
@@ -32,9 +35,9 @@ import type {
 } from "@cocraft/protocol";
 import { HarnessError, RunServiceUnavailableError } from "./errors.ts";
 import type { ModelGateway } from "./model-gateway.ts";
-import { isConversationMessage, textOf, toolCallsOf } from "./projection.ts";
+import { isConversationMessage, textOf, toolCallsOf, loadedSkillId } from "./projection.ts";
 import { proposedPlan, UserQuestions, type QuestionReply } from "@cocraft/protocol";
-import { prepareContext } from "./context.ts";
+import { prepareContext, startsNewTopic } from "./context.ts";
 import {
   enabledBuiltins,
   automaticSkills,
@@ -61,7 +64,12 @@ export interface ToolAccess {
   team?: import("@cocraft/protocol").AgentProfile[];
   agent?: import("@cocraft/protocol").AgentProfile;
   accountMemory?: string;
-  query?: { tools: AgentTool[]; prior: string[]; reset: boolean };
+  query?: { prior: string[]; reset: boolean };
+  discovery?: {
+    entries: { skill: Skill; remote: AgentTool[]; valid: () => boolean }[];
+    recent: string[];
+    fresh: boolean;
+  };
   webTools?: AgentTool[];
   context: SessionContext;
   permits: (name: string) => boolean;
@@ -99,6 +107,7 @@ type Resume = {
   tools: string[];
 };
 interface ActiveRun {
+  directory?: ReturnType<typeof skillDirectory>;
   team: TeamRun;
   actorId?: string;
   parked?: boolean;
@@ -331,7 +340,7 @@ export class RunManager {
         );
       for (const extra of [
         ...(access.project?.reference && !resume ? [access.project.reference(run)] : []),
-        ...(access.query?.tools ?? []),
+
         ...(access.webTools ?? []),
         delegateTool(
           gateway,
@@ -354,7 +363,9 @@ export class RunManager {
       }
     }
     if (input.interactive) tools.push(this.questionTool(run.id));
-    const auto = automaticSkills(automatic, new Set(tools.map((t) => t.name)));
+    const directory = access && !resume ? skillDirectory(access, tools) : undefined;
+    if (directory) tools.push(directory.tool, ...directory.remoteTools());
+    const auto = directory?.prompt ?? automaticSkills(automatic, new Set(tools.map((t) => t.name)));
     const memory = input.context?.memory?.trim();
     const preset = presetFor(agentMention(input.input));
     const systemPrompt = [
@@ -369,8 +380,11 @@ export class RunManager {
           preset.members.join("、")
         : "",
       configuredSkillPrompt(this.options.systemPrompt, skills),
+      input.interactive &&
+        !input.planMode &&
+        "答复前核对用户本轮要求、已确认的约束、工具实际结果和最新成果。只对有证据的部分说已完成。若缺项，优先在已有权限内补齐；不能核实的简要说明，不重复外部提交，不把写入成功当作内容正确。简单问答直接回答。",
       access?.query
-        ? "本轮是信息查询，直接在对话中回答，不创建或修订文件。只使用本轮实际可用的工具，取得结果后才能说已查询。没有合适工具时如实说明，缺少必要出行日期时询问，不自行假设。中转查询优先使用可用的联程查询工具。"
+        ? "本轮是信息查询，直接在对话中回答，不创建或修订文件。只使用本轮实际可用的工具，取得结果后才能说已查询。优先使用匹配的专用查询服务，必要时先加载。没有合适工具时如实说明。缺少影响结果的关键条件时询问，不自行假设。"
         : "",
       access?.query?.reset
         ? "用户要求重新开始。沿用用户提出的目标和限制，重新核实信息，不沿用先前的尝试或结论。"
@@ -479,6 +493,7 @@ export class RunManager {
       sessionId: run.sessionId,
     });
     const active: ActiveRun = {
+      directory,
       team: teamRun,
       actorId: access?.actorId,
       agent,
@@ -595,6 +610,9 @@ export class RunManager {
           !isDeepStrictEqual(calls[0].arguments, last.data.arguments)
         )
           continue;
+        // A dynamically loaded manifest may have changed. Do not restore broader
+        // pre-load tools, or replay a call to reconstruct that narrower scope.
+        if (rows.some(({ message }) => loadedSkillId(message)?.startsWith("user-"))) continue;
         const input = {
           input: textOf(user.content),
           model: run.model,
@@ -696,56 +714,83 @@ export class RunManager {
     let webDecision: "allow_web_run" | "deny" | undefined;
     let webQueue = Promise.resolve();
     const tools = active.agent.state.tools;
-    if (access)
-      active.agent.state.tools = tools.map((tool) => ({
-        ...tool,
-        execute: async (toolCallId, args, signal, onUpdate) => {
-          signal?.throwIfAborted();
-          if (active.team.closing && (tool.name === "delegate_task" || tool.name === "review_file"))
-            throw new Error("用户要求直接整合现有结果，请立即收尾。");
-          const verdict = await access.check(run, tool, args);
-          if (verdict !== "allow") {
-            const risk = typeof verdict === "object" ? verdict : undefined;
-            const snapshot = structuredClone(args);
-            const web = isWebTool(tool.name) && !risk;
-            const confirm = async () => {
-              if (web && webDecision) return webDecision;
-              const reply = await this.approvals.request(
-                access.actorId,
-                run.id,
-                { toolCallId, toolName: tool.name, arguments: snapshot, ...risk },
-                (approval) => enqueue(() => emit("approval.requested", approval)),
-                () => this.cancel(run.id),
-                signal,
-              );
-              await enqueue(() => emit("approval.resolved", reply));
-              if (web && reply.decision !== "allow") webDecision = reply.decision;
-              return reply.decision;
-            };
-            // Concurrent reads share a decision, never their parameters or execution.
-            const answer = web ? webQueue.then(confirm) : confirm();
-            if (web)
-              webQueue = answer.then(
-                () => {},
-                () => {},
-              );
-            if ((await answer) === "deny")
-              throw new Error(
-                web ? "本轮已跳过联网，请用现有资料回答。" : "用户已拒绝本次操作，请勿重复发起。",
-              );
-            if (!isDeepStrictEqual(snapshot, args)) throw new Error("操作参数已变化，请重新确认。");
-            await access.check(run, tool, args);
-          }
-          signal?.throwIfAborted();
-          if (active.stop) throw new Error("执行已停止");
-          const execute = () => {
-            signal?.throwIfAborted();
-            if (active.stop) throw new Error("执行已停止");
-            return tool.execute(toolCallId, args, signal, onUpdate);
+    const recovery = toolRecovery();
+    const delivery =
+      access && !metadata.planMode && !access.query
+        ? deliveryCheck(
+            store,
+            run,
+            metadata.advanceGoal ? [metadata.goal, input].join("\n") : input,
+            !!metadata.advanceGoal,
+            !!metadata.checkpointRunId,
+          )
+        : undefined;
+    const guard = (tool: AgentTool): AgentTool =>
+      !access
+        ? tool
+        : {
+            ...tool,
+            execute: async (toolCallId, args, signal, onUpdate) => {
+              signal?.throwIfAborted();
+              if (
+                active.team.closing &&
+                (tool.name === "delegate_task" || tool.name === "review_file")
+              )
+                throw new Error("用户要求直接整合现有结果，请立即收尾。");
+              active.directory?.check(tool.name);
+              if (delivery && !delivery.permitted(tool.name))
+                throw new Error("仅可核对和修订本地交付文件。");
+              if (delivery && !delivery.allowWrite(tool.name, args))
+                throw new Error("只能写入尚未通过检查的目标文件，请核对 filename。");
+              recovery.reserve(tool.name, args);
+              const verdict = await access.check(run, tool, args);
+              if (verdict !== "allow") {
+                const risk = typeof verdict === "object" ? verdict : undefined;
+                const snapshot = structuredClone(args);
+                const web = isWebTool(tool.name) && !risk;
+                const confirm = async () => {
+                  if (web && webDecision) return webDecision;
+                  const reply = await this.approvals.request(
+                    access.actorId,
+                    run.id,
+                    { toolCallId, toolName: tool.name, arguments: snapshot, ...risk },
+                    (approval) => enqueue(() => emit("approval.requested", approval)),
+                    () => this.cancel(run.id),
+                    signal,
+                  );
+                  await enqueue(() => emit("approval.resolved", reply));
+                  if (web && reply.decision !== "allow") webDecision = reply.decision;
+                  return reply.decision;
+                };
+                // Concurrent reads share a decision, never their parameters or execution.
+                const answer = web ? webQueue.then(confirm) : confirm();
+                if (web)
+                  webQueue = answer.then(
+                    () => {},
+                    () => {},
+                  );
+                if ((await answer) === "deny")
+                  throw new Error(
+                    web
+                      ? "本轮已跳过联网，请用现有资料回答。"
+                      : "用户已拒绝本次操作，请勿重复发起。",
+                  );
+                if (!isDeepStrictEqual(snapshot, args))
+                  throw new Error("操作参数已变化，请重新确认。");
+                await access.check(run, tool, args);
+              }
+              signal?.throwIfAborted();
+              if (active.stop) throw new Error("执行已停止");
+              const execute = () => {
+                signal?.throwIfAborted();
+                if (active.stop) throw new Error("执行已停止");
+                active.directory?.check(tool.name);
+                return tool.execute(toolCallId, args, signal, onUpdate);
+              };
+              return access.invoke ? access.invoke(run, tool.name, execute) : execute();
+            },
           };
-          return access.invoke ? access.invoke(run, tool.name, execute) : execute();
-        },
-      }));
+    if (access) active.agent.state.tools = tools.map(guard);
     let outcome: Outcome;
     try {
       if (!resume)
@@ -776,22 +821,54 @@ export class RunManager {
             resume ? await store.listEvents(run.id, 0) : [],
             (attempt, next) => enqueue(() => emit("goal.advanced", { attempt, next })),
             metadata.goalTokenBudget,
+            recovery,
+            delivery,
           )
         : undefined;
       if (goal) {
         active.agent.finishTurn = goal.finishTurn;
         active.agent.beforeToolCall = goal.beforeToolCall;
       } else {
-        let stalled = 0;
-        active.agent.finishTurn = ({ toolResults }) => {
-          const noProgress =
-            toolResults.length > 0 &&
-            toolResults.every((r) => r.isError && r.toolName === "pdf_write");
-          stalled = noProgress ? stalled + 1 : 0;
-          if (stalled >= 3) return { action: "end" };
+        active.agent.finishTurn = async ({ message, toolResults, context }, signal) => {
+          if (delivery?.beginRepair()) {
+            context.tools = context.tools?.filter((t) => delivery.permitted(t.name));
+            return { action: "continue" } as const;
+          }
+          await delivery?.check(toolResults, signal);
+          if (recovery.closing) return { action: "end" } as const;
+          recovery.observe(message, toolResults);
+          if (recovery.closing) {
+            context.tools = [];
+            return;
+          }
+          const directory = active.directory;
+          if (directory && context.tools) {
+            const current = context.tools.filter((t) => directory.allows(t.name));
+            const existing = new Set(current.map((t) => t.name));
+            for (const next of directory.remoteTools())
+              if (directory.allows(next.name) && !existing.has(next.name)) {
+                current.push(guard(next));
+                existing.add(next.name);
+              }
+            context.tools = current.filter((t) => !delivery || delivery.permitted(t.name));
+          }
         };
       }
-      const stored = await store.listMessages(run.sessionId);
+      const transcript = await store.listMessages(run.sessionId);
+      if (resume)
+        recovery.restore(
+          transcript.filter((row) => row.runId === run.id).map((row) => row.message),
+        );
+      if (resume)
+        await delivery?.check(
+          transcript.flatMap((row) =>
+            row.runId === run.id && row.message.role === "toolResult" ? [row.message] : [],
+          ),
+        );
+      const boundary = transcript.findLastIndex(
+        ({ message }) => message.role === "user" && startsNewTopic(textOf(message.content)),
+      );
+      const stored = boundary < 0 ? transcript : transcript.slice(boundary);
       const query = access?.query;
       const badRuns = new Set(
         query?.prior.length
@@ -800,14 +877,16 @@ export class RunManager {
               .map((m) => m.runId)
           : [],
       );
-      const history = query?.prior.length
-        ? stored.filter(
-            (row) =>
-              row.runId === run.id ||
-              (query.prior.includes(row.runId) &&
-                (row.message.role === "user" || (!query.reset && !badRuns.has(row.runId)))),
-          )
-        : stored;
+      const history = access?.discovery?.fresh
+        ? stored.filter((row) => row.runId === run.id)
+        : query?.prior.length
+          ? stored.filter(
+              (row) =>
+                row.runId === run.id ||
+                (query.prior.includes(row.runId) &&
+                  (row.message.role === "user" || (!query.reset && !badRuns.has(row.runId)))),
+            )
+          : stored;
       // Pi seeds the system prompt in the first message; retain it when restoring chat history.
       active.agent.state.messages = [
         ...active.agent.state.messages,
@@ -817,6 +896,7 @@ export class RunManager {
         ? active.agent.state.messages.findLastIndex((m) => m.role === "user")
         : active.agent.state.messages.length;
       active.agent.transformContext = async (messages) => {
+        messages = recovery.enrich(active.directory?.enrich(messages) ?? messages);
         const result = prepareContext(
           approvedPlan
             ? messages.map((m, i) =>
@@ -832,12 +912,30 @@ export class RunManager {
         );
         if (!active.parked && (preferences || result.usage.compressedTurns))
           await emit("context.updated", result.usage);
-        return goal ? goal.context(result.messages) : result.messages;
+        const checked = delivery?.enrich(result.messages) ?? result.messages;
+        return goal ? goal.context(checked) : checked;
       };
       active.agent.subscribe((event) => {
         if (active.parked) return;
         // Parallel tool completions share this queue before allocating a sequence number.
-        return enqueue(() => this.handleAgentEvent(run, event, emit, metadata));
+        return enqueue(async () => {
+          if (
+            delivery &&
+            !active.stop &&
+            event.type === "message_end" &&
+            event.message.role === "assistant"
+          ) {
+            const checked = await delivery.settle(
+              event.message,
+              !goal &&
+                !resume &&
+                !recovery.closing &&
+                tools.some((t) => t.name === "write" || t.name === "text_create"),
+            );
+            return this.handleAgentEvent(run, { ...event, message: checked }, emit, metadata);
+          }
+          return this.handleAgentEvent(run, event, emit, metadata);
+        });
       });
       if (active.stop) {
         // Stopped before the loop started: abort() had nothing to abort yet.

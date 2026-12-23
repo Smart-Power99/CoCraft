@@ -15,6 +15,8 @@ export function goalLoop(
   events: RunEvent[],
   advance: (attempt: number, next: string) => Promise<void>,
   budget?: number,
+  recovery?: ReturnType<typeof import("./tool-recovery.ts").toolRecovery>,
+  delivery?: ReturnType<typeof import("./delivery.ts").deliveryCheck>,
 ) {
   // Rebuild usage after recovering a pending question. A provider reports usage only after a request.
   let used = events.reduce(
@@ -61,8 +63,12 @@ export function goalLoop(
       budgetReason() ||
       (budget !== undefined && !tokens ? "模型未返回 Token 用量，无法核对预算。" : "");
     if (signal?.aborted || !["stop", "toolUse"].includes(message.stopReason)) return;
-    if (toolResults.some((t) => t.isError))
-      return stop(pause || "工具调用未完成。请检查执行记录和权限后再继续。");
+    await delivery?.check(toolResults, signal);
+    recovery?.observe(message, toolResults);
+    if (recovery?.closing || toolResults.some((t) => t.isError)) {
+      if (!pause && !limit && recovery?.canCorrect(toolResults)) return;
+      return stop(pause || limit || "工具调用未完成。请检查执行记录和权限后再继续。");
+    }
     if (toolResults.length) {
       if (toolResults.some((t) => t.toolName === "update_tasks")) {
         const plan = await store.progress(run.id, true);
@@ -85,7 +91,7 @@ export function goalLoop(
     if (snapshot?.files.length && !(await store.verifyOutputs(run)))
       return stop("成果缺失或已变更，请核对文件版本。");
     const remaining = snapshot?.tasks.filter((t) => t.status !== "done");
-    if (remaining?.length === 0) return;
+    if (remaining?.length === 0) return delivery?.problem ? stop(delivery.problem) : undefined;
     const blocked = remaining?.find((t) => t.status === "blocked");
     if (blocked) return stop(blocked.title + " 受阻：" + blocked.note);
     if (limit) return stop(limit);

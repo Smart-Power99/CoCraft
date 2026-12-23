@@ -116,6 +116,7 @@ const processLabels = {
 type ToolVerb = readonly [LucideIcon, string, string];
 
 const toolActions = new Map<string, ToolVerb>([
+  ["load_skill", [BookOpen, "正在加载技能", "已加载技能"]],
   ["web_search", [Search, "正在联网搜索", "搜索了"]],
   ["web_read", [BookOpen, "正在阅读网页", "阅读了"]],
   ["review_file", [Brain, "正在独立复核文件", "独立复核了文件"]],
@@ -174,6 +175,7 @@ function toolDetail(name: string, args: unknown, files?: ReadonlyMap<string, str
   const a = args as Record<string, unknown>;
   const str = (key: string) => (typeof a[key] === "string" ? (a[key] as string) : "");
   const parts: string[] = [];
+  if (name === "load_skill") parts.push(str("id").replace(/^(user|mcp)-/, ""));
   const file = str("fileId");
   if (file) parts.push(files?.get(file) ?? file);
   else if (str("filename")) parts.push(str("filename"));
