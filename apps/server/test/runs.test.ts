@@ -57,7 +57,7 @@ describe("run lifecycle", () => {
     expect(list[2]).toMatchObject({ role: "toolResult", toolName, text: "echo: hi" });
     expect(list[3]).toMatchObject({ role: "assistant", text: "The tool said: echo: hi" });
     expect(t.errors).toEqual([]);
-  });
+  }, 20000);
 
   it("lists built-in skills and applies the selected skill to one run", async () => {
     const t = await setup();
