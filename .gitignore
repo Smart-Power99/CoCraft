@@ -5,5 +5,6 @@ coverage/
 .env
 .env.*
 !.env.example
+office.env
 cocraft.config.json
 .DS_Store

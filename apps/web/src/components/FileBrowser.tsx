@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ChevronRight, File, Search, Download, FilePlus2, X } from "lucide-react";
+import { projectPictures } from "./LinkedPreview.tsx";
 import type { Workspace, SessionFile } from "@cocraft/protocol";
 import { describeError, request, sendJson, sessionFileUrl } from "../api.ts";
 import type { Preview } from "./preview.ts";
@@ -14,6 +15,7 @@ export function FileBrowser({
   selected,
   close,
   refresh,
+  useFile,
 }: {
   sessionId: string;
   files: SessionFile[];
@@ -21,13 +23,14 @@ export function FileBrowser({
   onPreview: (p: Preview) => void;
   selected?: string;
   close: () => void;
+  useFile: (file: SessionFile) => void;
   refresh: () => void;
 }) {
   const [query, search] = useState("");
   const [workspace, set] = useState<Workspace>();
   const [error, fail] = useState("");
   const [busy, lock] = useState(false);
-  const [notice, say] = useState("");
+
   const [collapsed, toggle] = useState<string[]>([]);
   useEffect(() => {
     if (!projectId) return;
@@ -43,23 +46,25 @@ export function FileBrowser({
       live = false;
     };
   }, [projectId]);
-  async function copy(from: string, fileId: string) {
+  async function copy(from: string, fileId: string, name: string) {
     lock(true);
     fail("");
-    say("");
+
     try {
-      await request(
+      const images = await projectPictures(from, fileId, name);
+      const file = await request<SessionFile>(
         "/projects/" + projectId + "/copy",
-        sendJson("POST", { from, to: sessionId, fileId }),
+        sendJson("POST", { from, to: sessionId, fileId, images }),
       );
       refresh();
-      say("已导入当前对话");
+      useFile(file);
     } catch (e) {
       fail(describeError(e));
     } finally {
       lock(false);
     }
   }
+  const current = files;
   const groups = [
     { id: sessionId, title: "当前对话", files: [...files].reverse() },
     ...(workspace?.sessions ?? [])
@@ -97,11 +102,6 @@ export function FileBrowser({
           {error}
         </p>
       )}
-      {notice && (
-        <p role="status" className="p-2 text-muted">
-          {notice}
-        </p>
-      )}
       {!groups.length && (
         <p className="p-2 text-muted">
           {query ? "没有匹配的文件" : projectId && !workspace && !error ? "正在读取…" : "暂无文件"}
@@ -122,6 +122,13 @@ export function FileBrowser({
             {open &&
               files.map((f) => {
                 const url = sessionFileUrl(id, f.id);
+                const group =
+                  id === sessionId
+                    ? current
+                    : (workspace?.files.filter((file) => file.sessionId === id) ?? []);
+                const superseded = group.some((item) => item.parentId === f.id);
+                const sameName = group.filter((item) => item.name === f.name).length > 1;
+
                 return (
                   <div
                     key={url}
@@ -140,14 +147,19 @@ export function FileBrowser({
                     >
                       <File size={15} className="shrink-0 text-muted" />
                       <span className="truncate">{f.name}</span>
+                      {(superseded || sameName) && (
+                        <span className="shrink-0 text-xs text-muted">
+                          {superseded ? "旧版" : f.parentId ? "最新" : f.id.slice(0, 5)}
+                        </span>
+                      )}
                     </button>
                     {id !== sessionId && (
                       <button
                         className={icon}
-                        title="导入当前对话"
-                        aria-label={"导入 " + f.name}
+                        title="引用到当前对话"
+                        aria-label={"引用 " + f.name}
                         disabled={busy}
-                        onClick={() => void copy(id, f.id)}
+                        onClick={() => void copy(id, f.id, f.name)}
                       >
                         <FilePlus2 size={14} />
                       </button>

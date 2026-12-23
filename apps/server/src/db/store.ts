@@ -312,6 +312,32 @@ export class PostgresStore implements HarnessStore {
     return row ? toRun(row) : null;
   }
 
+  async recentRequests(sessionId: string, limit: number) {
+    const rows = await this.db
+      .select({ message: sessionMessages.message, runId: sessionMessages.runId })
+      .from(sessionMessages)
+      .where(
+        and(
+          eq(sessionMessages.sessionId, sessionId),
+          sql`${sessionMessages.message}->>'role'='user'`,
+        ),
+      )
+      .orderBy(desc(sessionMessages.id))
+      .limit(limit);
+    return rows.flatMap((row) => {
+      const message = row.message as StoredMessage["message"];
+      return message.role === "user"
+        ? [
+            {
+              runId: row.runId,
+              text: textOf(message.content),
+              skills: message.skillIds ?? (message.skillId ? [message.skillId] : []),
+            },
+          ]
+        : [];
+    });
+  }
+
   async listMessages(sessionId: string): Promise<StoredMessage[]> {
     const rows = await this.db
       .select()

@@ -1,4 +1,4 @@
-import { tokenCount } from "@cocraft/protocol";
+import { repairedOperation, tokenCount } from "@cocraft/protocol";
 import type { RunEvent, SessionMessage, SkillId, ToolApproval } from "@cocraft/protocol";
 
 export interface ToolStep {
@@ -198,6 +198,11 @@ export function applyEvent(turn: AssistantTurn, event: RunEvent): AssistantTurn 
       step.done = true;
       next.stopping = false;
       next.finishedAt = at;
+      if (event.data.error?.code === "tool_error" && hasFinalReply(turn)) {
+        next.state = "succeeded";
+        next.error = undefined;
+        break;
+      }
       next.state = finalState(event.data.status);
       next.error = event.data.error
         ? errorMessage(event.data.error.code, event.data.error.message)
@@ -211,15 +216,30 @@ function finalState(status: "running" | "succeeded" | "failed" | "cancelled"): R
   return status === "running" ? "streaming" : status;
 }
 
-export function answeredWithWebErrors(turn: AssistantTurn) {
-  const failed = turn.steps
-    .flatMap((s) => s.blocks)
-    .filter((b) => b.kind === "tool" && b.tool.isError);
-  return (
-    failed.length > 0 &&
-    failed.every((b) => b.kind === "tool" && ["web_search", "web_read"].includes(b.tool.name)) &&
-    turn.steps.at(-1)?.blocks.some((b) => b.kind === "text" && b.text.trim())
-  );
+export function recoveredCalls(turn: AssistantTurn) {
+  const recovered = new Set<string>();
+  const pending: ToolStep[] = [];
+  for (const step of turn.steps) {
+    for (const b of step.blocks) {
+      if (b.kind !== "tool" || !b.tool.done || b.tool.isError) continue;
+      for (const prior of pending)
+        if (repairedOperation(prior.name, prior.args, b.tool.name, b.tool.args))
+          recovered.add(prior.id);
+    }
+    for (const b of step.blocks)
+      if (
+        b.kind === "tool" &&
+        b.tool.isError &&
+        !/拒绝|禁止|权限|无权|已停用|已取消|执行已停止/.test(b.tool.result ?? "")
+      )
+        pending.push(b.tool);
+  }
+  return recovered;
+}
+// Legacy tool_error can accompany a complete answer. Require text after the last tool.
+export function hasFinalReply(turn: AssistantTurn) {
+  const last = turn.steps.at(-1)?.blocks.at(-1);
+  return last?.kind === "text" && !!last.text.trim();
 }
 
 export function errorMessage(code: string, message: string): string {
@@ -229,7 +249,7 @@ export function errorMessage(code: string, message: string): string {
     case "goal_paused":
       return message;
     case "tool_error":
-      return "工具调用失败，回复可能不完整。";
+      return "本次未收到最终回复。";
     case "interrupted":
       return "服务在生成过程中重启，这次回复被中断。";
     default:

@@ -30,7 +30,7 @@ export function workspaceTools(
   models?: ModelSettings,
 ): AgentTool[] {
   const id = run.sessionId;
-  const list = () => files.list(id);
+  const list = () => files.listForTools(id);
   async function select(references: string[] | undefined, signal?: AbortSignal) {
     const current = await list();
     const selected = references?.length

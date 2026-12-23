@@ -117,8 +117,11 @@ export function sessionFileUrl(sessionId: string, fileId: string) {
 }
 
 export const api = {
-  filePreview: (url: string, page: number, signal?: AbortSignal) =>
-    request<SessionFilePreview>(`${url}/preview?page=${page}`, { signal }),
+  filePreview: (url: string, page: number, signal?: AbortSignal, digest?: string) =>
+    request<SessionFilePreview>(
+      `${url}/preview?page=${page}` + (digest ? "&digest=" + encodeURIComponent(digest) : ""),
+      { signal },
+    ),
   agents: () => request<AgentRoster>("/auth/agents"),
   saveAgents: (value: AgentRoster) => request<AgentRoster>("/auth/agents", sendJson("PUT", value)),
   accountMemory: () => request<AccountMemory>("/auth/memory"),

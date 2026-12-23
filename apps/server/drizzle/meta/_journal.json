@@ -106,6 +106,20 @@
       "when": 1797475400000,
       "tag": "0014_connection_display_name",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1797830400000,
+      "tag": "0015_file_versions",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797900000000,
+      "tag": "0016_file_source",
+      "breakpoints": true
     }
   ]
 }

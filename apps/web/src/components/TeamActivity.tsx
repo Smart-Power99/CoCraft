@@ -1,7 +1,16 @@
-import { api, describeError } from "../api.ts";
+import { DocumentContent } from "./MessageAttachments.tsx";
+import { api, describeError, sessionFileUrl } from "../api.ts";
 import { Markdown } from "./Markdown.tsx";
 import { Dialog } from "@base-ui/react/dialog";
-import { X, Workflow, Download, CornerDownRight, Wrench, CircleCheck } from "lucide-react";
+import {
+  FileText,
+  X,
+  Workflow,
+  Download,
+  CornerDownRight,
+  Wrench,
+  CircleCheck,
+} from "lucide-react";
 import { ApprovalCard } from "./ApprovalCard.tsx";
 import { useState } from "react";
 import { ChevronRight, Check, Clock3, CircleAlert, ArrowUpRight } from "lucide-react";
@@ -9,7 +18,7 @@ import { isLive, type AssistantTurn } from "../conversation.ts";
 import { cx, downloadText } from "../ui.tsx";
 import { TeamFace, faceName } from "./TeamFace.tsx";
 import { presetFor } from "@cocraft/protocol";
-import { assignments, returned, type Assignment } from "../team.ts";
+import { returned, type Assignment } from "../team.ts";
 
 export function Draft({ job }: { job: Assignment }) {
   const draft = job.progress?.draft;
@@ -25,7 +34,8 @@ export function Draft({ job }: { job: Assignment }) {
     </button>
   );
 }
-function MemberProcess({ job }: { job: Assignment }) {
+function MemberProcess({ job, sessionId }: { job: Assignment; sessionId?: string }) {
+  const [selected, setSelected] = useState<string>();
   const p = job.progress;
   if (!p) return null;
   const actions = (p.actions ?? p.used).filter((a) => a !== "已接收任务");
@@ -35,6 +45,36 @@ function MemberProcess({ job }: { job: Assignment }) {
   return (
     <div className="ml-[46px] space-y-1 pb-1.5 pr-2 text-[13px] leading-5 text-muted empty:hidden">
       {actions.map((action, i) => {
+        const source = p.sources?.find(
+          (s) => action === "读取 " + s.name + " · " + s.id.slice(0, 8),
+        );
+        if (source && sessionId) {
+          const open = selected === source.id;
+          return (
+            <div key={source.id}>
+              <button
+                type="button"
+                className="process-row flex max-w-full cursor-pointer items-center gap-2 text-left hover:text-fg"
+                aria-expanded={open}
+                onClick={() => setSelected(open ? undefined : source.id)}
+              >
+                <FileText size={14} className="shrink-0" />
+                <span className="min-w-0 wrap-anywhere">{source.name}</span>
+                <span className="shrink-0 text-xs">核对原文</span>
+                <ChevronRight size={13} className={cx("shrink-0", open && "rotate-90")} />
+              </button>
+              {open && (
+                <div className="my-2 max-h-64 overflow-auto rounded-xl bg-chip text-fg">
+                  <DocumentContent
+                    key={sessionId + source.digest}
+                    url={sessionFileUrl(sessionId, source.id)}
+                    digest={source.digest}
+                  />
+                </div>
+              )}
+            </div>
+          );
+        }
         const failed = action.endsWith("失败");
         const Icon = failed ? CircleAlert : action.startsWith("已收到") ? CornerDownRight : Wrench;
         return (
@@ -66,13 +106,17 @@ function MemberProcess({ job }: { job: Assignment }) {
   );
 }
 export function MemberRow({
+  sessionId,
   job,
   inspect,
   expanded = false,
+  current = false,
 }: {
+  sessionId?: string;
   job: Assignment;
   inspect?: () => void;
   expanded?: boolean;
+  current?: boolean;
 }) {
   const [open, setOpen] = useState(expanded);
   const { title, flow, state, label, result, progress: p } = job;
@@ -97,7 +141,7 @@ export function MemberRow({
       <div className="flex items-center gap-1">
         <button
           type="button"
-          className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 rounded-xl px-2 py-2 text-left hover:bg-chip/70"
+          className="process-row flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 rounded-xl px-2 py-2 text-left hover:bg-chip/70"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
         >
@@ -124,7 +168,7 @@ export function MemberRow({
                 {!active && (
                   <Icon size={13} className={returned(job) && !issue ? "text-emerald-600" : ""} />
                 )}
-                {status}
+                {!current && status}
               </span>
               <ChevronRight
                 size={13}
@@ -172,7 +216,12 @@ export function MemberRow({
           </button>
         )}
       </div>
-      <MemberProcess job={job} />
+      <MemberProcess sessionId={sessionId} job={job} />
+      {active && !open && p?.status === "running" && p.phase === "正在撰写" && result && (
+        <div className="ml-[46px] flex max-h-[4.5rem] flex-col justify-end overflow-hidden pr-2 text-sm leading-6 wrap-anywhere text-muted">
+          <p className="shrink-0 whitespace-pre-wrap">{result}</p>
+        </div>
+      )}
       {open && (
         <div className="ml-[21px] space-y-2 border-l border-line py-1 pl-5 pr-2 text-[13px] leading-6 wrap-anywhere text-muted">
           <p>{String(job.task ?? title)}</p>
@@ -209,10 +258,16 @@ export function MemberRow({
   );
 }
 export function TeamActivity({
+  sessionId,
   turn,
   lead,
   answer,
+  jobs,
+  latest,
 }: {
+  jobs: Assignment[];
+  latest?: Assignment;
+  sessionId?: string;
   turn: AssistantTurn;
   lead?: string;
   answer: string;
@@ -232,7 +287,7 @@ export function TeamActivity({
       setStopping(false);
     }
   }
-  const jobs = assignments(turn);
+
   if (!jobs.length) return null;
   const finished = jobs.filter(returned).length;
   const people = [...new Set(jobs.map((j) => j.label))];
@@ -269,7 +324,7 @@ export function TeamActivity({
               ? active.length + " 人并行"
               : active.length
                 ? solo
-                  ? "子代理执行中"
+                  ? "成员进度"
                   : "协作中"
                 : attention
                   ? "正在处理缺口"
@@ -313,7 +368,7 @@ export function TeamActivity({
           <button
             type="button"
             aria-expanded={visible}
-            className="flex min-w-0 cursor-pointer items-center gap-1.5 text-[13px] text-muted hover:text-fg"
+            className="process-row flex min-w-0 cursor-pointer items-center gap-1.5 text-[13px] text-muted hover:text-fg"
             onClick={() => fold(!visible)}
           >
             <span className="truncate">{status}</span>
@@ -347,6 +402,8 @@ export function TeamActivity({
               .filter((j) => j.state !== "待确认")
               .map((j, i) => (
                 <MemberRow
+                  current={j === latest}
+                  sessionId={sessionId}
                   key={j.tool.id + i}
                   job={j}
                   inspect={() => {
@@ -424,6 +481,7 @@ export function TeamActivity({
               {jobs.map((j, i) =>
                 !filter || filter === j.label ? (
                   <MemberRow
+                    sessionId={sessionId}
                     key={j.tool.id + i}
                     job={j}
                     expanded={!!filter}

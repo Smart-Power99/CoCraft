@@ -79,8 +79,7 @@ async function check(
       return fail("该文件类型需人工核对");
   }
   if (!body.trim()) return fail(detail + "为空");
-  if (rule.reviewFocus && body.length > 6000)
-    return fail("正文超过独立复核的 6000 字符范围，请拆分文件。");
+  if (rule.reviewFocus && body.length > 6000) return fail("正文超过 6000 字符范围，请拆分文件。");
   extract?.(body);
   const missing = rule.contains?.filter((s) => !body.includes(s));
   const forbidden = rule.excludes?.filter((s) => body.includes(s));
@@ -91,6 +90,21 @@ async function check(
   return issues.length
     ? fail(issues.join("；"))
     : pass(detail + (needsText ? "，指定文字检查通过" : "非空"));
+}
+
+export async function teamText(file: { bytes: Buffer; kind: SessionFileKind; name: string }) {
+  let text = "";
+  const result = await check(
+    file.bytes,
+    file.kind,
+    { filename: file.name, reviewFocus: "提取正文" },
+    undefined,
+    (body) => {
+      text = body;
+    },
+  );
+  if (!result.passed || !text) throw new Error("无法委派该附件：" + result.detail);
+  return text;
 }
 
 // Match only the newest version in this task's ordered manifest. Uploads and other runs never qualify.

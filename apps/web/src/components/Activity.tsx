@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { cx } from "../ui.tsx";
 export const activityRow =
-  "group inline-flex min-h-7 max-w-full cursor-pointer items-center gap-2 rounded-md text-left text-sm leading-5 text-muted transition-colors hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-4";
+  "process-row group inline-flex min-h-7 max-w-full cursor-pointer items-center gap-2 rounded-md text-left text-sm leading-5 text-muted transition-colors hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-4";
 
 export function Reveal({ open, children }: { open: boolean; children: ReactNode }) {
   return (

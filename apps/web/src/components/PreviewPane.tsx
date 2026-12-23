@@ -1,6 +1,24 @@
-import { isSessionImage, sessionFileKind } from "@cocraft/protocol";
+import { OfficeEditor } from "./OfficeEditor.tsx";
+import LinkedPreview from "./LinkedPreview.tsx";
+import { OfficePreview } from "./OfficePreview.tsx";
+import { Popover } from "@base-ui/react/popover";
+import {
+  isSessionImage,
+  sessionFileKind,
+  type SessionFile,
+  type FileSource,
+} from "@cocraft/protocol";
 import {
   Download,
+  Ellipsis,
+  ChevronDown,
+  Check,
+  Columns2,
+  MessagesSquare,
+  CornerUpLeft,
+  Pencil,
+  History,
+  Images,
   X,
   Maximize2,
   Minimize2,
@@ -12,7 +30,7 @@ import {
   File,
 } from "lucide-react";
 import { useEffect, useState, useRef, type PointerEvent } from "react";
-import { describeError } from "../api.ts";
+import { api, describeError, request, sendJson, sessionFileUrl } from "../api.ts";
 import { downloadText } from "../ui.tsx";
 import { DocumentContent, ImageContent } from "./MessageAttachments.tsx";
 import type { Preview } from "./preview.ts";
@@ -77,12 +95,300 @@ function ResizeHandle({ size, setSize }: { size: number; setSize: (size: number)
   );
 }
 
-export function PreviewPane({ item, close }: { item: Preview; close: () => void }) {
+type Versions = {
+  assetCount?: number;
+  sessionId: string;
+  files: SessionFile[];
+  selected: SessionFile;
+  busy: boolean;
+  open: (file: SessionFile) => void;
+  refresh: () => void;
+  revise: () => void;
+  fork?: (images: FileSource["images"]) => Promise<void>;
+  original?: () => void;
+};
+function VersionTitle({ versions: v, name }: { versions: Versions; name: string }) {
+  const [open, show] = useState(false);
+  const selected = v.files.findIndex((f) => f.id === v.selected.id);
+  return (
+    <Popover.Root open={open} onOpenChange={show}>
+      <Popover.Trigger title={name} aria-label="版本历史" className="studio-file">
+        <File size={16} />
+        <span className="truncate">{name}</span>
+        {selected !== v.files.length - 1 && (
+          <span className="shrink-0 text-xs text-muted">第 {selected + 1} 版</span>
+        )}
+        <ChevronDown size={14} />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner className="z-[60]" align="start" sideOffset={6} collisionPadding={10}>
+          <Popover.Popup className="preview-menu">
+            <Popover.Title>版本历史</Popover.Title>
+            {v.files
+              .map((f, i) => (
+                <button
+                  key={f.id}
+                  aria-pressed={f.id === v.selected.id}
+                  onClick={() => {
+                    show(false);
+                    v.open(f);
+                  }}
+                >
+                  <History size={15} />第 {i + 1} 版
+                  <span className="text-xs text-muted">
+                    {f.id === v.files.at(-1)?.id
+                      ? "最新"
+                      : f.restoredFrom
+                        ? "恢复自第 " +
+                          (v.files.findIndex((x) => x.id === f.restoredFrom) + 1) +
+                          " 版"
+                        : ""}
+                  </span>
+                  {f.id === v.selected.id && <Check className="ml-auto text-accent" size={15} />}
+                </button>
+              ))
+              .reverse()}
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
+function VersionActions({
+  versions: v,
+  pictures,
+  startCompare,
+}: {
+  versions: Versions;
+  pictures?: FileSource["images"];
+  startCompare: () => void;
+}) {
+  const [saving, save] = useState(false);
+  const [error, fail] = useState("");
+  const head = v.files.at(-1)!;
+  const latest = head.id === v.selected.id;
+  const controller = useRef<AbortController | null>(null);
+  useEffect(() => () => controller.current?.abort(), []);
+  async function restore() {
+    save(true);
+    fail("");
+    const abort = (controller.current = new AbortController());
+    try {
+      const file = await request<SessionFile>(
+        sessionFileUrl(v.sessionId, v.selected.id) + "/restore",
+        { ...sendJson("POST", { headId: head.id }), signal: abort.signal },
+      );
+      if (!abort.signal.aborted) {
+        v.refresh();
+        v.open(file);
+      }
+    } catch (e) {
+      if (!abort.signal.aborted) {
+        fail(describeError(e));
+        v.refresh();
+      }
+    } finally {
+      if (!abort.signal.aborted) save(false);
+    }
+  }
+  return (
+    <>
+      <button disabled={saving || v.busy} onClick={latest ? v.revise : restore}>
+        {latest ? <Pencil size={16} /> : <History size={16} />}
+        {latest ? "继续修改" : saving ? "正在恢复…" : "恢复为新版"}
+      </button>
+      {v.fork && (
+        <button
+          disabled={saving || v.busy}
+          onClick={async () => {
+            if (!pictures) {
+              fail("请先在预览中确认配图已关联。");
+              return;
+            }
+            save(true);
+            fail("");
+            try {
+              await v.fork?.(pictures);
+            } catch (e) {
+              fail(describeError(e));
+            } finally {
+              save(false);
+            }
+          }}
+        >
+          <MessagesSquare size={16} />
+          在新对话中继续
+        </button>
+      )}
+      {v.original && (
+        <button onClick={v.original}>
+          <CornerUpLeft size={16} />
+          查看来源 · 第 {v.files[0]?.source?.version} 版
+        </button>
+      )}
+      {v.files.length > 1 && (
+        <button disabled={saving} onClick={startCompare}>
+          <Columns2 size={16} />
+          {latest ? "对比上一版" : "对比最新版"}
+        </button>
+      )}
+      {error && (
+        <p role="alert" className="p-2 text-xs text-danger">
+          {error}
+        </p>
+      )}
+    </>
+  );
+}
+
+function RenderedVersion({ file, url }: { file: SessionFile; url: string }) {
+  const [text, set] = useState<string>();
+  const [error, fail] = useState("");
+  useEffect(() => {
+    const abort = new AbortController();
+    fetch(url, { signal: abort.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("无法读取这个版本。");
+        const value = await response.text();
+        if (!abort.signal.aborted) set(value);
+      })
+      .catch((e) => {
+        if (!abort.signal.aborted) fail(describeError(e));
+      });
+    return () => abort.abort();
+  }, [url]);
+  if (error)
+    return (
+      <p role="alert" className="p-3 text-sm text-danger">
+        {error}
+      </p>
+    );
+  if (text === undefined)
+    return <div className="preview-loading" role="status" aria-label="载入版本" />;
+  return (
+    <LinkedPreview
+      name={file.name}
+      url={url}
+      text={text}
+      markdown={file.kind !== "html"}
+      revision={0}
+      phone={false}
+    />
+  );
+}
+// Highlight the changed span of preview text, without splitting Unicode code points.
+function changedSpan(before: string, after: string) {
+  const a = Array.from(before),
+    b = Array.from(after);
+  const limit = Math.min(a.length, b.length);
+  let start = 0,
+    end = 0;
+  while (start < limit && a[start] === b[start]) start++;
+  while (end < limit - start && a.at(-1 - end) === b.at(-1 - end)) end++;
+  return [a, b].map((chars) => ({
+    prefix: chars.slice(0, start).join(""),
+    change: chars.slice(start, chars.length - end).join(""),
+    suffix: chars.slice(chars.length - end).join(""),
+  }));
+}
+function Comparison({ versions: v }: { versions: Versions }) {
+  const head = v.files.at(-1)!;
+  const earlier = head.id === v.selected.id ? v.files.at(-2)! : v.selected;
+  const [pair, setPair] = useState<{ spans: ReturnType<typeof changedSpan>; partial: boolean }>();
+  const [error, fail] = useState("");
+  const rendered = head.kind === "html" || /\.(md|markdown)$/i.test(head.name);
+  const textual = !rendered && ["text", "docx"].includes(head.kind);
+  useEffect(() => {
+    if (!textual) return;
+    const controller = new AbortController();
+    Promise.all(
+      [earlier, head].map((f) =>
+        api.filePreview(sessionFileUrl(v.sessionId, f.id), 1, controller.signal),
+      ),
+    )
+      .then(([a, b]) => {
+        if (controller.signal.aborted) return;
+        if (a?.kind !== "text" || b?.kind !== "text") throw new Error("无法比较正文。");
+        setPair({ spans: changedSpan(a.text, b.text), partial: a.truncated || b.truncated });
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) fail(describeError(e));
+      });
+    return () => controller.abort();
+  }, [earlier.id, head.id, textual, v.sessionId]);
+  if (error)
+    return (
+      <p role="alert" className="p-4 text-sm text-danger">
+        {error}
+      </p>
+    );
+  if (textual && !pair)
+    return (
+      <p role="status" className="p-4 text-sm text-muted">
+        正在对比…
+      </p>
+    );
+  return (
+    <div className="grid min-h-0 flex-1 grid-rows-2 divide-y divide-line @min-[640px]:grid-cols-2 @min-[640px]:grid-rows-1 @min-[640px]:divide-x @min-[640px]:divide-y-0">
+      {[earlier, head].map((f, i) => (
+        <section key={f.id} className="flex min-h-0 min-w-0 flex-col overflow-auto">
+          <h3 className="flex shrink-0 items-center gap-2 border-b border-line bg-bg px-4 py-2 text-xs text-muted">
+            <strong className="shrink-0 text-fg">第 {v.files.indexOf(f) + 1} 版</strong>
+            {earlier.name !== head.name && (
+              <span className="truncate" title={f.name}>
+                {f.name}
+              </span>
+            )}
+          </h3>
+          {rendered ? (
+            <RenderedVersion file={f} url={sessionFileUrl(v.sessionId, f.id)} />
+          ) : f.kind === "xlsx" ? (
+            <OfficePreview kind="xlsx" url={sessionFileUrl(v.sessionId, f.id)} />
+          ) : pair ? (
+            <div className="overflow-auto p-4 text-sm leading-6 whitespace-pre-wrap wrap-anywhere">
+              {pair.spans[i]!.prefix}
+              <mark className={i ? "bg-green-100 text-green-950" : "bg-orange-100 text-orange-950"}>
+                {pair.spans[i]!.change}
+              </mark>
+              {pair.spans[i]!.suffix}
+              {(pair.partial || pair.spans.every((s) => !s.change)) && (
+                <p className="mt-3 text-xs text-muted">
+                  {pair.partial ? "仅对比预览范围内的正文。" : "两版预览正文相同。"}
+                </p>
+              )}
+            </div>
+          ) : (
+            <DocumentContent url={sessionFileUrl(v.sessionId, f.id)} />
+          )}
+        </section>
+      ))}
+    </div>
+  );
+}
+export function PreviewPane({
+  item,
+  close,
+  versions,
+}: {
+  item: Preview;
+  close: () => void;
+  versions?: Versions;
+}) {
+  const [menu, showMenu] = useState(false);
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+  const [officeActive, setOfficeActive] = useState(false);
+  const [assets, showAssets] = useState(false);
+  const [pictures, setPictures] = useState<FileSource["images"]>();
+  const [assetCount, setAssetCount] = useState(0);
+  const [compare, setCompare] = useState(false);
+  const revision = versions?.assetCount ?? 0;
   const [wide, setWide] = useState(false);
   const [size, setSize] = useState(50);
   const [version, reload] = useState(0);
   const kind = sessionFileKind(item.name);
   const html = kind === "html" || item.name.endsWith(".svg");
+  const markdown = /\.(md|markdown)$/i.test(item.name);
   const editable = html || item.text !== undefined || kind === "text";
   const [text, setText] = useState(item.text);
   const [error, fail] = useState("");
@@ -96,7 +402,7 @@ export function PreviewPane({ item, close }: { item: Preview; close: () => void 
     fetch(item.url, { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error("文件读取失败");
-        if (Number(response.headers.get("content-length")) > 2 * 1024 * 1024) {
+        if (Number(response.headers.get("content-length")) > 50 * 1024 * 1024) {
           await response.body?.cancel();
           if (!controller.signal.aborted) setLarge(true);
           return;
@@ -111,12 +417,21 @@ export function PreviewPane({ item, close }: { item: Preview; close: () => void 
   }, [item, editable]);
   useEffect(() => {
     const escape = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !document.querySelector('[role="dialog"]')) close();
+      if (
+        !officeActive &&
+        !e.defaultPrevented &&
+        e.key === "Escape" &&
+        !document.querySelector('[role="dialog"],[role="listbox"]')
+      ) {
+        if (compare) setCompare(false);
+        else if (assets) showAssets(false);
+        else close();
+      }
     };
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);
-  }, [close]);
-  const ready = html && text !== undefined;
+  }, [close, compare, assets, officeActive]);
+  const ready = (html || markdown) && text !== undefined;
   const filename = item.name;
   return (
     <aside
@@ -126,64 +441,140 @@ export function PreviewPane({ item, close }: { item: Preview; close: () => void 
       style={{ width: size + "%" }}
     >
       <ResizeHandle size={size} setSize={setSize} />
-      <header className="studio-header">
-        <div className="studio-file" title={filename}>
-          {editable ? <CodeXml size={16} /> : <File size={16} />}
-          <span className="truncate">{filename}</span>
-          {draft !== undefined && <i title="本地修改，关闭前请下载" aria-label="未保存" />}
-        </div>
-        {ready && (
-          <button
-            aria-label={source ? "查看预览" : "查看源码"}
-            title={source ? "查看预览" : "查看源码"}
-            onClick={() => toggle(!source)}
-          >
-            {source ? <Eye size={16} /> : <CodeXml size={16} />}
-          </button>
+      <header className="studio-header" data-office={officeActive}>
+        {versions && versions.files.length > 1 && draft === undefined ? (
+          <VersionTitle versions={versions} name={filename} />
+        ) : (
+          <div className="studio-file" title={filename}>
+            <File size={16} />
+            <span className="truncate">{filename}</span>
+            {draft !== undefined && <i title="本地修改，关闭前请下载" aria-label="未保存" />}
+          </div>
         )}
-        {ready && !source && (
+        <div className="office-controls empty:hidden" ref={setSlot} />
+        {compare ? (
+          <button className="exit-compare" onClick={() => setCompare(false)}>
+            退出对比
+          </button>
+        ) : (
           <>
+            {item.url && draft === undefined ? (
+              <a href={item.url} download={filename} aria-label="下载原件" title="下载原件">
+                <Download size={16} />
+              </a>
+            ) : (
+              <button
+                title={draft === undefined ? "下载" : "下载修改版"}
+                aria-label={draft === undefined ? "下载" : "下载修改版"}
+                onClick={() => downloadText(filename, draft ?? text ?? "", "text/plain")}
+              >
+                <Download size={16} />
+              </button>
+            )}
             <button
-              className="studio-device"
-              aria-label={phone ? "自适应宽度" : "手机宽度"}
-              title={phone ? "自适应宽度" : "手机宽度"}
-              onClick={() => setPhone(!phone)}
+              className="studio-max"
+              aria-label={wide ? "退出全屏视图" : "全屏视图"}
+              title={wide ? "退出全屏视图" : "全屏视图"}
+              onClick={() => setWide(!wide)}
             >
-              {phone ? <Monitor size={16} /> : <Smartphone size={16} />}
-            </button>
-            <button aria-label="重新运行" title="重新运行" onClick={() => reload(version + 1)}>
-              <RotateCw size={15} />
+              {wide ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+              {wide && <span>退出全屏视图</span>}
             </button>
           </>
         )}
-        {item.url && draft === undefined ? (
-          <a href={item.url} download={filename} aria-label="下载原件" title="下载原件">
-            <Download size={16} />
-          </a>
-        ) : (
-          <button
-            title={draft === undefined ? "下载" : "下载修改版"}
-            aria-label={draft === undefined ? "下载" : "下载修改版"}
-            onClick={() => downloadText(filename, draft ?? text ?? "", "text/plain")}
-          >
-            <Download size={16} />
-          </button>
+        {!compare && (versions || ready) && (
+          <Popover.Root open={menu} onOpenChange={showMenu}>
+            <Popover.Trigger title="更多操作" aria-label="更多操作">
+              <Ellipsis size={19} />
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Positioner
+                align="end"
+                sideOffset={6}
+                collisionPadding={10}
+                className="z-[60]"
+              >
+                <Popover.Popup aria-label="预览操作" className="preview-menu">
+                  {versions && draft === undefined && (
+                    <VersionActions
+                      versions={versions}
+                      pictures={html || markdown ? pictures : []}
+                      startCompare={() => {
+                        showMenu(false);
+                        showAssets(false);
+                        setCompare(true);
+                      }}
+                    />
+                  )}
+                  {ready && !source && assetCount > 0 && (
+                    <button
+                      onClick={() => {
+                        showMenu(false);
+                        showAssets(!assets);
+                      }}
+                    >
+                      <Images size={16} />
+                      {assets ? "收起配图" : "查看配图"}
+                      <span className="ml-auto text-xs text-muted">{assetCount}</span>
+                    </button>
+                  )}
+                  {ready && html && !source && (
+                    <>
+                      <button
+                        onClick={() => {
+                          showMenu(false);
+                          setPhone(!phone);
+                        }}
+                      >
+                        {phone ? <Monitor size={16} /> : <Smartphone size={16} />}
+                        {phone ? "自适应宽度" : "手机预览"}
+                      </button>
+                      <button
+                        onClick={() => {
+                          showMenu(false);
+                          reload(version + 1);
+                        }}
+                      >
+                        <RotateCw size={16} />
+                        重新运行
+                      </button>
+                    </>
+                  )}
+                  {ready && (
+                    <button
+                      onClick={() => {
+                        showMenu(false);
+                        showAssets(false);
+                        toggle(!source);
+                      }}
+                    >
+                      {source ? <Eye size={16} /> : <CodeXml size={16} />}
+                      {source ? "查看预览" : "查看源码"}
+                    </button>
+                  )}
+                </Popover.Popup>
+              </Popover.Positioner>
+            </Popover.Portal>
+          </Popover.Root>
         )}
-        <button
-          className="studio-max"
-          aria-label={wide ? "退出全屏视图" : "全屏视图"}
-          title={wide ? "退出全屏视图" : "全屏视图"}
-          onClick={() => setWide(!wide)}
-        >
-          {wide ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
-          {wide && <span>退出全屏视图</span>}
-        </button>
         <button aria-label="关闭预览" title="关闭预览" onClick={close}>
           <X size={17} />
         </button>
       </header>
-      {item.url && kind && isSessionImage(kind) ? (
+
+      {compare && versions && versions.files.length > 1 ? (
+        <Comparison key={versions.files.at(-1)?.id} versions={versions} />
+      ) : item.url && kind && isSessionImage(kind) ? (
         <ImageContent url={item.url + "/image"} />
+      ) : item.url && (kind === "docx" || kind === "xlsx") ? (
+        <OfficeEditor
+          key={item.url}
+          url={item.url}
+          kind={kind}
+          controls={slot}
+          active={setOfficeActive}
+          versions={versions}
+        />
       ) : (!editable || large) && item.url ? (
         <DocumentContent url={item.url} />
       ) : error ? (
@@ -191,23 +582,21 @@ export function PreviewPane({ item, close }: { item: Preview; close: () => void 
           {error}
         </p>
       ) : text === undefined ? (
-        <p role="status" className="p-4">
-          正在读取文件…
-        </p>
-      ) : html && !source ? (
-        <div className="studio-stage" data-phone={phone}>
-          <iframe
-            key={version}
-            title={item.name}
-            sandbox="allow-scripts"
-            referrerPolicy="no-referrer"
-            allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
-            srcDoc={
-              `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; connect-src 'none'; frame-src 'none'; object-src 'none'; worker-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer">` +
-              (draft ?? text)
-            }
-          />
-        </div>
+        <div role="status" className="preview-loading" aria-label="正在打开文件" />
+      ) : (html || markdown) && !source ? (
+        <LinkedPreview
+          key={version}
+          name={item.name}
+          url={item.url}
+          text={draft ?? text}
+          markdown={markdown}
+          revision={revision}
+          shown={assets}
+          show={showAssets}
+          onPictures={setPictures}
+          onCount={setAssetCount}
+          phone={phone}
+        />
       ) : (
         <textarea
           aria-label="编辑源码副本"

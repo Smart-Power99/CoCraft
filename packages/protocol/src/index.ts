@@ -2,6 +2,55 @@ import { roleCatalog } from "./team-roles.ts";
 export { roleCatalog };
 import Type, { type Static } from "typebox";
 
+// A later successful local retry can settle the same operation. Never infer
+// recovery of remote actions or erase an unrelated failed edit.
+export function repairedOperation(name: string, args: unknown, retry: string, next: unknown) {
+  const normalize = (s: string) =>
+    s === "edit"
+      ? "text_replace"
+      : s === "write"
+        ? "text_create"
+        : s === "read"
+          ? "read_attachment"
+          : s;
+  const type = normalize(name);
+  if (
+    type !== normalize(retry) ||
+    !args ||
+    !next ||
+    typeof args !== "object" ||
+    typeof next !== "object"
+  )
+    return false;
+  const a = args as Record<string, unknown>,
+    b = next as Record<string, unknown>;
+  const same = (key: string) => typeof a[key] === "string" && !!a[key] && a[key] === b[key];
+  if (["text_create", "word_create", "excel_create"].includes(type)) return same("filename");
+  if (!same("fileId")) return false;
+  if (type === "word_replace_text" || type === "text_replace") {
+    return (
+      same("find") ||
+      same("replace") ||
+      (typeof a.find === "string" &&
+        typeof b.find === "string" &&
+        !!a.find &&
+        !!b.find &&
+        (a.find.includes(b.find) || b.find.includes(a.find)))
+    );
+  }
+  if (type === "excel_update_cells") {
+    const addresses = (x: unknown) => (Array.isArray(x) ? x.map((v) => v?.address) : []);
+    const cells = addresses(a.updates),
+      written = addresses(b.updates);
+    return (
+      same("sheet") &&
+      cells.length > 0 &&
+      cells.every((c) => typeof c === "string" && written.includes(c))
+    );
+  }
+  if (type === "pdf_write") return same("action") && a.page === b.page;
+  return false;
+}
 export const RunStatus = Type.Union([
   Type.Literal("running"),
   Type.Literal("succeeded"),
@@ -43,7 +92,7 @@ export type ActionOutcome = {
 };
 export type Workspace = Project & {
   sessions: { id: string; title: string | null }[];
-  files: { sessionId: string; id: string; name: string }[];
+  files: { sessionId: string; id: string; name: string; parentId?: string | null }[];
   checkpoints: {
     runId: string;
     sessionId: string;
@@ -89,6 +138,13 @@ export function presetFor(label?: string) {
 }
 export const teamLimit = 8;
 export const rosterLimit = 31;
+export const delegatedFileIds = Type.Optional(
+  Type.Array(Type.String({ pattern: "^[a-f0-9]{32}$" }), {
+    maxItems: 3,
+    uniqueItems: true,
+    description: "只列本成员需要的当前会话附件 ID，最多三份，每份正文不超过 6000 字符。",
+  }),
+);
 export const TeamPlan = Type.Object(
   {
     jobs: Type.Array(
@@ -98,6 +154,7 @@ export const TeamPlan = Type.Object(
           title: Type.String({ minLength: 1, maxLength: 36 }),
           task: Type.String({ minLength: 1, maxLength: 600 }),
           material: Type.String({ maxLength: 6000 }),
+          fileIds: delegatedFileIds,
           needs: Type.Array(Type.String({ minLength: 1, maxLength: 48 }), {
             uniqueItems: true,
             maxItems: teamLimit - 1,
@@ -288,7 +345,18 @@ export const sessionFileMime = {
 } as const;
 export const SessionFileKind = Type.Enum(Object.keys(sessionFileMime) as SessionFileKind[]);
 export type SessionFileKind = keyof typeof sessionFileMime;
+export const FileSource = Type.Object({
+  sessionId: Type.String(),
+  fileId: Type.String(),
+  version: Type.Integer(),
+  digest: Type.String(),
+  images: Type.Array(Type.Object({ ref: Type.String(), id: Type.String() })),
+});
+export type FileSource = Static<typeof FileSource>;
 export const SessionFile = Type.Object({
+  source: Type.Optional(Type.Union([FileSource, Type.Null()])),
+  parentId: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+  restoredFrom: Type.Optional(Type.Union([Type.String(), Type.Null()])),
   authored: Type.Optional(Type.Boolean()),
   id: Type.String(),
   name: Type.String(),
@@ -297,6 +365,27 @@ export const SessionFile = Type.Object({
   runId: Type.Union([Type.String(), Type.Null()]),
 });
 export type SessionFile = Static<typeof SessionFile>;
+
+// File names can change or collide. Only explicit edit links establish a version.
+export function fileHistory(files: SessionFile[], id: string) {
+  const selected = files.find((f) => f.id === id);
+  if (!selected) return [];
+  const chain = [selected];
+  const seen = new Set([id]);
+  for (;;) {
+    const parent = files.find((f) => f.id === chain[0]!.parentId);
+    if (!parent || seen.has(parent.id)) break;
+    seen.add(parent.id);
+    chain.unshift(parent);
+  }
+  for (;;) {
+    const next = files.find((f) => f.parentId === chain.at(-1)!.id);
+    if (!next || seen.has(next.id)) break;
+    seen.add(next.id);
+    chain.push(next);
+  }
+  return chain;
+}
 
 const previewPages = { page: Type.Integer({ minimum: 1 }), pages: Type.Integer({ minimum: 1 }) };
 export const SessionFilePreview = Type.Union([

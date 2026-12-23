@@ -1,3 +1,6 @@
+import { registerOffice } from "./onlyoffice.ts";
+import { createHash } from "node:crypto";
+import { teamText } from "./verification.ts";
 import type { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import {
   ApiError,
@@ -18,6 +21,7 @@ const FileId = Type.String({ pattern: "^[0-9a-f]{32}$" });
 const Params = Type.Object({ sessionId: SessionId, fileId: FileId });
 
 export async function registerSessionFileRoutes(app: FastifyInstance, files: SessionFiles) {
+  registerOffice(app, files);
   await app.register(
     async (instance) => {
       instance.addContentTypeParser(
@@ -38,6 +42,17 @@ export async function registerSessionFileRoutes(app: FastifyInstance, files: Ses
           reply.header("Cache-Control", "no-store");
           return { files: await files.list(request.params.sessionId) };
         },
+      );
+      routes.post(
+        "/:fileId/restore",
+        {
+          schema: {
+            params: Params,
+            body: Type.Object({ headId: FileId }, { additionalProperties: false }),
+            response: { 200: SessionFile, 400: ApiError, 404: ApiError, 409: ApiError },
+          },
+        },
+        async (req) => files.restore(req.params.sessionId, req.params.fileId, req.body.headId),
       );
       routes.put(
         "/:fileId",
@@ -120,6 +135,7 @@ export async function registerSessionFileRoutes(app: FastifyInstance, files: Ses
           schema: {
             params: Params,
             querystring: Type.Object({
+              digest: Type.Optional(Type.String({ pattern: "^[a-f0-9]{64}$" })),
               page: Type.Optional(Type.Integer({ minimum: 1, maximum: 100_000 })),
             }),
             response: { 200: SessionFilePreview, 404: ApiError, 422: ApiError },
@@ -129,6 +145,19 @@ export async function registerSessionFileRoutes(app: FastifyInstance, files: Ses
           const file = await files.get(request.params.sessionId, request.params.fileId);
           reply.header("Cache-Control", "no-store").header("X-Content-Type-Options", "nosniff");
           try {
+            if (request.query.digest) {
+              if (createHash("sha256").update(file.bytes).digest("hex") !== request.query.digest)
+                return reply.status(422).send({
+                  error: { code: "source_changed", message: "文件已变更，无法核对当时的原文。" },
+                });
+              return {
+                kind: "text" as const,
+                page: 1,
+                pages: 1,
+                truncated: false,
+                text: await teamText(file),
+              };
+            }
             return await readFilePreview(file, request.query.page ?? 1);
           } catch (error) {
             request.log.warn({ err: error }, "attachment preview failed");

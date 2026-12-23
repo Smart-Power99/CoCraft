@@ -174,14 +174,14 @@ function PreviewText({ text }: { text: string }) {
   );
 }
 
-export function DocumentContent({ url }: { url: string }) {
+export function DocumentContent({ url, digest }: { url: string; digest?: string }) {
   const [page, setPage] = useState(1);
   const [data, setData] = useState<SessionFilePreview>();
   const [failure, setFailure] = useState<{ page: number; message: string }>();
   useEffect(() => {
     const controller = new AbortController();
     api
-      .filePreview(url, page, controller.signal)
+      .filePreview(url, page, controller.signal, digest)
       .then((result) => {
         if (!controller.signal.aborted) setData(result);
       })
@@ -189,7 +189,7 @@ export function DocumentContent({ url }: { url: string }) {
         if (!controller.signal.aborted) setFailure({ page, message: describeError(error) });
       });
     return () => controller.abort();
-  }, [page, url]);
+  }, [page, url, digest]);
 
   const preview = data?.page === page ? data : undefined;
   const error = !preview && failure?.page === page ? failure.message : undefined;

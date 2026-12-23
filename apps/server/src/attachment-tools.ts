@@ -20,11 +20,21 @@ export function attachmentTools(
   const list: AgentTool<typeof noParameters> = {
     name: "list_attachments",
     label: "查看对话文件",
-    description: "列出当前对话中上传和生成的附件及文件 ID。",
+    description:
+      "列出当前对话文件。parentId 指上一版，current=true 是各文件的最新版，编辑必须用最新版 ID。",
     parameters: noParameters,
     async execute() {
+      const entries = await files.listForTools(sessionId);
+      const superseded = new Set(entries.map((f) => f.parentId));
       return {
-        content: [{ type: "text", text: JSON.stringify({ files: await files.list(sessionId) }) }],
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              files: entries.map((f) => ({ ...f, current: !superseded.has(f.id) })),
+            }),
+          },
+        ],
         details: undefined,
       };
     },

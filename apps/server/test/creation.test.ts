@@ -9,6 +9,15 @@ import { SessionFiles } from "../src/session-files.ts";
 import sharp from "sharp";
 
 it("creates Chinese PDFs and preserves other pages on replacement", async () => {
+  for (const placeholder of [
+    "占位x12",
+    "占位占位",
+    "占位内容",
+    "（临时文件，可忽略）",
+    "placeholder",
+  ]) {
+    await expect(writePdf(undefined, "create", undefined, placeholder)).rejects.toThrow(/占位/);
+  }
   const original = Buffer.from(await writePdf(undefined, "create", undefined, "中文说明 PDF"));
   const appended = Buffer.from(await writePdf(original, "append", undefined, "第二页"));
   const updated = Buffer.from(await writePdf(appended, "replace", 1, "修改后"));
@@ -146,3 +155,57 @@ it("edits only session images, passing actual bytes and saving a new file", asyn
   expect((await files.get(sessionId, output.id)).bytes).toEqual(edited);
   expect((await files.get(sessionId, source.id)).bytes).toEqual(original);
 });
+
+it("records each edit attempt independently of the final reply", async () => {
+  const t = await setup({ office: true }),
+    session = await t.createSession();
+  const files = new SessionFiles(t.db);
+  const call = (fileId: string, find: string) =>
+    fauxAssistantMessage(fauxToolCall("text_replace", { fileId, find, replace: "正确标题" }), {
+      stopReason: "toolUse",
+    });
+  for (const same of [true, false]) {
+    const name = same ? "a.html" : "b.html";
+    await files.upload(session, (same ? "a" : "b").repeat(32), name, Buffer.from("<h1>标题</h1>"));
+    t.faux.setResponses([
+      call(same ? name : "other.html", "不存在"),
+      call(name, "标题"),
+      fauxAssistantMessage("已修订"),
+    ]);
+    const run = await t.startRun(session, { input: "修改标题", skillId: "text" });
+    const id = run.json().id;
+    expect((await t.finishedRun(id)).status).toBe("succeeded");
+    const events = await t.store.listEvents(id, 0);
+    expect(events.filter((e) => e.type === "tool.completed").map((e) => e.data.isError)).toEqual([
+      true,
+      false,
+    ]);
+    const output = (await files.list(session)).find((f) => f.runId === id);
+    expect((await files.get(session, output!.id)).bytes.toString()).toContain("正确标题");
+  }
+}, 15000);
+
+it("stops consecutive PDF placeholder calls and allows a corrected draft", async () => {
+  const t = await setup({ office: true });
+  const session = await t.createSession();
+  const pdf = (text: string) =>
+    fauxAssistantMessage(
+      fauxToolCall("pdf_write", { action: "create", filename: "预算.pdf", text }),
+      { stopReason: "toolUse" },
+    );
+  const send = async () =>
+    t.finishedRun((await t.startRun(session, { input: "生成预算 PDF" })).json().id);
+  const files = new SessionFiles(t.db);
+  t.faux.setResponses([
+    pdf("占位x8"),
+    pdf("占位x9"),
+    pdf("占位x10"),
+    pdf("不应落盘"),
+    fauxAssistantMessage("结束"),
+  ]);
+  await send();
+  expect(await files.list(session)).toHaveLength(0);
+  t.faux.setResponses([pdf("占位x8"), pdf("预算合计 500 元"), fauxAssistantMessage("完成")]);
+  expect((await send()).status).toBe("succeeded");
+  expect(await files.list(session)).toHaveLength(1);
+}, 15000);

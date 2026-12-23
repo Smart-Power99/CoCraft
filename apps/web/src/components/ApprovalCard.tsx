@@ -24,6 +24,10 @@ export function ApprovalCard({ runId, approval }: { runId: string; approval: Too
   const target = (approval.arguments as Record<string, unknown> | null)?.[
     approval.toolName === "web_read" ? "url" : "query"
   ];
+  const reference =
+    approval.toolName === "use_project_file"
+      ? (approval.arguments as { filename?: string })?.filename
+      : undefined;
   const [title, detail] = new Map([
     [
       "review_file",
@@ -32,6 +36,7 @@ export function ApprovalCard({ runId, approval }: { runId: string; approval: Too
         "仅将提取的正文（最多 6000 字符）和复核重点发送给当前模型，另计用量。复核助手无法查看对话或使用工具。",
       ],
     ],
+    ["use_project_file", ["引用这份项目成果？", "只复制所选版本，保留原件。"]],
     ["image_gen", ["允许生成图片？", "提示词及指定的参考图将发送给生图服务，可能产生费用。"]],
     ["web_search", ["允许联网搜索？", "查询词将发送至 cn.bing.com。请确认不含隐私信息。"]],
     ["web_read", ["允许阅读网页？", "将访问下方地址，网址中的参数会发送至目标网站。"]],
@@ -77,7 +82,9 @@ export function ApprovalCard({ runId, approval }: { runId: string; approval: Too
           (web ? "本轮授权涵盖 Bing 搜索和公开网页阅读，仅对本次回答有效。" : detail)}
       </p>
       <div className="rounded-xl bg-chip p-3">
-        {jobs ? (
+        {reference ? (
+          <p className="wrap-anywhere">{reference.replace(/ #\d+$/u, "")}</p>
+        ) : jobs ? (
           <div className="max-h-[36dvh] divide-y divide-line overflow-auto">
             {jobs.map((j) => (
               <details key={j.member} className="py-2">
@@ -161,7 +168,7 @@ export function ApprovalCard({ runId, approval }: { runId: string; approval: Too
           className="cursor-pointer rounded-full px-4 hover:bg-hover disabled:opacity-50"
           onClick={() => void decide("deny")}
         >
-          {web ? "跳过联网" : "拒绝"}
+          {reference ? "暂不引用" : web ? "跳过联网" : "拒绝"}
         </button>
         <button
           type="button"
@@ -171,7 +178,7 @@ export function ApprovalCard({ runId, approval }: { runId: string; approval: Too
           }
           onClick={() => void decide("allow")}
         >
-          {busy ? "正在提交…" : web ? "仅这次" : "仅允许这一次"}
+          {busy ? "正在提交…" : reference ? "引用这份" : web ? "仅这次" : "仅允许这一次"}
         </button>
         {web && (
           <button

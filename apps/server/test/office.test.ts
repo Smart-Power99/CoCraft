@@ -2,7 +2,9 @@ import type { SessionFile, Run } from "@cocraft/protocol";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { addTable, createDocx, openDocx, text, toUint8Array } from "@office-kit/docx";
 import ExcelJS from "exceljs";
-import { expect, it } from "vitest";
+import { createHmac } from "node:crypto";
+import { SessionFiles } from "../src/session-files.ts";
+import { expect, it, vi } from "vitest";
 import { setup } from "./helpers.ts";
 
 const wordId = "a".repeat(32);
@@ -54,10 +56,17 @@ it("uploads originals and runs Pi Word and Excel tools with downloadable copies"
         fauxToolCall("excel_update_cells", {
           fileId: excelId,
           sheet: "预算",
-          updates: [{ address: "A1", value: 500 }],
+          updates: [
+            { address: "A1", value: 500 },
+            { address: "B1", value: { formula: "=A1*2" } },
+          ],
         }),
         fauxToolCall("word_create", { filename: "总结.docx", paragraphs: ["已完成"] }),
-        fauxToolCall("excel_create", { filename: "明细.xlsx", sheet: "数据", rows: [[1, "合计"]] }),
+        fauxToolCall("excel_create", {
+          filename: "明细.xlsx",
+          sheet: "数据",
+          rows: [[1, "合计", { formula: "SUM(A1:A1)" }, "=A1"]],
+        }),
       ],
       { stopReason: "toolUse" },
     ),
@@ -83,6 +92,7 @@ it("uploads originals and runs Pi Word and Excel tools with downloadable copies"
   const outputs = files.filter((file) => file.runId === run.id);
   expect(outputs.map((file) => file.kind).sort()).toEqual(["docx", "docx", "xlsx", "xlsx"]);
   const resultWord = outputs.find((file) => file.name.endsWith("-已修改.docx"))!;
+  expect(resultWord.parentId).toBe(wordId);
   const previewWord = await t.app.inject({ url: path(session, resultWord.id) + "/preview" });
   expect(previewWord.json()).toMatchObject({
     kind: "text",
@@ -93,14 +103,29 @@ it("uploads originals and runs Pi Word and Excel tools with downloadable copies"
   expect(downloadWord.headers["content-disposition"]).toMatch(/attachment; filename\*=UTF-8''%/);
   expect(text(openDocx(downloadWord.rawPayload))).toContain("第一版预算 500 元");
 
+  const restored = await t.app.inject({
+    method: "POST",
+    url: path(session, wordId) + "/restore",
+    payload: { headId: resultWord.id },
+  });
+  expect(restored.statusCode, restored.body).toBe(200);
+  expect((await t.app.inject({ url: path(session, restored.json().id) })).rawPayload).toEqual(word);
   const resultExcel = outputs.find((file) => file.name.endsWith("-已修改.xlsx"))!;
   const previewExcel = await t.app.inject({ url: path(session, resultExcel.id) + "/preview" });
   expect(previewExcel.json()).toMatchObject({
     kind: "sheet",
     title: "预算",
-    rows: [["500", "600"]],
+    rows: [["500", "=A1*2"]],
   });
+  expect(resultExcel.parentId).toBe(excelId);
   const downloadExcel = await t.app.inject({ url: path(session, resultExcel.id) });
+  const created = new ExcelJS.Workbook();
+  const detail = listed.json().files.find((file: { name: string }) => file.name === "明细.xlsx");
+  await created.xlsx.load(
+    Uint8Array.from((await t.app.inject({ url: path(session, detail.id) })).rawPayload).buffer,
+  );
+  expect(created.worksheets[0]!.getCell("C1").formula).toBe("SUM(A1:A1)");
+  expect(created.worksheets[0]!.getCell("D1").value).toBe("=A1");
   const updated = new ExcelJS.Workbook();
   await updated.xlsx.load(Uint8Array.from(downloadExcel.rawPayload).buffer);
   expect(updated.getWorksheet("预算")!.getCell("A1")).toMatchObject({
@@ -116,12 +141,82 @@ it("uploads originals and runs Pi Word and Excel tools with downloadable copies"
     fauxAssistantMessage("本对话没有该文件。"),
   ]);
   const disallowed = (await t.startRun(other, { input: "打开另一对话的附件。" })).json() as Run;
-  expect(await t.finishedRun(disallowed.id)).toMatchObject({
-    status: "failed",
-    error: { code: "tool_error" },
+  const completed = await t.finishedRun(disallowed.id);
+  expect(
+    (await t.store.listEvents(disallowed.id, 0)).find((e) => e.type === "tool.completed")?.data,
+  ).toMatchObject({ isError: true });
+  expect(completed).toMatchObject({
+    status: "succeeded",
+    error: null,
   });
   expect((await t.app.inject({ method: "DELETE", url: `/sessions/${session}` })).statusCode).toBe(
     204,
   );
   expect((await t.app.inject({ url: path(session, resultWord.id) })).statusCode).toBe(404);
+});
+
+it("checks signed Office downloads, callback scope, retry and stale revisions", async () => {
+  const key = "test-office-secret".repeat(3);
+  vi.stubEnv("JWT_SECRET", key);
+  vi.stubEnv("COCRAFT_OFFICE_URL", "https://office.test");
+  try {
+    const t = await setup({ office: true });
+    const sid = await t.createSession();
+    const id = "f".repeat(32);
+    const file = path(sid, id);
+    const bytes = (text: string) => asBytes(toUint8Array(createDocx({ paragraphs: [text] })));
+    const upload = await t.app.inject({
+      method: "PUT",
+      url: file + "?name=test.docx",
+      headers: { "content-type": "application/octet-stream" },
+      payload: bytes("before"),
+    });
+    expect(upload.statusCode).toBe(200);
+    const { config } = (await t.app.inject({ url: file + "/office?edit=1" })).json();
+    const url = new URL(config.document.url).pathname;
+    const save = new URL(config.editorConfig.callbackUrl).pathname;
+    const headers = (payload: object) => {
+      const enc = (x: object) => Buffer.from(JSON.stringify(x)).toString("base64url");
+      const message = enc({ alg: "HS256" }) + "." + enc({ payload });
+      return {
+        authorization:
+          "Bearer " + message + "." + createHmac("sha256", key).update(message).digest("base64url"),
+      };
+    };
+    expect((await t.app.inject({ url })).statusCode).toBe(403);
+    expect(
+      (await t.app.inject({ url, headers: headers({ url: config.document.url + "x" }) }))
+        .statusCode,
+    ).toBe(403);
+    expect(
+      (await t.app.inject({ url, headers: headers({ url: config.document.url }) })).rawPayload,
+    ).toEqual((await t.app.inject({ url: file })).rawPayload);
+    const callback = (data: object) =>
+      t.app.inject({ method: "POST", url: save, headers: headers(data), payload: { status: 2 } });
+    expect((await callback({ status: 2, key: "other" })).statusCode).toBe(403);
+    const data = {
+      key: config.document.key,
+      status: 2,
+      url: "https://office.test/cache/files/test/output.docx",
+    };
+    expect(
+      (await callback({ ...data, url: "http://localhost/cache/files/test" })).json().error,
+    ).toBe(1);
+    const changed = bytes("after");
+    const mock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => new Response(Uint8Array.from(changed)));
+    try {
+      expect((await callback(data)).json().error).toBe(0);
+      expect((await callback(data)).json().error).toBe(0);
+    } finally {
+      mock.mockRestore();
+    }
+    const files = new SessionFiles(t.db);
+    expect(await files.list(sid)).toHaveLength(2);
+    expect((await t.app.inject({ url: file + "/office?edit=1" })).statusCode).toBe(409);
+    await expect(files.saveOffice(sid, id, bytes("conflict"))).rejects.toThrow(/已有新版本/);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

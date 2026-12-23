@@ -230,5 +230,5 @@ it("accepts long filenames as attachment references and clears a recovered read"
     fauxAssistantMessage("只读取到一张图片"),
   );
   expect(unresolved.calls.map((event) => event.data.isError)).toEqual([true, false]);
-  expect(unresolved.finished).toMatchObject({ status: "failed", error: { code: "tool_error" } });
+  expect(unresolved.finished).toMatchObject({ status: "succeeded", error: null });
 }, 12_000);

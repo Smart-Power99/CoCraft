@@ -1,3 +1,4 @@
+import { GenieSelect } from "./leibox/GenieSelect.tsx";
 import type {
   AccountMemory,
   ContextPreferences,
@@ -138,16 +139,19 @@ export function ContextPanel({
           <h4>对话历史</h4>
           <p>控制每轮发送的历史范围，原记录保留。</p>
         </div>
-        <select
-          aria-label="对话历史"
-          value={p.historyTurns}
-          onChange={(e) => update({ ...p, historyTurns: Number(e.target.value) })}
-        >
-          <option value="-1">完整历史</option>
-          <option value="20">最近 20 轮</option>
-          <option value="6">最近 6 轮</option>
-          <option value="0">仅当前轮</option>
-        </select>
+        <div className="compact-select">
+          <GenieSelect
+            label="对话历史"
+            value={String(p.historyTurns)}
+            onChange={(v) => update({ ...p, historyTurns: Number(v) })}
+            options={[
+              { value: "-1", label: "完整历史" },
+              { value: "20", label: "最近 20 轮" },
+              { value: "6", label: "最近 6 轮" },
+              { value: "0", label: "仅当前轮" },
+            ]}
+          />
+        </div>
       </div>
       <div className="context-row">
         <div>
@@ -263,17 +267,19 @@ function SessionNotes({ id }: { id: string }) {
     <fieldset disabled={busy} className="min-w-0">
       <div className="context-row">
         <h4>当前会话</h4>
-        <select
-          aria-label="会话工具权限"
-          value={draft.policy}
-          onChange={(e) =>
-            setDraft({ ...draft, policy: e.target.value as SessionContext["policy"] })
-          }
-        >
-          <option value="standard">标准权限</option>
-          <option value="local">仅会话工具</option>
-          <option value="readonly">只读</option>
-        </select>
+        <div className="compact-select">
+          <GenieSelect<SessionContext["policy"]>
+            disabled={busy}
+            label="会话工具权限"
+            value={draft.policy}
+            onChange={(policy) => setDraft({ ...draft, policy })}
+            options={[
+              { value: "standard", label: "标准权限" },
+              { value: "local", label: "仅会话工具" },
+              { value: "readonly", label: "只读" },
+            ]}
+          />
+        </div>
       </div>
       <p className="mb-3">
         {draft.policy === "standard"

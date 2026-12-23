@@ -1,4 +1,8 @@
+import { queryScope } from "./query-scope.ts";
+import { createHash } from "node:crypto";
+import { teamText } from "./verification.ts";
 import { resolveMember, plannedTeam } from "@cocraft/protocol";
+import { projectReference } from "./project-reference.ts";
 import { recall } from "./project-memory.ts";
 import { approvalFor } from "./approval-policy.ts";
 import { webTools } from "./web-tools.ts";
@@ -72,13 +76,96 @@ export async function accessForRun(
   const approvalMode =
     input.checkpointRunId || input.advanceGoal ? "ask" : (input.approvalMode ?? "ask");
 
+  type Source = ReturnType<NonNullable<ToolAccess["materials"]>>[number] & { kind: string };
+  const snapshots = new WeakMap<object, Map<string, Source>>();
+  async function resolveMaterials(input: object, jobs: { member: string; fileIds?: string[] }[]) {
+    const cached = snapshots.get(input);
+    // Approval and member dispatch share the same validated argument object.
+    // Recheck the pinned bytes without downloading and parsing each file again.
+    const versions = cached
+      ? await deps.sessionFiles?.versions(sessionId, [...cached.keys()])
+      : undefined;
+    const sources = new Map<string, Source>();
+    const labels: string[] = [];
+    for (const job of jobs) {
+      for (const id of job.fileIds ?? []) {
+        if (!deps.sessionFiles) throw new Error("文件服务不可用");
+        if (!sources.has(id)) {
+          const prior = cached?.get(id);
+          const file = cached
+            ? versions?.find((v) => v.id === id)
+            : await deps.sessionFiles.get(sessionId, id);
+          if (!file) throw new Error("委派文件已变化，请重新核对。");
+          const tool =
+            file.kind === "docx"
+              ? "word_read"
+              : file.kind === "xlsx"
+                ? "excel_read"
+                : "read_attachment";
+          if (deps.extensions?.allowTool(tool) === false) throw new Error("文件读取已停用");
+          const digest =
+            "bytes" in file ? createHash("sha256").update(file.bytes).digest("hex") : file.digest;
+          if (
+            cached &&
+            (!prior ||
+              prior.digest !== digest ||
+              prior.name !== file.name ||
+              prior.kind !== file.kind)
+          )
+            throw new Error("委派文件已变化，请重新核对。");
+          if ("bytes" in file)
+            sources.set(id, {
+              id,
+              name: file.name,
+              kind: file.kind,
+              digest,
+              text: await teamText(file),
+            });
+          else if (prior) sources.set(id, prior);
+        }
+        labels.push(job.member + " ← " + sources.get(id)!.name + " · " + id.slice(0, 8));
+      }
+    }
+    if (sources.size) snapshots.set(input, sources);
+    return {
+      files: [...sources.values()],
+      notice: labels.length ? "发送附件正文：" + labels.join("；") + "。" : "",
+    };
+  }
+  const query = mention
+    ? undefined
+    : await queryScope(deps.store, deps.extensions, sessionId, input);
+  const reference =
+    project &&
+    deps.sessionFiles &&
+    input.interactive &&
+    !input.planMode &&
+    !input.checkpointRunId &&
+    !input.advanceGoal &&
+    context.policy !== "readonly" &&
+    agent?.policy !== "readonly"
+      ? await projectReference(
+          deps.sessionFiles,
+          actorId,
+          project.id,
+          sessionId,
+          input.input,
+          (name) => deps.extensions?.allowTool(name) !== false,
+        )
+      : undefined;
   const external = new Set(["web_search", "web_read", "delegate_task", "review_file"]);
   function permits(policy: typeof context.policy, rawName: string) {
     const name = aliases.get(rawName) ?? rawName;
+    if (query) {
+      if (name === "request_user_input" || (read.has(name) && name !== "bash")) return true;
+      if (name !== "web_read" && name !== "web_search" && !query.tools.some((t) => t.name === name))
+        return false;
+    }
     if (name === "request_user_input" || name === "update_tasks" || read.has(name)) return true;
     if (policy === "readonly" || agent?.policy === "readonly") return false;
     if (external.has(name) || name === "image_gen" || name.startsWith("mcp__"))
       return policy === "standard" && agent?.policy !== "local";
+    if (name === "use_project_file") return !!reference;
     return create.has(name);
   }
   const ids = [
@@ -92,6 +179,12 @@ export async function accessForRun(
     .map((id) => [id, deps.extensions?.skills.get(id)] as const);
   return {
     actorId,
+    materials: (input, ids) =>
+      ids.map((id) => {
+        const source = snapshots.get(input)?.get(id);
+        if (!source) throw new Error("附件未授权");
+        return source;
+      }),
     automaticTeam,
     roleOverrides,
     agent,
@@ -99,6 +192,7 @@ export async function accessForRun(
     project: project
       ? {
           name: project.name,
+          reference: reference?.tool,
           recall: (query) =>
             recall(project.notes, query, project.autoEnabled ? project.autoNotes : []),
           shares: async (other) => (await deps.store.projectFor(actorId, other))?.id === project.id,
@@ -106,6 +200,7 @@ export async function accessForRun(
       : undefined,
     approvalMode,
     accountMemory: profile.enabled ? profile.memory : "",
+    query,
     webTools,
     context: {
       ...context,
@@ -129,6 +224,8 @@ export async function accessForRun(
       if (roster && (await deps.store.agentRoster(actorId)).revision !== roster.revision)
         throw new Error("Agent 配置已变化，请重新发起任务。");
       const current = await deps.store.context(sessionId);
+      if (query && name.startsWith("mcp__") && !query.tools.includes(tool))
+        throw new Error("查询工具已变化，请重新选择。");
       if (!permits(current.policy, name)) throw new Error("当前会话规则已禁止该操作。");
       if (name === "request_user_input" || name === "update_tasks") return "allow";
       if (input.advanceGoal && !read.has(name) && !(await deps.store.progress(run.id)))
@@ -151,6 +248,7 @@ export async function accessForRun(
           : "此前已调用过同一工具，请确认需要再次执行。";
         return { reason: notice + (typeof decision === "object" ? decision.reason : "") };
       };
+      if (name === "use_project_file" && reference) return reference.check(args);
       if (name === "review_file") {
         if (!deps.sessionFiles || extensions?.allowTool("delegate_task") === false)
           throw new Error("文件复核不可用。");
@@ -166,8 +264,12 @@ export async function accessForRun(
       }
       if (name === "delegate_task") {
         // Delegation includes member instructions as well as the supplied material.
-        const teamApproval = async (members: typeof team) => {
-          const risk = await approval({ args, instructions: members.map((m) => m.instructions) });
+        const teamApproval = async (members: typeof team, files: Source[]) => {
+          const risk = await approval({
+            args,
+            files,
+            instructions: members.map((m) => m.instructions),
+          });
           if (risk === "allow" && members.some((m) => m.model && m.model !== run.model))
             return { reason: "分工涉及其他模型，请确认材料的发送范围。" };
           return risk;
@@ -181,10 +283,17 @@ export async function accessForRun(
           for (const a of targets) {
             for (const id of a.skillIds ?? []) extensions?.resolve(id);
           }
-          const risk = await teamApproval(targets);
+          const plan = args as TeamPlan;
+          for (const [i, job] of plan.jobs.entries()) {
+            if (job.fileIds?.length && !memberTools(targets[i]!).includes("search_material"))
+              throw new Error("该成员未开启检索材料。");
+          }
+          const { files, notice } = await resolveMaterials(plan, plan.jobs);
+          const risk = await teamApproval(targets, files);
           if (risk === "allow") return risk;
           return {
             reason:
+              notice +
               "使用 " +
               [...new Set(targets.map((a) => a.model ?? run.model))].join("、") +
               " ，可能额外计费。展开可核对发送内容。交接包含所列成员的回复和草稿。" +
@@ -200,6 +309,21 @@ export async function accessForRun(
                 .join("；") +
               (typeof risk === "object" ? risk.reason : ""),
           };
+        }
+        const single = args as { fileIds?: string[] };
+        if (single.fileIds?.length) {
+          const { files, notice } = await resolveMaterials(single, [
+            { member: "独立助手", fileIds: single.fileIds },
+          ]);
+          const risk = await approval({ args, files });
+          return risk === "allow"
+            ? risk
+            : {
+                reason:
+                  notice +
+                  "将单独发送给当前模型，可能产生额外费用。" +
+                  (typeof risk === "object" ? risk.reason : ""),
+              };
         }
       }
       if (external.has(name)) return approval();

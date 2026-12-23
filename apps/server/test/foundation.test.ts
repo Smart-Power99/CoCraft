@@ -1,5 +1,8 @@
+import { fileHistory } from "@cocraft/protocol";
+import { createHash, randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { accounts as accountsTable, officeFiles } from "../src/db/schema.ts";
+import { projectReference, referencePhrase } from "../src/project-reference.ts";
 import { consolidate } from "../src/project-memory.ts";
 import { approvalFor } from "../src/approval-policy.ts";
 import { pageText, searchResults, webTools } from "../src/web-tools.ts";
@@ -12,8 +15,8 @@ import { SessionFiles } from "../src/session-files.ts";
 import { setup, expectContiguous } from "./helpers.ts";
 import { runSandbox } from "../src/sandbox.ts";
 
-async function accounts() {
-  const t = await setup({ auth: true, office: true, mcp: true });
+async function accounts(tokensPerSecond?: number) {
+  const t = await setup({ auth: true, office: true, mcp: true, tokensPerSecond });
   async function login(name: string) {
     await provision(t.db, name, "fixture-only");
     const response = await t.app.inject({
@@ -1877,4 +1880,572 @@ it("uses account role instructions in automatic and fixed teams and restores the
       false,
     );
   }
+}, 20000);
+
+it("delivers a sourced invitation and revises only its imported copy", async () => {
+  const t = await accounts(),
+    files = new SessionFiles(t.db),
+    fileId = "a".repeat(32);
+  const project = "/projects/" + (await t.post("/projects", { name: "活动" })).json().id;
+  await t.post(project + "/sessions", { sessionId: t.session });
+  const dest = randomUUID();
+  await files.upload(
+    t.session,
+    fileId,
+    "活动.txt",
+    Buffer.from("周六十点，松林公园，内部编号C782"),
+  );
+  await files.upload(t.session, "b".repeat(32), "内部.txt", Buffer.from("不可转交"));
+  const jobs = [
+    {
+      member: "核对",
+      task: "查时间地点",
+      title: "核对",
+      material: "",
+      fileIds: [fileId],
+      needs: [],
+    },
+    { member: "撰稿", fileIds: [], title: "写邀请", task: "写邀请", material: "", needs: ["核对"] },
+  ];
+  const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
+    fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
+  const seen: string[] = [];
+  const body = "周六十点，松林公园见！";
+  t.faux.setResponses([
+    call("ls", {}),
+    ({ messages }) => {
+      seen.push(JSON.stringify(messages.at(-1)));
+      return call("delegate_task", { jobs });
+    },
+    (ctx) => {
+      seen.push(JSON.stringify(ctx));
+      return fauxAssistantMessage("活动.txt：周六十点，松林公园");
+    },
+    (ctx) => {
+      seen.push(JSON.stringify(ctx));
+      return fauxAssistantMessage(body);
+    },
+    ({ messages }) => {
+      seen.push(JSON.stringify(messages.at(-1)));
+      return call("write", { filename: "邀请.md", content: body });
+    },
+    call("read", { fileId: "邀请.md" }),
+    ({ messages }) => {
+      seen.push(JSON.stringify(messages.at(-1)));
+      return fauxAssistantMessage("邀请已就绪");
+    },
+  ]);
+  const id = await t.start({ input: "@【✦ 自动团队】 准备活动邀请", approvalMode: "auto" });
+  expect((await t.finishedRun(id)).status).toBe("succeeded");
+  expect(seen[0]).toContain(fileId);
+  expect(seen[1]).toContain("内部编号C782");
+  expect(seen[1]).not.toContain("不可转交");
+  expect(seen[2]).toContain("松林公园");
+  expect(seen[2]).toContain(fileId);
+  expect(seen[2]).not.toContain("内部编号C782");
+  expect(seen[3]).toContain("digest");
+  expect(seen[3]).not.toContain("内部编号C782");
+  expect(seen[4]).toContain(body);
+  const source = await files.get(t.session, fileId);
+  const preview = (digest: string, headers = t.owner) =>
+    t.app.inject({
+      headers,
+      url: "/sessions/" + t.session + "/files/" + fileId + "/preview?digest=" + digest,
+    });
+  const digest = createHash("sha256").update(source.bytes).digest("hex");
+  expect((await preview(digest)).json().text).toBe(source.bytes.toString());
+  expect((await preview(digest, t.other)).statusCode).toBe(404);
+  expect((await preview("0".repeat(64))).json().error.code).toBe("source_changed");
+  const original = await files.getForTool(t.session, "邀请.md");
+  expect((await files.list(t.session)).filter((f) => f.runId === id)).toHaveLength(1);
+  expect(
+    (
+      await t.post(project + "/copy", {
+        from: t.session,
+        to: dest,
+        create: true,
+        fileId: original.id,
+      })
+    ).statusCode,
+  ).toBe(200);
+  const copy = await files.getForTool(dest, "邀请.md");
+  const logistics = (await t.post(project + "/sessions", {})).json().id;
+  const checklist = await files.upload(logistics, fileId, "物资.md", Buffer.from("请带水"));
+  const other = await t.post(project + "/copy", {
+    from: logistics,
+    to: dest,
+    fileId: checklist.id,
+  });
+  expect(other.statusCode).toBe(200);
+  expect(copy.source?.sessionId).toBe(t.session);
+  expect(other.json().source.sessionId).toBe(logistics);
+  let checked = false;
+
+  t.faux.setResponses([
+    call("read", { fileId: other.json().id }),
+    ({ messages }) => {
+      checked = JSON.stringify(messages.at(-1)).includes("请带水");
+      return call("read", { fileId: copy.id });
+    },
+    ({ messages }) =>
+      call("edit", {
+        fileId: copy.id,
+        find: body,
+        filename: "新版.md",
+        replace:
+          checked && JSON.stringify(messages.at(-1)).includes(body) ? body + "请带水" : "缺少原文",
+      }),
+    fauxAssistantMessage("已更新"),
+  ]);
+  const revision = await t.post("/sessions/" + dest + "/runs", {
+    input: "根据物资清单补充邀请函",
+    interactive: true,
+    approvalMode: "auto",
+  });
+  expect((await t.finishedRun(revision.json().id)).status).toBe("succeeded");
+  expect((await files.getForTool(dest, "新版.md")).parentId).toBe(copy.id);
+  expect((await files.getForTool(dest, "新版.md")).bytes.toString()).toBe(body + "请带水");
+  expect((await files.get(t.session, original.id)).bytes.toString()).toBe(body);
+}, 20000);
+it("pins sensitive attachments through approval and rejects foreign or changed bytes", async () => {
+  const t = await accounts(),
+    files = new SessionFiles(t.db),
+    fileId = "d".repeat(32);
+  const other = (await t.post("/sessions", {}, t.other)).json().id;
+  await files.upload(other, fileId, "私有.txt", Buffer.from("其他账户"));
+  const call = fauxAssistantMessage(
+    fauxToolCall("delegate_task", {
+      jobs: [
+        {
+          member: "核对",
+          task: "核对时间",
+          title: "核实",
+          material: "",
+          fileIds: [fileId],
+          needs: [],
+        },
+      ],
+    }),
+    { stopReason: "toolUse" },
+  );
+  const start = () => t.start({ input: "@【✦ 自动团队】 准备邀请", approvalMode: "auto" });
+  const seen: string[] = [];
+  const done = (ctx: unknown) => {
+    seen.push(JSON.stringify(ctx));
+    return fauxAssistantMessage("结束");
+  };
+  t.faux.setResponses([call, done]);
+  await t.finishedRun(await start());
+  expect(seen[0]).toContain("找不到");
+  expect(seen[0]).not.toContain("其他账户");
+  await files.upload(t.session, fileId, "名单.txt", Buffer.from("alice@example.org"));
+  t.faux.setResponses([call, done]);
+  const run = await start();
+  const approval = await vi.waitFor(
+    async () => {
+      const event = (await t.store.listEvents(run, 0)).find((e) => e.type === "approval.requested");
+      if (!event) throw new Error("缺少审批");
+      return event.data;
+    },
+    { timeout: 4000 },
+  );
+  expect(approval.reason).toContain("名单.txt");
+  expect(JSON.stringify(approval)).not.toContain("alice@example.org");
+  await t.db
+    .update(officeFiles)
+    .set({ bytes: Buffer.from("替换后") })
+    .where(eq(officeFiles.sessionId, t.session));
+  await t.post("/runs/" + run + "/approvals", {
+    approvalId: approval.approvalId,
+    decision: "allow",
+  });
+  await t.finishedRun(run);
+  expect(seen[1]).toContain("文件已变化");
+  expect(seen[1]).not.toContain("替换后");
+}, 20000);
+
+it("keeps revisions separate from names and restores a previous version exactly once", async () => {
+  const t = await accounts(),
+    files = new SessionFiles(t.db);
+  const a = "1".repeat(32),
+    b = "2".repeat(32),
+    name = "预算.md";
+  for (const id of [a, b])
+    await files.upload(t.session, id, name, Buffer.from("地点：松林公园，预算：10000"));
+  const edit = (fileId: string, find: string, replace: string) =>
+    fauxAssistantMessage(fauxToolCall("text_replace", { fileId, find, replace, filename: name }), {
+      stopReason: "toolUse",
+    });
+  t.faux.setResponses([edit(a, "10000", "20000"), fauxAssistantMessage("已更新")]);
+  const run = await t.start({ input: "只调整预算为两万元", approvalMode: "auto" });
+  expect((await t.finishedRun(run)).status).toBe("succeeded");
+  const list = () => files.list(t.session);
+  const latest = (await list()).find((f) => f.runId === run)!;
+  expect(latest.parentId).toBe(a);
+  expect((await files.get(t.session, latest.id)).bytes.toString()).toBe(
+    "地点：松林公园，预算：20000",
+  );
+  const restore = (id: string, headId: string, headers = t.owner) =>
+    t.post("/sessions/" + t.session + "/files/" + id + "/restore", { headId }, headers);
+  expect((await restore(a, latest.id, t.other)).statusCode).toBe(404);
+  expect((await restore(b, latest.id)).statusCode).toBe(400);
+  const replies = await Promise.all([restore(a, latest.id), restore(a, latest.id)]);
+  expect(replies.map((r) => r.statusCode)).toEqual([200, 200]);
+  const restored = replies[0]!.json();
+  expect(restored.id).toBe(replies[1]!.json().id);
+  expect(restored.restoredFrom).toBe(a);
+  expect(fileHistory(await list(), latest.id).map((f) => f.id)).toEqual([
+    a,
+    latest.id,
+    restored.id,
+  ]);
+  expect((await files.get(t.session, restored.id)).bytes.toString()).toContain("10000");
+  expect((await restore(latest.id, a)).statusCode).toBe(409);
+  t.faux.setResponses([edit(latest.id, "20000", "30000"), fauxAssistantMessage("已停止")]);
+  await t.finishedRun(await t.start({ approvalMode: "auto" }));
+  expect(await list()).toHaveLength(4);
+  await t.store.saveContext(t.session, { policy: "readonly", revision: 0, rules: "", memory: "" });
+  expect((await restore(latest.id, restored.id)).statusCode).toBe(400);
+  expect(await list()).toHaveLength(4);
+}, 20000);
+
+it("forks a precise project snapshot with local picture links, atomically and once", async () => {
+  const t = await accounts(),
+    files = new SessionFiles(t.db);
+  const path = "/projects/" + (await t.post("/projects", { name: "故事集" })).json().id;
+  await t.post(path + "/sessions", { sessionId: t.session });
+  const fileId = "f".repeat(32),
+    imageId = "e".repeat(32),
+    to = randomUUID();
+  await files.upload(t.session, fileId, "故事.html", Buffer.from('<img src="cover.png">'));
+  await files.upload(
+    t.session,
+    imageId,
+    "封面.png",
+    Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64",
+    ),
+  );
+  await files.upload(t.session, "c".repeat(32), "私密.txt", Buffer.from("不应复制"));
+  const body = {
+    from: t.session,
+    to,
+    fileId,
+    create: true,
+    images: [{ ref: "cover.png", id: imageId }],
+  };
+  const fork = (data = body) => t.post(path + "/copy", data);
+  expect((await t.post(path + "/copy", body, t.other)).statusCode).toBe(404);
+  expect(
+    (await fork({ ...body, images: [...body.images, { ref: "invalid.png", id: "b".repeat(32) }] }))
+      .statusCode,
+  ).toBe(400);
+  expect((await t.app.inject({ url: path, headers: t.owner })).json().sessions).toHaveLength(1);
+  const [a, b] = await Promise.all([fork(), fork()]);
+  expect(a.statusCode, a.body).toBe(200);
+  expect(b.json().id).toBe(a.json().id);
+  expect(await files.list(to)).toHaveLength(2);
+  const image = await files.getForTool(to, "封面.png");
+  expect(image.id).not.toBe(imageId);
+  expect(a.json().source).toMatchObject({
+    sessionId: t.session,
+    fileId,
+    version: 1,
+    images: [{ ref: "cover.png", id: image.id }],
+  });
+  expect(JSON.stringify(await files.listForTools(to))).not.toContain(t.session);
+  const dest = (await t.post(path + "/sessions", {})).json().id;
+  await t.store.saveContext(dest, { policy: "readonly", revision: 0, rules: "", memory: "" });
+  expect((await fork({ ...body, create: false, to: dest })).statusCode).toBe(400);
+  expect(await files.list(dest)).toHaveLength(0);
+  await t.db
+    .update(officeFiles)
+    .set({ bytes: Buffer.from("changed") })
+    .where(eq(officeFiles.id, imageId));
+  expect((await fork()).statusCode).toBe(409);
+  expect((await files.get(to, image.id)).bytes.equals(image.bytes)).toBe(true);
+}, 20000);
+
+it("limits project references to an explicit source and reads a verified snapshot to make a new delivery", async () => {
+  const t = await accounts(),
+    files = new SessionFiles(t.db);
+  const path = "/projects/" + (await t.post("/projects", { name: "秋游" })).json().id;
+  await t.post(path + "/sessions", { sessionId: t.session });
+  const dest = (await t.post(path + "/sessions", {})).json().id;
+  const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
+    fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
+  const source = "活动方案.md",
+    goal = "根据上次的活动方案制作一份邀请函";
+  expect(referencePhrase("制作一份邀请函")).toBe("");
+  expect(referencePhrase("不要参考上次的活动方案")).toBe("");
+  expect(referencePhrase(goal)).not.toContain("邀请函");
+  await files.upload(t.session, "d".repeat(32), "活动方案.txt", Buffer.from("未公开"));
+  t.faux.setResponses([
+    call("write", { filename: source, content: "松林公园，周六十点" }),
+    fauxAssistantMessage("完成"),
+  ]);
+  expect(
+    (await t.finishedRun(await t.start({ input: "起草活动方案", approvalMode: "auto" }))).status,
+  ).toBe("succeeded");
+  const original = await files.getForTool(t.session, source);
+  const start = async (input: string) =>
+    (
+      await t.post("/sessions/" + dest + "/runs", {
+        interactive: true,
+        input,
+        approvalMode: "auto",
+      })
+    ).json().id;
+  const scoped = async (id: string) =>
+    (await t.store.listEvents(id, 0)).find((e) => e.type === "run.started")?.data.scope?.tools;
+  t.faux.setResponses([fauxAssistantMessage("好的")]);
+  expect(await scoped((await t.finishedRun(await start("制作一份邀请函"))).id)).not.toContain(
+    "use_project_file",
+  );
+  let seen = "",
+    result = "";
+  t.faux.setResponses([
+    (ctx) => {
+      seen = JSON.stringify(ctx);
+      return call("use_project_file", { filename: source });
+    },
+    call("use_project_file", { filename: source }),
+    ({ messages }) => {
+      const reply = JSON.stringify(messages.at(-1));
+      const id = reply.match(/[a-f0-9]{32}/)?.[0] ?? "missing";
+      return call("read", { fileId: id });
+    },
+    ({ messages }) => {
+      result = JSON.stringify(messages.at(-1));
+      return call("write", {
+        filename: "邀请函.md",
+        content: result.includes("松林公园") ? "周六十点，松林公园见！" : "缺少资料",
+      });
+    },
+    fauxAssistantMessage("已交付"),
+  ]);
+  const run = await start(goal);
+  expect((await t.finishedRun(run)).status).toBe("succeeded");
+  expect(await scoped(run)).toContain("use_project_file");
+  expect(seen).not.toContain("未公开");
+  expect(seen).not.toContain("松林公园");
+  expect(seen).not.toContain("活动方案.txt");
+  expect((await files.list(dest)).filter((f) => f.source?.fileId === original.id)).toHaveLength(1);
+  expect(result).toContain("松林公园");
+  expect((await files.getForTool(dest, "邀请函.md")).bytes.toString()).toContain("松林公园");
+  expect((await files.get(t.session, original.id)).bytes.toString()).toBe("松林公园，周六十点");
+}, 20000);
+
+it("pins project choices across approval, content changes and policy changes", async () => {
+  const t = await accounts(),
+    files = new SessionFiles(t.db);
+  const path = "/projects/" + (await t.post("/projects", { name: "展会" })).json().id;
+  await t.post(path + "/sessions", { sessionId: t.session });
+  const filename = "布展方案.md",
+    input = "根据上次的布展方案制作邀请函";
+  const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
+    fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
+  const start = async (session: string, input: string) =>
+    (
+      await t.post("/sessions/" + session + "/runs", {
+        interactive: true,
+        input,
+        approvalMode: "auto",
+      })
+    ).json().id;
+  for (const content of ["东厅", "西厅"]) {
+    const from = (await t.post(path + "/sessions", {})).json().id;
+    t.faux.setResponses([call("write", { filename, content }), fauxAssistantMessage("已生成")]);
+    expect((await t.finishedRun(await start(from, "准备布展方案"))).status).toBe("succeeded");
+  }
+  const pending = async () => {
+    t.faux.setResponses([
+      call("use_project_file", { filename: filename + " #1" }),
+      fauxAssistantMessage("结束"),
+    ]);
+    const id = await start(t.session, input);
+    const approval = await vi.waitFor(
+      async () => {
+        const event = (await t.store.listEvents(id, 0)).find(
+          (e) => e.type === "approval.requested",
+        );
+        if (!event) throw new Error("missing confirmation");
+        return event.data;
+      },
+      { timeout: 3500 },
+    );
+    expect(approval.reason).toContain("来自");
+    return async (decision: string) => {
+      expect(
+        (await t.post("/runs/" + id + "/approvals", { approvalId: approval.approvalId, decision }))
+          .statusCode,
+      ).toBe(200);
+      await t.finishedRun(id);
+      expect(await files.list(t.session)).toHaveLength(0);
+    };
+  };
+  await (
+    await pending()
+  )("deny");
+  const changed = await pending();
+  await t.db
+    .update(officeFiles)
+    .set({ bytes: Buffer.from("已替换") })
+    .where(eq(officeFiles.name, filename));
+  await changed("allow");
+  const restricted = await pending();
+  await t.store.saveContext(t.session, { policy: "readonly", revision: 0, rules: "", memory: "" });
+  await restricted("allow");
+}, 20000);
+
+it("streams intermediate team writing and keeps the complete handoff", async () => {
+  const t = await accounts(250);
+  const paragraph = "活动将于周六开始，集合地点在公园东门。".repeat(12);
+  t.faux.setResponses([
+    fauxAssistantMessage(
+      fauxToolCall("delegate_task", {
+        jobs: [
+          { member: "撰稿", task: "撰写邀请函", title: "写邀请", material: "周六", needs: [] },
+        ],
+      }),
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage(paragraph),
+    fauxAssistantMessage("写好了"),
+  ]);
+  const id = await t.start({ input: "@【✦ 自动团队】 写邀请", approvalMode: "auto" });
+  expect((await t.finishedRun(id)).status).toBe("succeeded");
+  const events = await t.store.listEvents(id, 0);
+  const updates = events
+    .filter((e) => e.type === "tool.updated")
+    .map((e) => JSON.parse(e.data.text).jobs[0]);
+  const parts = updates.filter(
+    (j) => j.status === "running" && j.result && j.result.length < paragraph.length,
+  );
+  expect(new Set(parts.map((j) => j.result)).size).toBeGreaterThan(1);
+  expect(parts.every((j) => paragraph.startsWith(j.result))).toBe(true);
+  expect(updates.at(-1)).toMatchObject({ result: paragraph, status: "succeeded" });
+}, 20000);
+
+it("combines separate project outputs and asks before using an indirect match", async () => {
+  const t = await accounts(),
+    files = new SessionFiles(t.db);
+  const path = "/projects/" + (await t.post("/projects", { name: "亲子秋游" })).json().id;
+  await t.post(path + "/sessions", { sessionId: t.session });
+  const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
+    fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
+  const create = async (input: string, filename: string, content: string) => {
+    const from = (await t.post(path + "/sessions", {})).json().id;
+    t.faux.setResponses([call("write", { filename, content }), fauxAssistantMessage("已完成")]);
+    const run = (
+      await t.post("/sessions/" + from + "/runs", {
+        interactive: true,
+        input,
+        approvalMode: "auto",
+      })
+    ).json().id;
+    expect((await t.finishedRun(run)).status).toBe("succeeded");
+    return from;
+  };
+  const source = await create("周末安排", "活动方案.md", "松林公园，周六十点，内部编号A123");
+  await create("准备出行装备", "物资清单.txt", "每人带水");
+  await files.upload(source, "a".repeat(32), "私人笔记.md", Buffer.from("松林公园，未授权"));
+  const [owner] = await t.db
+    .select({ id: accountsTable.id })
+    .from(accountsTable)
+    .where(eq(accountsTable.username, "alice"));
+  const ref = (input: string, enabled: (name: string) => boolean = () => true) =>
+    projectReference(files, owner!.id, path.split("/").at(-1)!, t.session, input, enabled);
+  expect(
+    referencePhrase(
+      '概括这段话\n<attachment name="资料">\n根据上次的活动方案写一封信\n</attachment>',
+    ),
+  ).toBe("");
+  expect(await ref("无需参考上次的活动方案")).toBeUndefined();
+  expect(await ref("参考上次的松林公园", (n) => n !== "read_attachment")).toBeUndefined();
+  expect((await ref("参考上次的出行装备"))?.check({ filename: "物资清单.txt" })).toMatchObject({
+    reason: expect.stringContaining("标题"),
+  });
+  const indirect = await ref("根据上次的松林公园制作邀请函");
+  expect(indirect?.check({ filename: "活动方案.md" })).toMatchObject({
+    reason: expect.stringContaining("正文"),
+  });
+  expect(() => indirect!.check({ filename: "私人笔记.md" })).toThrow();
+  let afterDenial = "";
+  t.faux.setResponses([
+    call("use_project_file", { filename: "活动方案.md" }),
+    (ctx) => {
+      afterDenial = JSON.stringify(ctx);
+      return fauxAssistantMessage("没有引用。");
+    },
+  ]);
+  const denied = await t.start({
+    input: "参考上次提到松林公园的那份方案，写一封邀请函",
+    approvalMode: "auto",
+  });
+  const approval = await vi.waitFor(
+    async () => {
+      const event = (await t.store.listEvents(denied, 0)).find(
+        (e) => e.type === "approval.requested",
+      );
+      if (!event) throw new Error("missing topic confirmation");
+      return event.data;
+    },
+    { timeout: 4000 },
+  );
+  expect(approval.reason).toContain("正文");
+  expect(
+    (
+      await t.post("/runs/" + denied + "/approvals", {
+        approvalId: approval.approvalId,
+        decision: "deny",
+      })
+    ).statusCode,
+  ).toBe(200);
+  await t.finishedRun(denied);
+  expect(afterDenial).toContain("拒绝");
+  expect(afterDenial).not.toContain("A123");
+  expect(afterDenial).not.toContain("未授权");
+  expect(await files.list(t.session)).toHaveLength(0);
+  let before = "",
+    first = "",
+    second = "";
+  t.faux.setResponses([
+    (ctx) => {
+      before = JSON.stringify(ctx);
+      return call("use_project_file", { filename: "活动方案.md" });
+    },
+    call("use_project_file", { filename: "物资清单.txt" }),
+    call("read", { fileId: "活动方案.md" }),
+    ({ messages }) => {
+      first = JSON.stringify(messages.at(-1));
+      return call("read", { fileId: "物资清单.txt" });
+    },
+    ({ messages }) => {
+      second = JSON.stringify(messages.at(-1));
+      return call("write", {
+        filename: "邀请函.md",
+        content:
+          first.includes("松林公园") && second.includes("每人带水")
+            ? "周六十点，松林公园见，请带水。"
+            : "缺少资料",
+      });
+    },
+    fauxAssistantMessage("已整合两份资料"),
+  ]);
+  const run = await t.start({
+    input: "请结合上次的活动方案和物资清单，制作一份邀请函",
+    approvalMode: "auto",
+  });
+  expect((await t.finishedRun(run)).status).toBe("succeeded");
+  expect(before).not.toContain("A123");
+  expect(before).not.toContain("私人笔记");
+  expect((await files.list(t.session)).filter((f) => f.source)).toHaveLength(2);
+  expect((await files.getForTool(t.session, "邀请函.md")).bytes.toString()).toBe(
+    "周六十点，松林公园见，请带水。",
+  );
+  expect((await t.store.listEvents(run, 0)).some((e) => e.type === "approval.requested")).toBe(
+    false,
+  );
 }, 20000);

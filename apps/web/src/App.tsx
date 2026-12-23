@@ -1,3 +1,4 @@
+import { generateClientId } from "./lib/id.ts";
 import { TeamBar } from "./components/TeamBar.tsx";
 import { Agents } from "./components/Agents.tsx";
 import {
@@ -16,7 +17,12 @@ import {
 import { PreviewPane } from "./components/PreviewPane.tsx";
 import { OpenPreview, type Preview } from "./components/preview.ts";
 import { latestTasks } from "./components/TaskList.tsx";
-import { type ApprovalMode, isSessionImage, sessionFilesPerMessage } from "@cocraft/protocol";
+import {
+  fileHistory,
+  type ApprovalMode,
+  isSessionImage,
+  sessionFilesPerMessage,
+} from "@cocraft/protocol";
 import type {
   SessionFile,
   RunEvent,
@@ -31,6 +37,8 @@ import { flushSync } from "react-dom";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   api,
+  request,
+  sendJson,
   ApiRequestError,
   availableThinkingLevels,
   describeError,
@@ -55,7 +63,7 @@ import { ProjectContext } from "./components/ProjectPanel.tsx";
 import { SessionDrawer } from "./components/SessionDrawer.tsx";
 import { SettingsDialog } from "./components/SettingsDialog.tsx";
 import {
-  answeredWithWebErrors,
+  hasFinalReply,
   errorMessage,
   applyEvent,
   composeInput,
@@ -259,6 +267,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
   const [files, setFiles] = useState<DraftFile[]>([]);
   const [preparing, setPreparing] = useState("");
   const [browse, setBrowse] = useState(false);
+  const forkTarget = useRef<{ key: string; to: string } | null>(null);
   const [preview, setPreview] = useState<Preview>();
   const [completedTool, setCompletedTool] = useState<{ runId: string }>();
   const [reconnecting, setReconnecting] = useState(false);
@@ -441,7 +450,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
             !(
               run.error?.code === "tool_error" &&
               index >= 0 &&
-              answeredWithWebErrors(next[index] as AssistantTurn)
+              hasFinalReply(next[index] as AssistantTurn)
             )
           ) {
             const settled: AssistantTurn = {
@@ -802,6 +811,14 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
     ? currentChat.projectName + " / " + (currentChat.title ?? "新对话")
     : currentChat?.title;
   const sessionFiles = artifacts?.sessionId === sessionId ? artifacts?.files : undefined;
+  const previewFile =
+    sessionId && sessionFiles?.find((f) => preview?.url === sessionFileUrl(sessionId, f.id));
+  const origin = previewFile ? fileHistory(sessionFiles ?? [], previewFile.id)[0]?.source : null;
+  const originChat =
+    origin &&
+    currentChat?.projectId &&
+    sessions?.find((c) => c.id === origin.sessionId && c.projectId === currentChat.projectId);
+
   const fileNames = useMemo(
     () => new Map((sessionFiles ?? []).map((file) => [file.id, file.name])),
     [sessionFiles],
@@ -946,6 +963,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
             >
               {!empty && (
                 <TeamBar
+                  sessionId={sessionId ?? undefined}
                   key={sessionId}
                   turns={turns}
                   draft={mentioned}
@@ -1246,6 +1264,93 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
             <PreviewPane
               key={preview.url ?? preview.name + preview.text}
               item={preview}
+              versions={
+                sessionId &&
+                previewFile &&
+                sessionFiles &&
+                ["docx", "xlsx", "text", "html", "pdf"].includes(previewFile.kind)
+                  ? {
+                      sessionId,
+                      files: fileHistory(sessionFiles, previewFile.id),
+                      assetCount: sessionFiles.length,
+                      selected: previewFile,
+                      busy: !!live || !!preparing,
+                      original:
+                        origin && originChat
+                          ? () => {
+                              setPreview({
+                                name: fileHistory(sessionFiles, previewFile.id)[0]!.name,
+                                url: sessionFileUrl(origin.sessionId, origin.fileId),
+                              });
+                            }
+                          : undefined,
+                      fork: currentChat?.projectId
+                        ? async (images) => {
+                            if (
+                              agentBody(text).trim() ||
+                              files.length ||
+                              chosenSkills.length ||
+                              editingGoal !== null
+                            )
+                              throw new Error("请先处理当前对话里的草稿或附件。");
+                            const key = sessionId + ":" + previewFile.id;
+                            if (forkTarget.current?.key !== key) {
+                              const hex = generateClientId();
+                              forkTarget.current = {
+                                key,
+                                to: [
+                                  hex.slice(0, 8),
+                                  hex.slice(8, 12),
+                                  "4" + hex.slice(13, 16),
+                                  "8" + hex.slice(17, 20),
+                                  hex.slice(20),
+                                ].join("-"),
+                              };
+                            }
+                            const { to } = forkTarget.current;
+                            const file = await request<SessionFile>(
+                              "/projects/" + currentChat.projectId + "/copy",
+                              sendJson("POST", {
+                                from: sessionId,
+                                to,
+                                create: true,
+                                fileId: previewFile.id,
+                                images,
+                              }),
+                            );
+                            forkTarget.current = null;
+                            loadSessions();
+                            if (sessionFromPath() !== sessionId || admitting.current) return;
+                            navigate(to);
+                            setText((value) =>
+                              appendPrompt(value, "请基于「" + file.name + "」继续，"),
+                            );
+                            requestAnimationFrame(() => composer.current?.focus());
+                          }
+                        : undefined,
+                      open: (file) =>
+                        setPreview({ name: file.name, url: sessionFileUrl(sessionId, file.id) }),
+                      refresh: () => setCompletedTool({ runId: "restore" }),
+                      revise: () => {
+                        const duplicates = sessionFiles.filter(
+                          (f) =>
+                            f.name === previewFile.name &&
+                            !sessionFiles.some((other) => other.parentId === f.id),
+                        );
+                        const ref =
+                          duplicates.length > 1
+                            ? previewFile.name + "（附件 ID " + previewFile.id + "）"
+                            : previewFile.name;
+                        setPreview(undefined);
+                        setBrowse(false);
+                        edit(
+                          appendPrompt(text, "请修改「" + ref + "」，保留其他内容。修改要求："),
+                          chosenSkills,
+                        );
+                      },
+                    }
+                  : undefined
+              }
               close={() => setPreview(undefined)}
             />
           )}
@@ -1258,6 +1363,21 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
               selected={preview?.url}
               close={() => setBrowse(false)}
               onPreview={setPreview}
+              useFile={(file) => {
+                if (sessionFromPath() !== sessionId) return;
+                const latest = fileHistory(sessionFiles ?? [], file.id).at(-1) ?? file;
+                const duplicate = sessionFiles?.some(
+                  (f) => f.name === latest.name && f.id !== latest.id,
+                );
+                const ref =
+                  "「" + latest.name + (duplicate ? "（附件 ID " + latest.id + "）" : "") + "」";
+                setText((value) =>
+                  value.includes(ref) ? value : appendPrompt(value, "参考" + ref + "，"),
+                );
+                setPreview(undefined);
+                if (matchMedia("(max-width:1023px)").matches) setBrowse(false);
+                requestAnimationFrame(() => composer.current?.focus());
+              }}
               refresh={() => setCompletedTool({ runId: "project" })}
             />
           )}
