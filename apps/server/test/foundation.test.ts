@@ -9,7 +9,7 @@ import { pageText, searchResults, webTools } from "../src/web-tools.ts";
 import { parseSkill } from "../src/skill-library.ts";
 import { accessForRun } from "../src/tool-access.ts";
 import { it, expect, vi } from "vitest";
-import { fauxToolCall, fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { fauxToolCall, fauxAssistantMessage, getCurrentTools } from "@earendil-works/pi-ai";
 import { provision } from "../src/auth.ts";
 import { SessionFiles } from "../src/session-files.ts";
 import { setup, expectContiguous } from "./helpers.ts";
@@ -1292,7 +1292,7 @@ it("requires independent review of each exact revision and isolates the reviewer
       return result(true);
     },
     plan("done"),
-    fauxAssistantMessage("交付"),
+    fauxAssistantMessage("已交付"),
   ]);
   const id = await t.start({
     input: "仅主助手可见的内容",
@@ -2449,3 +2449,195 @@ it("combines separate project outputs and asks before using an indirect match", 
     false,
   );
 }, 20000);
+
+it("loads an installed skill only for the current request and enforces its manifest", async () => {
+  const t = await accounts();
+  const { id } = await t.extensions.skills.install(
+    "---\nname: outline\ndescription: 整理提纲\ncocraft-tools: [read]\n---\n提纲专属规则甲乙丙",
+  );
+  const seen: string[] = [];
+  t.faux.setResponses([
+    ({ messages }) => {
+      seen.push(JSON.stringify(messages));
+      return fauxAssistantMessage(fauxToolCall("load_skill", { id }), { stopReason: "toolUse" });
+    },
+    ({ messages }) => {
+      seen.push(JSON.stringify(messages));
+      return fauxAssistantMessage(
+        fauxToolCall("text_create", { filename: "oops.txt", content: "oops" }),
+        { stopReason: "toolUse" },
+      );
+    },
+    fauxAssistantMessage("完成"),
+    ({ messages }) => {
+      seen.push(JSON.stringify(messages));
+      return fauxAssistantMessage("ok");
+    },
+  ]);
+  await t.finishedRun(await t.start({ input: "把想法整理成提纲" }));
+  expect(seen[0]).toContain("整理提纲");
+  expect(seen[0]).not.toContain("提纲专属规则甲乙丙");
+  expect(seen[1]).toContain("提纲专属规则甲乙丙");
+  expect(await new SessionFiles(t.db).list(t.session)).toHaveLength(0);
+  expect(JSON.stringify(await t.store.listMessages(t.session))).not.toContain("提纲专属规则甲乙丙");
+  await t.extensions.toggle("skill-" + id, false);
+  await t.finishedRun(await t.start({ input: "继续", context: { historyTurns: 0 } }));
+  expect(seen[2]).not.toContain("整理提纲");
+  expect(seen[2]).not.toContain("提纲专属规则甲乙丙");
+}, 20000);
+it("recovers local file errors with actionable model-only feedback, including goals", async () => {
+  const t = await accounts();
+  const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
+    fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
+  const files = new SessionFiles(t.db);
+  await files.upload(t.session, "b".repeat(32), "notice.txt", Buffer.from("Friday"));
+  for (const advanceGoal of [false, true]) {
+    const goal = "核对原文";
+    const plan = (status: string) =>
+      call("update_tasks", { goal, tasks: [{ title: "核对", status }] });
+    let feedback = "";
+    t.faux.setResponses([
+      ...(advanceGoal ? [plan("active")] : []),
+      call("read", { fileId: "missing.txt" }),
+      ({ messages }) => {
+        feedback = JSON.stringify(messages.at(-1));
+        return call("read", { fileId: "notice.txt" });
+      },
+      ...(advanceGoal ? [plan("done")] : []),
+      fauxAssistantMessage("Friday"),
+    ]);
+    const id = await t.start(advanceGoal ? { advanceGoal, goal } : {});
+    expect((await t.finishedRun(id)).status).toBe("succeeded");
+    expect(feedback).toContain("最新版本");
+    const events = await t.store.listEvents(id, 0);
+    expect(JSON.stringify(events)).not.toContain("调度提示");
+    expect(JSON.stringify(await t.store.listMessages(t.session))).not.toContain("调度提示");
+    expect(
+      events.flatMap((e) =>
+        e.type === "tool.completed" && e.data.toolName === "read" ? [e.data.isError] : [],
+      ),
+    ).toEqual([true, false]);
+  }
+}, 30000);
+
+it("prevents replay of an external action and allows a grounded text response after repeated failures", async () => {
+  const t = await accounts();
+  const tool = t.mcp.tools[0]!;
+  const spy = vi.spyOn(tool, "execute");
+  const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
+    fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
+  const submit = () => call(tool.name, { text: "once" });
+  let closing = "";
+  t.faux.setResponses([
+    submit(),
+    call("ls", {}),
+    submit(),
+    call("read", { fileId: "missing.txt" }),
+    call("read", { fileId: "missing.txt" }),
+    ({ messages }) => {
+      closing = JSON.stringify([
+        messages.findLast((m) => m.role === "toolResult"),
+        getCurrentTools(messages).length,
+      ]);
+      return fauxAssistantMessage("未找到附件");
+    },
+  ]);
+  const id = await t.start({ approvalMode: "full" });
+  expect((await t.finishedRun(id)).status).toBe("succeeded");
+  expect(spy).toHaveBeenCalledTimes(1);
+  expect(closing).toContain("不再调用工具");
+  expect(JSON.parse(closing)[1]).toBe(0);
+  const events = await t.store.listEvents(id, 0);
+  expect(JSON.stringify(events)).toContain("重复操作已拦截");
+  expect(JSON.stringify(events)).toContain("上次相同参数");
+}, 30000);
+it("checks real local delivery, repairs only the missing file and keeps the premature claim out of history", async () => {
+  const t = await accounts();
+  const write = (filename: string, content: string) =>
+    fauxAssistantMessage(fauxToolCall("write", { filename, content }), { stopReason: "toolUse" });
+  const files = new SessionFiles(t.db);
+  await files.upload(t.session, "a".repeat(32), "须知.md", Buffer.from("同名旧资料"));
+  let seen = "",
+    tools: string[] = [];
+  t.faux.setResponses([
+    write("活动.md", "周六"),
+    fauxAssistantMessage("全部完成，两个附件均可下载。"),
+    ({ messages }) => {
+      seen = JSON.stringify(messages.at(-1));
+      tools = getCurrentTools(messages).map((t) => t.name);
+      return write("须知.md", "九点集合");
+    },
+    fauxAssistantMessage("已交付两份文件。"),
+  ]);
+  const id = await t.start({ input: "生成《活动.md》和《须知.md》" });
+  expect((await t.finishedRun(id)).status).toBe("succeeded");
+  expect(seen).toContain("尚未生成 须知.md");
+  expect(tools).toContain("write");
+  expect(tools).not.toContain("delegate_task");
+  expect(tools.some((n) => n.startsWith("mcp__"))).toBe(false);
+  const history = JSON.stringify(await t.store.listMessages(t.session));
+  expect(history).not.toContain("均可下载");
+  expect(history).not.toContain("本轮交付核对");
+  expect(history).toContain("已交付两份文件");
+  expect((await files.list(t.session)).filter((f) => f.runId === id)).toHaveLength(2);
+}, 30000);
+it("feeds exact content issues to the model and checks the revised file before completion", async () => {
+  const t = await accounts();
+  const call = (name: string, args: Record<string, string>) =>
+    fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
+  const filename = "通知.md";
+  let hint = "";
+  t.faux.setResponses([
+    call("write", { filename, content: "待定" }),
+    ({ messages }) => {
+      hint = JSON.stringify(messages.at(-1));
+      return call("edit", { fileId: filename, filename, find: "待定", replace: "周六" });
+    },
+    fauxAssistantMessage("已生成通知。"),
+  ]);
+  const id = await t.start({ input: "创建《通知.md》，正文必须包含「周六」，不得包含「待定」" });
+  expect((await t.finishedRun(id)).status).toBe("succeeded");
+  expect(hint).toContain("缺少「周六」");
+  expect(hint).toContain("仍包含「待定」");
+  const messages = await t.store.listMessages(t.session);
+  expect(JSON.stringify(messages.at(-1))).toContain("已生成通知");
+  expect(JSON.stringify(messages)).not.toContain("交付核对");
+}, 30000);
+it("does not accept two unsupported claims, or retry a failed file operation on a completion claim", async () => {
+  const t = await accounts();
+  const claim = () => fauxAssistantMessage("已生成 PDF，点击下载。");
+  t.faux.setResponses([claim(), claim()]);
+  const id = await t.start({ input: "帮我生成 PDF" });
+  expect((await t.finishedRun(id)).status).toBe("succeeded");
+  const events = await t.store.listEvents(id, 0);
+  expect(events.filter((e) => e.type === "step.started")).toHaveLength(2);
+  expect(JSON.stringify((await t.store.listMessages(t.session)).at(-1))).toContain("尚未生成 .pdf");
+  t.faux.setResponses([
+    fauxAssistantMessage(fauxToolCall("edit", { fileId: "missing.md", find: "a", replace: "b" }), {
+      stopReason: "toolUse",
+    }),
+    fauxAssistantMessage("已修改文件。"),
+  ]);
+  const next = await t.start({ input: "修改 missing.md" });
+  expect((await t.finishedRun(next)).status).toBe("succeeded");
+  expect(JSON.stringify((await t.store.listMessages(t.session)).at(-1))).toContain(
+    "最后一次文件操作没有成功",
+  );
+}, 30000);
+
+it("does not close an explicit file goal just because the checklist says done", async () => {
+  const t = await accounts();
+  const goal = "生成《活动流程.md》";
+  t.faux.setResponses([
+    fauxAssistantMessage(
+      fauxToolCall("update_tasks", { goal, tasks: [{ title: "整理", status: "done" }] }),
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage("已完成"),
+  ]);
+  const id = await t.start({ goal, advanceGoal: true, input: "继续" });
+  const run = await t.finishedRun(id);
+  expect(run.error?.code).toBe("goal_paused");
+  expect(run.error?.message).toContain("活动流程.md");
+  expect(JSON.stringify((await t.store.listMessages(t.session)).at(-1))).not.toContain("已完成");
+}, 30000);

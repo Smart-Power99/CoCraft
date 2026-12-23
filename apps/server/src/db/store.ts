@@ -1,5 +1,6 @@
 import {
   HarnessError,
+  loadedSkillId,
   textOf,
   SessionBusyError,
   SessionNotFoundError,
@@ -324,6 +325,27 @@ export class PostgresStore implements HarnessStore {
       )
       .orderBy(desc(sessionMessages.id))
       .limit(limit);
+    if (!rows.length) return [];
+    const loaded = await this.db
+      .select({ run: sessionMessages.runId, message: sessionMessages.message })
+      .from(sessionMessages)
+      .where(
+        and(
+          eq(sessionMessages.sessionId, sessionId),
+          inArray(
+            sessionMessages.runId,
+            rows.map((row) => row.runId),
+          ),
+          sql`${sessionMessages.message}->>'role'='toolResult' AND ${sessionMessages.message}->>'toolName'='load_skill'`,
+        ),
+      )
+      .orderBy(desc(sessionMessages.id))
+      .limit(32);
+    const used = new Map<string, string[]>();
+    for (const { run, message } of loaded) {
+      const skill = loadedSkillId(message);
+      if (skill) used.set(run, [...new Set([...(used.get(run) ?? []), skill])]);
+    }
     return rows.flatMap((row) => {
       const message = row.message as StoredMessage["message"];
       return message.role === "user"
@@ -331,7 +353,15 @@ export class PostgresStore implements HarnessStore {
             {
               runId: row.runId,
               text: textOf(message.content),
-              skills: message.skillIds ?? (message.skillId ? [message.skillId] : []),
+              isolated: Boolean(
+                message.planMode ||
+                message.advanceGoal ||
+                message.checkpointRunId ||
+                message.executePlanId,
+              ),
+              skills:
+                message.skillIds ??
+                (message.skillId ? [message.skillId] : (used.get(row.runId) ?? [])),
             },
           ]
         : [];

@@ -23,6 +23,16 @@ export function thinkingOf(message: AgentMessage): string {
     .join("");
 }
 
+export function loadedSkillId(message: AgentMessage): string | undefined {
+  if (message.role !== "toolResult" || message.toolName !== "load_skill" || message.isError) return;
+  try {
+    const data = JSON.parse(textOf(message.content));
+    return typeof data?.skill === "string" ? data.skill : undefined;
+  } catch {
+    return;
+  }
+}
+
 export function toolCallsOf(message: AgentMessage): ToolCallSummary[] {
   if (message.role !== "assistant") return [];
   return message.content
