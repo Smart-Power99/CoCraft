@@ -6,6 +6,7 @@ const api = [
   "/guest",
   "/auth",
   "/sessions",
+  "/projects",
   "/runs",
   "/models",
   "/admin/model-connections",

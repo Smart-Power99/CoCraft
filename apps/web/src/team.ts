@@ -68,6 +68,7 @@ const states = {
   cancelled: "已取消",
 };
 type Result = {
+  sources?: { id: string; name: string; digest: string }[];
   batchId?: string;
   phase?: string;
   actions?: string[];
@@ -124,6 +125,16 @@ export function schedule(turn: AssistantTurn, tool: ToolStep) {
         data.jobs.length === work.length &&
         data.jobs.every(
           (j: Result) =>
+            (j.sources === undefined ||
+              (Array.isArray(j.sources) &&
+                j.sources.every(
+                  (s) =>
+                    typeof s?.name === "string" &&
+                    typeof s.id === "string" &&
+                    /^[a-f0-9]{32}$/.test(s.id) &&
+                    typeof s.digest === "string" &&
+                    /^[a-f0-9]{64}$/.test(s.digest),
+                ))) &&
             typeof j.model === "string" &&
             typeof (j.phase ?? "") === "string" &&
             (j.actions === undefined ||

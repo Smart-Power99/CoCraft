@@ -184,6 +184,9 @@ export const officeFiles = pgTable(
       .notNull()
       .references(() => sessions.id, { onDelete: "cascade" }),
     id: text("id").notNull(),
+    parentId: text("parent_id"),
+    source: jsonb("source").$type<import("@cocraft/protocol").FileSource>(),
+    restoredFrom: text("restored_from"),
     authored: boolean("authored").notNull().default(false),
     runId: uuid("run_id").references(() => runs.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
@@ -192,7 +195,10 @@ export const officeFiles = pgTable(
     bytes: bytea("bytes").notNull(),
     createdAt: createdAt(),
   },
-  (table) => [primaryKey({ columns: [table.sessionId, table.id] })],
+  (table) => [
+    primaryKey({ columns: [table.sessionId, table.id] }),
+    uniqueIndex("office_files_one_revision").on(table.sessionId, table.parentId),
+  ],
 );
 
 export const installedSkills = pgTable("installed_skills", {

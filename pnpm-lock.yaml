@@ -333,12 +333,21 @@ importers:
       deep-agent-lucide:
         specifier: npm:lucide-react@1.43.0
         version: lucide-react@1.43.0(react@19.3.1)
+      docx-preview:
+        specifier: 0.4.1
+        version: 0.4.1
+      exceljs:
+        specifier: 4.4.0
+        version: 4.4.0
       gsap:
         specifier: 3.12.7
         version: 3.12.7
       highlight.js:
         specifier: 11.11.1
         version: 11.11.1
+      jszip:
+        specifier: 3.10.2
+        version: 3.10.2
       lucide-react:
         specifier: 1.89.0
         version: 1.89.0(@types/react@19.3.3)(react@19.3.1)
@@ -2323,6 +2332,9 @@ packages:
   diff@8.0.4:
     resolution: {integrity: sha512-DPi0FmjiSU5EvQV0++GFDOJ9ASQUVFh5kD+OzOnYdi7n3Wpm9hWWGfB/O2blfHcMVTL5WkQXSnRiK9makhrcnw==}
     engines: {node: '>=0.3.1'}
+
+  docx-preview@0.4.1:
+    resolution: {integrity: sha512-Dv4g+LeE0swHpPvNC0lAT0YsR5Zq5pAxw7d3vHQ8EChBLgIrqqe9VPL5nVt2HBJap8bEZbXUI0TJob7kBeNU9w==}
 
   dom-serializer@3.2.0:
     resolution: {integrity: sha512-qSwy2wBIDAEcElArdIvo2TIarfWJuyKrtmNFPQ43l3ADeEdvXxTcmjFKb+Xw+1ryolATMQLCsecVnypTnFeHKg==}
@@ -6061,6 +6073,10 @@ snapshots:
       dequal: 2.0.3
 
   diff@8.0.4: {}
+
+  docx-preview@0.4.1:
+    dependencies:
+      jszip: 3.10.2
 
   dom-serializer@3.2.0:
     dependencies:

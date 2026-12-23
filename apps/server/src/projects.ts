@@ -6,7 +6,7 @@ import { HarnessError } from "@cocraft/harness";
 import type { Workspace } from "@cocraft/protocol";
 import type { Database } from "./db/store.ts";
 import { projects, sessions, officeFiles, runs } from "./db/schema.ts";
-import type { SessionFiles } from "./session-files.ts";
+import { SessionFiles } from "./session-files.ts";
 
 const id = Type.String({ format: "uuid" });
 const name = Type.String({ minLength: 1, maxLength: 80, pattern: "\\S" });
@@ -125,19 +125,71 @@ export function registerProjects(app: FastifyInstance, db: Database, files?: Ses
     {
       schema: {
         params,
-        body: Type.Object({ from: id, to: id, fileId: Type.String({ pattern: "^[a-f0-9]{32}$" }) }),
+        body: Type.Object({
+          from: id,
+          to: id,
+          create: Type.Optional(Type.Boolean()),
+          images: Type.Optional(
+            Type.Array(
+              Type.Object({
+                ref: Type.String({ minLength: 1, maxLength: 180 }),
+                id: Type.String({ pattern: "^[a-f0-9]{32}$" }),
+              }),
+              { maxItems: 64 },
+            ),
+          ),
+          fileId: Type.String({ pattern: "^[a-f0-9]{32}$" }),
+        }),
       },
     },
     async (req) => {
-      const { from, to, fileId } = req.body;
+      const from = req.body.from.toLowerCase(),
+        to = req.body.to.toLowerCase(),
+        fileId = req.body.fileId;
       const scope = member(req.account!.id, req.params.id);
       if (!files || from === to) throw missing();
-      const rows = await db
-        .select({ id: sessions.id })
-        .from(sessions)
-        .where(and(scope, inArray(sessions.id, [from, to])));
-      if (rows.length !== 2) throw missing();
-      return files.copy(from, to, fileId);
+      return db.transaction(async (tx) => {
+        const ownerId = req.account!.id,
+          projectId = req.params.id;
+        const [projectRow] = await tx
+          .select({ id: projects.id })
+          .from(projects)
+          .where(owned(ownerId, projectId))
+          .for("share");
+        if (!projectRow) throw missing();
+        let created = false;
+        if (req.body.create) {
+          const [row] = await tx
+            .insert(sessions)
+            .values({ id: to, ownerId, projectId })
+            .onConflictDoNothing()
+            .returning({ id: sessions.id });
+          created = !!row;
+        }
+        const rows = await tx
+          .select({ id: sessions.id })
+          .from(sessions)
+          .where(and(scope, inArray(sessions.id, [from, to])))
+          .orderBy(sessions.id)
+          .for("update");
+        if (rows.length !== 2) throw missing();
+        const scoped = new SessionFiles(tx);
+        if (
+          req.body.create &&
+          !created &&
+          !(await scoped.list(to)).some(
+            (f) => f.source?.sessionId === from && f.source.fileId === fileId,
+          )
+        )
+          throw conflict();
+        const copied = await scoped.copy(from, to, fileId, req.body.images ?? []);
+        if (created)
+          await tx
+            .update(sessions)
+            .set({ title: copied.name.slice(0, 80) })
+            .where(eq(sessions.id, to));
+        return copied;
+      });
     },
   );
   api.get("/projects/:id", { schema: { params } }, async (req): Promise<Workspace> => {
@@ -151,7 +203,12 @@ export function registerProjects(app: FastifyInstance, db: Database, files?: Ses
       .where(scope)
       .orderBy(desc(sessions.createdAt));
     const assets = await db
-      .select({ sessionId: sessions.id, name: officeFiles.name, id: officeFiles.id })
+      .select({
+        sessionId: sessions.id,
+        name: officeFiles.name,
+        id: officeFiles.id,
+        parentId: officeFiles.parentId,
+      })
       .from(officeFiles)
       .innerJoin(sessions, eq(sessions.id, officeFiles.sessionId))
       .where(scope)

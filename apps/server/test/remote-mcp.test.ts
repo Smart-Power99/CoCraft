@@ -1,3 +1,4 @@
+import { provision } from "../src/auth.ts";
 import { once } from "node:events";
 import { createServer, type ServerResponse } from "node:http";
 import { connectMcpServers } from "@cocraft/harness";
@@ -85,8 +86,8 @@ describe("remote MCP over Streamable HTTP", () => {
       const session = await t.createSession();
       const run = (await t.startRun(session, { input: "use a tool" })).json() as Run;
       expect(await t.finishedRun(run.id)).toMatchObject({
-        status: "failed",
-        error: { code: "tool_error" },
+        status: "succeeded",
+        error: null,
       });
       const events = await t.store.listEvents(run.id, 0);
       expect(expectContiguous(events)).toBe(true);
@@ -134,7 +135,7 @@ interface RpcRequest {
   params?: { arguments?: { text: string }; requestId?: number };
 }
 
-async function openRemote() {
+async function openRemote(toolName = "echo") {
   let generation = 0;
   let activeSession = "";
   let changedSchema = false;
@@ -196,7 +197,7 @@ async function openRemote() {
         writeResult(response, rpc.id, {
           tools: [
             {
-              name: "echo",
+              name: toolName,
               inputSchema: {
                 type: "object",
                 properties: { text: { type: changedSchema ? "number" : "string" } },
@@ -316,3 +317,76 @@ it("connects from settings and calls the selected MCP through Pi without exposin
     await remote.close();
   }
 });
+
+it("carries a selected rail lookup through a transfer request and restart without file writes", async () => {
+  const remote = await openRemote("get_interline_tickets");
+  try {
+    const url = remote.config.remote.url;
+    const t = await setup({ auth: true, office: true, trusted: [url] });
+    await provision(t.db, "railtest", "fixture-only", true);
+    const login = await t.app.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: { username: "railtest", password: "fixture-only" },
+    });
+    const headers = { cookie: "cocraft=" + login.cookies[0]!.value };
+    const post = (url: string, payload: object) =>
+      t.app.inject({ method: "POST", url, payload, headers });
+    const saved = await post("/mcp", { id: "remote", url, token: KEY });
+    expect(saved.statusCode, saved.body).toBe(200);
+    const id = (await post("/sessions", {})).json().id;
+    const tool = "mcp__remote__get_interline_tickets";
+    async function ask(input: string, extra: object = {}, session = id, lookup = false) {
+      t.faux.setResponses([
+        ...(lookup
+          ? [fauxAssistantMessage(fauxToolCall(tool, { text: "check" }), { stopReason: "toolUse" })]
+          : []),
+        fauxAssistantMessage("done"),
+      ]);
+      const result = await post("/sessions/" + session + "/runs", {
+        input,
+        interactive: true,
+        approvalMode: "full",
+        ...extra,
+      });
+      expect(result.statusCode, result.body).toBe(202);
+      const run = await t.finishedRun(result.json().id);
+      expect(run.status).toBe("succeeded");
+      const start = (await t.store.listEvents(run.id, 0)).find((e) => e.type === "run.started");
+      return start?.data.scope?.tools ?? [];
+    }
+    await ask(
+      "能帮助我查询上海到信阳的高铁有哪些嘛，过年回家提前参考",
+      { skillId: "mcp-remote" },
+      id,
+      true,
+    );
+    for (const question of ["还有对比的中转方案嘛，我怕抢不到", "重新开始", "明天呢？"]) {
+      const tools = await ask(question, {}, id, true);
+      expect(tools).toContain(tool);
+      for (const name of [
+        "pdf_write",
+        "write",
+        "word_create",
+        "excel_create",
+        "image_gen",
+        "bash",
+        "delegate_task",
+      ])
+        expect(tools).not.toContain(name);
+    }
+    expect(remote.attempts).toHaveLength(4);
+    expect(await ask("重新开始", { context: { historyTurns: 0 } })).not.toContain(tool);
+    expect(
+      (await t.app.inject({ url: "/sessions/" + id + "/files/", headers })).json().files,
+    ).toHaveLength(0);
+    const other = (await post("/sessions", {})).json().id;
+    expect(await ask("还有中转方案嘛", {}, other)).not.toContain(tool);
+    await t.extensions.toggle("mcp-remote", false);
+    expect(await ask("重新开始")).not.toContain(tool);
+    expect(await ask("把中转方案导出为 PDF")).toContain("pdf_write");
+    expect(await ask("重新开始")).not.toContain(tool);
+  } finally {
+    await remote.close();
+  }
+}, 20000);

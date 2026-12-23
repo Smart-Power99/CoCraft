@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <title>文档</title>
+    <style>
+      body,
+      html {
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="editor"></div>
+    <script src="/web-apps/apps/api/documents/api.js"></script>
+    <script>
+      const origin = new URL(document.referrer).origin;
+      const emit = (type) => parent.postMessage(type, origin);
+      let editor;
+      window.addEventListener("message", (event) => {
+        if (event.source !== parent || event.origin !== origin || editor || !event.data?.document)
+          return;
+        editor = new DocsAPI.DocEditor("editor", {
+          ...event.data,
+          events: {
+            onDocumentReady: () => emit("loaded"),
+            onDocumentStateChange: (e) => emit(e.data ? "dirty" : "synced"),
+            onError: () => emit("failed"),
+          },
+        });
+      });
+      emit(window.DocsAPI ? "ready" : "failed");
+    </script>
+  </body>
+</html>

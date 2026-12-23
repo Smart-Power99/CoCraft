@@ -1,3 +1,4 @@
+import { recoveredCalls } from "../conversation.ts";
 import { AiImageGeneration } from "./leibox/ai-generating/AiImageGeneration.tsx";
 import { TeamFace, faceName } from "./TeamFace.tsx";
 import { presetFor, agentBody, proposedPlan, type SessionFile } from "@cocraft/protocol";
@@ -23,9 +24,10 @@ import {
   ThumbsDown,
   ThumbsUp,
   Wrench,
-  X,
 } from "lucide-react";
-import { useState } from "react";
+import { OpenPreview } from "./preview.ts";
+import { sessionFileUrl } from "../api.ts";
+import { useContext, useState } from "react";
 import {
   isLive,
   replyText,
@@ -103,8 +105,8 @@ export function UserBubble({
 /* ---------- Run process ---------- */
 
 const processLabels = {
-  waiting: "正在执行",
-  streaming: "正在执行",
+  waiting: "正在思考",
+  streaming: "正在思考",
   succeeded: "已完成",
   failed: "执行失败",
   cancelled: "已停止",
@@ -123,6 +125,7 @@ const toolActions = new Map<string, ToolVerb>([
   ["text_replace", [Pencil, "正在编辑", "编辑了"]],
   ["pdf_write", [FileText, "正在写入 PDF", "写入了 PDF"]],
   ["image_gen", [Image, "正在生成图片", "生成了图片"]],
+  ["use_project_file", [FolderOpen, "正在引用项目成果", "引用了项目成果"]],
   ["list_attachments", [FolderOpen, "正在查看对话文件", "查看了对话文件"]],
   ["read_attachment", [BookOpen, "正在读取", "读取了"]],
   ["view_attachment", [Image, "正在查看", "查看了"]],
@@ -210,7 +213,15 @@ function toolLabel(tool: ToolStep, live: boolean, files?: ReadonlyMap<string, st
   };
 }
 
-function ThinkingRow({ step }: { step: AgentStep }) {
+function ThinkingRow({
+  step,
+  streaming,
+  shine,
+}: {
+  step: AgentStep;
+  streaming: boolean;
+  shine: boolean;
+}) {
   const [open, setOpen] = useState(false);
   return (
     <div className="min-w-0">
@@ -223,32 +234,38 @@ function ThinkingRow({ step }: { step: AgentStep }) {
         <span className="flex size-5 shrink-0 items-center justify-center" aria-hidden="true">
           <Brain className="size-4" />
         </span>
-        <span>已思考</span>
+        <span className={shine ? "live-status" : undefined}>{streaming ? "思考中" : "已思考"}</span>
         <ChevronRight
           className={cx("size-3.5 shrink-0 transition-transform", open && "rotate-90")}
           aria-hidden="true"
         />
       </button>
-      <Reveal open={open}>
-        <div className="mt-1 mb-2 ml-[9px] border-l border-line pl-4 text-[13px] leading-5 whitespace-pre-wrap text-muted">
+      {open && (
+        <div className="mt-1 mb-2 ml-[9px] border-l border-line pl-4 text-[13px] leading-5 whitespace-pre-wrap wrap-anywhere text-muted">
           {step.thinking}
         </div>
-      </Reveal>
+      )}
     </div>
   );
 }
 
 function ToolRow({
+  recovered,
   tool,
   live,
   files,
 }: {
+  recovered: boolean;
   tool: ToolStep;
   live: boolean;
   files?: ReadonlyMap<string, string>;
 }) {
   const [open, setOpen] = useState(false);
-  const { Icon, failed, text } = toolLabel(tool, live, files);
+  const { Icon, failed, text } = toolLabel(
+    recovered ? { ...tool, isError: false } : tool,
+    live,
+    files,
+  );
   return (
     <div className="min-w-0">
       <button
@@ -258,9 +275,15 @@ function ToolRow({
         className={activityRow}
       >
         <span className="flex size-5 shrink-0 items-center justify-center" aria-hidden="true">
-          {failed ? <X className="size-4 text-danger" /> : <Icon className="size-4" />}
+          <Icon className="size-4" />
         </span>
-        <span className={cx("min-w-0 wrap-anywhere", failed && "text-danger")}>{text}</span>
+        <span className="min-w-0 wrap-anywhere">
+          {recovered
+            ? "已调整后重试"
+            : failed && tool.done
+              ? "尝试" + text.replace(/（失败）$/u, "")
+              : text}
+        </span>
         <ChevronRight
           className={cx("size-3.5 shrink-0 transition-transform", open && "rotate-90")}
           aria-hidden="true"
@@ -272,7 +295,10 @@ function ToolRow({
             <div className="whitespace-pre-wrap break-words">{tool.result || "询问已结束"}</div>
           ) : (
             <>
-              <div className="text-xs break-all text-faint">{tool.name}</div>
+              <div className="text-xs break-all text-faint">
+                {tool.name}
+                {tool.isError ? " · 本次尝试未完成" : ""}
+              </div>
               <pre className="overflow-x-auto font-mono whitespace-pre-wrap">
                 {JSON.stringify(tool.args, null, 2)}
               </pre>
@@ -290,7 +316,7 @@ function ToolRow({
 }
 
 type Item =
-  | { kind: "thinking"; key: string; step: AgentStep }
+  | { kind: "thinking"; key: string; step: AgentStep; streaming: boolean }
   | { kind: "text"; key: string; text: string; streaming: boolean }
   | { kind: "tool"; key: string; tool: ToolStep };
 
@@ -300,11 +326,13 @@ function splitTurn(turn: AssistantTurn, live: boolean) {
   let lastActivity = 0;
   turn.steps.forEach((step, stepIndex) => {
     const active = live && stepIndex === turn.steps.length - 1 && !step.done;
-    if (step.thinking && step.thinkingMs !== undefined) {
-      items.push({ kind: "thinking", key: `t${stepIndex}`, step });
-    } else if (step.thinking && !active) {
-      items.push({ kind: "thinking", key: `t${stepIndex}`, step });
-    }
+    if (step.thinking)
+      items.push({
+        kind: "thinking",
+        key: `t${stepIndex}`,
+        step,
+        streaming: active && step.thinkingMs === undefined,
+      });
     step.blocks.forEach((block, blockIndex) => {
       if (block.kind === "tool") {
         lastActivity = items.length;
@@ -334,19 +362,12 @@ function splitTurn(turn: AssistantTurn, live: boolean) {
 function nowDoing(turn: AssistantTurn, files?: ReadonlyMap<string, string>): string {
   if (turn.stopping) return "正在停止";
   const step = turn.steps.at(-1);
-  if (!step) return "正在连接模型";
+  if (!step) return "";
   const running = step.blocks.findLast(
     (block): block is Extract<typeof block, { kind: "tool" }> =>
       block.kind === "tool" && !block.tool.done,
   );
-  if (running) return toolLabel(running.tool, true, files).text;
-  // The streaming answer itself is the current activity.
-  if (step.textOpen) return "";
-  if (step.thinking && step.thinkingMs === undefined && !step.done) {
-    return "正在思考";
-  }
-  if (step.done || step.blocks.some((block) => block.kind === "tool")) return "正在整理结果";
-  return "等待模型响应";
+  return running ? toolLabel(running.tool, true, files).text : "";
 }
 
 function pendingQuestion(turn: AssistantTurn) {
@@ -358,21 +379,80 @@ function pendingQuestion(turn: AssistantTurn) {
 }
 
 function ProcessItems({
+  shine,
   items,
   turn,
   files,
 }: {
+  shine: boolean;
   items: Item[];
   turn: AssistantTurn;
   files?: ReadonlyMap<string, string>;
 }) {
+  const recovered = recoveredCalls(turn);
+  const narrated: Item[] = [];
+  let phase = "",
+    consecutive = 0;
+  for (const item of items) {
+    if (item.kind === "text") {
+      consecutive = 0;
+      phase = "explained";
+    }
+    if (item.kind === "tool") {
+      const t = item.tool;
+      if (t.isError) {
+        narrated.push(item);
+        continue;
+      }
+      const next =
+        /^(read|ls|find|grep|view_attachment|read_attachment|list_attachments|excel_read|word_read)$/.test(
+          t.name,
+        )
+          ? "read"
+          : /^(edit|text_replace|word_replace_text|excel_update_cells)$/.test(t.name)
+            ? "edit"
+            : /^(write|text_create|word_create|excel_create|pdf_write)$/.test(t.name)
+              ? "write"
+              : t.name.startsWith("web_")
+                ? "web"
+                : "";
+      const note =
+        next === "read"
+          ? phase === "edit" || phase === "write"
+            ? "我再查看一下文件内容。"
+            : "我先查看现有材料，确认可以用到哪些内容。"
+          : next === "edit"
+            ? "我会在原件的副本上修改，保留原来的版本。"
+            : next === "write"
+              ? "我在把整理好的内容写入文件。"
+              : next === "web"
+                ? "我在查找公开资料，核对相关信息。"
+                : "";
+      if (note && next !== phase && phase !== "explained" && (consecutive || items.length > 2))
+        narrated.push({ kind: "text", key: "note-" + item.key, text: note, streaming: false });
+      phase = next;
+      consecutive++;
+    }
+    narrated.push(item);
+  }
   return (
     <div className="flex flex-col gap-2">
-      {items.map((item) =>
+      {narrated.map((item) =>
         item.kind === "thinking" ? (
-          <ThinkingRow key={item.key} step={item.step} />
+          <ThinkingRow
+            key={item.key}
+            step={item.step}
+            streaming={item.streaming}
+            shine={shine && item.streaming}
+          />
         ) : item.kind === "tool" ? (
-          <ToolRow key={item.key} tool={item.tool} live={isLive(turn)} files={files} />
+          <ToolRow
+            recovered={recovered.has(item.tool.id)}
+            key={item.key}
+            tool={item.tool}
+            live={isLive(turn)}
+            files={files}
+          />
         ) : (
           <div key={item.key} className="process-text">
             <Markdown text={item.text} streaming={item.streaming} />
@@ -488,7 +568,9 @@ export function AssistantMessage({
   const tasks = latestTasks(turn);
   // Keep all previous versions in the file browser, but deliver only the checked copy by name.
   const reviewed = new Map(tasks?.review?.map((r) => [r.filename, r]));
+  const replaced = new Set(files?.map((f) => f.parentId));
   const deliverables = files?.filter((file) => {
+    if (replaced.has(file.id)) return false;
     const result = reviewed.get(file.name);
     return !result || (result.passed && result.fileId === file.id);
   });
@@ -498,6 +580,7 @@ export function AssistantMessage({
     team || presetFor(lead)
       ? process.filter(
           (item) =>
+            item.kind === "text" ||
             item.kind === "thinking" ||
             (item.kind === "tool" &&
               (!isTeamTool(item.tool) ||
@@ -505,11 +588,22 @@ export function AssistantMessage({
         )
       : process;
   const delivery = answer.map((item) => item.text).join("\n");
+  const preview = useContext(OpenPreview);
+  const references = new Map<string, number>();
   const activity = new Set<string>();
   for (const step of turn.steps)
     for (const b of step.blocks) {
       if (b.kind !== "tool" || !b.tool.done || b.tool.isError) continue;
       const name = b.tool.name;
+      if (name === "use_project_file" && b.tool.result) {
+        try {
+          const ref = JSON.parse(b.tool.result) as { id: string; version: number };
+          if (fileNames?.has(ref.id) && Number.isInteger(ref.version))
+            references.set(ref.id, ref.version);
+        } catch {
+          /* Incomplete event, wait for the saved result. */
+        }
+      }
       if (name === "delegate_task" || name === "review_file") continue;
       else if (name.startsWith("word_")) activity.add("Word");
       else if (name.startsWith("excel_")) activity.add("Excel");
@@ -521,6 +615,13 @@ export function AssistantMessage({
     }
   const emptyReply = !tasks && turn.state === "succeeded" && !answer.length && !files?.length;
   const active = jobs.filter((job) => job.state === "执行中" || job.state === "处理中");
+  const latest = active.reduce<(typeof active)[number] | undefined>(
+    (last, current) =>
+      !last || (current.progress?.lastActivityAt ?? 0) >= (last.progress?.lastActivityAt ?? 0)
+        ? current
+        : last,
+    undefined,
+  );
   const status = !live
     ? ""
     : reconnecting
@@ -529,14 +630,20 @@ export function AssistantMessage({
         ? "正在停止"
         : approval || question
           ? ""
-          : active.length > 1
-            ? active.length + " 人并行 · " + active.map((j) => faceName(j.label)).join("、")
-            : active.length
-              ? faceName(active[0]!.label) + " · " + (active[0]!.progress?.phase || "执行中")
-              : nowDoing(turn, fileNames);
+          : latest
+            ? faceName(latest.label) +
+              " · " +
+              (latest.progress?.phase ||
+                (latest.tool.name === "review_file" ? "正在核对文件" : "正在接收任务"))
+            : nowDoing(turn, fileNames);
   /* Live runs show every step; a finished run folds them away unless nothing else was said. */
   const [expanded, setExpanded] = useState<boolean | null>(null);
   const open = expanded ?? (live || (answer.length === 0 && turn.state === "succeeded"));
+  const lastItem = log.at(-1);
+  const idleShine =
+    live && !status && !approval && !question && !answer.some((item) => item.streaming);
+  const thoughtShine = idleShine && open && lastItem?.kind === "thinking" && lastItem.streaming;
+  const headerShine = idleShine && !thoughtShine;
   return (
     <article className="min-w-0" aria-busy={live && !question && !approval}>
       <div className="flex flex-col gap-3">
@@ -547,6 +654,11 @@ export function AssistantMessage({
             队长
           </div>
         )}
+        {live && !log.length && (
+          <span className={cx("w-fit text-sm leading-7 text-muted", headerShine && "live-status")}>
+            {processLabels[turn.state]}
+          </span>
+        )}
         {log.length > 0 && (
           <>
             <button
@@ -555,7 +667,7 @@ export function AssistantMessage({
               onClick={() => setExpanded(!open)}
               className={cx(activityRow, "process-toggle self-start")}
             >
-              <span className="truncate">
+              <span className={cx("truncate", headerShine && "live-status")}>
                 {turn.goalPaused ? "推进已暂停" : processLabels[turn.state]}
                 {!live && activity.size > 1 ? " · " + [...activity].join(" / ") : ""}
               </span>
@@ -565,11 +677,20 @@ export function AssistantMessage({
               />
             </button>
             <Reveal open={open}>
-              <ProcessItems items={log} turn={turn} files={fileNames} />
+              <ProcessItems shine={thoughtShine} items={log} turn={turn} files={fileNames} />
             </Reveal>
           </>
         )}
-        {team && <TeamActivity turn={turn} lead={lead} answer={delivery} />}
+        {team && (
+          <TeamActivity
+            jobs={jobs}
+            latest={status && !turn.stopping && !reconnecting ? latest : undefined}
+            sessionId={sessionId}
+            turn={turn}
+            lead={lead}
+            answer={delivery}
+          />
+        )}
         {tasks && (
           <TaskList
             snapshot={tasks}
@@ -665,6 +786,22 @@ export function AssistantMessage({
           <QuestionCard key={question.tool.id} runId={turn.runId} tool={question.tool} />
         ) : null}
         <ResearchSources turn={turn} />
+        {!live && preview && sessionId && references.size > 0 && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+            <span>引用自</span>
+            {[...references].map(([id, version]) => (
+              <button
+                key={id}
+                className="max-w-full cursor-pointer truncate hover:text-fg hover:underline"
+                onClick={() =>
+                  preview({ name: fileNames!.get(id)!, url: sessionFileUrl(sessionId, id) })
+                }
+              >
+                {fileNames?.get(id)} · 第 {version} 版
+              </button>
+            ))}
+          </div>
+        )}
         {deliverables?.length ? (
           <MessageAttachments
             files={deliverables.map((file) => ({ fileId: file.id, name: file.name }))}

@@ -70,6 +70,7 @@ export function registerAuth(server: FastifyInstance, db: Database) {
       return fail(reply, 403, "请求来源无效");
     }
     reply.header("Cache-Control", "private, no-store");
+    if (path.startsWith("/office-bridge/")) return; // Signed Document Server requests only.
     if (path === "/auth/login" && req.method === "POST") return;
     const [user] = await db
       .select(profile)

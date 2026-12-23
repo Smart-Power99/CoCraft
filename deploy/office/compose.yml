@@ -1,0 +1,28 @@
+services:
+  server:
+    env_file: [./office.env]
+    environment:
+      COCRAFT_OFFICE_URL: http://HOST_IP:4319
+  office-docs:
+    image: onlyoffice/documentserver@sha256:bff1a9fd46f2b79ada776fd0447c3fccf66cbf44c1996ec9316efa8ac4ee3fd5
+    pull_policy: never
+    env_file: [./office.env]
+    environment:
+      JWT_ENABLED: "true"
+      JWT_HEADER: Authorization
+      ALLOW_PRIVATE_IP_ADDRESS: "true"
+      ALLOW_META_IP_ADDRESS: "false"
+    networks: [office]
+    restart: unless-stopped
+    shm_size: 1gb
+  office-gateway:
+    image: nginx:alpine
+    networks: [office, default]
+    ports: ["HOST_IP:4319:80"]
+    volumes:
+      - ./office.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./editor.html:/usr/share/nginx/html/editor.html:ro
+    restart: unless-stopped
+networks:
+  office:
+    internal: true

@@ -174,7 +174,9 @@ const rehype = [[rehypeHighlight, { detect: false, ignoreMissing: true }]] as co
 export const Markdown = memo(function Markdown({
   text,
   streaming,
+  image,
 }: {
+  image?: (src: string) => { ref: string; url?: string };
   text: string;
   streaming?: boolean;
 }) {
@@ -183,7 +185,28 @@ export const Markdown = memo(function Markdown({
       <ReactMarkdown
         remarkPlugins={plugins}
         rehypePlugins={rehype as never}
-        components={components}
+        components={
+          image
+            ? {
+                ...components,
+                img({ src, alt }) {
+                  const resolved = image(typeof src === "string" ? src : "");
+                  return resolved.url ? (
+                    <a href={resolved.url} download={resolved.ref}>
+                      <img
+                        data-asset={resolved.ref}
+                        className="my-4 max-w-full rounded-lg"
+                        alt={alt ?? ""}
+                        src={resolved.url}
+                      />
+                    </a>
+                  ) : (
+                    <span className="text-muted">〔{alt || resolved.ref || "图片"} · 未关联〕</span>
+                  );
+                },
+              }
+            : components
+        }
       >
         {text}
       </ReactMarkdown>

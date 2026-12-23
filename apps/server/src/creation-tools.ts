@@ -25,6 +25,14 @@ export async function writePdf(
   text: string | undefined,
   signal?: AbortSignal,
 ) {
+  if (
+    action !== "delete" &&
+    text &&
+    /^(?:(?:占位(?:符|内容|文字|文本)?|临时文件(?:可忽略)?|placeholder|todo|tbd)(?:[x×]?\d*)?)+$/i.test(
+      text.normalize("NFKC").replace(/[\s，,。.!！()_-]/gu, ""),
+    )
+  )
+    throw new Error("不能把占位内容写入 PDF。请先核实资料，信息查询直接回复，不要创建临时文件。");
   const doc = bytes
     ? await PDFDocument.load(bytes, { updateMetadata: false })
     : await PDFDocument.create();
@@ -89,12 +97,13 @@ export function creationTools(
   run: Pick<Run, "id" | "sessionId">,
   models?: Pick<ModelSettings, "listImageProfiles" | "generateImage">,
 ) {
-  const saveText = (name: string, data: string, signal?: AbortSignal) => {
+  const writtenPages = new Map<string, Map<number, string>>();
+  const saveText = (name: string, data: string, signal?: AbortSignal, parentId?: string) => {
     signal?.throwIfAborted();
     const kind = sessionFileKind(name);
     if (kind !== "text" && kind !== "html")
       throw new Error("请提供带有 .txt、.md、.html、.csv、.json 等文本扩展名的文件名。");
-    return files.output(run.sessionId, run.id, name, kind, Buffer.from(data));
+    return files.output(run.sessionId, run.id, name, kind, Buffer.from(data), parentId);
   };
   const images = models?.listImageProfiles() ?? [];
   const imageTool = tool(
@@ -180,22 +189,33 @@ export function creationTools(
         if (!original.includes(find) || original.indexOf(find) !== original.lastIndexOf(find))
           throw new Error("原文不存在或不唯一，请提供更准确的上下文。");
         return saveText(
-          filename ?? "修订-" + file.name,
+          filename ?? (file.name.startsWith("修订-") ? file.name : "修订-" + file.name),
           original.replace(find, () => replace),
           signal,
+          file.id,
         );
       },
     ),
     tool(
       "pdf_write",
       "生成或编辑 PDF",
-      "用 text 创建(create)、追加(append)、整页重排替换(replace)，或删除(delete)指定 page。编辑需 fileId。保留原文件。",
+      "仅用户要求制作或修改 PDF 时使用。禁止占位、测试或为查询创建临时文件。用 text 创建(create)、追加(append)、整页重排替换(replace)，或删除(delete)指定 page。编辑需 fileId。保留原文件。",
       pdfParams,
       async ({ filename, fileId, action, page, text }, signal) => {
         const source = fileId ? await files.getForTool(run.sessionId, fileId, "pdf") : undefined;
+        const pages = source ? writtenPages.get(source.id) : undefined;
+        if (action === "replace" && page && text && pages?.get(page) === text.trim())
+          throw new Error("该页内容没有变化，请直接使用当前版本。");
         const bytes = await writePdf(source?.bytes, action, page, text, signal);
         signal?.throwIfAborted();
-        return files.output(run.sessionId, run.id, filename, "pdf", bytes);
+        const saved = await files.output(run.sessionId, run.id, filename, "pdf", bytes, source?.id);
+        if (text && (action === "create" || action === "replace")) {
+          const number = action === "create" ? 1 : page!;
+          const next = new Map([...(pages ?? [])].filter(([n]) => n < number));
+          next.set(number, text.trim());
+          writtenPages.set(saved.id, next);
+        }
+        return saved;
       },
     ),
     imageTool,

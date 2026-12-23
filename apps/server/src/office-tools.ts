@@ -13,11 +13,35 @@ import { attachmentReference as FileId, type SessionFiles } from "./session-file
 const Name = Type.String({ minLength: 1, maxLength: 170 });
 const Sheet = Type.String({ minLength: 1, maxLength: 31 });
 const Scalar = Type.Union([
+  Type.Object(
+    {
+      formula: Type.String({
+        minLength: 1,
+        maxLength: 512,
+        description: "Excel 公式，如 SUM(B2:B8) 或 D4-C4。字符串只写入文字。",
+      }),
+    },
+    { additionalProperties: false },
+  ),
   Type.String({ maxLength: 4000 }),
   Type.Number(),
   Type.Boolean(),
   Type.Null(),
 ]);
+
+function excelValue(value: Type.Static<typeof Scalar>) {
+  if (!value || typeof value !== "object") return value;
+  const formula = value.formula.trim().replace(/^=/, "").trim().toUpperCase();
+  const rest = formula
+    .replace(
+      /\b(?:SUM|AVERAGE|ROUND|MIN|MAX|COUNT|COUNTA|IF|ABS|SUMIF|COUNTIF|IFERROR|ROUNDUP|ROUNDDOWN|PRODUCT)\s*(?=\()/g,
+      "",
+    )
+    .replace(/\$?[A-Z]{1,3}\$?[1-9][0-9]{0,6}\b/g, "0");
+  if (!formula || !/^[0-9.,():+*/%<>=^ -]+$/.test(rest) || /[0-9]\s*\(/.test(rest))
+    throw new Error("请使用本表单元格、四则运算或常用统计函数。");
+  return { formula };
+}
 
 export function tool<P extends object>(
   name: string,
@@ -47,9 +71,10 @@ export function officeTools(files: SessionFiles, run: Pick<Run, "id" | "sessionI
     kind: "docx" | "xlsx",
     bytes: Uint8Array,
     signal?: AbortSignal,
+    parentId?: string,
   ) => {
     signal?.throwIfAborted();
-    return files.output(sessionId, run.id, filename, kind, bytes);
+    return files.output(sessionId, run.id, filename, kind, bytes, parentId);
   };
 
   return [
@@ -106,6 +131,7 @@ export function officeTools(files: SessionFiles, run: Pick<Run, "id" | "sessionI
             "docx",
             toUint8Array(document),
             signal,
+            file.id,
           ),
           matches,
         };
@@ -154,7 +180,7 @@ export function officeTools(files: SessionFiles, run: Pick<Run, "id" | "sessionI
     tool(
       "excel_create",
       "创建 Excel",
-      "用二维数组创建可下载的 .xlsx，支持文字、数字、布尔值和空单元格。",
+      '用二维数组创建可下载的 .xlsx，支持文字、数字、布尔值和空单元格。计算请用对象 {formula: "SUM(B2:B8)"}，不要写成字符串。',
       Type.Object({
         filename: Name,
         sheet: Sheet,
@@ -162,7 +188,8 @@ export function officeTools(files: SessionFiles, run: Pick<Run, "id" | "sessionI
       }),
       async ({ filename, sheet, rows }, signal) => {
         const workbook = new ExcelJS.Workbook();
-        workbook.addWorksheet(sheet).addRows(rows);
+        workbook.calcProperties.fullCalcOnLoad = true;
+        workbook.addWorksheet(sheet).addRows(rows.map((row) => row.map(excelValue)));
         const bytes = await workbook.xlsx.writeBuffer();
         return save(filename, "xlsx", new Uint8Array(bytes), signal);
       },
@@ -170,7 +197,7 @@ export function officeTools(files: SessionFiles, run: Pick<Run, "id" | "sessionI
     tool(
       "excel_update_cells",
       "修改 Excel",
-      "按 A1 地址精确修改 .xlsx 中的单元格值。保留原件并输出副本，使用 null 清空。",
+      '按 A1 地址精确修改 .xlsx 中的单元格值。保留原件并输出副本，使用 null 清空。计算请用对象 {formula: "D4-C4"}，字符串仅作文字。',
       Type.Object({
         fileId: FileId,
         sheet: Sheet,
@@ -188,6 +215,18 @@ export function officeTools(files: SessionFiles, run: Pick<Run, "id" | "sessionI
         const workbook = await loadWorkbook(file.bytes);
         const worksheet = workbook.getWorksheet(sheet);
         if (!worksheet) throw new Error(`找不到工作表「${sheet}」。`);
+        // A changed value can invalidate dependent formulas on any worksheet.
+        workbook.eachSheet((sheet) =>
+          sheet.eachRow((row) =>
+            row.eachCell((cell) => {
+              if (cell.formula && cell.type === ExcelJS.ValueType.Formula) {
+                const value = cell.value as ExcelJS.CellFormulaValue;
+                delete value.result;
+                cell.value = value;
+              }
+            }),
+          ),
+        );
         for (const { address, value } of updates) {
           const cell = worksheet.getCell(address);
           if (cell.fullAddress.row > 1_048_576 || cell.fullAddress.col > 16_384) {
@@ -196,11 +235,17 @@ export function officeTools(files: SessionFiles, run: Pick<Run, "id" | "sessionI
           if (cell.isMerged && cell.master.address !== cell.address) {
             throw new Error(`单元格 ${address} 已合并，请修改合并区域左上角。`);
           }
-          cell.value = value;
+          cell.value = excelValue(value);
         }
         workbook.calcProperties.fullCalcOnLoad = true;
         const bytes = await workbook.xlsx.writeBuffer();
-        return save(filename ?? updatedName(file.name), "xlsx", new Uint8Array(bytes), signal);
+        return save(
+          filename ?? updatedName(file.name),
+          "xlsx",
+          new Uint8Array(bytes),
+          signal,
+          file.id,
+        );
       },
     ),
   ];
@@ -213,5 +258,6 @@ export async function loadWorkbook(bytes: Buffer) {
 }
 
 function updatedName(name: string) {
+  if (name.slice(0, -5).endsWith("-已修改")) return name;
   return name.slice(0, -5).slice(0, 165) + "-已修改" + name.slice(-5);
 }

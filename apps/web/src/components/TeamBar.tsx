@@ -10,6 +10,7 @@ import type { Turn } from "../conversation.ts";
 import { assignments } from "../team.ts";
 
 export function TeamBar({
+  sessionId,
   turns,
   resume,
   draft,
@@ -17,6 +18,7 @@ export function TeamBar({
   choose,
   settings,
 }: {
+  sessionId?: string;
   turns: Turn[];
   resume: (label: string) => void;
   draft?: string;
@@ -140,7 +142,7 @@ export function TeamBar({
                 {history.length ? "本次会话的操作与交付" : "还没有分配给该成员的任务"}
               </Dialog.Description>
               {history.map((j, i) => (
-                <MemberRow key={j.tool.id + i} job={j} expanded={i === 0} />
+                <MemberRow sessionId={sessionId} key={j.tool.id + i} job={j} expanded={i === 0} />
               ))}
             </div>
           </Dialog.Popup>

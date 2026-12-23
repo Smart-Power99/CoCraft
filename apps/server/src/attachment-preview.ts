@@ -38,9 +38,10 @@ export async function readFilePreview(
       if (!sheet) throw new Error("找不到工作表。");
       const columns = Math.min(sheet.columnCount, 12);
       const rows = Array.from({ length: Math.min(sheet.rowCount, 40) }, (_, row) =>
-        Array.from({ length: columns }, (_, col) =>
-          sheet.getCell(row + 1, col + 1).text.slice(0, 300),
-        ),
+        Array.from({ length: columns }, (_, col) => {
+          const cell = sheet.getCell(row + 1, col + 1);
+          return (cell.text || (cell.formula ? "=" + cell.formula : "")).slice(0, 300);
+        }),
       );
       return {
         kind: "sheet",

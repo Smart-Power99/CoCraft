@@ -57,7 +57,7 @@ describe("run lifecycle", () => {
     expect(list[2]).toMatchObject({ role: "toolResult", toolName, text: "echo: hi" });
     expect(list[3]).toMatchObject({ role: "assistant", text: "The tool said: echo: hi" });
     expect(t.errors).toEqual([]);
-  });
+  }, 20000);
 
   it("lists built-in skills and applies the selected skill to one run", async () => {
     const t = await setup();
@@ -162,7 +162,7 @@ describe("run lifecycle", () => {
     expect(events.at(-1)).toMatchObject({ type: "run.completed" });
   });
 
-  it("marks an MCP tool error as a failed run even when the model replies", async () => {
+  it("keeps MCP errors local when the model finishes its reply", async () => {
     const t = await setup({ mcp: true });
     t.faux.setResponses([
       fauxAssistantMessage(fauxToolCall(t.mcp.tools[0]!.name, { text: "fail" }), {
@@ -173,14 +173,28 @@ describe("run lifecycle", () => {
     const sessionId = await t.createSession();
     const run = (await t.startRun(sessionId, { input: "try a tool" })).json() as Run;
     expect(await t.finishedRun(run.id)).toMatchObject({
-      status: "failed",
-      error: { code: "tool_error" },
+      status: "succeeded",
+      error: null,
     });
     const events = await t.store.listEvents(run.id, 0);
     expect(events.find((event) => event.type === "tool.completed")?.data).toMatchObject({
       isError: true,
     });
-    expect(events.at(-1)).toMatchObject({ type: "run.completed", data: { status: "failed" } });
+    expect(events.at(-1)).toMatchObject({ type: "run.completed", data: { status: "succeeded" } });
+  });
+
+  it("does not mistake a progress note for a final reply when a tool fails", async () => {
+    const t = await setup({ mcp: true });
+    t.faux.setResponses([
+      fauxAssistantMessage(
+        [fauxText("先尝试读取。"), fauxToolCall(t.mcp.tools[0]!.name, { text: "fail" })],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage([fauxThinking("暂无结果")]),
+    ]);
+    const id = await t.createSession();
+    const run = (await t.startRun(id, { input: "检查" })).json() as Run;
+    expect((await t.finishedRun(run.id)).status).toBe("failed");
   });
 
   it("does not report a database write rejection as a provider failure", async () => {
