@@ -23,6 +23,14 @@ const external = new Agent({
   },
 });
 export const publicFetch: typeof fetch = (input, init) => checkedFetch(input, init, "error");
+export async function redirectLocation(url: string, signal: AbortSignal) {
+  const response = await checkedFetch(url, { signal }, "manual");
+  await response.body?.cancel();
+  const location = response.headers.get("location");
+  if (![301, 302, 303, 307, 308].includes(response.status) || !location)
+    throw invalid("未收到官方发布包下载地址。");
+  return location;
+}
 async function checkedFetch(
   input: Parameters<typeof fetch>[0],
   init: RequestInit | undefined,
@@ -115,8 +123,9 @@ export async function boundedResponse(
   headers?: Record<string, string>,
   types?: readonly string[],
   web = false,
+  timeoutMs = 20000,
 ) {
-  const timeout = AbortSignal.timeout(20000);
+  const timeout = AbortSignal.timeout(timeoutMs);
   const signal = cancel ? AbortSignal.any([cancel, timeout]) : timeout;
   const res = web
     ? await webGet(url, headers, signal)

@@ -58,7 +58,12 @@ export function skillDirectory(access: ToolAccess, initial: AgentTool[]) {
   }
   function allows(name: string) {
     if (name === "request_user_input") return true;
-    if (installed) return installed.valid() && installed.skill.tools.includes(name);
+    if (installed)
+      return (
+        installed.valid() &&
+        (installed.skill.tools.includes(name) ||
+          (name === "skill_resource" && !!installed.skill.resource))
+      );
     for (const e of selected.values()) if (e.remote.some((t) => t.name === name)) return e.valid();
     return true;
   }
@@ -87,6 +92,8 @@ export function skillDirectory(access: ToolAccess, initial: AgentTool[]) {
   };
   return {
     prompt,
+    resource: (id: string) =>
+      installed?.skill.id === id && installed.valid() ? installed.skill : undefined,
     tool,
     remoteTools,
     allows,

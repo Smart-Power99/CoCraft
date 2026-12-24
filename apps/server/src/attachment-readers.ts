@@ -157,9 +157,25 @@ export function imageThumbnail(bytes: Buffer) {
     .toBuffer();
 }
 
-export function modelImage(bytes: Buffer) {
-  return sharp(bytes, { limitInputPixels: 80_000_000, page: 0 })
-    .autoOrient()
+export async function modelImage(
+  bytes: Buffer,
+  region?: { x: number; y: number; width: number; height: number },
+) {
+  const image = sharp(bytes, { limitInputPixels: 80_000_000, page: 0 }).autoOrient();
+  if (region) {
+    const { x, y, width, height } = region;
+    if (x + width > 100 || y + height > 100) throw new Error("查看区域超出图片范围。");
+    const { autoOrient: size } = await image.metadata();
+    const left = Math.floor((size.width * x) / 100),
+      top = Math.floor((size.height * y) / 100);
+    image.extract({
+      left,
+      top,
+      width: Math.ceil((size.width * (x + width)) / 100) - left,
+      height: Math.ceil((size.height * (y + height)) / 100) - top,
+    });
+  }
+  return image
     .resize({ width: 1600, height: 1600, fit: "inside", withoutEnlargement: true })
     .flatten({ background: "#fff" })
     .jpeg({ quality: 84 })

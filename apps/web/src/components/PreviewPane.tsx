@@ -433,6 +433,47 @@ export function PreviewPane({
   }, [close, compare, assets, officeActive]);
   const ready = (html || markdown) && text !== undefined;
   const filename = item.name;
+  const canExport =
+    html &&
+    draft === undefined &&
+    text?.includes("<!--cocraft-project-v1:") &&
+    text.endsWith("-->");
+  async function exportProject() {
+    if (!text) return;
+    try {
+      const encoded = text.slice(
+        text.lastIndexOf("<!--cocraft-project-v1:") + "<!--cocraft-project-v1:".length,
+        -3,
+      );
+      const data = JSON.parse(
+        new TextDecoder().decode(Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0))),
+      );
+      const Zip = (await import("jszip")).default;
+      const zip = new Zip();
+      if (typeof data.index !== "string" || !Array.isArray(data.files) || data.files.length > 32)
+        throw Error();
+      zip.file("index.html", data.index);
+      for (const f of data.files) {
+        if (
+          typeof f.content !== "string" ||
+          typeof f.path !== "string" ||
+          !/^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+(?:[.][a-zA-Z0-9_-]+)*[.](?:css|js|ts|json)$/.test(
+            f.path,
+          )
+        )
+          throw Error();
+        zip.file(f.path, f.content);
+      }
+      zip.file("preview.html", text);
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(await zip.generateAsync({ type: "blob" }));
+      link.download = filename.replace(/\.html?$/i, "") + ".zip";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    } catch {
+      fail("项目源码格式无效，无法导出。");
+    }
+  }
   return (
     <aside
       aria-label="内容预览"
@@ -495,6 +536,17 @@ export function PreviewPane({
                 className="z-[60]"
               >
                 <Popover.Popup aria-label="预览操作" className="preview-menu">
+                  {canExport && (
+                    <button
+                      onClick={() => {
+                        showMenu(false);
+                        void exportProject();
+                      }}
+                    >
+                      <Download size={16} />
+                      下载项目源码
+                    </button>
+                  )}
                   {versions && draft === undefined && (
                     <VersionActions
                       versions={versions}

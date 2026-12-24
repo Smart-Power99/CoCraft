@@ -11,9 +11,10 @@ function estimate(messages: AgentMessage[]) {
     const json = JSON.stringify(message, (_key, value) =>
       value?.type === "image" && value.data ? { image: true } : value,
     );
-    const images = Array.isArray(message.content)
-      ? message.content.filter((p) => p.type === "image").length
-      : 0;
+    const images =
+      "content" in message && Array.isArray(message.content)
+        ? message.content.filter((p) => p.type === "image").length
+        : 0;
     return n + Math.ceil(Buffer.byteLength(json) / 3) + images * 1500;
   }, 0);
 }

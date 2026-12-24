@@ -1,3 +1,4 @@
+import { directory, packageReader, type Resources } from "./skill-files.ts";
 import { parseManifest } from "@cocraft/harness";
 import { and, eq } from "drizzle-orm";
 import type { Skill } from "@cocraft/harness";
@@ -24,6 +25,15 @@ export async function githubSkill(link: string) {
     throw invalid("支持 GitHub 目录、文件或 Raw 地址。");
   if (parts.length < 3 || parts.some((p) => !/^[-\w.]+$/.test(p)))
     throw invalid("请检查仓库、分支与技能路径。");
+  if (url.hostname === "github.com" && url.pathname.split("/")[3] === "tree") {
+    try {
+      return await directory(parts[0]!, parts[1]!, parts[2]!, parts.slice(3).join("/"));
+    } catch (e) {
+      throw invalid(
+        "无法读取完整技能目录。" + (e instanceof Error ? e.message : "请使用本地目录。"),
+      );
+    }
+  }
   if (parts.at(-1) !== "SKILL.md") parts.push("SKILL.md");
   const [owner, repo, ref, ...path] = parts;
   const api =
@@ -54,7 +64,7 @@ export async function githubSkill(link: string) {
   }
 }
 
-export function parseSkill(source: string): Skill {
+export function parseSkill(source: string, files: Resources = []): Skill {
   const { name, description, instructions, requested } = parseManifest(source);
   const defaults = [
     "list_attachments",
@@ -77,7 +87,21 @@ export function parseSkill(source: string): Skill {
     name,
     description,
     installed: true,
-    instructions,
+    instructions:
+      instructions +
+      (files.length
+        ? "\n技能资源 " +
+          (files.length <= 64
+            ? JSON.stringify(files.map((f) => f.path))
+            : files.length +
+              " 份，目录 " +
+              [...new Set(files.map((f) => f.path.split("/")[0] + "/"))].join("、") +
+              "。用目录名含末尾 / 查看其文件列表，传 . 查看全部，offset 续读") +
+          "，需要时用 skill_resource 读取，skillId 为 user-" +
+          name +
+          "。"
+        : ""),
+    resource: files.length ? packageReader(files, requested?.includes("bash") ?? false) : undefined,
     tools: requested ?? defaults,
   };
 }
@@ -90,7 +114,7 @@ export class SkillLibrary {
   }
   async load() {
     for (const row of await this.db.select().from(installedSkills))
-      this.items.set(row.id, parseSkill(row.source));
+      this.items.set(row.id, parseSkill(row.source, row.files));
   }
   get(id: string) {
     return this.items.get(id);
@@ -103,38 +127,72 @@ export class SkillLibrary {
       installed,
     }));
   }
-  async install(source: string) {
-    const skill = parseSkill(source);
+  async install(source: string, files: Resources = [], origin?: string) {
+    const skill = parseSkill(source, files);
     const added = await this.db
       .insert(installedSkills)
-      .values({ id: skill.id, source })
+      .values({ id: skill.id, source, files, origin })
       .onConflictDoNothing()
       .returning({ id: installedSkills.id });
     if (!added.length) throw invalid("同名技能已安装。");
     this.items.set(skill.id, skill);
     return { id: skill.id };
   }
+  async origins() {
+    const t = installedSkills;
+    return Object.fromEntries(
+      (await this.db.select({ id: t.id, origin: t.origin, revision: t.revision }).from(t)).map(
+        ({ id, ...info }) => [id, info],
+      ),
+    );
+  }
+  async revision(id: string) {
+    const [row] = await this.db
+      .select({ revision: installedSkills.revision })
+      .from(installedSkills)
+      .where(eq(installedSkills.id, id));
+    return row?.revision;
+  }
   async version(id: string) {
     const [row] = await this.db.select().from(installedSkills).where(eq(installedSkills.id, id));
     if (!row) throw invalid("找不到已安装的技能。");
-    return { source: row.source, revision: row.revision, canRollback: row.previousSource !== null };
+    return {
+      origin: row.origin,
+      files: row.files,
+      source: row.source,
+      revision: row.revision,
+      canRollback: row.previousSource !== null,
+    };
   }
-  async update(id: string, revision: number, source?: string) {
+  async update(id: string, revision: number, source?: string, resources?: Resources) {
     const t = installedSkills;
     const [row] = await this.db.select().from(t).where(eq(t.id, id));
     if (!row || row.revision !== revision) throw invalid("技能版本已改变，请重新加载。");
     const next = source ?? row.previousSource;
-    if (!next || next === row.source) throw invalid("没有可应用的版本。");
-    const skill = parseSkill(next);
+    const files = source === undefined ? (row.previousFiles ?? []) : (resources ?? row.files);
+    if (
+      !next ||
+      (next === row.source &&
+        files.length === row.files.length &&
+        files.every((f, i) => f.path === row.files[i]?.path && f.content === row.files[i]?.content))
+    )
+      throw invalid("没有可应用的版本。");
+    const skill = parseSkill(next, files);
     if (skill.id !== id) throw invalid("更新不能改变技能标识。");
     const [saved] = await this.db
       .update(t)
-      .set({ source: next, previousSource: row.source, revision: revision + 1 })
+      .set({
+        source: next,
+        previousSource: row.source,
+        files,
+        previousFiles: row.files,
+        revision: revision + 1,
+      })
       .where(and(eq(t.id, id), eq(t.revision, revision), eq(t.source, row.source)))
       .returning({ id: t.id });
     if (!saved) throw invalid("技能已被其他人更新。");
     this.items.set(id, skill);
-    return { revision: revision + 1, canRollback: true, source: next };
+    return { revision: revision + 1, canRollback: true, source: next, files };
   }
   async remove(id: string) {
     await this.db.delete(installedSkills).where(eq(installedSkills.id, id));

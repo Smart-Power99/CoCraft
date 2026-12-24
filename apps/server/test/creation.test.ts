@@ -37,12 +37,17 @@ it("installs a skill, creates and revises downloadable text copies and rejects d
   expect(install.statusCode, install.body).toBe(200);
   expect((await t.app.inject({ url: "/skills" })).body).not.toContain("Use Markdown");
   t.faux.setResponses([
-    fauxAssistantMessage(
-      ["brief.md", "sample.html", "a.txt"].map((filename) =>
-        fauxToolCall("text_create", { filename, content: "原文" }),
-      ),
-      { stopReason: "toolUse" },
-    ),
+    (ctx) => {
+      expect(JSON.stringify(ctx)).toContain("多文件工程");
+      expect(JSON.stringify(ctx)).toContain("Use Markdown.");
+      expect(JSON.stringify(ctx)).not.toContain('"name":"image_gen"');
+      return fauxAssistantMessage(
+        ["brief.md", "sample.html", "a.txt"].map((filename) =>
+          fauxToolCall("text_create", { filename, content: "原文" }),
+        ),
+        { stopReason: "toolUse" },
+      );
+    },
     fauxAssistantMessage("done"),
   ]);
   const run = await t.startRun(id, { input: "write", skillId: "user-studio" });
@@ -209,3 +214,267 @@ it("stops consecutive PDF placeholder calls and allows a corrected draft", async
   expect((await send()).status).toBe("succeeded");
   expect(await files.list(session)).toHaveLength(1);
 }, 15000);
+
+it("retries broken HTML in the same run and saves only the checked result", async () => {
+  const { createServer } = await import("node:net");
+  const { randomUUID } = await import("node:crypto");
+  const path = "/tmp/cocraft-" + randomUUID() + ".sock";
+  const requests: string[] = [];
+  const server = createServer((socket) => {
+    let buf = "";
+    socket.on("data", (chunk) => {
+      buf += chunk;
+      if (!buf.endsWith("\n")) return;
+      const request = JSON.parse(buf);
+      requests.push(request.html);
+      socket.end(
+        JSON.stringify({
+          exitCode: requests.length === 1 ? 1 : 0,
+          stderr: "390px 步骤 2 未通过",
+          stdout: JSON.stringify({
+            views: [{ width: 1280 }, { width: 390 }],
+            shots: request.vision ? ["/9j/AA==", "/9j/AA=="] : [],
+          }),
+        }),
+      );
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(path, resolve));
+  const { vi } = await import("vitest");
+
+  vi.stubEnv("COCRAFT_BROWSER_SOCKET", path);
+  try {
+    const t = await setup({ office: true });
+    const id = await t.createSession();
+    const call = (value: string) =>
+      fauxAssistantMessage(
+        [
+          fauxToolCall("text_create", {
+            filename: "test.html",
+            content: "<button onclick=\"this.textContent='" + value + "'\">添加</button>",
+            checks: [
+              { action: "click", selector: "button" },
+              { action: "expect", selector: "button", value: "已添加" },
+            ],
+          }),
+        ],
+        { stopReason: "toolUse" },
+      );
+    t.faux.setResponses([call("坏"), call("已添加"), fauxAssistantMessage("已完成")]);
+    const run = await t.startRun(id, {
+      input: "制作 test.html",
+      skillId: "html",
+      interactive: true,
+    });
+    expect((await t.finishedRun(run.json().id)).status).toBe("succeeded");
+    expect(requests).toHaveLength(2);
+    const root = "/sessions/" + id + "/files/";
+    const files = (await t.app.inject({ url: root })).json().files;
+    expect(files).toHaveLength(1);
+    expect((await t.app.inject({ url: root + files[0].id })).body).toBe(requests[1]);
+    const { attachmentTools } = await import("../src/attachment-tools.ts");
+    const store = new SessionFiles(t.db);
+    const review = attachmentTools(store, id, false).find((x) => x.name === "read_attachment")!;
+    const args = { fileId: files[0].id, checks: [{ action: "visible", selector: "button" }] };
+    const result = await review.execute("review", args as never);
+    expect(result.content).toHaveLength(1);
+    expect(result.content[0]).toMatchObject({ text: expect.stringContaining('"passed":true') });
+    expect(requests[2]).toBe(requests[1]);
+    const other = await t.createSession();
+    const foreign = await store.output(
+      other,
+      (await t.store.createRun({ sessionId: other, model: "faux/alpha" })).id,
+      "private",
+      "png",
+      await sharp({ create: { width: 2, height: 2, channels: 3, background: "red" } })
+        .png()
+        .toBuffer(),
+    );
+    await expect(
+      review.execute("private", { ...args, imageIds: [foreign.id] } as never),
+    ).rejects.toThrow();
+    expect(requests).toHaveLength(3);
+    expect(await store.list(id)).toHaveLength(1);
+  } finally {
+    vi.unstubAllEnvs();
+    server.close();
+  }
+});
+
+it("reads source lines and applies disjoint Pi edits as one version", async () => {
+  const t = await setup({ office: true });
+  const sessionId = await t.createSession();
+  const run = await t.store.createRun({ sessionId, model: "faux/alpha" });
+  const files = new SessionFiles(t.db);
+  const original = await files.output(
+    sessionId,
+    run.id,
+    "demo.txt",
+    "text",
+    Buffer.from("first\r\nkeep\r\nlast"),
+  );
+  const { attachmentTools } = await import("../src/attachment-tools.ts");
+  const part = await attachmentTools(files, sessionId, false)
+    .find((t) => t.name === "read_attachment")!
+    .execute("r", { fileId: original.id, line: 2, limit: 1 } as never);
+  expect(part.content[0]).toMatchObject({ text: expect.stringMatching(/^keep\s+.*line=3/) });
+  const edit = creationTools(files, run).find((t) => t.name === "text_replace")!;
+  const change = (a: string, b: string) =>
+    edit.execute("e", {
+      fileId: original.id,
+      edits: [
+        { oldText: a, newText: "A" },
+        { oldText: b, newText: "B" },
+      ],
+    } as never);
+  await expect(change("first", "missing")).rejects.toThrow();
+  expect(await files.list(sessionId)).toHaveLength(1);
+  const result = await change("first", "last");
+  const file = JSON.parse((result.content[0] as { text: string }).text);
+  expect(file.parentId).toBe(original.id);
+  expect((await files.get(sessionId, file.id)).bytes.toString()).toBe("A\r\nkeep\r\nB");
+  expect(await files.list(sessionId)).toHaveLength(2);
+});
+
+it("reviews a generated image through the selected imagegen skill without regenerating it", async () => {
+  const t = await setup({ office: true, vision: true });
+  const sessionId = await t.createSession();
+  const files = new SessionFiles(t.db);
+  const first = await t.store.createRun({ sessionId, model: "faux/alpha" });
+  const png = await sharp({ create: { width: 100, height: 80, channels: 3, background: "red" } })
+    .png()
+    .toBuffer();
+  const generator = creationTools(files, first, {
+    listImageProfiles: () => [{ key: "sample", name: "sample" }],
+    generateImage: async () => ({ src: "data:image/png;base64," + png.toString("base64") }),
+  }).find((t) => t.name === "image_gen")!;
+  await generator.execute("generate", { prompt: "red" } as never);
+  const generated = (await files.list(sessionId))[0]!;
+  const { attachmentTools } = await import("../src/attachment-tools.ts");
+  const view = attachmentTools(files, sessionId, true).find((t) => t.name === "view_attachment")!;
+  const region = { x: 50, y: 25, width: 50, height: 50 };
+  const result = await view.execute("crop", { fileId: generated.id, region } as never);
+  const block = result.content[1]!;
+  if (block.type !== "image") throw Error("missing image");
+  expect(await sharp(Buffer.from(block.data, "base64")).metadata()).toMatchObject({
+    width: 50,
+    height: 40,
+  });
+  await expect(
+    view.execute("bad", { fileId: generated.id, region: { ...region, width: 60 } } as never),
+  ).rejects.toThrow(/范围/);
+  await t.store.failInterruptedRuns();
+  t.faux.setResponses([
+    fauxAssistantMessage(fauxToolCall("view_attachment", { fileId: generated.id, region }), {
+      stopReason: "toolUse",
+    }),
+    fauxAssistantMessage("已检查"),
+  ]);
+  const run = await t.startRun(sessionId, { input: "核对刚生成的图片", skillId: "imagegen" });
+  expect((await t.finishedRun(run.json().id)).status).toBe("succeeded");
+  const calls = (await t.store.listEvents(run.json().id, 0)).filter(
+    (e) => e.type === "tool.completed",
+  );
+  expect(calls.map((c) => c.data.isError)).toEqual([false]);
+  expect(await files.list(sessionId)).toHaveLength(1);
+});
+
+it("builds a portable multi-file page, edits its imported copy and rejects broken changes", async () => {
+  const { createServer } = await import("node:net");
+  const { randomUUID } = await import("node:crypto");
+  const { vi } = await import("vitest");
+  const path = "/tmp/cc-" + randomUUID() + ".sock";
+  const server = createServer((s) => {
+    let data = "";
+    s.on("data", (chunk) => {
+      data += chunk;
+      if (data.endsWith("\n"))
+        s.end(
+          JSON.stringify({
+            exitCode: 0,
+            stderr: "",
+            stdout: JSON.stringify({ views: [{ width: 1280 }, { width: 390 }], shots: [] }),
+          }),
+        );
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(path, resolve));
+  vi.stubEnv("COCRAFT_BROWSER_SOCKET", path);
+  try {
+    const t = await setup({ office: true });
+    const store = new SessionFiles(t.db);
+    const sessionId = await t.createSession();
+    const second = await t.createSession();
+    const run = await t.store.createRun({ sessionId, model: "faux/alpha" });
+    const create = creationTools(store, run).find((t) => t.name === "text_create")!;
+    await create.execute("write", {
+      filename: "app.html",
+      content: "<html><head></head><body><main></main></body></html>",
+      files: [
+        {
+          path: "main.ts",
+          content:
+            "import './style.css'; import {value} from './lib/state';document.querySelector('main').textContent=value",
+        },
+        { path: "lib/state.ts", content: "export const value:string='before'" },
+        { path: "style.css", content: "main{color:red}" },
+      ],
+    } as never);
+    const file = (await store.list(sessionId))[0]!;
+    const old = (await store.get(sessionId, file.id)).bytes.toString();
+    expect(old).toContain("before");
+    expect(old).toContain("color: red");
+    await store.copy(sessionId, second, file.id, []);
+    const copy = (await store.list(second))[0]!;
+    const edit = creationTools(
+      store,
+      await t.store.createRun({ sessionId: second, model: "faux/alpha" }),
+    ).find((t) => t.name === "text_replace")!;
+    const change = (replace: string) =>
+      edit.execute("edit", {
+        fileId: copy.id,
+        path: "lib/state.ts",
+        find: "'before'",
+        replace,
+      } as never);
+    await expect(change("invalid(")).rejects.toThrow();
+    await expect(change("require('node:fs')")).rejects.toThrow();
+    expect(await store.list(second)).toHaveLength(1);
+    await change("'after'");
+    const next = (await store.list(second)).find((f) => f.parentId === copy.id)!;
+    const { unpack } = await import("../src/code-project.ts");
+    const updated = (await store.get(second, next.id)).bytes.toString();
+    expect(updated).toContain("after");
+    expect(unpack(updated)?.files[1]?.content).toContain("'after'");
+    const patch = (path: string, oldText: string, newText: string) => ({
+      path,
+      edits: [{ oldText, newText }],
+    });
+    const batch = (...patches: ReturnType<typeof patch>[]) =>
+      edit.execute("batch", { fileId: next.id, patches } as never);
+    const css = patch("style.css", "red", "blue");
+    await expect(batch(css, css)).rejects.toThrow("路径");
+    await expect(batch(css, patch("lib/state.ts", "before", "again"))).rejects.toThrow(
+      "lib/state.ts",
+    );
+    await expect(batch(css, patch("lib/state.ts", "'after'", "invalid("))).rejects.toThrow();
+    expect(await store.list(second)).toHaveLength(2);
+    await batch(
+      css,
+      patch("index.html", "<main>", "<main id='app'>"),
+      patch("lib/state.ts", "after", "final"),
+    );
+    const versions = await store.list(second);
+    expect(versions).toHaveLength(3);
+    const latest = versions.find((v) => v.parentId === next.id)!;
+    const result = unpack((await store.get(second, latest.id)).bytes.toString())!;
+    expect(result.index).toContain("id='app'");
+    expect(result.files[1]?.content).toContain("final");
+    expect(result.files[2]?.content).toContain("blue");
+    expect((await store.get(second, next.id)).bytes.toString()).toBe(updated);
+    expect((await store.get(sessionId, file.id)).bytes.toString()).toBe(old);
+  } finally {
+    vi.unstubAllEnvs();
+    server.close();
+  }
+}, 30000);

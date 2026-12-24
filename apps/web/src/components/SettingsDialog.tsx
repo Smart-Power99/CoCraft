@@ -1,8 +1,9 @@
 import { useAccount } from "../Account.tsx";
-import type { SkillId } from "@cocraft/protocol";
+import { SkillGroups } from "./SkillGroups.tsx";
+import type { SkillId, SkillSummary } from "@cocraft/protocol";
 import { Dialog } from "@base-ui/react/dialog";
 import { ContextPanel, type ContextProps } from "./ContextPanel.tsx";
-import { Bot, Brain, Blocks, SlidersHorizontal, X } from "lucide-react";
+import { Bot, Layers, Brain, Blocks, SlidersHorizontal, X } from "lucide-react";
 import { type ReactNode } from "react";
 import { Plugins } from "./Plugins.tsx";
 import { cx, Toasts } from "../ui.tsx";
@@ -18,6 +19,7 @@ const TABS: { id: SettingsTab; label: string; icon: ReactNode }[] = [
     icon: <SlidersHorizontal className="size-4" aria-hidden="true" />,
   },
   { id: "agents", label: "Agents", icon: <Bot size={16} /> },
+  { id: "skills", label: "Skills", icon: <Layers size={16} /> },
   { id: "context", label: "上下文", icon: <Brain size={16} /> },
   { id: "plugins", label: "插件", icon: <Blocks className="size-4" aria-hidden="true" /> },
 ];
@@ -30,6 +32,9 @@ export function SettingsDialog({
   onTab,
   onClose,
   onModelsChange,
+  skills,
+  current,
+  apply,
   onUseSkill,
   onRetrySkills,
 }: {
@@ -40,6 +45,9 @@ export function SettingsDialog({
   onTab: (tab: SettingsTab) => void;
   onClose: () => void;
   onModelsChange: () => void;
+  skills: SkillSummary[];
+  current: string[];
+  apply: (ids: string[]) => void;
   onUseSkill: (skillId: SkillId) => void;
   onRetrySkills: () => void;
 }) {
@@ -64,31 +72,44 @@ export function SettingsDialog({
               aria-label="设置分类"
               className="flex shrink-0 gap-1 bg-sidebar p-2 sm:w-36 sm:flex-col sm:border-r sm:border-line sm:px-3 sm:py-4 max-sm:border-b max-sm:border-line"
             >
-              {TABS.filter((t) => user.admin || t.id === "context" || t.id === "agents").map(
-                (item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    aria-current={tab === item.id ? "page" : undefined}
-                    onClick={() => onTab(item.id)}
-                    className={cx(
-                      "flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-lg px-3 text-[13px] transition-colors max-sm:flex-1 max-sm:justify-center max-sm:px-1",
-                      tab === item.id
-                        ? "bg-chip font-medium text-fg"
-                        : "text-muted hover:bg-hover hover:text-fg",
-                    )}
-                  >
-                    <span className="max-sm:hidden">{item.icon}</span>
-                    {item.label}
-                  </button>
-                ),
-              )}
+              {TABS.filter(
+                (t) => user.admin || t.id === "context" || t.id === "agents" || t.id === "skills",
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-current={tab === item.id ? "page" : undefined}
+                  onClick={() => onTab(item.id)}
+                  className={cx(
+                    "flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-lg px-3 text-[13px] transition-colors max-sm:flex-1 max-sm:justify-center max-sm:px-1",
+                    tab === item.id
+                      ? "bg-chip font-medium text-fg"
+                      : "text-muted hover:bg-hover hover:text-fg",
+                  )}
+                >
+                  <span className="max-sm:hidden">{item.icon}</span>
+                  {item.label}
+                </button>
+              ))}
             </nav>
             <div
               key={tab}
               className="settings-body min-h-0 min-w-0 flex-1 overflow-y-auto p-4 sm:p-6"
             >
               {tab === "agents" && agents}
+              {tab === "skills" && (
+                <SkillGroups
+                  account={user.id}
+                  skills={skills}
+                  current={current}
+                  select={apply}
+                  management={
+                    user.admin ? (
+                      <Plugins skillOnly reload={onRetrySkills} onUse={onUseSkill} />
+                    ) : null
+                  }
+                />
+              )}
               {tab === "context" && (
                 <>
                   <ContextPanel {...context} />

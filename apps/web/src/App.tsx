@@ -836,6 +836,7 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
 
   const composerBox = (
     <Composer
+      account={user.id}
       approvalMode={approvalMode}
       chooseApproval={chooseApproval}
       handle={composer}
@@ -853,12 +854,19 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
       profiles={profiles}
       bound={bound}
       manageAgents={() => setSettings("agents")}
+      manageSkills={() => setSettings("skills")}
       modelKey={effectiveKey}
       onModel={chooseModel}
       effort={activeEffort ?? ""}
       onEffort={setEffort}
       enterSends={isDesktop}
       skills={skills}
+      recentSkills={
+        turns.findLast(
+          (turn): turn is UserTurn =>
+            turn.kind === "user" && !!turn.skillIds?.some((id) => id.startsWith("user-")),
+        )?.skillIds
+      }
       skillIds={chosenSkills}
       plan={plan}
       goal={goal}
@@ -1400,6 +1408,13 @@ export function App({ initialDraft }: { initialDraft: GuestDraft }) {
         onDelete={deleteSession}
       />
       <SettingsDialog
+        skills={skills ?? []}
+        current={chosenSkills}
+        apply={(ids) => {
+          setChosenSkills(ids);
+          setSettings(null);
+          requestAnimationFrame(() => composer.current?.focus());
+        }}
         agents={
           <Agents
             auto={(label) => {

@@ -17,7 +17,7 @@ import type { ReactNode } from "react";
 import { cx, IconButton, Tip } from "../ui.tsx";
 
 export type ThemeChoice = "light" | "dark" | "system";
-export type SettingsTab = "agents" | "models" | "plugins" | "context";
+export type SettingsTab = "agents" | "skills" | "models" | "plugins" | "context";
 
 export function Wordmark({ className }: { className?: string }) {
   return (

@@ -202,6 +202,9 @@ export const officeFiles = pgTable(
 );
 
 export const installedSkills = pgTable("installed_skills", {
+  origin: text("origin"),
+  files: jsonb("files").$type<{ path: string; content: string }[]>().notNull().default([]),
+  previousFiles: jsonb("previous_files").$type<{ path: string; content: string }[]>(),
   revision: integer("revision").notNull().default(1),
   previousSource: text("previous_source"),
   id: text("id").primaryKey(),

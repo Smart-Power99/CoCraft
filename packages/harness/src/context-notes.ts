@@ -46,7 +46,7 @@ export function excerpt(
     seen.add(key);
   }
   function request(m: AgentMessage) {
-    const text = textOf(m.content);
+    const text = "content" in m ? textOf(m.content) : "";
     return m.role === "user" && "goal" in m && typeof m.goal === "string" && m.goal.trim()
       ? "目标「" + m.goal + "」 " + text
       : text;

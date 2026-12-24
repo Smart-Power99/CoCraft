@@ -1,3 +1,4 @@
+import { isAddedSkill, titleFor } from "./skill-selection.ts";
 import {
   autoTeamLabel,
   presetFor,
@@ -60,6 +61,7 @@ type ComposerProps = {
   handle?: Ref<LeiBoxComposerHandle>;
   bound?: AgentProfile;
   manageAgents: () => void;
+  manageSkills: () => void;
   text: string;
   onText: (text: string) => void;
   files: DraftFile[];
@@ -76,7 +78,9 @@ type ComposerProps = {
   effort: ThinkingLevel | "";
   onEffort: (level: ThinkingLevel | "") => void;
   enterSends: boolean;
+  account: string;
   skills: SkillSummary[] | null;
+  recentSkills: SkillId[] | undefined;
   skillIds: SkillId[];
   plan: boolean;
   goal: string;
@@ -94,6 +98,7 @@ export function Composer(props: ComposerProps) {
   });
   const handlers = useMemo(
     () => ({
+      manageSkills: () => latest.current.manageSkills(),
       manageAgents: () => latest.current.manageAgents(),
       onFiles: (f: File[]) => latest.current.onFiles(f),
       onRemoveFile: (id: string) => latest.current.onRemoveFile(id),
@@ -119,6 +124,7 @@ const ComposerSurface = memo(function ComposerSurface({
   handle,
   bound,
   manageAgents,
+  manageSkills,
   text,
   onText,
   files,
@@ -135,7 +141,9 @@ const ComposerSurface = memo(function ComposerSurface({
   effort,
   onEffort,
   enterSends,
+  account,
   skills,
+  recentSkills,
   skillIds,
   onSkill,
   onMode,
@@ -147,6 +155,7 @@ const ComposerSurface = memo(function ComposerSurface({
   chooseApproval,
   disabled,
 }: ComposerProps) {
+  const local = skillIds.filter(isAddedSkill);
   const [imagePreviews, setImagePreviews] = useState<Record<string, string>>({});
   useEffect(() => {
     const entries = files
@@ -203,7 +212,23 @@ const ComposerSurface = memo(function ComposerSurface({
                   Plan
                 </button>
               )}
-              <SkillTokens ids={skillIds} skills={skills} select={onSkill} />
+              {local.length > 1 && (
+                <button
+                  className="cc-token cc-skill-group"
+                  title={
+                    "编辑技能组 · " +
+                    local.map((id) => skills?.find((s) => s.id === id)?.name ?? id).join("、")
+                  }
+                  onClick={manageSkills}
+                >
+                  <span>{titleFor(account, local)}</span> · {local.length}
+                </button>
+              )}
+              <SkillTokens
+                ids={local.length > 1 ? skillIds.filter((id) => !isAddedSkill(id)) : skillIds}
+                skills={skills}
+                select={(ids) => onSkill(local.length > 1 ? [...local, ...ids] : ids)}
+              />
             </>
           ),
           removePrefix: skillIds.length
@@ -252,6 +277,9 @@ const ComposerSurface = memo(function ComposerSurface({
           toolbarAction: (attach) => (
             <>
               <PluginPicker
+                account={account}
+                recentSkills={recentSkills}
+                openGroups={manageSkills}
                 agents={manageAgents}
                 team={enableTeam}
                 plan={plan}
