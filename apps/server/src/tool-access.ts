@@ -132,18 +132,21 @@ export async function accessForRun(
       notice: labels.length ? "发送附件正文：" + labels.join("；") + "。" : "",
     };
   }
-  const automatic =
+  const adaptive = !!(
     input.interactive &&
     !input.planMode &&
-    !input.executePlanId &&
-    !input.advanceGoal &&
-    !input.checkpointRunId &&
     !mention &&
     !input.skillId &&
-    !input.skillIds?.length;
-  const scope = automatic ? await conversationScope(deps.store, sessionId, input) : undefined;
+    !input.skillIds?.length &&
+    !input.checkpointRunId &&
+    !input.executePlanId
+  );
+  const scope =
+    adaptive && !input.advanceGoal
+      ? await conversationScope(deps.store, sessionId, input)
+      : undefined;
   const query = scope?.query ? { prior: scope.prior, reset: scope.reset } : undefined;
-  const localOnly = offline.test(input.input);
+  const localOnly = offline.test(input.input) || offline.test(input.goal ?? "");
   const discoverable = new Map<string, Parameters<ToolAccess["check"]>[1]>();
   const reference =
     !query &&
@@ -167,7 +170,14 @@ export async function accessForRun(
   const external = new Set(["web_search", "web_read", "delegate_task", "review_file"]);
   function permits(policy: typeof context.policy, rawName: string) {
     const name = aliases.get(rawName) ?? rawName;
-    if (name === "load_skill") return !!scope;
+    if (
+      (name === "delegate_task" || name === "review_file") &&
+      /(?:不用|无需|不需要|不要|禁止|别)(?:再)?(?:团队|分工|委派|协作|调用助手)|独自完成/.test(
+        [input.goal, input.input].join("\n"),
+      )
+    )
+      return false;
+    if (name === "load_skill") return adaptive;
     if (localOnly && (external.has(name) || name.startsWith("mcp__") || name === "image_gen"))
       return false;
     if (deps.extensions?.allowTool(name) === false) return false;
@@ -188,8 +198,8 @@ export async function accessForRun(
       ...(agent?.skillIds ?? []),
     ]),
   ];
-  const discovery: ToolAccess["discovery"] = scope
-    ? { entries: [], recent: scope.recent, fresh: scope.fresh }
+  const discovery: ToolAccess["discovery"] = adaptive
+    ? { entries: [], recent: scope?.recent ?? [], fresh: scope?.fresh ?? false }
     : undefined;
   const ext = deps.extensions;
   if (discovery && ext) {
@@ -197,7 +207,7 @@ export async function accessForRun(
       const remote = info.id.startsWith("mcp-");
       if (remote && (context.policy !== "standard" || localOnly)) continue;
       const skill = ext.resolve(info.id);
-      if (!skill) continue;
+      if (!skill || (input.advanceGoal && skill.installed)) continue;
       if (remote) {
         // Discovery never grants mutation rights. The actual request still goes through approvalFor.
         const candidates = ext
@@ -238,6 +248,7 @@ export async function accessForRun(
         return source;
       }),
     automaticTeam,
+    adaptive: adaptive && !query,
     roleOverrides,
     agent,
     team,
@@ -328,11 +339,12 @@ export async function accessForRun(
             return { reason: "分工涉及其他模型，请确认材料的发送范围。" };
           return risk;
         };
-        if (automaticTeam || plannedTeam(team)) {
+        const dynamic = adaptive && !query && !!args && typeof args === "object" && "jobs" in args;
+        if (automaticTeam || plannedTeam(team) || dynamic) {
           const targets = planTargets(
             args as TeamPlan,
             automaticTeam ? roleOverrides : team,
-            automaticTeam,
+            automaticTeam || dynamic,
           );
           for (const a of targets) {
             for (const id of a.skillIds ?? []) extensions?.resolve(id);

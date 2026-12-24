@@ -38,6 +38,16 @@ const params = Type.Object(
   { additionalProperties: false },
 );
 
+// Keep a plain object at the schema root for providers without top-level unions.
+const flexible = Type.Unsafe<Type.Static<typeof params> | TeamPlan>({
+  ...Type.Object(
+    {
+      ...Type.Partial(params).properties,
+      jobs: Type.Optional(Type.Array(TeamPlan.properties.jobs.items, { minItems: 1, maxItems: 3 })),
+    },
+    { additionalProperties: false },
+  ),
+});
 export class TeamRun {
   private current?: { id: string; controller: AbortController };
   closing = false;
@@ -65,7 +75,8 @@ export function delegateTool(
   automatic = false,
   control = new TeamRun(),
   materials?: ToolAccess["materials"],
-): AgentTool<typeof params | typeof TeamPlan> {
+  adaptive = false,
+): AgentTool<typeof params | typeof TeamPlan | typeof flexible> {
   const planned = automatic || plannedTeam(team);
   const failedTitles = new Set<string>();
   let count = 0;
@@ -80,19 +91,28 @@ export function delegateTool(
         (automatic
           ? "自行取专业职责名，限20字中英文或数字，无头像。"
           : "成员必须原样使用 " + team.map(agentLabel).join("、"))
-      : "仅在需要独立判断时委派一个子代理。planner 策划、writer 撰稿、reviewer 复核。只传必要材料，不共享整个会话。简单请求直接回答。",
-    parameters: planned ? TeamPlan : params,
+      : adaptive
+        ? "简单任务直接完成。需要一位助手时传 role、task、material。确需多个专长时只传 jobs，按任务取简短职责名 member，填写 title、task、必要材料 material 及依赖的成员名 needs。独立项并行。最多三名，集中一次分配，不重新委派已尝试项。"
+        : "仅在需要独立判断时委派一个子代理。planner 策划、writer 撰稿、reviewer 复核。只传必要材料，不共享整个会话。简单请求直接回答。",
+    parameters: planned ? TeamPlan : adaptive ? flexible : params,
     executionMode: "sequential",
     prepareArguments(raw) {
-      if (planned && raw && typeof raw === "object" && "jobs" in raw) {
-        return { ...raw, jobs: teamJobs(raw.jobs) } as TeamPlan;
+      if ((planned || adaptive) && raw && typeof raw === "object" && "jobs" in raw) {
+        const plan = { ...raw, jobs: teamJobs(raw.jobs) };
+        if (!Value.Check(TeamPlan, plan))
+          throw new Error("分工请仅传 jobs 数组，成员、任务和依赖必须有效。");
+        if (adaptive && (count > 0 || plan.jobs.length > 3))
+          throw new Error("本轮请使用已有分工结果，最多一次分配三名成员。");
+        return plan;
       }
-      return raw as TeamPlan | import("typebox").Static<typeof params>;
+      if (adaptive && (!Value.Check(params, raw) || count >= 2))
+        throw new Error("请核对单人任务参数，已有分工请直接整合。");
+      return raw as TeamPlan | Type.Static<typeof params>;
     },
     async execute(_id, input, parent, onUpdate) {
       parent?.throwIfAborted();
       const hasJobs = "jobs" in input;
-      if (planned !== hasJobs) throw new Error("分工格式不正确。");
+      if (!adaptive && planned !== hasJobs) throw new Error("分工格式不正确。");
       const single = hasJobs ? undefined : input;
       const args: TeamPlan =
         "jobs" in input
@@ -113,7 +133,11 @@ export function delegateTool(
             };
       if (!Value.Check(TeamPlan, args) || args.jobs.some((j) => !j.task.trim() || !j.title.trim()))
         throw new Error("请提供具体任务。");
-      const targets = single ? [] : planTargets(args, team, automatic);
+      const targets = single ? [] : planTargets(args, team, automatic || adaptive);
+      if (adaptive && hasJobs) {
+        if (count || args.jobs.length > 3) throw new Error("已有分工，请直接整合。");
+        count = 2;
+      }
       const steps = args.jobs;
       if (single && ++count > 2) throw new Error("本轮委派次数已用完。");
       const ready = previous;

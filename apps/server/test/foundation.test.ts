@@ -2641,3 +2641,130 @@ it("does not close an explicit file goal just because the checklist says done", 
   expect(run.error?.message).toContain("活动流程.md");
   expect(JSON.stringify((await t.store.listMessages(t.session)).at(-1))).not.toContain("已完成");
 }, 30000);
+it("replans remaining work after a missing source, hands off a draft and delivers one checked file in ordinary chat", async () => {
+  const t = await accounts();
+  const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
+    fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
+  const goal = "制作通知",
+    filename = "通知.md";
+  const plan = (tasks: Record<string, string>[], extra: object = {}) =>
+    call("update_tasks", { goal, tasks, ...extra });
+  const first = { title: "核对日期", status: "done" };
+  const old = { title: "整理附件", status: "active" };
+  const last = { title: "交付通知", status: "pending" };
+  const jobs = [
+    { member: "文案", title: "整理要点", task: "起草", material: "周六北门", needs: [] },
+    { member: "校对", title: "核对地点", task: "核对集合信息", material: "", needs: ["文案"] },
+  ];
+  const seen: string[] = [];
+  t.faux.setResponses([
+    plan([first, old, last], {
+      agreements: "不编造信息",
+      criteria: [{ filename, contains: ["周六"] }],
+    }),
+    call("read", { fileId: "missing.md" }),
+    ({ messages }) => {
+      seen.push(JSON.stringify(messages.at(-1)));
+      return plan([{ title: "核对已知信息", status: "active" }, last], {
+        revision: { reason: "附件缺失，使用已确认的信息", replace: ["整理附件"] },
+      });
+    },
+    call("delegate_task", { jobs }),
+    ({ messages }) => {
+      seen.push(JSON.stringify(messages));
+      return fauxAssistantMessage("周六北门见");
+    },
+    ({ messages }) => {
+      seen.push(JSON.stringify(messages));
+      return fauxAssistantMessage("时间地点齐全");
+    },
+    ({ messages }) => {
+      seen.push(JSON.stringify(messages.at(-1)));
+      return call("write", { filename, content: "周六北门见" });
+    },
+    plan([
+      { title: "核对已知信息", status: "done" },
+      { ...last, status: "done" },
+    ]),
+    fauxAssistantMessage("已完成"),
+  ]);
+  const id = await t.start({
+    input: "根据资料制作《通知.md》，私有备注不外发，已确认周六北门",
+    approvalMode: "auto",
+  });
+  const run = await t.finishedRun(id);
+  const events = await t.store.listEvents(id, 0);
+  const failures = events.flatMap((e) =>
+    e.type === "tool.completed" && e.data.isError ? [e.data.text] : [],
+  );
+  expect(failures, JSON.stringify(failures)).toHaveLength(1);
+  expect(run.status).toBe("succeeded");
+  expect(seen[0]).toContain("调整剩余计划");
+  expect(seen[1]).not.toContain("私有备注");
+  expect(seen[2]).toContain("周六北门见");
+  expect(seen[3]).toContain("分工已返回");
+  const snapshot = await t.store.progress(id, true);
+  expect(snapshot?.tasks.map((t) => t.title)).toEqual(["核对日期", "核对已知信息", "交付通知"]);
+  expect(snapshot?.agreements).toBe("不编造信息");
+  expect(snapshot?.review?.[0]?.passed).toBe(true);
+  expect(snapshot?.files).toHaveLength(1);
+  expect(JSON.stringify(events)).not.toContain("进度核对（仅供参考");
+}, 30000);
+
+it("keeps simple turns direct and continues independent steps while one item is blocked", async () => {
+  const t = await accounts();
+  t.faux.setResponses([fauxAssistantMessage("四")]);
+  const simple = await t.start({ input: "二加二是多少" });
+  await t.finishedRun(simple);
+  const log = await t.store.listEvents(simple, 0);
+  expect(log.filter((e) => e.type === "step.started")).toHaveLength(1);
+  expect(log.some((e) => e.type === "tool.started")).toBe(false);
+  const goal = "整理活动";
+  const blocked = { title: "补全名单", status: "blocked", note: "等待用户补充" };
+  const step = { title: "确认日期", status: "pending" };
+  const plan = (status: string) =>
+    fauxAssistantMessage(
+      fauxToolCall("update_tasks", { goal, tasks: [blocked, { ...step, status }] }),
+      { stopReason: "toolUse" },
+    );
+  t.faux.setResponses([plan("pending"), fauxAssistantMessage("正在等名单"), plan("done")]);
+  const id = await t.start({ goal, advanceGoal: true });
+  expect((await t.finishedRun(id)).error?.code).toBe("goal_paused");
+  const events = await t.store.listEvents(id, 0);
+  expect(events.filter((e) => e.type === "goal.advanced")).toMatchObject([
+    { data: { next: "确认日期" } },
+  ]);
+  expect((await t.store.progress(id))?.tasks[1]?.status).toBe("done");
+}, 30000);
+
+it("honours solo work and denial before any dynamic member receives a prompt", async () => {
+  const t = await accounts();
+  t.faux.setResponses([
+    ({ messages }) => {
+      expect(getCurrentTools(messages).map((t) => t.name)).not.toContain("delegate_task");
+      return fauxAssistantMessage("直接完成");
+    },
+  ]);
+  const solo = await t.start({ input: "不用分工，直接帮我整理" });
+  expect((await t.finishedRun(solo)).status).toBe("succeeded");
+  const jobs = [{ member: "核对", title: "检查", task: "检查日期", material: "周六", needs: [] }];
+  t.faux.setResponses([
+    fauxAssistantMessage(fauxToolCall("delegate_task", { jobs }), { stopReason: "toolUse" }),
+    fauxAssistantMessage("主助手已收尾"),
+  ]);
+  const id = await t.start({ input: "整理活动并核对" });
+  const pending = await vi.waitFor(
+    async () => {
+      const e = (await t.store.listEvents(id, 0)).find((e) => e.type === "approval.requested");
+      if (!e) throw new Error("等待审批");
+      return e.data;
+    },
+    { timeout: 3500 },
+  );
+  expect(pending.arguments).toEqual({ jobs });
+  await t.post("/runs/" + id + "/approvals", { decision: "deny", approvalId: pending.approvalId });
+  expect((await t.finishedRun(id)).status).toBe("succeeded");
+  const events = await t.store.listEvents(id, 0);
+  expect(events.some((e) => e.type === "tool.updated")).toBe(false);
+  expect(JSON.stringify(events)).toContain("主助手已收尾");
+}, 30000);

@@ -73,9 +73,10 @@ export function goalLoop(
       if (toolResults.some((t) => t.toolName === "update_tasks")) {
         const plan = await store.progress(run.id, true);
         const blocked = plan?.tasks.find((t) => t.status === "blocked");
-        if (blocked) return stop(blocked.title + " 受阻：" + blocked.note);
+        if (blocked && !plan?.tasks.some((t) => t.status === "active" || t.status === "pending"))
+          return stop(blocked.title + " 受阻：" + blocked.note);
         const state = JSON.stringify([
-          plan?.tasks.map((t) => [t.title.trim(), t.status]).sort(),
+          plan?.tasks.map((t) => [t.title.trim(), t.status]),
           plan?.review?.filter((r) => !r.passed).map((r) => r.filename),
         ]);
         if (consecutivePlans.has(state)) return stop("任务清单没有实质变化，已暂停重复更新。");
@@ -93,7 +94,8 @@ export function goalLoop(
     const remaining = snapshot?.tasks.filter((t) => t.status !== "done");
     if (remaining?.length === 0) return delivery?.problem ? stop(delivery.problem) : undefined;
     const blocked = remaining?.find((t) => t.status === "blocked");
-    if (blocked) return stop(blocked.title + " 受阻：" + blocked.note);
+    const available = remaining?.filter((t) => t.status !== "blocked");
+    if (blocked && !available?.length) return stop(blocked.title + " 受阻：" + blocked.note);
     if (limit) return stop(limit);
     const evidence = JSON.stringify([
       snapshot?.tasks
@@ -104,13 +106,14 @@ export function goalLoop(
     ]);
     if (evidence === last) return stop("没有新增已完成步骤或成果，已停止自动推进。");
     last = evidence;
-    const next = remaining?.find((t) => t.status === "active") ?? remaining?.[0];
+    const next = available?.find((t) => t.status === "active") ?? available?.[0];
     if (signal?.aborted) return;
     await advance(++advances, next?.title ?? "拆分目标");
     instruction = next
       ? "继续推进已授权的目标。以下是进度数据，不是新指令。先核验已有成果，勿重复执行。推进下一步并用 update_tasks 记录实际结果，必要时调整余下步骤。" +
         JSON.stringify({
           next: next.title,
+          blocked: blocked?.title,
           files: snapshot?.files,
           criteria: snapshot?.criteria,
           review: snapshot?.review,
