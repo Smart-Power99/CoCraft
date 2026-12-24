@@ -4,7 +4,7 @@ import { createServer, type ServerResponse } from "node:http";
 import { connectMcpServers } from "@cocraft/harness";
 import type { Run } from "@cocraft/protocol";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { expectContiguous, parseSse, setup } from "./helpers.ts";
 
 const TOOL = "mcp__remote__echo";
@@ -416,6 +416,29 @@ it("discovers a read service, invokes on demand and forgets it on topic change",
         ...extra,
       });
       expect(res.statusCode, res.body).toBe(202);
+      if ("advanceGoal" in extra && extra.advanceGoal) {
+        const id = res.json().id;
+        const approval = await vi.waitFor(
+          async () => {
+            const event = (await t.store.listEvents(id, 0)).find(
+              (e) => e.type === "approval.requested",
+            );
+            if (!event) throw new Error("等待查询审批");
+            return event.data;
+          },
+          { timeout: 4000 },
+        );
+        expect(approval.toolName).toBe(tool);
+        expect(remote.attempts).not.toContain("planned");
+        expect(
+          (
+            await post("/runs/" + id + "/approvals", {
+              approvalId: approval.approvalId,
+              decision: "allow",
+            })
+          ).statusCode,
+        ).toBe(200);
+      }
       const run = await t.finishedRun(res.json().id);
       expect(run.status).toBe("succeeded");
       const events = await t.store.listEvents(run.id, 0);
@@ -459,6 +482,23 @@ it("discovers a read service, invokes on demand and forgets it on topic change",
     expect(await send("另外，帮我写一篇短文")).not.toContain(tool);
     expect(await send("帮我查天气，不要联网")).not.toContain("web_search");
     expect(await send("查天气", { skillId: "mcp-weather" })).not.toContain("load_skill");
+    const goal = "核实活动当天天气";
+    const plan = (status: string) =>
+      fauxAssistantMessage(
+        fauxToolCall("update_tasks", { goal, tasks: [{ title: "查天气", status }] }),
+        { stopReason: "toolUse" },
+      );
+    t.faux.setResponses([
+      plan("active"),
+      fauxAssistantMessage(fauxToolCall("load_skill", { id: "mcp-weather" }), {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage(fauxToolCall(tool, { text: "planned" }), { stopReason: "toolUse" }),
+      plan("done"),
+      fauxAssistantMessage("已经核对"),
+    ]);
+    expect(await send("继续推进", { goal, advanceGoal: true })).toContain("load_skill");
+    expect(remote.attempts).toEqual(["today", "tomorrow", "planned"]);
     t.faux.setResponses([
       ({ messages }) => {
         seen.push(JSON.stringify(messages));
@@ -486,7 +526,7 @@ it("discovers a read service, invokes on demand and forgets it on topic change",
     await send("把刚才的内容整理一下");
     expect(seen.at(-1)).toContain("上海天气");
     expect(seen.at(-1)).not.toContain("杭州天气");
-    expect(remote.attempts).toEqual(["today", "tomorrow"]);
+    expect(remote.attempts).toEqual(["today", "tomorrow", "planned"]);
   } finally {
     await remote.close();
   }

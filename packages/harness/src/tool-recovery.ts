@@ -28,6 +28,7 @@ const local = new Set([
   "grep",
   "bash",
   "load_skill",
+  "update_tasks",
   "use_project_file",
   ...edits,
 ]);
@@ -70,6 +71,8 @@ function advice(r: ToolResultMessage) {
     return "核对工具定义、必填字段和类型，仅修正参数后再调用。";
   if (/tool .+ not found/i.test(text) || name === "load_skill")
     return "核对当前可用工具和已加载的技能，改用实际可用的工具，不猜测工具名称。";
+  if (name === "update_tasks")
+    return "保留原目标、已完成项和验收条件。核对未完成步骤，调整时填写 revision.reason 和 revision.replace。";
   if (external(name)) return "外部操作可能已执行，先核实结果，勿重放或改写参数重复提交。";
   if (name === "bash")
     return "检查退出码、错误输出和沙箱内实际可见的文件。不要原样重跑，必要时改用文档工具。";
