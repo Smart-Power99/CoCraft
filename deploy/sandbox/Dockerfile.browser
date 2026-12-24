@@ -1,0 +1,8 @@
+FROM node:24-bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends chromium fonts-noto-cjk && rm -rf /var/lib/apt/lists/*
+WORKDIR /opt/check
+RUN npm install --ignore-scripts --no-audit --no-fund --save-exact playwright-core@1.62.1
+COPY browser.mjs .
+ENV HOME=/work TMPDIR=/work
+USER node
+ENTRYPOINT ["/usr/local/bin/node", "/opt/check/browser.mjs"]

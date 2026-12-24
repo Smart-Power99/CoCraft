@@ -113,11 +113,21 @@ HTML 可以读取正文或源码，不执行脚本。PDF 按页读取，PPTX 按
 
 工作台把已启用且有对应工具的内置技能说明提供给模型，由模型按请求选择。也可在输入框或「设置 → 插件 → 技能」手动限定单轮技能。安装的第三方技能和页面配置的 MCP 需要显式选择。内置生成图片、文本与 Markdown、Word、Excel、PDF、HTML、提取与整理。首页快捷入口只填入草稿。对话模型需支持工具调用。生图技能还需要启用生图模型，默认采用列表中的第一个，可在请求中指定模型。图片结果支持 Base64 和可直接读取的公网 HTTPS 地址。工具生成的附件关联 Run，随对话删除。对话上方的文件夹支持预览、下载及手动另存文本副本。聊天侧栏支持独立沙箱中的 HTML、CSS、内联 JavaScript 交互预览和源码编辑，临时修改需下载保存。Word 用 DOCX，Excel 用 XLSX。PDF 支持常用简体中文，替换会重排整页，扫描件识别需视觉模型。
 
-在「插件 → 添加」选择「安装技能」，填入公开 GitHub 目录、文件或 Raw 链接并读取，也可以粘贴完整 SKILL.md，核对后确认安装。在输入框选择已安装技能，卸载后历史保留，重试时需要重新选技能。支持不超过 64 KiB 的单文件指令和 YAML 的 name、description，仅开放会话内读写文件工具。未导入脚本、依赖和引用目录。安装前核对来源、许可和数据访问范围。测试站没有账号隔离，安装和卸载影响所有使用者。
+在「设置 → Skills → 安装与管理」选择「安装技能」。管理员可读取公开 GitHub 的 tree 目录或选择本地目录，核对来源、许可、工具和资源再安装。粘贴或 Raw、文件链接仅导入 SKILL.md（64 KiB）。目录还可带 reference、references、library、assets、templates、agents、scripts 下的文本和 PNG、JPEG、WebP，本地资源最多 2048 份，单份最多 1.6 MB，合计 48 MiB（图片按 Base64 计）。GitHub 目录限 40 份资源，连正文合计 700 KB。GitHub 目录从同一棵 Git 树取文件。有外部依赖的包需自行适配。仅明确选择、声明 bash 且策略允许的技能可在受限执行服务中执行独立 JS/MJS 脚本，标准输入由调用提供。Python 和 Shell 文件可阅读。版本回退同时恢复资源。
+
+「Skills → 安装与管理」提供已安装、仓库和 skills.sh。仓库输入公开 GitHub 仓库后刷新，可在结果中筛选。skills.sh 仅在提交搜索时将关键词发送到目录服务。从仓库、搜索或命令安装时保存来源，管理员可从已安装列表检查更新，预览后确认。更新以安装版本号防止覆盖并发修订，缺少资源时拒绝替换。本地目录和手动粘贴的技能保留手动版本管理。
+
+安装页可直接粘贴 `npx impeccable skills install`、`npx impeccable skills update` 或 `npx skills add 作者/仓库 --skill 技能名`。这些命令仅用于识别来源，不启动终端。Impeccable 从官方 universal.zip 读取 .agents 目录，验证版本、摘要和发布签名。可只读挂载 /app/skill-cache/版本号/universal.zip 及同名 .sig.json，仅读取与官方最新版本匹配且验签通过的包。更新需再次确认并检查本地版本。通用安装从 GitHub 默认分支快照选择一个技能，多技能仓库使用 --skill 指定清单名。仓库 ZIP 限 128 MiB，大包超过技能资源上限时会明确提示排除 assets，确认后仅安装预览所列资源。不会注册本机钩子、安装二进制引擎或改变宿主环境。
+
+在空输入框按 `$` 或点击加号，能直接选择已保存的技能组，或复用本次对话最近一次指定的已安装技能。切换组只替换已安装技能，不改变已选 Agent、通用能力或 MCP。重复选择当前组会移除该组。缺失技能的组需先在 Skills 中编辑。发送后恢复单轮选择，不跨对话自动沿用。大包可用 skill_resource 查询目录，例如 references/。
+
+输入框的加号 → Skills 可选择已安装的技能，两项以上可保存为自定义组合。内置通用能力继续自动匹配，MCP 独立选择，均不加入组合，按账号存储在当前浏览器。应用仅影响本轮。选用 Agent 团队时，队长可为每个任务分配所选技能的子集，成员按需读取分配到的资源。组合不提供额外权限。
+
+多文件网页需启用浏览器服务。模型用 text_create 写入 HTML 骨架和最多 32 份 JS、TS、CSS、JSON 源文件，以 main.ts 或 main.js 为入口，只支持项目内相对引用，源码快照总计不超过 700 KB。esbuild 合并后在桌面和窄屏检查，通过后才保存。模型可用 read_attachment 的 source、path 查看源码，用 text_replace 局部修订并复测。HTML 内含完整源码，分享前注意其中的私有信息。预览菜单可下载源码压缩包，直接打开 preview.html 查看构建结果。
 
 ### 页面管理 MCP
 
-在「设置 → 插件 → 添加 → 添加 MCP 服务」填入服务标识、Streamable HTTP 端点及可选 Bearer 令牌，测试并保存。回到输入框选择对应 MCP 技能，仅本轮开放该服务的工具。页面连接与服务端预设分开，预设 stdio 仍由管理员配置。令牌用 COCRAFT_MODEL_SECRET 加密。只允许可信内网使用此工作台，真实令牌需在 HTTPS 或本机可信通道填写。远程工具可能产生外部副作用，所有工作台用户均能使用已保存的连接。
+在「设置 → 插件 → 添加 MCP 服务」填入服务标识、Streamable HTTP 端点及可选 Bearer 令牌，测试并保存。回到输入框选择对应 MCP 技能，仅本轮开放该服务的工具。页面连接与服务端预设分开，预设 stdio 仍由管理员配置。令牌用 COCRAFT_MODEL_SECRET 加密。只允许可信内网使用此工作台，真实令牌需在 HTTPS 或本机可信通道填写。远程工具可能产生外部副作用，所有工作台用户均能使用已保存的连接。
 
 默认连接公网 HTTPS 域名，禁用跳转及 URL 内的凭据、查询参数。内网服务需在服务端 COCRAFT_MCP_TRUSTED_URLS 配置完整端点，多个以逗号分隔，更新环境变量后重建 server 容器。连接失败可在页面重连。移除会关闭该连接，进行中的外部操作不会自动重放。
 
@@ -190,10 +200,30 @@ pnpm check   # 格式、lint、类型检查和测试
 
 ## 技能版本
 
-管理员在插件设置中展开已安装技能，选择「管理版本」。修改 SKILL.md 后校验名称和工具声明，通过才替换。仅保留上一版，回退后版本号继续增加。更新不会启用已禁用的技能。已在执行的运行会在下一次受保护的工具调用前检查技能是否变化。MCP 使用原有连接、重连、停用、移除流程。
+管理员在 Skills 的「安装与管理」中展开已安装技能，选择「管理版本」。修改 SKILL.md 后校验名称和工具声明，通过才替换。仅保留上一版，回退后版本号继续增加。更新不会启用已禁用的技能。已在执行的运行会在下一次受保护的工具调用前检查技能是否变化。MCP 使用原有连接、重连、停用、移除流程。
 
 ## 容器执行
 
 测试部署使用 deploy/sandbox 的 systemd 套接字与受限启动程序。宿主机须安装 Python 3、systemd 和 Docker。runner.py 放在 /usr/local/lib/cocraft-sandbox 并由 root 管理。两个 unit 放在 /etc/systemd/system。/etc/cocraft-sandbox.env 只包含 SANDBOX_IMAGE，值为宿主机已验证的 Node 24 bookworm slim 完整 sha256 镜像 ID。SocketGroup 与应用容器组 ID 对齐。启动 cocraft-sandbox.socket 后，将 /run/cocraft-sandbox 只读挂入应用同路径，设置 COCRAFT_SANDBOX_SOCKET=/run/cocraft-sandbox/exec.sock。
 
 每次 bash 调用创建新的 Linux 容器。仅有会话内文本和 HTML 副本，通过标准输入传入，总量 2 MiB。提供 Bash 和 Node.js。使用非 root、无网络、只读根文件系统、32 MiB 临时目录、192 MiB 内存、0.75 CPU、48 进程和 8 秒命令时限。容器退出后丢弃改动。配置了套接字却无法连接时会明确报错。应用不挂载 Docker 接口，启动程序具有 Docker 管理权限，须限制脚本与配置写权限。容器与宿主共享内核。回退时先还原应用配置和镜像，再停用套接字。保留增量数据库表。
+
+## Coding 与网页交付检查
+
+服务端使用 @earendil-works/pi-coding-agent 1.8.0 的 read、write、edit、bash。按行读取使用 line 和 limit，旧的 offset 仍是字符偏移。一次 edit 可以传 edits 数组（oldText、newText），所有片段匹配原件后只写一个版本。按会话授权后才读取字节，Pi 只获得虚拟路径。Bash 由受限沙箱执行，保留原有配额和网络限制。
+
+在 Compose 根目录运行以下命令启用浏览器服务。将 browser.compose.yml 作为最后一个覆盖文件，并保留环境已有的覆盖文件。应用和浏览器使用 UID 1000，通过独立目录中的 Unix socket 通信。
+
+```sh
+docker build -t cocraft-browser:local -f deploy/sandbox/Dockerfile.browser deploy/sandbox
+install -d -m 0700 -o 1000 -g 1000 browser-socket
+docker compose -f docker-compose.yml -f deploy/sandbox/browser.compose.yml up -d browser server
+```
+
+配置 COCRAFT_BROWSER_SOCKET 后，HTML 创建与修订会先在断网 Chromium 的独立浏览器进程中运行。桌面 1280 和窄屏 390 分别检查报错和横向溢出。模型用 checks 提供最多 10 步 CSS 定位的 fill、click、expect。带表单控件或 onclick 的页面要求操作后有文字断言。视觉模型收到两张最终视口截图。仅支持自包含网页，检查时不读取其他附件或外部资源。服务一次处理一个页面，忙、超时或检查未通过均不写入。未配置套接字时仅保存文件，不提供渲染验证。
+
+### 按需回看
+
+视觉模型在 imagegen 技能下可用 view_attachment 和生成回执的 fileId 查看已有图片。可选 region 的 x、y、width、height 为按原图方向校正后的整数百分比。裁切只影响本次模型输入，不改变原件，也不触发生图。
+
+已有 HTML 通过 read_attachment 传 checks 数组重新运行，不保存新版本。空数组只回看，非空时按顺序执行操作。除 click、fill、expect 外还支持 press（按键）、select（选项值）、reveal（滚动定位）、visible 和 hidden。按需传 imageIds 指定最多六张同会话配图，合计最多 4 MiB，按 img 的 src 文件名关联。脚本动态加载、CSS 背景和外部资源不在关联范围内。通过 passed、errors、views 中的滚动位置和 missingImages 判断检查结果及缺图情况。视觉模型同时收到最终画面。回看失败的断言用于指导修订，写入前仍须通过检查。

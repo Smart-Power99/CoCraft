@@ -145,6 +145,36 @@ export const delegatedFileIds = Type.Optional(
     description: "只列本成员需要的当前会话附件 ID，最多三份，每份正文不超过 6000 字符。",
   }),
 );
+export const ModulePath = Type.String({
+  pattern: "^(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+(?:[.][a-zA-Z0-9_-]+)*[.](?:css|js|ts|json)$",
+  maxLength: 140,
+});
+const projectPath = Type.Union([Type.Literal("index.html"), ModulePath]);
+export const ProjectEdits = Type.Array(
+  Type.Object(
+    {
+      oldText: Type.String({ minLength: 1, maxLength: 6000 }),
+      newText: Type.String({ maxLength: 12000 }),
+    },
+    { additionalProperties: false },
+  ),
+  { minItems: 1, maxItems: 12 },
+);
+export const ProjectPatch = Type.Object(
+  { path: projectPath, edits: ProjectEdits },
+  { additionalProperties: false },
+);
+export function checkProjectEdits(source: string, edits: Type.Static<typeof ProjectEdits>) {
+  const ranges = edits
+    .map(({ oldText, newText }) => {
+      const start = source.indexOf(oldText);
+      if (!oldText || start < 0 || start !== source.lastIndexOf(oldText) || oldText === newText)
+        throw Error("请提供唯一且确实需要修改的原文。");
+      return { start, end: start + oldText.length };
+    })
+    .sort((a, b) => a.start - b.start);
+  if (ranges.some((r, i) => i > 0 && ranges[i - 1]!.end > r.start)) throw Error("修改区域重叠。");
+}
 export const TeamPlan = Type.Object(
   {
     jobs: Type.Array(
@@ -154,7 +184,15 @@ export const TeamPlan = Type.Object(
           title: Type.String({ minLength: 1, maxLength: 36 }),
           task: Type.String({ minLength: 1, maxLength: 600 }),
           material: Type.String({ maxLength: 6000 }),
+          codePath: Type.Optional(projectPath),
           fileIds: delegatedFileIds,
+          skillIds: Type.Optional(
+            Type.Array(Type.String({ maxLength: 72 }), {
+              uniqueItems: true,
+              maxItems: 8,
+              description: "从队长本轮选中的技能 ID 中按职责分配，不授予工具权限。",
+            }),
+          ),
           needs: Type.Array(Type.String({ minLength: 1, maxLength: 48 }), {
             uniqueItems: true,
             maxItems: teamLimit - 1,
@@ -930,3 +968,11 @@ export const ApiError = Type.Object({
   }),
 });
 export type ApiError = Static<typeof ApiError>;
+
+// Shared by directory preview, archive extraction and persisted skill validation.
+export const skillResourceLimits = {
+  count: 4096,
+  bytes: 160 * 1024 * 1024,
+  perFile: 1600000,
+} as const;
+export const binarySkillFile = /\.(png|jpe?g|webp|woff2|mp4)$/i;

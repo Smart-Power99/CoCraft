@@ -1,3 +1,4 @@
+import { resources } from "./skill-files.ts";
 import {
   connectMcpServers,
   skillCatalog,
@@ -14,6 +15,7 @@ import { managedMcp, disabledPlugins } from "./db/schema.ts";
 import type { Database } from "./db/store.ts";
 import { seal, unseal, type SettingsCredentials } from "./model-settings.ts";
 import { invalid, publicFetch } from "./external.ts";
+import { commandPreview, discover, parseCommand } from "./skill-command.ts";
 import { githubSkill, SkillLibrary } from "./skill-library.ts";
 
 const Id = Type.String({ pattern: "^[a-z][a-z0-9-]{0,31}$" });
@@ -317,7 +319,26 @@ export class Extensions {
 export function registerExtensions(app: FastifyInstance, ext: Extensions) {
   const routes = app.withTypeProvider<TypeBoxTypeProvider>();
   const params = Type.Object({ id: Id });
-  routes.get("/plugins", async () => ext.directory());
+  routes.get("/plugins", async () => ({ ...ext.directory(), origins: await ext.skills.origins() }));
+  routes.post(
+    "/skills/discover",
+    {
+      schema: {
+        body: Type.Object({
+          kind: Type.Union([Type.Literal("search"), Type.Literal("repo")]),
+          query: Type.String({ maxLength: 200 }),
+        }),
+      },
+    },
+    async (req) => {
+      try {
+        return { skills: await discover(req.body.query, req.body.kind) };
+      } catch (e) {
+        if (e instanceof HarnessError) throw e;
+        throw invalid("暂时无法读取，请检查仓库或网络后重试。");
+      }
+    },
+  );
   routes.patch(
     "/plugins/:key",
     {
@@ -334,29 +355,78 @@ export function registerExtensions(app: FastifyInstance, ext: Extensions) {
   routes.post(
     "/skills/preview",
     { schema: { body: Type.Object({ url: Type.String({ maxLength: 2048 }) }) } },
-    async (req) => githubSkill(req.body.url),
+    async (req) =>
+      /^\s*\$?\s*npx\b/.test(req.body.url)
+        ? commandPreview(req.body.url, ext.skills)
+        : githubSkill(req.body.url),
   );
+  // Reserve one upload slot before Fastify buffers the request body.
+  let uploading: object | undefined;
+  const upload = {
+    bodyLimit: 176 * 1024 * 1024,
+    async onRequest(req: object) {
+      if (uploading) throw invalid("另一份技能正在安装，请稍后重试。");
+      uploading = req;
+    },
+    async onResponse(req: object) {
+      if (uploading === req) uploading = undefined;
+    },
+    async onRequestAbort(req: object) {
+      if (uploading === req) uploading = undefined;
+    },
+  };
   routes.post(
     "/skills",
-    { schema: { body: Type.Object({ source: Type.String({ maxLength: 65536 }) }) } },
-    async (req) => ext.skills.install(req.body.source),
+    {
+      ...upload,
+      schema: {
+        body: Type.Object({
+          source: Type.String({ maxLength: 65536 }),
+          origin: Type.Optional(Type.String({ maxLength: 2048 })),
+          files: Type.Optional(resources),
+        }),
+      },
+    },
+    async (req) => {
+      const { source, files, origin } = req.body;
+      if (origin) parseCommand(origin);
+      return ext.skills.install(source, files, origin);
+    },
   );
   const skillParams = Type.Object({ id: Type.String({ pattern: "^user-[a-z0-9-]{1,64}$" }) });
+  routes.post("/skills/:id/check", { schema: { params: skillParams } }, async (req) => {
+    const id = req.params.id;
+    const old = await ext.skills.version(id);
+    if (!old.origin) throw invalid("该技能没有可检查的仓库来源。");
+    const next = await commandPreview(old.origin, ext.skills, true);
+    if (next.id !== id || next.omitted) throw invalid("技能标识不匹配或资源不完整，已取消更新。");
+    const previous = new Map(old.files.map((f) => [f.path, f.content]));
+    if (
+      old.source === next.source &&
+      old.files.length === next.files.length &&
+      next.files.every((f) => previous.get(f.path) === f.content)
+    )
+      return { unchanged: true };
+    return { ...next, update: { id, revision: old.revision } };
+  });
   routes.get("/skills/:id/version", { schema: { params: skillParams } }, async (req) =>
     ext.skills.version(req.params.id),
   );
   routes.put(
     "/skills/:id/version",
     {
+      ...upload,
       schema: {
         params: skillParams,
         body: Type.Object({
           revision: Type.Integer({ minimum: 1 }),
           source: Type.String({ minLength: 1, maxLength: 65536 }),
+          files: Type.Optional(resources),
         }),
       },
     },
-    async (req) => ext.skills.update(req.params.id, req.body.revision, req.body.source),
+    async (req) =>
+      ext.skills.update(req.params.id, req.body.revision, req.body.source, req.body.files),
   );
   routes.post(
     "/skills/:id/rollback",

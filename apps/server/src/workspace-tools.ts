@@ -1,3 +1,4 @@
+import { createBashTool } from "@earendil-works/pi-coding-agent";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { Run } from "@cocraft/protocol";
 import Type from "typebox";
@@ -106,13 +107,26 @@ export function workspaceTools(
       : "在临时 /work 运行文本管道，如 grep、awk、sort、wc、jq。通过 fileIds 指定当前会话文本，省略时加载所有文本（总计 ≤2 MiB）。无网络或主机文件。改动随调用丢弃，永久成果请用 write。",
     parameters: shellArgs,
     async execute(_id, { command, fileIds }, signal) {
-      return result(await runSandbox(command, await select(fileIds, signal), signal));
+      const snapshot = await select(fileIds, signal);
+      return createBashTool("/work", {
+        exposeSessionEnvironment: false,
+        operations: {
+          async exec(cmd, _cwd, options) {
+            const output = await runSandbox(cmd, snapshot, options.signal);
+            // Pi may persist oversized output on the host. Keep the sandbox receipt in memory.
+            if (Buffer.byteLength(output) > 48000)
+              throw new Error("输出过大，请缩小命令输出范围。");
+            options.onData(Buffer.from(output));
+            return { exitCode: JSON.parse(output).exitCode };
+          },
+        },
+      }).execute(_id, { command }, signal);
     },
   };
   const tools: AgentTool[] = [
     ...attachmentTools(files, id, vision),
     ...officeTools(files, run),
-    ...creationTools(files, run, models),
+    ...creationTools(files, run, models, vision),
     find,
     grep,
     bash,

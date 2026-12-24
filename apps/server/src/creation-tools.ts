@@ -1,8 +1,22 @@
+import { compile, projectFiles, unpack } from "./code-project.ts";
+import {
+  createEditTool,
+  createWriteTool,
+  type EditToolInput,
+} from "@earendil-works/pi-coding-agent";
+import { checks, inspectPage } from "./sandbox.ts";
+import type { AgentTool, AgentToolParams } from "@earendil-works/pi-agent-core";
 import { readFile } from "node:fs/promises";
 import { PDFDocument, type PDFPage } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
-import Type from "typebox";
-import { sessionFileMime, sessionFileKind, type Run } from "@cocraft/protocol";
+import Type, { type Static } from "typebox";
+import {
+  ProjectPatch,
+  checkProjectEdits,
+  sessionFileMime,
+  sessionFileKind,
+  type Run,
+} from "@cocraft/protocol";
 import { tool } from "./office-tools.ts";
 import { attachmentReference, type SessionFiles } from "./session-files.ts";
 import type { ModelSettings } from "./model-settings.ts";
@@ -96,20 +110,108 @@ export function creationTools(
   files: SessionFiles,
   run: Pick<Run, "id" | "sessionId">,
   models?: Pick<ModelSettings, "listImageProfiles" | "generateImage">,
+  vision = false,
 ) {
   const writtenPages = new Map<string, Map<number, string>>();
-  const saveText = (name: string, data: string, signal?: AbortSignal, parentId?: string) => {
-    signal?.throwIfAborted();
-    const kind = sessionFileKind(name);
-    if (kind !== "text" && kind !== "html")
-      throw new Error("请提供带有 .txt、.md、.html、.csv、.json 等文本扩展名的文件名。");
-    return files.output(run.sessionId, run.id, name, kind, Buffer.from(data), parentId);
-  };
+  const browser = Boolean(process.env.COCRAFT_BROWSER_SOCKET);
+  function writer<P extends object>(
+    name: string,
+    label: string,
+    description: string,
+    parameters: P,
+    prepare: (
+      args: AgentToolParams<P>,
+      signal?: AbortSignal,
+    ) => Promise<{
+      name: string;
+      data?: string;
+      source?: Buffer;
+      edits?: EditToolInput["edits"];
+      parentId?: string;
+      project?: { index: string; files: Static<typeof projectFiles>; path: string };
+      checks?: Static<typeof checks>;
+    }>,
+  ): AgentTool<P> {
+    return {
+      name,
+      label,
+      description:
+        description +
+        (browser
+          ? " HTML 保存前自动运行桌面和手机测试。交互页必须传 checks 数组，按顺序使用 CSS selector，fill 填 value，click 点击，expect 断言可见文字包含 value。也支持 press 按键、select 选项值、visible/hidden 可见性断言。失败修正后重试。"
+          : ""),
+      parameters,
+      async execute(_id, args, signal) {
+        const {
+          name,
+          data: content,
+          source,
+          edits,
+          parentId,
+          project,
+          checks = [],
+        } = await prepare(args, signal);
+        signal?.throwIfAborted();
+        const kind = sessionFileKind(name);
+        if (kind !== "text" && kind !== "html")
+          throw new Error("请提供带有 .txt、.md、.html、.csv、.json 等文本扩展名的文件名。");
+        const review = browser && kind === "html";
+        if (checks.length && !review) throw new Error("当前文件或环境不支持浏览器检查。");
+        let file: Awaited<ReturnType<SessionFiles["output"]>> | undefined;
+        let shots: string[] = [];
+        const writeFile = async (_path: string, data: string) => {
+          if (project) {
+            if (!review) throw Error("多文件项目要求 HTML 文件及浏览器检查服务。");
+            data = await compile(
+              project.path === "index.html" ? data : project.index,
+              project.files.map((f) => (f.path === project.path ? { ...f, content: data } : f)),
+            );
+          }
+          if (
+            review &&
+            /<(?:button|input|textarea|select)\b|\sonclick\s*=/i.test(data) &&
+            !checks.some(
+              (s, i) =>
+                ((s.action === "expect" && s.value?.trim()) ||
+                  s.action === "visible" ||
+                  s.action === "hidden") &&
+                checks
+                  .slice(0, i)
+                  .some((prev) => ["click", "fill", "press", "select"].includes(prev.action)),
+            )
+          )
+            throw new Error("请为交互页面提供 checks 操作与预期结果，修正后重试。");
+          shots = review ? (await inspectPage(data, checks, vision, signal)).shots : [];
+          signal?.throwIfAborted();
+          file = await files.output(run.sessionId, run.id, name, kind, Buffer.from(data), parentId);
+        };
+        // Use opaque virtual paths. Only the authenticated session adapter can persist bytes.
+        const path = parentId ?? run.id + "-" + encodeURIComponent(name);
+        if (source && edits) {
+          await createEditTool("/work", {
+            operations: { access: async () => {}, readFile: async () => source, writeFile },
+          }).execute(_id, { path, edits }, signal);
+        } else {
+          await createWriteTool("/work", {
+            operations: { mkdir: async () => {}, writeFile },
+          }).execute(_id, { path, content: content! }, signal);
+        }
+        if (!file) throw new Error("未保存文件");
+        return {
+          content: [
+            { type: "text", text: JSON.stringify(file) },
+            ...shots.map((data) => ({ type: "image" as const, mimeType: "image/jpeg", data })),
+          ],
+          details: undefined,
+        };
+      },
+    };
+  }
   const images = models?.listImageProfiles() ?? [];
   const imageTool = tool(
     "image_gen",
     "生成图片",
-    "根据提示生成图片。图片编辑、图生图时必须把用户指定的当前对话附件 ID 或完整文件名按顺序传入 imageIds，第一张是原图。结果另存。仅用户要求时调用。model 可省略。可用模型：" +
+    "根据提示生成图片。图片编辑、图生图时必须把用户指定的当前对话附件 ID 或完整文件名按顺序传入 imageIds，第一张是原图。结果另存。仅用户要求时调用。需要核对画面时用 view_attachment 回看返回的文件 ID，不要重复生图。model 可省略。可用模型：" +
       JSON.stringify(images.map((item) => item.key)),
     Type.Object({
       prompt: Type.String({ minLength: 1, maxLength: 8000 }),
@@ -165,35 +267,124 @@ export function creationTools(
     };
   };
   return [
-    tool(
+    writer(
       "text_create",
       "创建文本文件",
-      "保存完整 UTF-8 文本或 HTML 源码到当前会话，返回可下载文件。",
-      Type.Object({ filename, content }),
-      async ({ filename, content }, signal) => saveText(filename, content, signal),
+      "保存 UTF-8 文本或 HTML。多文件网页用 .html 文件名，content 是 index.html，files 为源码数组 {path,content}，唯一 main.ts 或 main.js 入口，相对路径 import 其他 JS/TS、CSS、JSON。自动打包注入，勿另写外部资源标签。",
+      Type.Object({ filename, content, checks, files: Type.Optional(projectFiles) }),
+      async ({ filename, content, checks, files }) => ({
+        name: filename,
+        data: content,
+        checks,
+        project: files ? { index: content, files, path: "index.html" } : undefined,
+      }),
     ),
-    tool(
+    writer(
       "text_replace",
       "编辑文本文件",
-      "精确替换唯一一处原文，保留原件并另存。HTML 请先读取源码。",
+      "用 edits 数组一次替换多处不重叠的唯一原文（oldText、newText），或用 find 和 replace 单处替换，保留原件并另存。HTML 请先读取源码。跨文件修改只传 fileId、patches（每个路径一组 path 和 edits）和 checks，一起测试并另存一个版本。多文件成果用 path 指定源文件。新增或替换模块用 files 提交完整变动文件，可与 edits 同时提供。",
       Type.Object({
         fileId: attachmentReference,
-        find: content,
-        replace: Type.String({ maxLength: 200000 }),
+        path: Type.Optional(Type.String({ maxLength: 140 })),
+        patches: Type.Optional(Type.Array(ProjectPatch, { minItems: 1, maxItems: 12 })),
+        files: Type.Optional(projectFiles),
+        find: Type.Optional(content),
+        edits: Type.Optional(
+          Type.Array(
+            Type.Object({ oldText: content, newText: Type.String({ maxLength: 200000 }) }),
+            { minItems: 1, maxItems: 24 },
+          ),
+        ),
+        checks,
+        replace: Type.Optional(Type.String({ maxLength: 200000 })),
         filename: Type.Optional(filename),
       }),
-      async ({ fileId, find, replace, filename }, signal) => {
+      async (
+        { fileId, find, replace, filename, checks, edits, path, files: changes, patches },
+        signal,
+      ) => {
         const file = await files.getForTool(run.sessionId, fileId);
         if (file.kind !== "text" && file.kind !== "html") throw new Error("仅支持文本或网页。");
-        const original = file.bytes.toString("utf8");
-        if (!original.includes(find) || original.indexOf(find) !== original.lastIndexOf(find))
-          throw new Error("原文不存在或不唯一，请提供更准确的上下文。");
-        return saveText(
-          filename ?? (file.name.startsWith("修订-") ? file.name : "修订-" + file.name),
-          original.replace(find, () => replace),
-          signal,
-          file.id,
-        );
+        const prior = file.kind === "html" ? unpack(file.bytes.toString()) : undefined;
+        if (!prior && (changes || path || patches)) throw Error("该文件没有多文件源码。");
+        const project = prior ? { ...prior, path: path ?? "index.html" } : undefined;
+        if (project && patches) {
+          if (
+            [changes, path, edits, find, replace].some((v) => v !== undefined) ||
+            new Set(patches.map((p) => p.path)).size !== patches.length
+          )
+            throw Error("请单独传 patches，每个路径只提交一次。");
+          for (const patch of patches) {
+            signal?.throwIfAborted();
+            const module = project.files.find((f) => f.path === patch.path);
+            const before = patch.path === "index.html" ? project.index : module?.content;
+            if (before === undefined) throw Error("项目中没有此路径。" + patch.path);
+            try {
+              checkProjectEdits(before, patch.edits);
+              await createEditTool("/work", {
+                operations: {
+                  access: async () => {},
+                  readFile: async () => Buffer.from(before),
+                  writeFile: async (_, data) => {
+                    if (module) module.content = data;
+                    else project.index = data;
+                  },
+                },
+              }).execute("stage", { path: patch.path, edits: patch.edits }, signal);
+            } catch (error) {
+              signal?.throwIfAborted();
+              throw Error(
+                patch.path +
+                  " 修改失败，" +
+                  (error instanceof Error ? error.message : "请检查原文。"),
+                { cause: error },
+              );
+            }
+          }
+          return {
+            name: filename ?? file.name,
+            data: project.index,
+            project,
+            parentId: file.id,
+            checks,
+          };
+        }
+        const source = project
+          ? project.path === "index.html"
+            ? project.index
+            : project.files.find((f) => f.path === project.path)?.content
+          : undefined;
+        if (project && source === undefined) throw Error("项目中没有此路径。");
+        if (project && changes) {
+          if (
+            new Set(changes.map((c) => c.path)).size !== changes.length ||
+            changes.some((c) => c.path === project.path)
+          )
+            throw Error("变动路径重复，请检查 path 和 files。");
+          project.files = [
+            ...project.files.filter((f) => !changes.some((c) => c.path === f.path)),
+            ...changes,
+          ];
+          if (!edits && find === undefined && replace === undefined)
+            return {
+              name: filename ?? file.name,
+              data: source,
+              project,
+              parentId: file.id,
+              checks,
+            };
+        }
+        if (edits ? find !== undefined || replace !== undefined : !find || replace === undefined)
+          throw new Error("请提供 edits 或一组 find 和 replace。");
+        if (file.bytes.length > 2 * 1024 * 1024) throw new Error("编辑源码限 2 MiB。");
+        return {
+          name: filename ?? (file.name.startsWith("修订-") ? file.name : "修订-" + file.name),
+          project,
+          source: project ? Buffer.from(source!) : file.bytes,
+          edits: edits ?? [{ oldText: find!, newText: replace! }],
+          parentId: file.id,
+          checks,
+        };
       },
     ),
     tool(

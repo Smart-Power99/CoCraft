@@ -1,0 +1,25 @@
+services:
+  browser:
+    image: cocraft-browser:local
+    restart: unless-stopped
+    init: true
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 384
+    mem_limit: 640m
+    cpus: 1
+    tmpfs:
+      - /work:rw,noexec,nosuid,nodev,size=128m,uid=1000,gid=1000,mode=0700
+    volumes:
+      - ./browser-socket:/socket
+    healthcheck:
+      test: ["CMD", "test", "-S", "/socket/browser.sock"]
+      interval: 3s
+      retries: 10
+  server:
+    environment:
+      COCRAFT_BROWSER_SOCKET: /run/cocraft-browser/browser.sock
+    volumes:
+      - ./browser-socket:/run/cocraft-browser:ro

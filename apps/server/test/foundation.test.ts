@@ -2768,3 +2768,78 @@ it("honours solo work and denial before any dynamic member receives a prompt", a
   expect(events.some((e) => e.type === "tool.updated")).toBe(false);
   expect(JSON.stringify(events)).toContain("主助手已收尾");
 }, 30000);
+
+it("pins package resources to the selected skill and gives each member just its assigned method", async () => {
+  const t = await accounts();
+  const lib = t.extensions.skills;
+  const source = (name: string) =>
+    "---\nname: " + name + "\ndescription: Audit\ncocraft-tools: [read]\n---\nMethod-" + name;
+  const files = (content: string) => [{ path: "references/spec.md", content }];
+  await expect(
+    lib.install(source("bad"), [{ path: "assets/../private.txt", content: "x" }]),
+  ).rejects.toThrow();
+  const a = await lib.install(source("layout"), files("layout-only"));
+  const b = await lib.install(source("copy"), files("copy-only"));
+  await lib.update(a.id, 1, source("layout"), files("new"));
+  await lib.update(a.id, 2);
+  expect((await lib.version(a.id)).files).toEqual(files("layout-only"));
+  await t.extensions.load();
+  const seen: string[] = [];
+  const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
+    fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
+  t.faux.setResponses([
+    call("delegate_task", {
+      jobs: [
+        {
+          member: "设计",
+          title: "审查布局",
+          task: "检查首页",
+          material: "main{color:red}",
+          codePath: "style.css",
+          needs: [],
+          skillIds: [a.id],
+        },
+        {
+          member: "编辑",
+          title: "审查文案",
+          task: "检查标题",
+          material: "示例",
+          needs: ["设计"],
+          skillIds: [b.id],
+        },
+      ],
+    }),
+    (ctx) => {
+      seen.push(JSON.stringify(ctx));
+      return call("skill_resource", { skillId: a.id, path: "references/spec.md" });
+    },
+    (ctx) => {
+      seen.push(JSON.stringify(ctx));
+      return call("propose_edits", { edits: [{ oldText: "color:red", newText: "color:blue" }] });
+    },
+    fauxAssistantMessage("布局建议"),
+    (ctx) => {
+      seen.push(JSON.stringify(ctx));
+
+      return fauxAssistantMessage("标题建议");
+    },
+    fauxAssistantMessage("整合建议"),
+  ]);
+  const run = await t.start({
+    input: "@【✦ 自动团队】 优化页面",
+    approvalMode: "auto",
+    skillIds: [a.id, b.id],
+  });
+  const done = await t.finishedRun(run);
+  const events = await t.store.listEvents(run, 0);
+  expect(seen.length, JSON.stringify(events.slice(-4))).toBe(3);
+  expect(done.status).toBe("succeeded");
+  expect(seen[0]).toContain("Method-layout");
+  expect(seen[0]).not.toMatch(/layout-only|Method-copy/);
+  expect(seen[1]).toContain("layout-only");
+  expect(seen[2]).toContain("Method-copy");
+  expect(seen[2]).toContain("color:blue");
+  expect(seen[2]).toContain("style.css");
+  expect(seen[2]).not.toContain("propose_edits");
+  expect(seen[2]).not.toMatch(/layout-only|Method-layout/);
+}, 30000);

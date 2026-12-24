@@ -1,15 +1,18 @@
+import { SkillBrowser } from "./SkillBrowser.tsx";
 import { PluginIcon } from "./PluginPicker.tsx";
 import { SettingsFilter } from "./SettingsFilter.tsx";
 import { useState, useEffect } from "react";
-import { Menu } from "@base-ui/react/menu";
-import { ChevronDown, ChevronRight, Plug, Blocks, ArrowLeft, Plus } from "lucide-react";
+
+import { ChevronRight, ArrowLeft, Plus } from "lucide-react";
 import { request, sendJson, describeError } from "../api.ts";
-import { SkillInstaller, McpPanel } from "./Extensions.tsx";
+import { SkillInstaller, McpPanel, type Preview } from "./Extensions.tsx";
 import { Toggle } from "./bencho/Toggle.tsx";
 import { cx } from "../ui.tsx";
 import { ghostButton, primaryButton } from "./ModelSettings.tsx";
 
 type Entry = {
+  origin?: string;
+  revision?: number;
   id: string;
   name: string;
   description: string;
@@ -21,12 +24,15 @@ type Entry = {
   connected?: boolean;
 };
 type Server = { id: string; url: string; tools: string[]; enabled: boolean; connected: boolean };
-type Directory = { apps: Entry[]; skills: Entry[]; servers: Server[] };
-const tabs = { app: "应用", mcp: "MCP", skill: "技能" };
+type Directory = {
+  origins?: Record<string, { origin?: string; revision: number }>;
+  apps: Entry[];
+  skills: Entry[];
+  servers: Server[];
+};
+const tabs = { app: "应用", mcp: "MCP", skill: "通用能力" };
 type Tab = keyof typeof tabs;
 type Catalog = Record<Tab, Entry[]>;
-const menuItem =
-  "flex w-full cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-sm outline-none data-[highlighted]:bg-hover";
 async function catalog(): Promise<Catalog> {
   const [directory, { tools }] = await Promise.all([
     request<Directory>("/plugins"),
@@ -49,12 +55,48 @@ async function catalog(): Promise<Catalog> {
     }
     server.tools.push(tool.name);
   }
-  return { app: directory.apps, mcp, skill: directory.skills };
+  return {
+    app: directory.apps,
+    mcp,
+    skill: directory.skills.map((s) => ({ ...s, ...directory.origins?.[s.id] })),
+  };
 }
 
-export function Plugins({ reload, onUse }: { reload: () => void; onUse: (id: string) => void }) {
+export function Plugins({
+  reload,
+  onUse,
+  skillOnly = false,
+}: {
+  skillOnly?: boolean;
+  reload: () => void;
+  onUse: (id: string) => void;
+}) {
+  const [page, setPage] = useState("已安装");
+  const [preview, setPreview] = useState<Preview>();
+  const [pending, setPending] = useState("");
+  async function inspect(value: string, check = false) {
+    setPending(value);
+    fail("");
+    report("");
+    try {
+      const result = await request<Preview & { unchanged?: boolean }>(
+        check ? "/skills/" + value + "/check" : "/skills/preview",
+        sendJson("POST", check ? {} : { url: value }),
+      );
+      if (result.unchanged) {
+        report("已是最新版本 · " + value.slice(5));
+        return;
+      }
+      setPreview(result);
+      add("skill");
+    } catch (e) {
+      fail(describeError(e));
+    } finally {
+      setPending("");
+    }
+  }
   const [data, setData] = useState<Catalog>();
-  const [tab, setTab] = useState<Tab>("app");
+  const [tab, setTab] = useState<Tab>(skillOnly ? "skill" : "app");
   const [query, search] = useState("");
   const [detail, show] = useState("");
   const [form, add] = useState<"skill" | "mcp" | null>(null);
@@ -76,6 +118,7 @@ export function Plugins({ reload, onUse }: { reload: () => void; onUse: (id: str
     };
   }, []);
   function select(next: Tab, adding: "skill" | "mcp" | null = null) {
+    setPreview(undefined);
     setTab(next);
     search("");
     show("");
@@ -102,42 +145,47 @@ export function Plugins({ reload, onUse }: { reload: () => void; onUse: (id: str
   }
   const q = query.trim().toLowerCase();
   const rows =
-    data?.[tab].filter((x) =>
-      [x.name, x.description, x.id, ...x.tools].some((field) => field.toLowerCase().includes(q)),
-    ) ?? [];
+    data?.[tab]
+      .filter((x) => tab !== "skill" || Boolean(x.installed) === skillOnly)
+      .filter((x) =>
+        [x.name, x.description, x.id, ...x.tools].some((field) => field.toLowerCase().includes(q)),
+      ) ?? [];
   return (
     <section className="plugin-center min-w-0">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h3 className="text-lg font-semibold tracking-tight">插件</h3>
-          <p className="mt-1 text-sm text-muted">应用、MCP 和技能</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <button className={ghostButton} type="button" onClick={() => select("skill")}>
-            浏览目录
+        <h3 className="text-lg font-semibold tracking-tight">{skillOnly ? "Skills" : "插件"}</h3>
+        {!form && (
+          <button
+            disabled={!!pending}
+            className={primaryButton}
+            onClick={() => (skillOnly ? select("skill", "skill") : select("mcp", "mcp"))}
+          >
+            <Plus size={15} />
+            {skillOnly ? "添加 Skill" : "添加 MCP 服务"}
           </button>
-          <Menu.Root>
-            <Menu.Trigger className={primaryButton}>
-              添加
-              <ChevronDown className="size-4" />
-            </Menu.Trigger>
-            <Menu.Portal>
-              <Menu.Positioner align="end" sideOffset={5} className="z-[60]">
-                <Menu.Popup className="min-w-40 rounded-xl border border-line bg-panel p-1 text-fg shadow-lift">
-                  <Menu.Item className={menuItem} onClick={() => select("mcp", "mcp")}>
-                    <Plug className="size-4" />
-                    添加 MCP 服务
-                  </Menu.Item>
-                  <Menu.Item className={menuItem} onClick={() => select("skill", "skill")}>
-                    <Blocks className="size-4" />
-                    安装技能
-                  </Menu.Item>
-                </Menu.Popup>
-              </Menu.Positioner>
-            </Menu.Portal>
-          </Menu.Root>
-        </div>
+        )}
       </div>
+      {skillOnly && !form && (
+        <div className="mt-3 mb-4 flex gap-5 border-b border-line">
+          {["已安装", "仓库", "skills.sh"].map((label) => (
+            <button
+              key={label}
+              disabled={!!pending}
+              aria-pressed={page === label}
+              className="cursor-pointer border-b-2 border-transparent py-2 text-[13px] text-muted aria-pressed:border-accent aria-pressed:font-medium aria-pressed:text-fg"
+              onClick={() => {
+                setPage(label);
+                select("skill");
+              }}
+            >
+              {label}
+              {label === "已安装"
+                ? " " + (data?.skill.filter((s) => s.installed).length ?? "")
+                : ""}
+            </button>
+          ))}
+        </div>
+      )}
       {error && (
         <div role="alert" className="my-3 text-sm wrap-anywhere text-danger">
           {error}{" "}
@@ -154,13 +202,15 @@ export function Plugins({ reload, onUse }: { reload: () => void; onUse: (id: str
             onClick={() => select(tab)}
           >
             <ArrowLeft className="size-4" />
-            返回{tabs[tab]}
+            返回{skillOnly ? "技能" : tabs[tab]}
           </button>
           {form === "skill" ? (
             <SkillInstaller
+              initial={preview}
               reload={() => {
+                setPage("已安装");
                 select("skill");
-                void refresh(undefined, "技能已安装，可在对话中选择。");
+                void refresh(undefined, "技能已保存，可在对话中选择。");
               }}
             />
           ) : (
@@ -172,21 +222,38 @@ export function Plugins({ reload, onUse }: { reload: () => void; onUse: (id: str
             />
           )}
         </div>
+      ) : skillOnly && page !== "已安装" ? (
+        <SkillBrowser
+          key={page}
+          search={page === "skills.sh"}
+          installed={data?.skill ?? []}
+          pending={pending}
+          inspect={inspect}
+        />
       ) : (
         <>
           <div className="my-3">
             <SettingsFilter
               label="插件类别"
-              items={(Object.keys(tabs) as Tab[]).map((id) => ({
-                id,
-                label: tabs[id],
-                count: data?.[id].length ?? "–",
-              }))}
+              items={
+                skillOnly
+                  ? []
+                  : (Object.keys(tabs) as Tab[])
+                      .filter((id) => !skillOnly || id === "skill")
+                      .map((id) => ({
+                        id,
+                        label: skillOnly ? "已安装" : tabs[id],
+                        count:
+                          data?.[id].filter(
+                            (x) => id !== "skill" || Boolean(x.installed) === skillOnly,
+                          ).length ?? "–",
+                      }))
+              }
               value={tab}
               onSelect={(id) => select(id)}
               query={query}
               search={search}
-              placeholder={"搜索" + tabs[tab]}
+              placeholder={"搜索" + (skillOnly ? "技能" : tabs[tab])}
             />
           </div>
           {notice && (
@@ -197,12 +264,12 @@ export function Plugins({ reload, onUse }: { reload: () => void; onUse: (id: str
           {!data && !error && <p className="text-sm text-muted">正在读取插件…</p>}
           {data && !rows.length && (
             <div className="flex flex-col items-center gap-4 py-12 text-sm text-muted">
-              {q ? "没有匹配的结果" : "还没有配置 MCP 服务"}
+              {q ? "没有匹配的结果" : skillOnly ? "暂无技能" : "还没有配置 MCP 服务"}
               {q ? (
                 <button className={ghostButton} onClick={() => search("")}>
                   清空搜索
                 </button>
-              ) : (
+              ) : skillOnly ? null : (
                 <button className={ghostButton} onClick={() => select("mcp", "mcp")}>
                   <Plus className="size-4" />
                   添加 MCP 服务
@@ -233,6 +300,14 @@ export function Plugins({ reload, onUse }: { reload: () => void; onUse: (id: str
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[15px] font-medium">{entry.name}</span>
+                        {skillOnly && (
+                          <span className="block truncate text-xs text-muted">
+                            v{entry.revision ?? 1} ·{" "}
+                            {entry.origin?.replace(/^npx skills add /, "").split(" ")[0] === "npx"
+                              ? "pbakaus/impeccable"
+                              : (entry.origin?.split(" ")[3] ?? "本地导入")}
+                          </span>
+                        )}
                         <span
                           className={cx(
                             "block text-[13px] leading-5 text-muted",
@@ -247,6 +322,15 @@ export function Plugins({ reload, onUse }: { reload: () => void; onUse: (id: str
                         </span>
                       </span>
                     </button>
+                    {skillOnly && entry.origin && (
+                      <button
+                        disabled={!!pending || busy}
+                        className="shrink-0 cursor-pointer text-xs text-accent disabled:opacity-50"
+                        onClick={() => void inspect(entry.id, true)}
+                      >
+                        {pending === entry.id ? "检查中…" : "检查更新"}
+                      </button>
+                    )}
                     {!entry.fixed && (
                       <Toggle
                         size="sm"

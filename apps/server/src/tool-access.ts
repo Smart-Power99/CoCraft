@@ -21,6 +21,7 @@ import { sessionFileLimits, type CreateRunBody } from "@cocraft/protocol";
 import type { AppDeps } from "./app.ts";
 
 const read = new Set([
+  "skill_resource",
   "find",
   "grep",
   "bash",
@@ -293,6 +294,14 @@ export async function accessForRun(
       if (!permits(current.policy, name)) throw new Error("当前会话规则已禁止该操作。");
       if (name === "request_user_input" || name === "update_tasks" || name === "load_skill")
         return "allow";
+      if (
+        name === "skill_resource" &&
+        args &&
+        typeof args === "object" &&
+        "input" in args &&
+        (input.planMode || current.policy === "readonly" || agent?.policy === "readonly")
+      )
+        throw Error("当前权限禁止技能脚本。");
       if (input.advanceGoal && !read.has(name) && !(await deps.store.progress(run.id)))
         throw new Error("请先保存未完成的任务清单再执行。");
       if (input.planMode && !read.has(name)) throw new Error("计划模式只允许读取。");

@@ -44,6 +44,7 @@ function mountOriginalDeepAgent(target, initial, variant, css, tokens, dictionar
     .cc-token span{overflow:hidden;text-overflow:ellipsis}
     .cc-token svg{flex-shrink:0}
     .cc-token::after{content:"×";margin-left:2px;font-size:16px}
+    .cc-token.cc-skill-group::after{content:"+";font-size:14px}
     .cc-token:hover{filter:brightness(.94)}
     .cc-goal{position:relative;color:var(--theme-text-secondary);font-size:13px;flex-shrink:0;border-left:1px solid color-mix(in srgb,currentColor 18%,transparent);padding-left:9px}
     .cc-goal button:hover{color:var(--theme-fg)}
