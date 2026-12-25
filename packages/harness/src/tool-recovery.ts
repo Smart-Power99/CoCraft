@@ -50,11 +50,12 @@ function failedCommand(r: ToolResultMessage) {
   }
 }
 function emptySearch(r: ToolResultMessage) {
-  if (r.isError || !["find", "grep", "web_search"].includes(r.toolName)) return false;
+  if (r.isError || !["find", "grep", "web_search", "read", "read_attachment"].includes(r.toolName))
+    return false;
   try {
     const data = JSON.parse(textOf(r.content));
     const items =
-      r.toolName === "find" ? data : r.toolName === "grep" ? data?.matches : data?.results;
+      r.toolName === "find" ? data : r.toolName === "web_search" ? data?.results : data?.matches;
     return Array.isArray(items) && items.length === 0;
   } catch {
     return false;
@@ -71,6 +72,8 @@ function advice(r: ToolResultMessage) {
     return "核对工具定义、必填字段和类型，仅修正参数后再调用。";
   if (/tool .+ not found/i.test(text) || name === "load_skill")
     return "核对当前可用工具和已加载的技能，改用实际可用的工具，不猜测工具名称。";
+  if (name === "skill_resource")
+    return "先检查已加载的技能 ID，传路径 . 或目录名加 / 核对实际文件名。不要重复执行脚本。";
   if (name === "update_tasks")
     return "保留原目标、已完成项和验收条件。核对未完成步骤，调整时填写 revision.reason 和 revision.replace。";
   if (external(name)) return "外部操作可能已执行，先核实结果，勿重放或改写参数重复提交。";

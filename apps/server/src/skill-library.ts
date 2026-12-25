@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { directory, packageReader, type Resources } from "./skill-files.ts";
 import { parseManifest } from "@cocraft/harness";
 import { and, eq } from "drizzle-orm";
@@ -82,7 +83,11 @@ export function parseSkill(source: string, files: Resources = []): Skill {
   ];
   const supported = new Set([...defaults, "ls", "read", "edit", "write", "find", "grep", "bash"]);
   if (requested?.some((name) => !supported.has(name))) throw invalid("技能声明了未开放的工具。");
+  // Include resource contents, even when the manifest itself was not edited.
+  const digest = createHash("sha256").update(source);
+  for (const file of files) digest.update("\0").update(file.path).update("\0").update(file.content);
   return {
+    fingerprint: digest.digest("hex"),
     id: "user-" + name,
     name,
     description,

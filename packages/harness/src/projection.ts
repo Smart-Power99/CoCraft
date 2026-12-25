@@ -23,13 +23,20 @@ export function thinkingOf(message: AgentMessage): string {
     .join("");
 }
 
-export function loadedSkillId(message: AgentMessage): string | undefined {
-  if (message.role !== "toolResult" || message.toolName !== "load_skill" || message.isError) return;
+export function loadedSkillIds(message: AgentMessage): string[] {
+  if (message.role !== "toolResult" || message.toolName !== "load_skill" || message.isError)
+    return [];
   try {
     const data = JSON.parse(textOf(message.content));
-    return typeof data?.skill === "string" ? data.skill : undefined;
+    if (typeof data?.skill !== "string") return [];
+    return [
+      data.skill,
+      ...(Array.isArray(data.also)
+        ? data.also.filter((id: unknown) => typeof id === "string")
+        : []),
+    ];
   } catch {
-    return;
+    return [];
   }
 }
 

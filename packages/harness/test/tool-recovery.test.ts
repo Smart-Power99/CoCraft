@@ -55,3 +55,14 @@ it("counts failed commands even when the sandbox returned normally, not partial 
   expect(guard.closing).toBe(true);
   expect(() => guard.reserve("write", {})).toThrow("已停止");
 });
+
+it("guides source searches and missing skill resources without changing the tool result", () => {
+  const guard = toolRecovery();
+  const miss = turn("read_attachment", { search: "missing" }, { matches: [], nextOffset: null });
+  guard.observe(miss.message, [miss.result]);
+  expect(JSON.stringify(guard.enrich([miss.result]))).toContain("调整关键词");
+  const resource = turn("skill_resource", { path: "missing.md" }, "没有这个资源", true);
+  guard.observe(resource.message, [resource.result]);
+  expect(JSON.stringify(guard.enrich([resource.result]))).toContain("目录名");
+  expect(guard.canCorrect([turn("skill_resource", {}, "没有权限", true).result])).toBe(false);
+});

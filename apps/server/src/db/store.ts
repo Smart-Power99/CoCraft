@@ -1,6 +1,6 @@
 import {
   HarnessError,
-  loadedSkillId,
+  loadedSkillIds,
   textOf,
   SessionBusyError,
   SessionNotFoundError,
@@ -343,8 +343,8 @@ export class PostgresStore implements HarnessStore {
       .limit(32);
     const used = new Map<string, string[]>();
     for (const { run, message } of loaded) {
-      const skill = loadedSkillId(message);
-      if (skill) used.set(run, [...new Set([...(used.get(run) ?? []), skill])]);
+      const skill = loadedSkillIds(message);
+      if (skill.length) used.set(run, [...new Set([...(used.get(run) ?? []), ...skill])]);
     }
     return rows.flatMap((row) => {
       const message = row.message as StoredMessage["message"];

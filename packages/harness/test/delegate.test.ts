@@ -1,5 +1,5 @@
 import { it, expect } from "vitest";
-import { fauxProvider, fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { fauxToolCall, fauxProvider, fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { delegateTool } from "../src/delegate.ts";
 import { createModelGateway } from "../src/model-gateway.ts";
 
@@ -82,4 +82,35 @@ it("rejects invalid dependencies before dispatch and skips a failed branch", asy
     },
     { status: "blocked" },
   ]);
+});
+
+it("blocks dependent work after an invalid patch but accepts a corrected retry", async () => {
+  const faux = fauxProvider({ provider: "faux", models: [{ id: "alpha" }] });
+  const gateway = createModelGateway(
+    { models: ["faux/alpha"], defaultModel: "faux/alpha" },
+    { extraProviders: [faux.provider] },
+  );
+  const proposal = (oldText: string) =>
+    fauxAssistantMessage(fauxToolCall("propose_edits", { edits: [{ oldText, newText: "blue" }] }), {
+      stopReason: "toolUse",
+    });
+  const job = {
+    member: "样式",
+    title: "配色",
+    task: "调整颜色",
+    codePath: "style.css",
+    material: "main{color:red}",
+    needs: [],
+  };
+  const review = { member: "复核", title: "复核", task: "核对", material: "", needs: ["样式"] };
+  const tool = () => delegateTool(gateway, "faux/alpha", [], undefined, true);
+  faux.setResponses([proposal("missing"), fauxAssistantMessage("改好了")]);
+  const failed = JSON.stringify(await tool().execute("bad", { jobs: [job, review] }));
+  expect(failed).toContain("blocked");
+  expect(failed).toContain("原文校验");
+  expect(failed).not.toContain("改好了");
+  faux.setResponses([proposal("missing"), proposal("red"), fauxAssistantMessage("已提交")]);
+  const ok = JSON.stringify(await tool().execute("good", { jobs: [job] }));
+  expect(ok).toContain("succeeded");
+  expect(ok).toContain("blue");
 });

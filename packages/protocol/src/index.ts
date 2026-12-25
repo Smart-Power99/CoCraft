@@ -698,6 +698,7 @@ export const ContextUsage = Type.Object({
   window: Type.Integer(),
   threshold: Type.Integer(),
   compressedTurns: Type.Integer(),
+  compactedReads: Type.Optional(Type.Integer({ minimum: 0 })),
   sourceMessageIds: Type.Optional(Type.Array(Type.String())),
   omittedTurns: Type.Integer(),
 });
@@ -730,6 +731,7 @@ export const ApprovalMode = Type.Union([
 export type ApprovalMode = Static<typeof ApprovalMode>;
 
 const RunScope = Type.Object({
+  skillPins: Type.Optional(Type.Record(Type.String(), Type.String())),
   approvalMode: Type.Optional(ApprovalMode),
   contextRevision: Type.Integer(),
   historyTurns: Type.Optional(Type.Integer()),

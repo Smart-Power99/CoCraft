@@ -37,7 +37,7 @@ import type {
 } from "@cocraft/protocol";
 import { HarnessError, RunServiceUnavailableError } from "./errors.ts";
 import type { ModelGateway } from "./model-gateway.ts";
-import { isConversationMessage, textOf, toolCallsOf, loadedSkillId } from "./projection.ts";
+import { isConversationMessage, textOf, toolCallsOf, loadedSkillIds } from "./projection.ts";
 import { proposedPlan, UserQuestions, type QuestionReply } from "@cocraft/protocol";
 import { prepareContext, startsNewTopic } from "./context.ts";
 import {
@@ -53,6 +53,7 @@ export interface ToolAccess {
   materials?: (
     input: object,
     ids: string[],
+    codePath?: string,
   ) => { id: string; name: string; digest: string; text: string }[];
   project?: {
     name: string;
@@ -108,8 +109,11 @@ type Resume = {
   args: UserQuestions;
   deadline: number;
   tools: string[];
+  skillPins?: Record<string, string>;
+  loaded?: AgentMessage[];
 };
 interface ActiveRun {
+  skillPins?: Record<string, string>;
   progress?: ReturnType<typeof planFeedback>;
   directory?: ReturnType<typeof skillDirectory>;
   team: TeamRun;
@@ -222,6 +226,15 @@ export class RunManager {
       if (!skill) throw new RunServiceUnavailableError("技能不可用");
       return skill;
     });
+    const skillPins = Object.fromEntries(
+      skills.filter((s) => s.installed).map((s) => [s.id, s.fingerprint ?? ""]),
+    );
+    if (
+      resume &&
+      (!isDeepStrictEqual(skillPins, resume.skillPins ?? {}) ||
+        Object.values(skillPins).some((v) => !v))
+    )
+      throw Error("已选技能版本变化，无法继续。");
     // Installed skills and remote services keep their explicit tool scopes.
     const builtins =
       this.options.skillAvailable && !input.planMode
@@ -379,7 +392,12 @@ export class RunManager {
       }
     }
     if (input.interactive) tools.push(this.questionTool(run.id));
-    const directory = access && !resume ? skillDirectory(access, tools) : undefined;
+    const directory =
+      access && (!resume || resume.loaded) ? skillDirectory(access, tools) : undefined;
+    if (resume?.loaded) {
+      if (!directory) throw Error("技能目录已不可用。");
+      for (const message of resume.loaded) directory.restore(message);
+    }
     if (
       (skills.some((s) => s.resource) ||
         access?.discovery?.entries.some((e) => e.skill.resource)) &&
@@ -395,12 +413,18 @@ export class RunManager {
             skills.some((s) => s.tools.includes("bash")),
         ),
       );
-    if (directory) tools.push(directory.tool, ...directory.remoteTools());
+    if (directory && !resume) tools.push(directory.tool, ...directory.remoteTools());
+    if (directory && resume && resume.tools.includes("load_skill")) tools.push(directory.tool);
+    if (directory && resume)
+      for (let i = tools.length - 1; i >= 0; i--)
+        if (!directory.allows(tools[i]!.name)) tools.splice(i, 1);
     // Keep host authoring guidance available without granting additional tools.
     const guidance = skills.some((s) => s.installed)
       ? builtins.filter((s) => !ids.includes(s.id))
       : automatic;
-    const auto = directory?.prompt ?? automaticSkills(guidance, new Set(tools.map((t) => t.name)));
+    const auto = resume?.loaded
+      ? ""
+      : (directory?.prompt ?? automaticSkills(guidance, new Set(tools.map((t) => t.name))));
     const memory = input.context?.memory?.trim();
     const preset = presetFor(agentMention(input.input));
     const systemPrompt = [
@@ -534,6 +558,7 @@ export class RunManager {
       sessionId: run.sessionId,
     });
     const active: ActiveRun = {
+      skillPins: Object.keys(skillPins).length ? skillPins : undefined,
       progress: trackTasks ? planFeedback(checkpoint) : undefined,
       directory,
       team: teamRun,
@@ -652,9 +677,11 @@ export class RunManager {
           !isDeepStrictEqual(calls[0].arguments, last.data.arguments)
         )
           continue;
-        // A dynamically loaded manifest may have changed. Do not restore broader
-        // pre-load tools, or replay a call to reconstruct that narrower scope.
-        if (rows.some(({ message }) => loadedSkillId(message)?.startsWith("user-"))) continue;
+        // Rebuild only the narrowed scope. Never replay the tool call.
+        const loaded = rows.filter(({ message }) =>
+          loadedSkillIds(message).some((id) => id.startsWith("user-")),
+        );
+        if (loaded.length && !scope.tools.includes("load_skill")) continue;
         const input = {
           input: textOf(user.content),
           model: run.model,
@@ -686,6 +713,8 @@ export class RunManager {
             args: last.data.arguments,
             deadline,
             tools: scope.tools,
+            skillPins: scope.skillPins,
+            loaded: loaded.length ? loaded.map((r) => r.message) : undefined,
           });
           restored.add(run.id);
         } catch (error) {
@@ -847,6 +876,7 @@ export class RunManager {
                   autoCompact: preferences?.autoCompact,
                   thresholdPercent: preferences?.thresholdPercent,
                   actorId: access.actorId,
+                  ...(active.skillPins ? { skillPins: active.skillPins } : {}),
                   contextRevision: access.context.revision,
                   sessionId: run.sessionId,
                   tools: tools.map((t) => t.name),

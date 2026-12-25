@@ -384,18 +384,22 @@ it("builds a portable multi-file page, edits its imported copy and rejects broke
   const { randomUUID } = await import("node:crypto");
   const { vi } = await import("vitest");
   const path = "/tmp/cc-" + randomUUID() + ".sock";
+  let failBrowser = false;
+  const observed: unknown[] = [];
   const server = createServer((s) => {
     let data = "";
     s.on("data", (chunk) => {
       data += chunk;
-      if (data.endsWith("\n"))
+      if (data.endsWith("\n")) {
+        observed.push(JSON.parse(data).steps);
         s.end(
           JSON.stringify({
-            exitCode: 0,
+            exitCode: failBrowser ? 1 : 0,
             stderr: "",
             stdout: JSON.stringify({ views: [{ width: 1280 }, { width: 390 }], shots: [] }),
           }),
         );
+      }
     });
   });
   await new Promise<void>((resolve) => server.listen(path, resolve));
@@ -417,10 +421,42 @@ it("builds a portable multi-file page, edits its imported copy and rejects broke
             "import './style.css'; import {value} from './lib/state';document.querySelector('main').textContent=value",
         },
         { path: "lib/state.ts", content: "export const value:string='before'" },
-        { path: "style.css", content: "main{color:red}" },
+        { path: "style.css", content: "main{color:red}\n" + "/* needle */\n".repeat(25) },
       ],
     } as never);
     const file = (await store.list(sessionId))[0]!;
+    const { attachmentTools } = await import("../src/attachment-tools.ts");
+    const read = attachmentTools(store, sessionId, false).find(
+      (t) => t.name === "read_attachment",
+    )!;
+    const search = async (args: object) => {
+      const r = await read.execute("search", {
+        fileId: file.id,
+        search: "value",
+        ...args,
+      } as never);
+      const part = r.content[0]!;
+      if (part.type !== "text") throw Error();
+      return JSON.parse(part.text);
+    };
+    expect(await search({})).toMatchObject({
+      matches: [
+        { path: "main.ts", line: 1 },
+        { path: "lib/state.ts", line: 1 },
+      ],
+      nextOffset: null,
+    });
+    expect((await search({ offset: 1 })).matches).toHaveLength(1);
+    expect((await search({ path: "style.css" })).matches).toEqual([]);
+    await expect(search({ path: "../style.css" })).rejects.toThrow();
+    await expect(search({ checks: [] })).rejects.toThrow();
+    const firstPage = await search({ search: "needle" });
+    expect(firstPage.matches).toHaveLength(24);
+    expect(firstPage.nextOffset).toBe(24);
+    expect(await search({ search: "needle", offset: firstPage.nextOffset })).toMatchObject({
+      matches: [{ path: "style.css", line: 26, column: 4 }],
+      nextOffset: null,
+    });
     const old = (await store.get(sessionId, file.id)).bytes.toString();
     expect(old).toContain("before");
     expect(old).toContain("color: red");
@@ -471,6 +507,51 @@ it("builds a portable multi-file page, edits its imported copy and rejects broke
     expect(result.index).toContain("id='app'");
     expect(result.files[1]?.content).toContain("final");
     expect(result.files[2]?.content).toContain("blue");
+    const refactor = (options: object) =>
+      edit.execute("refactor", { fileId: latest.id, ...options } as never);
+    const moves = [{ from: "lib/state.ts", to: "state.ts" }];
+    await expect(refactor({ moves })).rejects.toThrow();
+    await expect(refactor({ moves: [{ from: "style.css", to: "main.ts" }] })).rejects.toThrow(
+      "路径",
+    );
+    await expect(refactor({ remove: ["style.css"] })).rejects.toThrow();
+    expect(await store.list(second)).toHaveLength(3);
+    await refactor({
+      moves,
+      remove: ["style.css"],
+      files: [{ path: "new.css", content: "main{color:green}" }],
+      patches: [
+        patch(
+          "main.ts",
+          "import './style.css'; import {value} from './lib/state'",
+          "import './new.css'; import {value} from './state'",
+        ),
+        patch("lib/state.ts", "final", "done"),
+      ],
+    });
+    const child = (await store.list(second)).find((v) => v.parentId === latest.id)!;
+    const modules = unpack((await store.get(second, child.id)).bytes.toString())!.files;
+    expect(modules.map((f) => f.path).sort()).toEqual(["main.ts", "new.css", "state.ts"]);
+    expect(modules.find((f) => f.path === "state.ts")?.content).toContain("done");
+    const checks = [
+      { action: "click", selector: "main" },
+      { action: "visible", selector: "main" },
+    ];
+    const retry = (extra: object) =>
+      edit.execute("retry", {
+        fileId: child.id,
+        path: "new.css",
+        find: "green",
+        replace: "pink",
+        ...extra,
+      } as never);
+    failBrowser = true;
+    await expect(retry({ checks })).rejects.toThrow("页面测试失败");
+    expect(await store.list(second)).toHaveLength(4);
+    failBrowser = false;
+    await retry({});
+    expect(observed.slice(-2)).toEqual([checks, checks]);
+    expect(await store.list(second)).toHaveLength(5);
     expect((await store.get(second, next.id)).bytes.toString()).toBe(updated);
     expect((await store.get(sessionId, file.id)).bytes.toString()).toBe(old);
   } finally {

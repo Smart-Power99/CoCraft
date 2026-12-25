@@ -18,6 +18,16 @@ function estimate(messages: AgentMessage[]) {
     return n + Math.ceil(Buffer.byteLength(json) / 3) + images * 1500;
   }, 0);
 }
+const repeatableReads = new Set([
+  "read",
+  "read_attachment",
+  "view_attachment",
+  "word_read",
+  "excel_read",
+  "skill_resource",
+  "grep",
+  "find",
+]);
 /** Work on the model's request only. Never split a turn's tool calls from their results. */
 export function prepareContext(
   messages: AgentMessage[],
@@ -44,8 +54,37 @@ export function prepareContext(
   let estimatedTokens = estimate(result);
   let compressedTurns = 0;
   const sources: string[] = [];
-  // Retire large old tool transcripts before they crowd out the recent conversation.
   const auto = prefs.autoCompact !== false;
+  let compactedReads = 0;
+  // Shrink only replayable observations from earlier batches of the active turn.
+  // Leave the call (including its exact arguments) and the latest batch intact.
+  const active = turns.at(-1);
+  if (auto && active && estimatedTokens > threshold) {
+    const last = active.findLastIndex((m) => m.role === "assistant");
+    for (let i = 1; i < last && estimatedTokens > threshold; i++) {
+      const m = active[i]!;
+      if (m.role !== "toolResult" || m.isError || !repeatableReads.has(m.toolName)) continue;
+      const cost = estimate([m]);
+      if (cost < 512) continue;
+      const reduced: AgentMessage = {
+        role: "toolResult",
+        toolName: m.toolName,
+        toolCallId: m.toolCallId,
+        isError: false,
+        timestamp: m.timestamp,
+        content: [
+          {
+            type: "text",
+            text: "此处曾成功读取，较早的大段内容已折叠。需要原文或截图时按对应工具参数重读，修改前核对最新版本。",
+          },
+        ],
+      };
+      active[i] = reduced;
+      estimatedTokens += estimate([reduced]) - cost;
+      compactedReads++;
+    }
+    if (compactedReads) result = [...prefix, ...turns.flat()];
+  }
   const stale =
     auto &&
     turns.length > 7 &&
@@ -98,6 +137,7 @@ export function prepareContext(
       window,
       threshold,
       compressedTurns,
+      ...(compactedReads ? { compactedReads } : {}),
       omittedTurns,
       estimatedTokens,
       ...(sources.length ? { sourceMessageIds: sources } : {}),
