@@ -155,3 +155,28 @@ it("drops obsolete pending work and old revisions when recent results supersede 
   expect(note).not.toMatch(/initial|pending|检查合计/);
   expect(next.usage.compressedTurns).toBe(1);
 });
+
+it("reclaims old reads within one turn without losing the latest batch, failures or saved results", () => {
+  const huge = {
+    ...result,
+    content: [{ type: "text" as const, text: "源码".repeat(6000) }],
+    details: { raw: "原始附件" },
+  };
+  const latest = { ...result, toolCallId: "latest" };
+  const input = [user("继续修正"), tool, huge, tool, latest];
+  const next = prepareContext(input, 4096, 512);
+  expect(next.usage.compactedReads).toBe(1);
+  expect(next.usage.estimatedTokens).toBeLessThan(next.usage.threshold);
+  expect(next.messages[2]).toMatchObject({ toolCallId: "test", role: "toolResult" });
+  expect(JSON.stringify(next.messages)).not.toContain("原始附件");
+  expect(next.messages.slice(-2)).toEqual([tool, latest]);
+  expect(input[2]).toBe(huge);
+  expect(prepareContext(input, 4096, 512, { autoCompact: false }).messages).toEqual(input);
+  for (const protectedResult of [
+    { ...huge, isError: true },
+    { ...huge, toolName: "text_replace" },
+  ]) {
+    const original = [user("继续"), tool, protectedResult, tool, latest];
+    expect(prepareContext(original, 4096, 512).messages).toEqual(original);
+  }
+});

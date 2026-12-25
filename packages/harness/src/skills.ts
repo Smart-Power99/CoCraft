@@ -6,6 +6,7 @@ import type { SkillSummary } from "@cocraft/protocol";
 import { HarnessError } from "./errors.ts";
 
 export interface Skill extends SkillSummary {
+  fingerprint?: string;
   resource?: (
     path: string,
     input: string | undefined,

@@ -1,3 +1,4 @@
+import { unpack } from "./code-project.ts";
 import { conversationScope, offline } from "./query-scope.ts";
 import { createHash } from "node:crypto";
 import { teamText } from "./verification.ts";
@@ -79,7 +80,14 @@ export async function accessForRun(
 
   type Source = ReturnType<NonNullable<ToolAccess["materials"]>>[number] & { kind: string };
   const snapshots = new WeakMap<object, Map<string, Source>>();
-  async function resolveMaterials(input: object, jobs: { member: string; fileIds?: string[] }[]) {
+  const scopedSources = new WeakMap<object, Map<string, Source>>();
+  async function resolveMaterials(
+    input: object,
+    jobs: { member: string; fileIds?: string[]; codePath?: string }[],
+  ) {
+    const scoped = new Map<string, Source>();
+    const projects = new Map<string, ReturnType<typeof unpack>>();
+    const previous = scopedSources.get(input);
     const cached = snapshots.get(input);
     // Approval and member dispatch share the same validated argument object.
     // Recheck the pinned bytes without downloading and parsing each file again.
@@ -89,6 +97,8 @@ export async function accessForRun(
     const sources = new Map<string, Source>();
     const labels: string[] = [];
     for (const job of jobs) {
+      if (job.codePath && (job.fileIds?.length ?? 0) > 1)
+        throw Error("每个代码任务只能指定一个项目版本。");
       for (const id of job.fileIds ?? []) {
         if (!deps.sessionFiles) throw new Error("文件服务不可用");
         if (!sources.has(id)) {
@@ -114,22 +124,50 @@ export async function accessForRun(
               prior.kind !== file.kind)
           )
             throw new Error("委派文件已变化，请重新核对。");
-          if ("bytes" in file)
+          if ("bytes" in file) {
+            if (job.codePath)
+              projects.set(id, file.kind === "html" ? unpack(file.bytes.toString()) : undefined);
             sources.set(id, {
               id,
               name: file.name,
               kind: file.kind,
               digest,
-              text: await teamText(file),
+              text: job.codePath ? "" : await teamText(file),
             });
-          else if (prior) sources.set(id, prior);
+          } else if (prior) sources.set(id, prior);
         }
-        labels.push(job.member + " ← " + sources.get(id)!.name + " · " + id.slice(0, 8));
+        const base = sources.get(id)!;
+        const key = id + ":" + (job.codePath ?? "");
+        if (!scoped.has(key)) {
+          if (cached) {
+            const pinned = previous?.get(key);
+            if (!pinned) throw Error("委派路径已变化。");
+            scoped.set(key, pinned);
+          } else if (job.codePath) {
+            const project = projects.get(id);
+            const text =
+              job.codePath === "index.html"
+                ? project?.index
+                : project?.files.find((f) => f.path === job.codePath)?.content;
+            if (!text?.trim() || text.length > 6000)
+              throw Error(
+                "需要有效的项目路径且源码不超过 6000 字符。长文件请改用 material 传相关原文片段并省略 fileIds。",
+              );
+            scoped.set(key, { ...base, name: base.name + " / " + job.codePath, text });
+          } else {
+            if (projects.has(id)) throw Error("同一项目分工请分别指定 codePath。");
+            scoped.set(key, base);
+          }
+        }
+        labels.push(job.member + " ← " + scoped.get(key)!.name + " · " + id.slice(0, 8));
       }
     }
-    if (sources.size) snapshots.set(input, sources);
+    if (sources.size) {
+      snapshots.set(input, sources);
+      scopedSources.set(input, scoped);
+    }
     return {
-      files: [...sources.values()],
+      files: [...scoped.values()],
       notice: labels.length ? "发送附件正文：" + labels.join("；") + "。" : "",
     };
   }
@@ -242,9 +280,9 @@ export async function accessForRun(
     .map((id) => [id, deps.extensions?.skills.get(id)] as const);
   return {
     actorId,
-    materials: (input, ids) =>
+    materials: (input, ids, codePath) =>
       ids.map((id) => {
-        const source = snapshots.get(input)?.get(id);
+        const source = scopedSources.get(input)?.get(id + ":" + (codePath ?? ""));
         if (!source) throw new Error("附件未授权");
         return source;
       }),

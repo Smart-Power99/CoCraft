@@ -2771,6 +2771,19 @@ it("honours solo work and denial before any dynamic member receives a prompt", a
 
 it("pins package resources to the selected skill and gives each member just its assigned method", async () => {
   const t = await accounts();
+  const { compile } = await import("../src/code-project.ts");
+  const id = "d".repeat(32);
+  await new SessionFiles(t.db).upload(
+    t.session,
+    id,
+    "page.html",
+    Buffer.from(
+      await compile("<html><head></head><body>private-heading</body></html>", [
+        { path: "main.ts", content: "import './style.css'; console.log('private-module')" },
+        { path: "style.css", content: "main{color:red}/*style-only*/" },
+      ]),
+    ),
+  );
   const lib = t.extensions.skills;
   const source = (name: string) =>
     "---\nname: " + name + "\ndescription: Audit\ncocraft-tools: [read]\n---\nMethod-" + name;
@@ -2794,7 +2807,8 @@ it("pins package resources to the selected skill and gives each member just its 
           member: "设计",
           title: "审查布局",
           task: "检查首页",
-          material: "main{color:red}",
+          material: "",
+          fileIds: [id],
           codePath: "style.css",
           needs: [],
           skillIds: [a.id],
@@ -2834,6 +2848,9 @@ it("pins package resources to the selected skill and gives each member just its 
   const events = await t.store.listEvents(run, 0);
   expect(seen.length, JSON.stringify(events.slice(-4))).toBe(3);
   expect(done.status).toBe("succeeded");
+  expect(seen[0]).toContain("style-only");
+  expect(seen[0]).not.toMatch(/private-heading|private-module/);
+  expect(seen[2]).not.toContain("style-only");
   expect(seen[0]).toContain("Method-layout");
   expect(seen[0]).not.toMatch(/layout-only|Method-copy/);
   expect(seen[1]).toContain("layout-only");
@@ -2843,3 +2860,114 @@ it("pins package resources to the selected skill and gives each member just its 
   expect(seen[2]).not.toContain("propose_edits");
   expect(seen[2]).not.toMatch(/layout-only|Method-layout/);
 }, 30000);
+
+it.each(["same", "incremental", "disabled", "resource-changed", "explicit-changed"])(
+  "pins installed methods across a pending question (%s)",
+  async (scenario) => {
+    const t = await accounts();
+    const lib = t.extensions.skills;
+    const source = (name: string, tools: string) =>
+      "---\nname: " +
+      name +
+      "\ndescription: 审查\ncocraft-tools: [" +
+      tools +
+      "]\n---\nprivate-method-" +
+      name;
+    const refs = (content: string) => [{ path: "references/spec.md", content }];
+    const a = await lib.install(source("layout", "read, write"), refs("layout-ref"));
+    const b = await lib.install(source("copy", "read"), refs("copy-ref"));
+    const explicit = scenario === "explicit-changed";
+    const incremental = scenario === "incremental";
+    const shouldResume = scenario === "same" || incremental;
+    const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
+      fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
+    const contexts: string[] = [];
+    t.faux.setResponses([
+      ...(explicit
+        ? []
+        : incremental
+          ? [call("load_skill", { id: a.id }), call("load_skill", { id: b.id })]
+          : [call("load_skill", { id: a.id, also: [b.id] })]),
+      (ctx) => {
+        contexts.push(JSON.stringify(ctx));
+        return call("request_user_input", { questions: [{ question: "选择版本？" }] });
+      },
+      (ctx) => {
+        contexts.push(JSON.stringify(ctx));
+        return call("skill_resource", {
+          skillId: a.id,
+          path: "references/spec.md",
+          also: [{ skillId: b.id, path: "references/spec.md" }],
+        });
+      },
+      (ctx) => {
+        contexts.push(JSON.stringify(ctx));
+        return fauxAssistantMessage("完成");
+      },
+    ]);
+    const id = await t.start({
+      input: "整理版式和文案",
+      ...(explicit ? { skillIds: [a.id, b.id] } : {}),
+    });
+    const question = await vi.waitFor(
+      async () => {
+        const e = (await t.store.listEvents(id, 0)).at(-1);
+        if (e?.type !== "tool.started" || e.data.toolName !== "request_user_input")
+          throw Error("waiting");
+        return e.data;
+      },
+      { timeout: 4000 },
+    );
+    await t.runs.shutdown();
+    expect(contexts[0]).toContain("private-method-layout");
+    expect(contexts[0]).toContain("private-method-copy");
+    expect(JSON.stringify(await t.store.listMessages(t.session))).not.toContain("private-method");
+    expect((await t.store.recentRequests(t.session, 1))[0]?.skills?.slice().sort()).toEqual([
+      b.id,
+      a.id,
+    ]);
+    if (scenario === "disabled") await t.extensions.toggle("skill-" + b.id, false);
+    else if (!shouldResume) await lib.update(b.id, 1, source("copy", "read"), refs("new-ref"));
+    await lib.load();
+    const next = t.manager();
+    try {
+      const interrupted = await next.recoverInterruptedRuns((actor, run, input) =>
+        accessForRun(
+          {
+            store: t.store,
+            sessionFiles: new SessionFiles(t.db),
+            extensions: t.extensions,
+            tools: t.mcp.tools,
+          },
+          actor,
+          run.sessionId,
+          input,
+        ),
+      );
+      if (!shouldResume) {
+        expect(interrupted).toContain(id);
+        expect(contexts).toHaveLength(1);
+        return;
+      }
+      expect(interrupted).toEqual([]);
+      await vi.waitFor(() =>
+        expect(next.answer(id, { toolCallId: question.toolCallId, answers: ["第二版"] })).toBe(
+          true,
+        ),
+      );
+      await next.waitForRun(id);
+      expect(contexts[1]).toContain("private-method-copy");
+      expect(contexts[1]).not.toContain('"name":"write"');
+      expect(contexts[2]).toContain("layout-ref");
+      expect(contexts[2]).toContain("copy-ref");
+      expect(
+        (await t.store.listEvents(id, 0)).filter(
+          (e) => e.type === "tool.started" && e.data.toolName === "load_skill",
+        ),
+      ).toHaveLength(incremental ? 2 : 1);
+    } finally {
+      await next.shutdown();
+    }
+  },
+  30000,
+);

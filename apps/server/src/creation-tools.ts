@@ -11,6 +11,7 @@ import { PDFDocument, type PDFPage } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import Type, { type Static } from "typebox";
 import {
+  ModulePath,
   ProjectPatch,
   checkProjectEdits,
   sessionFileMime,
@@ -112,6 +113,7 @@ export function creationTools(
   models?: Pick<ModelSettings, "listImageProfiles" | "generateImage">,
   vision = false,
 ) {
+  const retryChecks = new Map<string, Static<typeof checks>>();
   const writtenPages = new Map<string, Map<number, string>>();
   const browser = Boolean(process.env.COCRAFT_BROWSER_SOCKET);
   function writer<P extends object>(
@@ -149,12 +151,14 @@ export function creationTools(
           edits,
           parentId,
           project,
-          checks = [],
+          checks: supplied,
         } = await prepare(args, signal);
         signal?.throwIfAborted();
         const kind = sessionFileKind(name);
         if (kind !== "text" && kind !== "html")
           throw new Error("请提供带有 .txt、.md、.html、.csv、.json 等文本扩展名的文件名。");
+        const key = parentId ?? "new:" + name;
+        const checks = supplied?.length ? supplied : (retryChecks.get(key) ?? []);
         const review = browser && kind === "html";
         if (checks.length && !review) throw new Error("当前文件或环境不支持浏览器检查。");
         let file: Awaited<ReturnType<SessionFiles["output"]>> | undefined;
@@ -162,6 +166,7 @@ export function creationTools(
         const writeFile = async (_path: string, data: string) => {
           if (project) {
             if (!review) throw Error("多文件项目要求 HTML 文件及浏览器检查服务。");
+            if (checks.length) retryChecks.set(key, checks);
             data = await compile(
               project.path === "index.html" ? data : project.index,
               project.files.map((f) => (f.path === project.path ? { ...f, content: data } : f)),
@@ -181,6 +186,7 @@ export function creationTools(
             )
           )
             throw new Error("请为交互页面提供 checks 操作与预期结果，修正后重试。");
+          if (review && checks.length) retryChecks.set(key, checks);
           shots = review ? (await inspectPage(data, checks, vision, signal)).shots : [];
           signal?.throwIfAborted();
           file = await files.output(run.sessionId, run.id, name, kind, Buffer.from(data), parentId);
@@ -197,6 +203,7 @@ export function creationTools(
           }).execute(_id, { path, content: content! }, signal);
         }
         if (!file) throw new Error("未保存文件");
+        retryChecks.delete(key);
         return {
           content: [
             { type: "text", text: JSON.stringify(file) },
@@ -282,10 +289,17 @@ export function creationTools(
     writer(
       "text_replace",
       "编辑文本文件",
-      "用 edits 数组一次替换多处不重叠的唯一原文（oldText、newText），或用 find 和 replace 单处替换，保留原件并另存。HTML 请先读取源码。跨文件修改只传 fileId、patches（每个路径一组 path 和 edits）和 checks，一起测试并另存一个版本。多文件成果用 path 指定源文件。新增或替换模块用 files 提交完整变动文件，可与 edits 同时提供。",
+      "用 edits 数组一次替换多处不重叠的唯一原文（oldText、newText），或用 find 和 replace 单处替换，保留原件并另存。HTML 请先读取源码。跨文件修改传 fileId、patches（每个路径一组 path 和 edits）和 checks，可同时 moves 批量移动模块（from、to）、remove 删除模块、files 添加模块。先按原路径修改并更新引用，再移动或删除。一起测试并另存一个版本。多文件成果用 path 指定源文件。新增或替换模块用 files 提交完整变动文件，可与 edits 同时提供。",
       Type.Object({
         fileId: attachmentReference,
         path: Type.Optional(Type.String({ maxLength: 140 })),
+        moves: Type.Optional(
+          Type.Array(
+            Type.Object({ from: ModulePath, to: ModulePath }, { additionalProperties: false }),
+            { minItems: 1, maxItems: 32 },
+          ),
+        ),
+        remove: Type.Optional(Type.Array(ModulePath, { minItems: 1, maxItems: 32 })),
         patches: Type.Optional(Type.Array(ProjectPatch, { minItems: 1, maxItems: 12 })),
         files: Type.Optional(projectFiles),
         find: Type.Optional(content),
@@ -300,21 +314,48 @@ export function creationTools(
         filename: Type.Optional(filename),
       }),
       async (
-        { fileId, find, replace, filename, checks, edits, path, files: changes, patches },
+        {
+          fileId,
+          find,
+          replace,
+          filename,
+          checks,
+          edits,
+          path,
+          files: changes,
+          patches,
+          moves = [],
+          remove = [],
+        },
         signal,
       ) => {
         const file = await files.getForTool(run.sessionId, fileId);
         if (file.kind !== "text" && file.kind !== "html") throw new Error("仅支持文本或网页。");
         const prior = file.kind === "html" ? unpack(file.bytes.toString()) : undefined;
-        if (!prior && (changes || path || patches)) throw Error("该文件没有多文件源码。");
+        const batch = patches || moves.length || remove.length;
+        if (!prior && (changes || path || batch)) throw Error("该文件没有多文件源码。");
         const project = prior ? { ...prior, path: path ?? "index.html" } : undefined;
-        if (project && patches) {
+        if (project && batch) {
+          const editsByPath = (patches ?? []).map((p) => p.path);
+          const occupied = new Set(project.files.map((f) => f.path));
+          const destinations = moves.map((m) => m.to);
+          const sources = moves.map((m) => m.from);
+          const writes = [
+            ...editsByPath,
+            ...remove,
+            ...destinations,
+            ...(changes ?? []).map((f) => f.path),
+          ];
           if (
-            [changes, path, edits, find, replace].some((v) => v !== undefined) ||
-            new Set(patches.map((p) => p.path)).size !== patches.length
+            [path, edits, find, replace].some((v) => v !== undefined) ||
+            new Set(writes).size !== writes.length ||
+            new Set(sources).size !== sources.length ||
+            sources.some((p) => remove.includes(p) || changes?.some((f) => f.path === p)) ||
+            destinations.some((p) => occupied.has(p)) ||
+            [...sources, ...remove].some((p) => !occupied.has(p))
           )
-            throw Error("请单独传 patches，每个路径只提交一次。");
-          for (const patch of patches) {
+            throw Error("路径缺失、重复或目标已存在。批量修改请使用 patches 和移动前的路径。");
+          for (const patch of patches ?? []) {
             signal?.throwIfAborted();
             const module = project.files.find((f) => f.path === patch.path);
             const before = patch.path === "index.html" ? project.index : module?.content;
@@ -341,6 +382,12 @@ export function creationTools(
               );
             }
           }
+          project.files = [
+            ...project.files
+              .filter((f) => !remove.includes(f.path) && !changes?.some((c) => c.path === f.path))
+              .map((f) => ({ ...f, path: moves.find((m) => m.from === f.path)?.to ?? f.path })),
+            ...(changes ?? []),
+          ];
           return {
             name: filename ?? file.name,
             data: project.index,

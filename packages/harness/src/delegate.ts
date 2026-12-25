@@ -89,7 +89,7 @@ export function delegateTool(
     name: "delegate_task",
     label: "团队协作",
     description: planned
-      ? "按目标组织独立成员，一次列出 jobs，每项 member 为唯一职责名，title 是简短动作标题，task 为具体任务，material 只含必要数据，needs 是需要接收完整结果的前序成员名称数组，独立任务填 []。按需用 skillIds 分配已选技能。分文件修改时每人指定唯一 codePath，material 传该文件的准确源码片段，成员只提建议，队长审查后统一应用。按依赖顺序列出，无依赖自动并行。每批最多 " +
+      ? "按目标组织独立成员，一次列出 jobs，每项 member 为唯一职责名，title 是简短动作标题，task 为具体任务，material 只含必要数据，needs 是需要接收完整结果的前序成员名称数组，独立任务填 []。按需用 skillIds 分配已选技能。分文件修改时每人指定唯一 codePath，fileIds 放一个项目版本 ID 自动读取对应源码，超过 6000 字符改为省略 fileIds 用 material 传准确片段，成员只提建议，队长审查后统一应用。按依赖顺序列出，无依赖自动并行。每批最多 " +
         teamLimit +
         " 项。失败会阻止依赖者。请在一次调用中传入完整数组，不能把数组编码为字符串。成员失败后自行补齐，不要重复委派。" +
         (automatic
@@ -139,7 +139,7 @@ export function delegateTool(
         throw new Error("请提供具体任务。");
       const coding = args.jobs.filter((j) => j.codePath);
       if (
-        coding.some((j) => !j.material.trim()) ||
+        coding.some((j) => !j.material.trim() && !j.fileIds?.length) ||
         new Set(coding.map((j) => j.codePath)).size !== coding.length
       )
         throw Error("每个 codePath 仅分配给一人，并提供原文。");
@@ -230,7 +230,9 @@ export function delegateTool(
             const execute = async () => {
               try {
                 await guard();
-                const sources = step.fileIds?.length ? materials?.(input, step.fileIds) : [];
+                const sources = step.fileIds?.length
+                  ? materials?.(input, step.fileIds, step.codePath)
+                  : [];
                 if (!sources) throw new Error("文件未授权");
                 if (sources.length) {
                   job.sources = sources.map(({ id, name, digest }) => ({ id, name, digest }));
@@ -273,12 +275,12 @@ export function delegateTool(
                     description:
                       "需要修改 " +
                       path +
-                      " 时一次提交全部 edits。oldText 必须在 material 中唯一，newText 为替换内容。只提交建议，不写入文件。",
+                      " 时一次提交全部 edits。oldText 必须在分配的 sources[0].text（无附件时为 material）中唯一，newText 为替换内容。只提交建议，不写入文件。",
                     async execute(_, { edits }, stop) {
                       await guard();
                       stop?.throwIfAborted();
                       if (proposal) throw Error("已经提交修改建议。");
-                      checkProjectEdits(step.material, edits);
+                      checkProjectEdits(sources[0]?.text ?? step.material, edits);
                       proposal = { path, edits };
                       job.used.push("提交修改建议");
                       return {
@@ -316,7 +318,7 @@ export function delegateTool(
                   activity(job, update),
                   methods,
                 );
-                if (jobs.some((j) => j.sources?.length)) await guard();
+                if (path || methods.length || jobs.some((j) => j.sources?.length)) await guard();
                 signal.throwIfAborted();
                 if (proposal) job.patch = proposal;
                 job.status = "succeeded";
@@ -325,11 +327,13 @@ export function delegateTool(
                 job.status = signal?.aborted ? "cancelled" : "failed";
                 job.result = control.closing
                   ? "用户已要求队长收尾。"
-                  : e instanceof RangeError && e.message === "成员输出达到长度上限"
-                    ? "成员输出达到长度上限，请队长补齐。"
-                    : e instanceof Error && e.name === "TimeoutError"
-                      ? "模型响应超时，请队长使用已有成果补齐。"
-                      : "未取得完整交付，请检查模型和权限。";
+                  : e instanceof InvalidProposal
+                    ? "修改建议未通过原文校验，请队长回读源码后补齐。"
+                    : e instanceof RangeError && e.message === "成员输出达到长度上限"
+                      ? "成员输出达到长度上限，请队长补齐。"
+                      : e instanceof Error && e.name === "TimeoutError"
+                        ? "模型响应超时，请队长使用已有成果补齐。"
+                        : "未取得完整交付，请检查模型和权限。";
               }
               delete job.phase;
               job.finishedAt = Date.now();
@@ -360,6 +364,7 @@ export function delegateTool(
     },
   };
 }
+class InvalidProposal extends Error {}
 type Job = {
   batchId: string;
   phase?: string;
@@ -591,6 +596,11 @@ async function independent(
     await Promise.race([child.prompt(JSON.stringify(args)), interrupted]);
     stop.throwIfAborted();
     const last = child.state.messages.at(-1);
+    const proposals = child.state.messages.filter(
+      (m) => m.role === "toolResult" && m.toolName === "propose_edits",
+    );
+    if (proposals.length && !proposals.some((m) => m.role === "toolResult" && !m.isError))
+      throw new InvalidProposal();
     if (last?.role === "assistant" && last.stopReason === "length")
       throw new RangeError("成员输出达到长度上限");
     if (last?.role !== "assistant" || last.stopReason !== "stop" || !textOf(last.content).trim())
