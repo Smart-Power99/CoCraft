@@ -4,7 +4,6 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
-  ChevronDown,
   SquarePen,
   MoreHorizontal,
   X,
@@ -21,12 +20,14 @@ const action =
   "flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-hover disabled:opacity-50";
 export function ProjectPanel({
   active,
+  needle,
   sessions,
   renderSession,
   onOpen,
   reload,
 }: {
   active: string | null;
+  needle: string;
   sessions: Session[];
   renderSession: (s: Session) => React.ReactNode;
   onOpen: (id: string) => void;
@@ -34,7 +35,7 @@ export function ProjectPanel({
 }) {
   const [mode, change] = useState<{ id: string; action: "delete" | "rename" }>();
   const [draft, type] = useState("");
-  const [shown, show] = useState(true);
+  const [loaded, ready] = useState(false);
   const [collapsed, collapse] = useState<string[]>([]);
   const [expanded, expand] = useState<string[]>([]);
   const [list, setList] = useState<Pick<Project, "id" | "name">[]>([]);
@@ -48,7 +49,10 @@ export function ProjectPanel({
     fail("");
     request<Pick<Project, "id" | "name">[]>("/projects")
       .then((items) => {
-        if (alive) setList(items);
+        if (alive) {
+          setList(items);
+          ready(true);
+        }
       })
       .catch((e) => {
         if (alive) fail(describeError(e));
@@ -93,213 +97,203 @@ export function ProjectPanel({
       reload();
     });
   }
+  const projects = list.filter(
+    (p) =>
+      !needle ||
+      p.name.toLowerCase().includes(needle) ||
+      sessions.some((s) => s.projectId === p.id),
+  );
   return (
     <fieldset disabled={busy} className="mb-3 min-w-0 text-sm">
-      <div className="flex items-center justify-between text-faint">
-        <button
-          aria-expanded={shown}
-          className={action + " font-medium hover:text-fg"}
-          onClick={() => show(!shown)}
-        >
-          项目
-          <ChevronDown size={14} className={shown ? "" : "-rotate-90"} />
-        </button>
-        <button
-          title="新建项目"
-          aria-label="新建项目"
-          className={action + " hover:text-fg"}
-          onClick={() => {
-            show(true);
-            add(!adding);
+      <button
+        className={action + " w-full text-muted hover:text-fg"}
+        onClick={() => add(!adding)}
+        aria-expanded={adding}
+      >
+        <FolderPlus size={16} />
+        新建项目
+      </button>
+      {!error && !adding && !projects.length && (
+        <p role="status" className="py-6 text-center text-sm text-muted">
+          {!loaded ? "正在读取项目…" : needle ? "没有匹配的项目" : "还没有项目"}
+        </p>
+      )}
+      {adding && (
+        <form
+          className="my-1 flex items-center rounded-xl bg-panel px-2 shadow-soft ring-1 ring-line focus-within:ring-muted"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.stopPropagation();
+              add(false);
+            }
+          }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!name.trim() || busy) return;
+            void run(async () => {
+              const row = await request<Project>(
+                "/projects",
+                sendJson("POST", { name: name.trim() }),
+              );
+              setList((old) => [row, ...old]);
+              rename("");
+              add(false);
+            });
           }}
         >
-          <FolderPlus size={16} />
-        </button>
-      </div>
-      {shown && (
-        <>
-          {adding && (
+          <Folder size={16} className="text-muted" />
+          <input
+            autoFocus
+            aria-label="项目名称"
+            placeholder="项目名称"
+            maxLength={80}
+            value={name}
+            onChange={(e) => rename(e.target.value)}
+            className="h-9 min-w-0 flex-1 bg-transparent px-2 outline-none!"
+          />
+          <button className={action} aria-label="创建" title="创建" disabled={!name.trim()}>
+            <Check size={16} />
+          </button>
+          <button className={action} type="button" aria-label="取消" onClick={() => add(false)}>
+            <X size={15} />
+          </button>
+        </form>
+      )}
+      {projects.map(({ id, name }) => {
+        const chats = sessions.filter((s) => s.projectId === id);
+        const open = !!needle || !collapsed.includes(id),
+          all = !!needle || expanded.includes(id);
+        const Icon = open ? FolderOpen : Folder;
+        const visible = all ? chats : chats.filter((s, i) => i < 4 || s.id === active);
+        if (mode?.id === id)
+          return mode.action === "rename" ? (
             <form
-              className="my-1 flex items-center rounded-xl bg-panel px-2 shadow-soft ring-1 ring-line focus-within:ring-muted"
+              key={id}
+              className="flex items-center rounded-xl bg-panel px-2 ring-1 ring-line focus-within:ring-muted"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (draft.trim() && !busy) update(id, false);
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Escape") {
                   e.stopPropagation();
-                  add(false);
+                  change(undefined);
                 }
               }}
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!name.trim() || busy) return;
-                void run(async () => {
-                  const row = await request<Project>(
-                    "/projects",
-                    sendJson("POST", { name: name.trim() }),
-                  );
-                  setList((old) => [row, ...old]);
-                  rename("");
-                  add(false);
-                });
-              }}
             >
-              <Folder size={16} className="text-muted" />
               <input
                 autoFocus
-                aria-label="项目名称"
-                placeholder="项目名称"
+                onFocus={(e) => e.target.select()}
+                aria-label="项目新名称"
+                className="h-9 min-w-0 flex-1 bg-transparent px-1 outline-none!"
                 maxLength={80}
-                value={name}
-                onChange={(e) => rename(e.target.value)}
-                className="h-9 min-w-0 flex-1 bg-transparent px-2 outline-none!"
+                value={draft}
+                onChange={(e) => type(e.target.value)}
               />
-              <button className={action} aria-label="创建" title="创建" disabled={!name.trim()}>
+              <button className={action} disabled={!draft.trim()} aria-label="保存名称">
                 <Check size={16} />
               </button>
-              <button className={action} type="button" aria-label="取消" onClick={() => add(false)}>
-                <X size={15} />
+              <button
+                type="button"
+                aria-label="取消"
+                className={action}
+                onClick={() => change(undefined)}
+              >
+                <X size={16} />
               </button>
             </form>
-          )}
-          {list.map(({ id, name }) => {
-            const chats = sessions.filter((s) => s.projectId === id);
-            const open = !collapsed.includes(id),
-              all = expanded.includes(id);
-            const Icon = open ? FolderOpen : Folder;
-            const visible = all ? chats : chats.filter((s, i) => i < 4 || s.id === active);
-            if (mode?.id === id)
-              return mode.action === "rename" ? (
-                <form
-                  key={id}
-                  className="flex items-center rounded-xl bg-panel px-2 ring-1 ring-line focus-within:ring-muted"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (draft.trim() && !busy) update(id, false);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") {
-                      e.stopPropagation();
-                      change(undefined);
-                    }
-                  }}
-                >
-                  <input
-                    autoFocus
-                    onFocus={(e) => e.target.select()}
-                    aria-label="项目新名称"
-                    className="h-9 min-w-0 flex-1 bg-transparent px-1 outline-none!"
-                    maxLength={80}
-                    value={draft}
-                    onChange={(e) => type(e.target.value)}
-                  />
-                  <button className={action} disabled={!draft.trim()} aria-label="保存名称">
-                    <Check size={16} />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="取消"
-                    className={action}
-                    onClick={() => change(undefined)}
-                  >
-                    <X size={16} />
-                  </button>
-                </form>
-              ) : (
-                <div key={id} className="rounded-xl bg-hover p-3">
-                  <p className="wrap-anywhere">删除「{name}」及其项目记忆？</p>
-                  <p className="mt-1 text-xs text-muted">对话和附件会保留在历史记录中。</p>
-                  <div className="mt-2 flex justify-end">
-                    <button className={action} onClick={() => change(undefined)}>
-                      取消
-                    </button>
-                    <button className={action + " text-danger"} onClick={() => update(id, true)}>
-                      确认删除
-                    </button>
-                  </div>
-                </div>
-              );
-            return (
-              <section key={id}>
-                <div className="group/folder flex items-center rounded-xl hover:bg-hover">
-                  <button
-                    aria-expanded={open}
-                    onClick={() =>
-                      collapse(open ? [...collapsed, id] : collapsed.filter((k) => k !== id))
-                    }
-                    className="flex h-9 min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-xl px-2 text-left"
-                  >
-                    <Icon size={16} className="shrink-0 text-muted" />
-                    <span className="truncate">{name}</span>
-                  </button>
-                  <div className="flex text-muted group-focus-within/folder:opacity-100 group-hover/folder:opacity-100 [@media(hover:hover)]:opacity-0">
-                    <Menu.Root>
-                      <Menu.Trigger aria-label={name + " 的项目操作"} className={action}>
-                        <MoreHorizontal size={16} />
-                      </Menu.Trigger>
-                      <Menu.Portal>
-                        <Menu.Positioner
-                          side="bottom"
-                          align="end"
-                          sideOffset={4}
-                          className="z-[70]"
+          ) : (
+            <div key={id} className="rounded-xl bg-hover p-3">
+              <p className="wrap-anywhere">删除「{name}」及其项目记忆？</p>
+              <p className="mt-1 text-xs text-muted">对话和附件会保留在历史记录中。</p>
+              <div className="mt-2 flex justify-end">
+                <button className={action} onClick={() => change(undefined)}>
+                  取消
+                </button>
+                <button className={action + " text-danger"} onClick={() => update(id, true)}>
+                  确认删除
+                </button>
+              </div>
+            </div>
+          );
+        return (
+          <section key={id}>
+            <div className="group/folder flex items-center rounded-xl hover:bg-hover">
+              <button
+                aria-expanded={open}
+                disabled={!!needle}
+                onClick={() =>
+                  collapse(open ? [...collapsed, id] : collapsed.filter((k) => k !== id))
+                }
+                className="flex h-9 min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-xl px-2 text-left"
+              >
+                <Icon size={16} className="shrink-0 text-muted" />
+                <span className="truncate">{name}</span>
+              </button>
+              <div className="flex text-muted group-focus-within/folder:opacity-100 group-hover/folder:opacity-100 [@media(hover:hover)]:opacity-0">
+                <Menu.Root>
+                  <Menu.Trigger aria-label={name + " 的项目操作"} className={action}>
+                    <MoreHorizontal size={16} />
+                  </Menu.Trigger>
+                  <Menu.Portal>
+                    <Menu.Positioner side="bottom" align="end" sideOffset={4} className="z-[70]">
+                      <Menu.Popup className="genie-popup w-36 rounded-xl bg-panel p-1 shadow-lift ring-1 ring-line">
+                        <Menu.Item
+                          className={action + " data-[highlighted]:bg-hover"}
+                          onClick={() => {
+                            type(name);
+                            change({ id, action: "rename" });
+                          }}
                         >
-                          <Menu.Popup className="genie-popup w-36 rounded-xl bg-panel p-1 shadow-lift ring-1 ring-line">
-                            <Menu.Item
-                              className={action + " data-[highlighted]:bg-hover"}
-                              onClick={() => {
-                                type(name);
-                                change({ id, action: "rename" });
-                              }}
-                            >
-                              <Pencil size={15} />
-                              重命名
-                            </Menu.Item>
-                            <Menu.Item
-                              className={action + " text-danger data-[highlighted]:bg-hover"}
-                              onClick={() => change({ id, action: "delete" })}
-                            >
-                              <Trash2 size={15} />
-                              删除
-                            </Menu.Item>
-                          </Menu.Popup>
-                        </Menu.Positioner>
-                      </Menu.Portal>
-                    </Menu.Root>
-                    <button
-                      className={action}
-                      title="新建对话"
-                      aria-label={name + " 新建对话"}
-                      onClick={() => attach(id)}
-                    >
-                      <SquarePen size={15} />
-                    </button>
-                  </div>
-                </div>
-                {open && (
-                  <div className="ml-[18px]">
-                    {visible.map((s) => (
-                      <div key={s.id}>{renderSession(s)}</div>
-                    ))}
-                    {chats.length > 4 && (all || visible.length < chats.length) && (
-                      <button
-                        className={action + " ml-2 text-faint"}
-                        onClick={() =>
-                          expand(all ? expanded.filter((k) => k !== id) : [...expanded, id])
-                        }
-                      >
-                        {all ? "收起" : "展开显示"}
-                      </button>
-                    )}
-                    {!chats.length && (
-                      <button className={action + " ml-2 text-muted"} onClick={() => attach(id)}>
-                        新建对话
-                      </button>
-                    )}
-                  </div>
+                          <Pencil size={15} />
+                          重命名
+                        </Menu.Item>
+                        <Menu.Item
+                          className={action + " text-danger data-[highlighted]:bg-hover"}
+                          onClick={() => change({ id, action: "delete" })}
+                        >
+                          <Trash2 size={15} />
+                          删除
+                        </Menu.Item>
+                      </Menu.Popup>
+                    </Menu.Positioner>
+                  </Menu.Portal>
+                </Menu.Root>
+                <button
+                  className={action}
+                  title="新建对话"
+                  aria-label={name + " 新建对话"}
+                  onClick={() => attach(id)}
+                >
+                  <SquarePen size={15} />
+                </button>
+              </div>
+            </div>
+            {open && (
+              <div className="ml-[18px]">
+                {visible.map((s) => (
+                  <div key={s.id}>{renderSession(s)}</div>
+                ))}
+                {!needle && chats.length > 4 && (all || visible.length < chats.length) && (
+                  <button
+                    className={action + " ml-2 text-faint"}
+                    onClick={() =>
+                      expand(all ? expanded.filter((k) => k !== id) : [...expanded, id])
+                    }
+                  >
+                    {all ? "收起" : "展开显示"}
+                  </button>
                 )}
-              </section>
-            );
-          })}
-        </>
-      )}
+                {!chats.length && (
+                  <button className={action + " ml-2 text-muted"} onClick={() => attach(id)}>
+                    新建对话
+                  </button>
+                )}
+              </div>
+            )}
+          </section>
+        );
+      })}
       {error && (
         <p role="alert" className="text-danger">
           {error} <button onClick={() => bump((v) => v + 1)}>刷新</button>

@@ -1,6 +1,7 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { isSessionImage, sessionFileKind, type SessionFilePreview } from "@cocraft/protocol";
-import { ChevronLeft, ChevronRight, Download, FileText, Image, X } from "lucide-react";
+import { FileMark, roomFile } from "../rooms/RoomFile.tsx";
+import { Pin, ChevronLeft, ChevronRight, Download, Image, X } from "lucide-react";
 import { OpenPreview } from "./preview.ts";
 import { useContext, useEffect, useRef, useState } from "react";
 import { api, describeError, sessionFileUrl } from "../api.ts";
@@ -10,10 +11,12 @@ import { cx, downloadText, IconButton } from "../ui.tsx";
 export function MessageAttachments({
   files,
   sessionId,
+  shareFile,
   alignEnd = false,
 }: {
   files: Attachment[];
   sessionId?: string;
+  shareFile?: (session: string, file: string) => void;
   alignEnd?: boolean;
 }) {
   return (
@@ -26,17 +29,35 @@ export function MessageAttachments({
       {files.map((file, index) => (
         <li
           key={`${"fileId" in file ? file.fileId : file.name}-${index}`}
-          className="flex min-w-0 max-w-[min(100%,17rem)]"
+          className={cx(
+            "flex min-w-0 max-w-[min(100%,21rem)] items-center gap-1",
+            !isImageAttachment(file, sessionId) &&
+              "work-files w-64 rounded-xl border border-line bg-panel p-1 transition-colors hover:border-muted",
+          )}
         >
           <AttachmentTile file={file} sessionId={sessionId} />
+          {shareFile && sessionId && "fileId" in file && (
+            <IconButton
+              size="sm"
+              label={"添加到画布 · " + file.name}
+              onClick={() => shareFile(sessionId, file.fileId)}
+            >
+              <Pin size={15} />
+            </IconButton>
+          )}
         </li>
       ))}
     </ul>
   );
 }
 
+function isImageAttachment(file: Attachment, sessionId?: string) {
+  const kind = sessionFileKind(file.name);
+  return !!sessionId && "fileId" in file && !!kind && isSessionImage(kind);
+}
+
 const tile =
-  "inline-flex min-h-10 min-w-0 max-w-full cursor-pointer items-center gap-2 rounded-xl border border-line bg-chip px-3 py-2 text-left text-sm text-fg transition-colors hover:bg-hover";
+  "inline-flex flex-1 min-h-11 min-w-0 max-w-full items-center gap-2.5 rounded-lg py-1 pl-1 pr-2 text-left text-sm text-fg transition-colors enabled:cursor-pointer enabled:hover:bg-hover";
 const action =
   "inline-flex min-h-9 cursor-pointer shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-sm text-muted hover:bg-hover";
 
@@ -50,13 +71,21 @@ function AttachmentTile({ file, sessionId }: { file: Attachment; sessionId?: str
   const close = useRef<HTMLButtonElement>(null);
   const label = image ? "预览图片" : `预览 ${file.name}`;
 
-  if (fileId && !url) {
-    return (
-      <span className={tile}>
-        <FileText className="size-4 shrink-0" aria-hidden="true" />
-        <span className="truncate">{file.name}</span>
+  const format = kind ?? "text";
+  const description = (
+    <>
+      <FileMark kind={format} title={file.name} />
+      <span className="min-w-0">
+        <span className="block truncate font-medium">{file.name}</span>
+        <span className="block text-xs text-muted">
+          {kind ? roomFile(format, file.name).label : "文件"}
+        </span>
       </span>
-    );
+    </>
+  );
+
+  if (fileId && !url) {
+    return <span className={tile}>{description}</span>;
   }
 
   return (
@@ -91,10 +120,7 @@ function AttachmentTile({ file, sessionId }: { file: Attachment; sessionId?: str
             />
           )
         ) : (
-          <>
-            <FileText className="size-4 shrink-0 text-muted" aria-hidden="true" />
-            <span className="min-w-0 truncate">{file.name}</span>
-          </>
+          description
         )}
       </Dialog.Trigger>
       <Dialog.Portal>

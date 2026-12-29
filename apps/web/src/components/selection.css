@@ -1,0 +1,486 @@
+/* Hallmark · shape: app screen · genre: modern-minimal · theme: CoCraft paper · signature: shared selection tray */
+/* Hallmark · pre-emit critique: P5 H4 E4 S4 R4 V4 · weakest: H, brought selected roles and skills together above the library */
+html,
+body {
+  overflow-x: clip;
+}
+.mixBar,
+.mix,
+.mixBack {
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--fg);
+  min-width: 0;
+}
+.mixBar,
+.mixBar button,
+.mixTop,
+.mix button,
+.mixTitle,
+.mixChosen,
+.mixFind,
+.mixFind label,
+.mix h3,
+.mix footer > div,
+.mixBack {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mix button,
+.mixBar button,
+.mixBack {
+  cursor: pointer;
+  min-height: 34px;
+  min-width: 0;
+  border-radius: 8px;
+  text-align: left;
+}
+.mix :is(button, input):focus-visible,
+.mixBar button:focus-visible,
+.mixBack:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.mix button:hover,
+.mixBar button:hover,
+.mixBack:hover {
+  background: var(--hover);
+}
+.mix button:active,
+.mixBar button:active,
+.mixBack:active {
+  background: var(--press);
+}
+.mix button:disabled {
+  background: var(--chip);
+  color: var(--muted);
+  cursor: not-allowed;
+}
+.mix svg,
+.mixBar svg {
+  height: 16px;
+  width: 16px;
+  flex: none;
+}
+.mixBar {
+  width: fit-content;
+  max-width: 100%;
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+  gap: 4px;
+}
+.mixBar button,
+.mixBack {
+  padding: 0 8px;
+}
+.mixBar strong {
+  font-weight: 550;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mixBar span {
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mixBar:has(button + button) {
+  background: var(--chip);
+  color: var(--fg);
+  border-radius: 9px;
+}
+.mixBar:has(button + button) button:first-child svg {
+  color: var(--accent);
+}
+.mixBar button + button {
+  width: 34px;
+  justify-content: center;
+  flex: none;
+}
+.mix {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 380px;
+  max-width: 840px;
+  margin: auto;
+  container-type: inline-size;
+}
+.mix fieldset {
+  border: none;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.mixTop {
+  margin-bottom: 16px;
+}
+.mix h2,
+.mix h3 {
+  min-width: 0;
+  overflow-wrap: break-word;
+  text-wrap: balance;
+  font-weight: 600;
+}
+.mix h2 {
+  font-size: 18px;
+  margin-right: auto;
+}
+.mixTop button,
+.mixTitle button,
+.mixFind button,
+.mixBack {
+  font-size: 13px;
+  color: var(--muted);
+  padding: 0 8px;
+}
+.mixBack {
+  margin-bottom: 16px;
+}
+.mixTray {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 4px 12px 8px;
+  background: var(--sidebar);
+}
+.mixTitle input,
+.mixFind input {
+  width: 0;
+  min-width: 0;
+  flex: 1;
+  font-size: 14px;
+  padding: 4px 4px;
+  background: transparent;
+}
+.mixTitle input {
+  font-weight: 550;
+}
+.mixChosen {
+  padding: 4px 0 0;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-height: 96px;
+  overflow: auto;
+}
+.mixChosen button {
+  padding: 4px 8px;
+  min-height: 30px;
+  font-size: 13px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.mixChosen button svg:first-child {
+  color: var(--ink);
+}
+.mixChosen button svg:last-child {
+  color: var(--muted);
+  width: 13px;
+}
+.mix small,
+.mix p {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 400;
+}
+.mixFind label {
+  flex: 1;
+  min-width: 0;
+  padding: 0 8px;
+  color: var(--muted);
+  background: var(--sidebar);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  height: 36px;
+}
+.mixFind button[aria-pressed="true"] {
+  background: var(--chip);
+  font-weight: 600;
+  color: var(--fg);
+}
+.mixList {
+  min-height: 100px;
+  flex: 1;
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 20px;
+}
+.mixList section {
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.mixList h3 {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  padding: 8px 8px;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+}
+.mixList h3 small {
+  margin-left: auto;
+}
+.mixList button {
+  width: 100%;
+  padding: 8px 8px;
+  justify-content: space-between;
+  font-weight: 550;
+}
+.mixList span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mixList button small {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  margin-top: 4px;
+}
+.mixList button svg {
+  color: var(--muted);
+}
+.mixList button:hover svg {
+  color: var(--accent);
+}
+.mixList p,
+.mixLoad {
+  padding: 16px 8px;
+}
+.mix footer {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.mix footer > div {
+  justify-content: space-between;
+}
+.mix .mixUse,
+.mix .mixUse:hover {
+  background: var(--fg);
+  color: var(--panel);
+  justify-content: center;
+  padding: 0 16px;
+  min-height: 38px;
+  white-space: nowrap;
+  flex: none;
+}
+.mix .mixUse:hover {
+  filter: brightness(1.25);
+}
+.mix [role="alert"] {
+  color: var(--danger);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+@container (max-width:510px) {
+  .mixTop {
+    gap: 4px;
+    margin-bottom: 8px;
+    flex-wrap: wrap;
+  }
+  .mix h2 {
+    font-size: 16px;
+  }
+  .mixTop button,
+  .mixFind button {
+    font-size: 12px;
+    padding-inline: 4px;
+  }
+  .mix fieldset {
+    gap: 8px;
+  }
+  .mixList {
+    gap: 8px;
+  }
+  .mixList button {
+    padding: 8px 4px;
+    gap: 4px;
+    font-size: 13px;
+  }
+  .mixList h3 {
+    padding-inline: 4px;
+    gap: 4px;
+  }
+  .mixList h3 svg {
+    display: none;
+  }
+  .mixTitle input,
+  .mixFind input {
+    font-size: 16px;
+  }
+  .mixFind {
+    gap: 4px;
+  }
+  .mixTray {
+    padding-inline: 8px;
+  }
+  .mixChosen {
+    max-height: 78px;
+  }
+  .mixTitle > svg {
+    display: none;
+  }
+  .mix footer {
+    padding-top: 8px;
+  }
+}
+.mix .mixUse:disabled {
+  background: var(--chip);
+  color: var(--muted);
+  cursor: not-allowed;
+}
+.mixBar button:first-child {
+  max-width: 100%;
+}
+.mixBar strong {
+  flex-shrink: 1;
+}
+.mixBar span {
+  flex-shrink: 2;
+}
+.mixTray:focus-within {
+  border-color: var(--muted);
+}
+.mixTitle button:hover,
+.mixChosen button:hover {
+  color: var(--fg);
+}
+@container (max-width:380px) {
+  .mixFind input {
+    font-size: 14px;
+  }
+  .mixList button small {
+    -webkit-line-clamp: 1;
+  }
+  .mixTitle input {
+    font-size: 14px;
+  }
+  .mixTop button {
+    font-size: 12px;
+  }
+}
+.mix .teamPrint {
+  width: 48px;
+  height: auto;
+}
+.teamShelf {
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+}
+.teamFirst {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 12px;
+  padding: 24px 8px;
+}
+.teamFirst .teamPrint {
+  width: 128px;
+  margin-bottom: 12px;
+}
+.teamFirst h3 {
+  font-size: 20px;
+  letter-spacing: -0.02em;
+}
+.teamFirst p {
+  font-size: 14px;
+  margin-bottom: 12px;
+}
+.teamRow {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  padding: 8px 0;
+}
+.teamRow button:first-child {
+  flex: 1;
+  padding: 12px;
+  gap: 16px;
+}
+.teamRow button:last-child {
+  width: 38px;
+  justify-content: center;
+  color: var(--muted);
+}
+.teamRow span {
+  flex: 1;
+  min-width: 0;
+}
+.teamRow strong,
+.teamRow small {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.teamRow small {
+  margin-top: 4px;
+}
+.teamRow button[aria-pressed="true"] {
+  background: var(--chip);
+}
+.teamDraft {
+  margin-top: 16px;
+}
+.mixList section {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
+  align-content: start;
+  grid-auto-rows: max-content;
+  gap: 4px 16px;
+}
+.mixList button {
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  padding-block: 12px;
+  min-height: 62px;
+}
+.mixList button small {
+  line-height: 1.5;
+}
+.mixFind label {
+  order: 1;
+  max-width: 280px;
+  margin-left: auto;
+}
+.mixFind button {
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+}
+.mixFind button[aria-pressed="true"] {
+  background: none;
+  border-bottom-color: var(--accent);
+}
+.mixTray {
+  background: var(--bg);
+  border: none;
+  padding: 8px 16px 16px;
+}
+.mixTitle input {
+  font-size: 16px;
+}
+.mixBar button:first-child svg {
+  color: var(--accent);
+}
+.mixBar:not(:has(button + button)) {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--fg);
+}
+.mixBar:not(:has(button + button)) button {
+  padding-inline: 12px;
+}

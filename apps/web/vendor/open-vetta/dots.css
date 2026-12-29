@@ -1,0 +1,61 @@
+/* Adapted for CoCraft from Open Vetta d0b9208646, Copyright 2026 Vetta, Apache-2.0. See public/open-vetta-NOTICE.txt. */
+.vetd-canvas-bg {
+  /* 选中态固定用 Figma 蓝，刻意不跟随宿主主题色：主题色可能与设计稿本身的配色
+	   撞车，而「哪个 frame 被选中」必须在任何主题、任何设计稿上都一眼可辨。 */
+  --vetd-selected: #0d99ff;
+  --vetd-dot-pitch: 10px;
+  --vetd-grid-dot: color-mix(in oklab, var(--foreground, #000) 9%, transparent);
+  --vetd-canvas: var(--secondary, light-dark(#ebebeb, #262628));
+  background-color: var(--vetd-canvas);
+  background-image: radial-gradient(circle at center, var(--vetd-grid-dot) 0.6px, transparent 1px);
+  background-size: var(--vetd-dot-pitch) var(--vetd-dot-pitch);
+}
+
+/* 指针附近的光晕（CanvasDotGlow）：320×320 静态遮罩层 + 纯 GPU translate3d 位移，
+   避免全视口动态 radial-gradient mask 每帧触发全屏重绘。
+   位置只靠两个 CSS 变量，支持 CSS round() 时按点距对齐底层网格。 */
+.vetd-dot-glow {
+  --vetd-glow-x: -999px;
+  --vetd-glow-y: -999px;
+  --vetd-glow-on: 0;
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 320px;
+  height: 320px;
+  pointer-events: none;
+  contain: strict;
+  will-change: transform, opacity;
+  background-image: radial-gradient(
+    circle at center,
+    color-mix(in oklab, var(--foreground, #000) 60%, transparent) 0.6px,
+    transparent 1px
+  );
+  background-size: var(--vetd-dot-pitch) var(--vetd-dot-pitch);
+  -webkit-mask-image: radial-gradient(circle 150px at center, #000, transparent);
+  mask-image: radial-gradient(circle 150px at center, #000, transparent);
+  transform: translate3d(
+    calc(var(--vetd-glow-x, -999px) - 160px),
+    calc(var(--vetd-glow-y, -999px) - 160px),
+    0
+  );
+  transform: translate3d(
+    round(nearest, calc(var(--vetd-glow-x, -999px) - 160px), var(--vetd-dot-pitch, 10px)),
+    round(nearest, calc(var(--vetd-glow-y, -999px) - 160px), var(--vetd-dot-pitch, 10px)),
+    0
+  );
+  opacity: var(--vetd-glow-on);
+  transition: opacity 200ms ease-out;
+}
+
+/* 缩放/平移/拖拽/框选期间收起：减少合成与重绘开销。 */
+.vetd-interacting .vetd-dot-glow,
+.vetd-dragging .vetd-dot-glow {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vetd-dot-glow {
+    transition: none;
+  }
+}

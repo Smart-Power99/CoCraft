@@ -4,8 +4,8 @@ import { createHash } from "node:crypto";
 import { teamText } from "./verification.ts";
 import { resolveMember, plannedTeam } from "@cocraft/protocol";
 import { projectReference } from "./project-reference.ts";
-import { recall } from "./project-memory.ts";
-import { approvalFor } from "./approval-policy.ts";
+import { recall } from "@cocraft/protocol";
+import { approvalFor, autoCandidate } from "./approval-policy.ts";
 import { webTools } from "./web-tools.ts";
 import { aliases } from "./workspace-tools.ts";
 import {
@@ -172,6 +172,7 @@ export async function accessForRun(
     };
   }
   const adaptive = !!(
+    !input.noTools &&
     input.interactive &&
     !input.planMode &&
     !mention &&
@@ -188,6 +189,7 @@ export async function accessForRun(
   const localOnly = offline.test(input.input) || offline.test(input.goal ?? "");
   const discoverable = new Map<string, Parameters<ToolAccess["check"]>[1]>();
   const reference =
+    !input.noTools &&
     !query &&
     project &&
     deps.sessionFiles &&
@@ -251,7 +253,7 @@ export async function accessForRun(
         // Discovery never grants mutation rights. The actual request still goes through approvalFor.
         const candidates = ext
           .tools()
-          .filter((t) => skill.tools.includes(t.name) && approvalFor("auto", t, {}) === "allow");
+          .filter((t) => skill.tools.includes(t.name) && autoCandidate(t));
         if (!candidates.length) continue;
         for (const tool of candidates) discoverable.set(tool.name, tool);
         discovery.entries.push({

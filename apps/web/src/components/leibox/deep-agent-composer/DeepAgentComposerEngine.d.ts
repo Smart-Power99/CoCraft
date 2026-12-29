@@ -24,6 +24,8 @@ export type DeepAgentComposerOptions = MotionOptions & {
   onPermissionChange?: (permission: string) => void;
   /** 返回 false 时不提交，也不重置编辑器。 */
   beforeSubmit?: () => boolean;
+  onSupplement?: () => void;
+  supplementAction?: ReactNode;
   onSubmit?: (message: { text: string }) => void;
   /** 宿主受控文本；设置后引擎不再保留自己的草稿。 */
   text?: string;

@@ -1,15 +1,33 @@
-import { recoveredCalls } from "../conversation.ts";
+import { splitTurn } from "../lib/split-turn.ts";
+import {
+  visibleProcess,
+  groupCalls,
+  outputId,
+  type Call,
+  type Group,
+  type Item,
+} from "../lib/tool-process.ts";
 import { AiImageGeneration } from "./leibox/ai-generating/AiImageGeneration.tsx";
 import { TeamFace, faceName } from "./TeamFace.tsx";
-import { presetFor, agentBody, proposedPlan, type SessionFile } from "@cocraft/protocol";
 import {
+  presetFor,
+  agentMention,
+  agentBody,
+  proposedPlan,
+  type SessionFile,
+} from "@cocraft/protocol";
+import {
+  Pin,
+  Check,
+  CornerDownLeft,
+  Clock3,
+  ChevronRight,
   BookOpen,
   Brain,
   MessageCircleQuestion,
   Lightbulb,
   Maximize,
   Minimize,
-  ChevronRight,
   CircleAlert,
   Copy,
   Download,
@@ -23,14 +41,15 @@ import {
   Terminal,
   ThumbsDown,
   ThumbsUp,
+  Quote,
+  ListPlus,
   Wrench,
 } from "lucide-react";
 import { OpenPreview } from "./preview.ts";
 import { sessionFileUrl } from "../api.ts";
-import { useContext, useState } from "react";
+import { Fragment, useContext, useState } from "react";
 import {
   isLive,
-  replyText,
   splitInput,
   type AgentStep,
   type AssistantTurn,
@@ -55,45 +74,75 @@ export function UserBubble({
   skillName,
   sessionId,
   onEdit,
+  appending,
 }: {
   turn: UserTurn;
   skillName?: string;
   sessionId?: string;
   onEdit: (text: string) => void;
+  appending: boolean;
 }) {
   const { text, files } = splitInput(agentBody(turn.text));
+  const team = agentMention(turn.text)?.replace(/^✦ /, "");
   return (
-    <div className="group flex min-w-0 justify-end gap-1.5">
+    <div data-question={turn.id} className="group flex min-w-0 justify-end gap-1.5">
       <div className="flex shrink-0 items-start gap-0.5 pt-1.5 opacity-0 transition-opacity duration-200 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100">
         <IconButton
           label="复制"
           size="sm"
-          onClick={() => void copyText(turn.text).then((ok) => ok && toast("success", "已复制"))}
+          onClick={async () => {
+            if (await copyText(text || files.map((f) => f.name).join("\n")))
+              toast("success", "已复制");
+            else toast("error", "无法复制，请使用系统复制功能");
+          }}
         >
           <Copy className="size-4" aria-hidden="true" />
         </IconButton>
-        <IconButton label="编辑后重新发送" size="sm" onClick={() => onEdit(text)}>
-          <Pencil className="size-4" aria-hidden="true" />
-        </IconButton>
+        {text && (
+          <IconButton
+            label={appending ? "追加到草稿" : "编辑后重新发送"}
+            size="sm"
+            onClick={() => onEdit(text)}
+          >
+            {appending ? (
+              <ListPlus size={16} aria-hidden="true" />
+            ) : (
+              <Pencil className="size-4" aria-hidden="true" />
+            )}
+          </IconButton>
+        )}
       </div>
       <div className="flex max-w-[75%] min-w-0 flex-col items-end gap-2">
         {files.length > 0 && <MessageAttachments files={files} sessionId={sessionId} alignEnd />}
         {(text || skillName) && (
-          <div className="rounded-2xl rounded-tr-sm bg-bubble px-4 py-2.5">
-            {(turn.planMode || skillName) && (
+          <div className="user-bubble rounded-2xl rounded-tr-sm bg-bubble px-4 py-2.5">
+            {(team || turn.planMode || skillName) && (
               <div className="mb-1 flex flex-wrap items-center gap-1.5 text-xs font-medium wrap-anywhere text-muted">
                 {turn.planMode && (
                   <>
                     <Lightbulb size={14} />
-                    Plan
+                    计划
                   </>
                 )}
+                {team && <span>{team}</span>}
                 {skillName && <BookOpen className="size-3.5" aria-hidden="true" />}
-                {skillName}
+                {turn.skillIds.length > 1 ? (
+                  <details>
+                    <summary className="cursor-pointer">{turn.skillIds.length} 个 Skills</summary>
+                    {skillName}
+                  </details>
+                ) : (
+                  skillName
+                )}
               </div>
             )}
             {text && (
-              <div className="text-[15px] leading-6 break-words whitespace-pre-wrap">{text}</div>
+              <div
+                data-chat-text="question"
+                className="text-[15px] leading-6 break-words whitespace-pre-wrap"
+              >
+                {text}
+              </div>
             )}
           </div>
         )}
@@ -117,6 +166,7 @@ type ToolVerb = readonly [LucideIcon, string, string];
 
 const toolActions = new Map<string, ToolVerb>([
   ["load_skill", [BookOpen, "正在加载技能", "已加载技能"]],
+  ["skill_resource", [BookOpen, "正在查阅技能资料", "查阅了技能资料"]],
   ["web_search", [Search, "正在联网搜索", "搜索了"]],
   ["web_read", [BookOpen, "正在阅读网页", "阅读了"]],
   ["review_file", [Brain, "正在独立复核文件", "独立复核了文件"]],
@@ -201,17 +251,17 @@ function toolLabel(tool: ToolStep, live: boolean, files?: ReadonlyMap<string, st
     tool.name === "delegate_task"
       ? [Brain, "正在安排分工", "已安排分工"]
       : toolActions.get(name.toLowerCase());
-  const detail = toolDetail(name.toLowerCase(), tool.args, files);
+  const detail = tool.name.startsWith("mcp__")
+    ? ""
+    : toolDetail(name.toLowerCase(), tool.args, files);
   const running = live && !tool.done;
-  const failed = Boolean(tool.isError) || (!live && !tool.done);
   const [Icon, progress, completed] = action ?? [Wrench, `正在调用 ${name}`, `调用了 ${name}`];
-  const verb = failed ? progress.replace(/^正在/, "") : running ? progress : completed;
+  const verb = running ? progress : completed;
   const text = detail ? `${verb} ${detail}` : verb;
   return {
     Icon,
     running,
-    failed,
-    text: failed ? (tool.done ? `${text}（失败）` : `${text}（已中断）`) : text,
+    text,
   };
 }
 
@@ -237,10 +287,7 @@ function ThinkingRow({
           <Brain className="size-4" />
         </span>
         <span className={shine ? "live-status" : undefined}>{streaming ? "思考中" : "已思考"}</span>
-        <ChevronRight
-          className={cx("size-3.5 shrink-0 transition-transform", open && "rotate-90")}
-          aria-hidden="true"
-        />
+        <DisclosureIcon open={open} />
       </button>
       {open && (
         <div className="mt-1 mb-2 ml-[9px] border-l border-line pl-4 text-[13px] leading-5 whitespace-pre-wrap wrap-anywhere text-muted">
@@ -251,123 +298,165 @@ function ThinkingRow({
   );
 }
 
+function CopyDetail({ label, text }: { label: string; text: string }) {
+  return (
+    <IconButton
+      label={"复制" + label}
+      size="sm"
+      onClick={async () => {
+        if (await copyText(text)) toast("success", "已复制" + label);
+      }}
+    >
+      <Copy className="size-3.5" aria-hidden="true" />
+    </IconButton>
+  );
+}
+
+function Payload({
+  label,
+  value,
+  initial = false,
+}: {
+  label: string;
+  value: unknown;
+  initial?: boolean;
+}) {
+  const [open, toggle] = useState(initial);
+  const text = open ? (typeof value === "string" ? value : JSON.stringify(value, null, 2)) : "";
+  return (
+    <div className="min-w-0">
+      <div className="flex min-h-8 items-center gap-1">
+        <button
+          type="button"
+          className={cx(activityRow, "flex-1")}
+          aria-expanded={open}
+          onClick={() => toggle(!open)}
+        >
+          <DisclosureIcon open={open} />
+          {label}
+        </button>
+        {open && text && <CopyDetail label={label} text={text} />}
+      </div>
+      {open && (
+        <pre className="max-h-60 overflow-auto overscroll-contain rounded-xl bg-sidebar p-3 font-mono text-xs leading-5 whitespace-pre-wrap wrap-anywhere select-text">
+          {text || "没有文本输出"}
+        </pre>
+      )}
+    </div>
+  );
+}
+
 function ToolRow({
-  recovered,
   tool,
   live,
   files,
+  outputs,
+  sessionId,
 }: {
-  recovered: boolean;
   tool: ToolStep;
   live: boolean;
   files?: ReadonlyMap<string, string>;
+  outputs?: SessionFile[];
+  sessionId?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const { Icon, failed, text } = toolLabel(
-    recovered ? { ...tool, isError: false } : tool,
-    live,
-    files,
-  );
+  const { Icon, text } = toolLabel(tool, live, files);
+  const preview = useContext(OpenPreview);
+  const id = open ? outputId(tool) : undefined;
+  const file = id && outputs?.find((f) => f.id === id);
   return (
     <div className="min-w-0">
       <button
         type="button"
         aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => setOpen(!open)}
         className={activityRow}
       >
         <span className="flex size-5 shrink-0 items-center justify-center" aria-hidden="true">
           <Icon className="size-4" />
         </span>
-        <span className="min-w-0 wrap-anywhere">
-          {recovered
-            ? "已调整后重试"
-            : failed && tool.done
-              ? "尝试" + text.replace(/（失败）$/u, "")
-              : text}
-        </span>
-        <ChevronRight
-          className={cx("size-3.5 shrink-0 transition-transform", open && "rotate-90")}
-          aria-hidden="true"
-        />
+        <span className="min-w-0 wrap-anywhere">{text}</span>
+        <DisclosureIcon open={open} />
       </button>
       <Reveal open={open}>
-        <div className="mt-1 ml-[9px] space-y-2 border-l border-line pb-1 pl-4 text-[13px] leading-5 text-muted">
-          {tool.name === "request_user_input" ? (
-            <div className="whitespace-pre-wrap break-words">{tool.result || "询问已结束"}</div>
-          ) : (
-            <>
-              <div className="text-xs break-all text-faint">
-                {tool.name}
-                {tool.isError ? " · 本次尝试未完成" : ""}
-              </div>
-              <pre className="overflow-x-auto font-mono whitespace-pre-wrap">
-                {JSON.stringify(tool.args, null, 2)}
-              </pre>
-              {tool.result !== undefined && (
-                <pre className="max-h-60 overflow-auto font-mono whitespace-pre-wrap">
-                  {tool.result}
-                </pre>
-              )}
-            </>
-          )}
+        {open && (
+          <div className="mt-1 ml-[9px] min-w-0 space-y-1 border-l border-line pb-1 pl-4 text-[13px] leading-5 text-muted">
+            {tool.name === "request_user_input" ? (
+              <div className="whitespace-pre-wrap break-words">{tool.result || "询问已结束"}</div>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center gap-x-3 text-xs">
+                  <code className="break-all text-faint">{tool.name}</code>
+                  {file && sessionId && preview && (
+                    <button
+                      className="cursor-pointer py-1 text-accent hover:underline"
+                      aria-label={"预览此版本 " + file.name}
+                      onClick={() =>
+                        preview({ name: file.name, url: sessionFileUrl(sessionId, file.id) })
+                      }
+                    >
+                      预览此版本
+                    </button>
+                  )}
+                </div>
+                <Payload label="调用参数" value={tool.args} />
+                {tool.result !== undefined && <Payload label="执行结果" value={tool.result} />}
+              </>
+            )}
+          </div>
+        )}
+      </Reveal>
+    </div>
+  );
+}
+
+function CallGroup({ group, render }: { group: Group; render: (item: Call) => React.ReactNode }) {
+  const [open, toggle] = useState(false);
+  const Icon = toolActions.get(group.calls[0]!.tool.name)?.[0] ?? Wrench;
+  return (
+    <div className="min-w-0">
+      <button
+        type="button"
+        className={activityRow}
+        aria-expanded={open}
+        onClick={() => toggle(!open)}
+      >
+        <span className="flex size-5 shrink-0 items-center justify-center" aria-hidden="true">
+          <Icon className="size-4" />
+        </span>
+        <span className="wrap-anywhere">
+          {group.label} · {group.calls.length} 次
+        </span>
+        <DisclosureIcon open={open} />
+      </button>
+      <Reveal open={open}>
+        <div className="ml-[9px] space-y-1 border-l border-line pl-3">
+          {group.calls.map(render)}
         </div>
       </Reveal>
     </div>
   );
 }
 
-type Item =
-  | { kind: "thinking"; key: string; step: AgentStep; streaming: boolean }
-  | { kind: "text"; key: string; text: string; streaming: boolean }
-  | { kind: "tool"; key: string; tool: ToolStep };
-
-/** Flatten Pi's ordered steps. The answer is the trailing run of text after the last activity. */
-function splitTurn(turn: AssistantTurn, live: boolean) {
-  const items: Item[] = [];
-  let lastActivity = 0;
-  turn.steps.forEach((step, stepIndex) => {
-    const active = live && stepIndex === turn.steps.length - 1 && !step.done;
-    if (step.thinking)
-      items.push({
-        kind: "thinking",
-        key: `t${stepIndex}`,
-        step,
-        streaming: active && step.thinkingMs === undefined,
-      });
-    step.blocks.forEach((block, blockIndex) => {
-      if (block.kind === "tool") {
-        lastActivity = items.length;
-        if (block.tool.name === "update_tasks" && block.tool.done && !block.tool.isError) return;
-        // A running call is told by the live status line; it joins the list once it ends.
-        if (isTeamTool(block.tool) || !(live && !block.tool.done))
-          items.push({ kind: "tool", key: block.tool.id, tool: block.tool });
-      } else if (block.text.trim()) {
-        items.push({
-          kind: "text",
-          key: `x${stepIndex}-${blockIndex}`,
-          text: block.text,
-          streaming: active && step.textOpen && blockIndex === step.blocks.length - 1,
-        });
-      }
-    });
-  });
-  let cut = items.length;
-  while (cut > lastActivity && items[cut - 1]!.kind === "text") cut--;
-  return {
-    process: items.slice(0, cut),
-    answer: items.slice(cut) as Extract<Item, { kind: "text" }>[],
-  };
-}
-
 /** What the agent is doing right now, in specific words. */
 function nowDoing(turn: AssistantTurn, files?: ReadonlyMap<string, string>): string {
   if (turn.stopping) return "正在停止";
+  if (turn.preparing) {
+    const { toolName } = turn.preparing;
+    const task = /^(edit|edit_file|text_replace|word_replace_text|excel_update_cells)$/.test(
+      toolName,
+    )
+      ? "正在生成修改内容"
+      : /^(write|write_file|text_create|word_create|excel_create|pdf_write)$/.test(toolName)
+        ? "正在编写文件"
+        : "正在准备" + (toolActions.get(toolName)?.[1].replace(/^正在/, "") || "工具调用");
+    return task;
+  }
   const step = turn.steps.at(-1);
   if (!step) return "";
   const running = step.blocks.findLast(
     (block): block is Extract<typeof block, { kind: "tool" }> =>
-      block.kind === "tool" && !block.tool.done,
+      block.kind === "tool" && !block.tool.done && !block.tool.isError,
   );
   return running ? toolLabel(running.tool, true, files).text : "";
 }
@@ -380,67 +469,57 @@ function pendingQuestion(turn: AssistantTurn) {
         return block;
 }
 
+function EarlierProcess(props: Omit<Parameters<typeof ProcessItems>[0], "shine">) {
+  const [open, toggle] = useState(false);
+  return (
+    <div className="min-w-0">
+      <button
+        type="button"
+        className={activityRow}
+        aria-expanded={open}
+        onClick={() => toggle(!open)}
+      >
+        补充前的执行过程
+        <DisclosureIcon open={open} />
+      </button>
+      <Reveal open={open}>
+        <ProcessItems {...props} shine={false} />
+      </Reveal>
+    </div>
+  );
+}
+
 function ProcessItems({
   shine,
   items,
   turn,
   files,
+  sessionId,
+  outputs,
 }: {
   shine: boolean;
   items: Item[];
   turn: AssistantTurn;
   files?: ReadonlyMap<string, string>;
+  sessionId?: string;
+  outputs?: SessionFile[];
 }) {
-  const recovered = recoveredCalls(turn);
-  const narrated: Item[] = [];
-  let phase = "",
-    consecutive = 0;
-  for (const item of items) {
-    if (item.kind === "text") {
-      consecutive = 0;
-      phase = "explained";
-    }
-    if (item.kind === "tool") {
-      const t = item.tool;
-      if (t.isError) {
-        narrated.push(item);
-        continue;
-      }
-      const next =
-        /^(read|ls|find|grep|view_attachment|read_attachment|list_attachments|excel_read|word_read)$/.test(
-          t.name,
-        )
-          ? "read"
-          : /^(edit|text_replace|word_replace_text|excel_update_cells)$/.test(t.name)
-            ? "edit"
-            : /^(write|text_create|word_create|excel_create|pdf_write)$/.test(t.name)
-              ? "write"
-              : t.name.startsWith("web_")
-                ? "web"
-                : "";
-      const note =
-        next === "read"
-          ? phase === "edit" || phase === "write"
-            ? "我再查看一下文件内容。"
-            : "我先查看现有材料，确认可以用到哪些内容。"
-          : next === "edit"
-            ? "我会在原件的副本上修改，保留原来的版本。"
-            : next === "write"
-              ? "我在把整理好的内容写入文件。"
-              : next === "web"
-                ? "我在查找公开资料，核对相关信息。"
-                : "";
-      if (note && next !== phase && phase !== "explained" && (consecutive || items.length > 2))
-        narrated.push({ kind: "text", key: "note-" + item.key, text: note, streaming: false });
-      phase = next;
-      consecutive++;
-    }
-    narrated.push(item);
-  }
+  const render = (item: Call) => (
+    <ToolRow
+      key={item.key}
+      tool={item.tool}
+      live={isLive(turn)}
+      files={files}
+      sessionId={sessionId}
+      outputs={outputs}
+    />
+  );
   return (
-    <div className="flex flex-col gap-2">
-      {narrated.map((item) =>
-        item.kind === "thinking" ? (
+    <div className="flex flex-col gap-2 pt-2">
+      {groupCalls(items).map((item) =>
+        item.kind === "group" ? (
+          <CallGroup key={item.key} group={item} render={render} />
+        ) : item.kind === "thinking" ? (
           <ThinkingRow
             key={item.key}
             step={item.step}
@@ -448,16 +527,14 @@ function ProcessItems({
             shine={shine && item.streaming}
           />
         ) : item.kind === "tool" ? (
-          <ToolRow
-            recovered={recovered.has(item.tool.id)}
-            key={item.key}
-            tool={item.tool}
-            live={isLive(turn)}
-            files={files}
-          />
+          render(item)
         ) : (
           <div key={item.key} className="process-text">
-            <Markdown text={item.text} streaming={item.streaming} />
+            <Markdown
+              text={item.text}
+              streaming={item.streaming}
+              origin={turn.runId + ":" + item.key}
+            />
           </div>
         ),
       )}
@@ -470,96 +547,222 @@ function ProcessItems({
 function ActionToolbar({
   turn,
   onRegenerate,
-  body,
+  text,
+  quote,
+  pin,
 }: {
-  body?: string;
+  pin?: (text: string) => void;
+  text: string;
+  quote: (text: string) => void;
   turn: AssistantTurn;
   onRegenerate?: () => void;
 }) {
   const [rating, setRating] = useState<"up" | "down" | null>(null);
-  const text = body ?? replyText(turn);
   const rate = (value: "up" | "down") => setRating((current) => (current === value ? null : value));
   return (
-    <div className={cx("rise-in flex items-center gap-0.5", !body && "mt-2 -ml-2")}>
-      <IconButton
-        label="有帮助"
-        size="sm"
-        aria-pressed={rating === "up"}
-        className={cx(rating === "up" && "text-accent")}
-        onClick={() => rate("up")}
-      >
-        <ThumbsUp
-          className="size-4"
-          aria-hidden="true"
-          fill={rating === "up" ? "currentColor" : "none"}
-        />
-      </IconButton>
-      <IconButton
-        label="没帮助"
-        size="sm"
-        aria-pressed={rating === "down"}
-        className={cx(rating === "down" && "text-accent")}
-        onClick={() => rate("down")}
-      >
-        <ThumbsDown
-          className="size-4"
-          aria-hidden="true"
-          fill={rating === "down" ? "currentColor" : "none"}
-        />
-      </IconButton>
-      <IconButton
-        label="复制全文"
-        size="sm"
-        disabled={!text}
-        onClick={() => void copyText(text).then((ok) => ok && toast("success", "已复制全文"))}
-      >
-        <Copy className="size-4" aria-hidden="true" />
-      </IconButton>
-      {onRegenerate && (
-        <IconButton label="重新生成" size="sm" onClick={onRegenerate}>
-          <RotateCcw className="size-4" aria-hidden="true" />
+    <div className="reply-actions rise-in">
+      <div className="mt-2 -ml-1 flex flex-wrap items-center gap-0.5">
+        {text && (
+          <IconButton label="引用回复" size="sm" onClick={() => quote(text)}>
+            <Quote size={16} aria-hidden="true" />
+          </IconButton>
+        )}
+        {pin && text && (
+          <button
+            aria-label="添加到画布"
+            title="添加到画布"
+            className="reply-pin inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-1.5 text-xs text-muted hover:bg-hover hover:text-fg"
+            onClick={() => pin(text)}
+          >
+            <Pin size={14} />
+            <span>添加到画布</span>
+          </button>
+        )}
+        <IconButton
+          label="复制全文"
+          size="sm"
+          disabled={!text}
+          onClick={async () => {
+            if (await copyText(text)) toast("success", "已复制全文");
+            else toast("error", "无法复制，请使用系统复制功能");
+          }}
+        >
+          <Copy className="size-4" aria-hidden="true" />
         </IconButton>
-      )}
-      <IconButton
-        label="导出 Markdown"
-        size="sm"
-        disabled={!text}
-        onClick={() => downloadText(`cocraft-${turn.runId.slice(0, 8)}.md`, `${text}\n`)}
-      >
-        <Download className="size-4" aria-hidden="true" />
-      </IconButton>
+        {onRegenerate && (
+          <IconButton label="重新生成" size="sm" onClick={onRegenerate}>
+            <RotateCcw className="size-4" aria-hidden="true" />
+          </IconButton>
+        )}
+        <IconButton
+          label="导出 Markdown"
+          size="sm"
+          disabled={!text}
+          onClick={() => downloadText(`cocraft-${turn.runId.slice(0, 8)}.md`, `${text}\n`)}
+        >
+          <Download className="size-4" aria-hidden="true" />
+        </IconButton>
+        <span aria-hidden="true" className="mx-1 h-3.5 w-px bg-line" />
+        <IconButton
+          label="有帮助"
+          size="sm"
+          aria-pressed={rating === "up"}
+          className={cx(rating === "up" && "text-accent")}
+          onClick={() => rate("up")}
+        >
+          <ThumbsUp
+            className="size-4"
+            aria-hidden="true"
+            fill={rating === "up" ? "currentColor" : "none"}
+          />
+        </IconButton>
+        <IconButton
+          label="没帮助"
+          size="sm"
+          aria-pressed={rating === "down"}
+          className={cx(rating === "down" && "text-accent")}
+          onClick={() => rate("down")}
+        >
+          <ThumbsDown
+            className="size-4"
+            aria-hidden="true"
+            fill={rating === "down" ? "currentColor" : "none"}
+          />
+        </IconButton>
+      </div>
     </div>
   );
 }
 
 /* ---------- Assistant message ---------- */
 
+function LiveProgress({
+  status,
+  shine,
+  updates,
+}: {
+  status: string;
+  shine: boolean;
+  updates?: ToolStep[];
+}) {
+  const [open, setOpen] = useState(false);
+  const label = (
+    <span role="status" className={cx("min-w-0 wrap-anywhere", shine && "live-status")}>
+      {status}
+    </span>
+  );
+  if (!updates?.length)
+    return (
+      <div className="flex min-h-7 flex-wrap items-center gap-x-2 text-sm leading-5 text-muted">
+        {label}
+      </div>
+    );
+  return (
+    <div className="min-w-0">
+      <button
+        type="button"
+        className={activityRow}
+        aria-expanded={open}
+        aria-label={status + "，实时输出"}
+        title={open ? "收起实时输出" : "查看实时输出"}
+        onClick={() => setOpen(!open)}
+      >
+        {label}
+        <DisclosureIcon open={open} />
+      </button>
+      <Reveal open={open}>
+        {open && (
+          <div className="mt-1 ml-[9px] space-y-2 border-l border-line pl-4 text-[13px] leading-5 text-muted">
+            {updates.map((tool) => (
+              <div key={tool.id}>
+                {updates.length > 1 && <div>{tool.name}</div>}
+                <pre className="max-h-48 overflow-auto font-sans whitespace-pre-wrap wrap-anywhere select-text">
+                  {tool.result}
+                </pre>
+              </div>
+            ))}
+          </div>
+        )}
+      </Reveal>
+    </div>
+  );
+}
 export function AssistantMessage({
   turn,
+  pin,
+  shareFile,
   lead,
   planning,
   onExecute,
   onRegenerate,
+  onRestoreSupplement,
+  quote,
   onRetry,
   reconnecting,
+  superseded,
   files,
   fileNames,
   sessionId,
 }: {
   turn: AssistantTurn;
+  pin?: (text: string) => void;
+  shareFile?: (session: string, file: string) => void;
   lead?: string;
   planning?: boolean;
   onExecute?: (continueTasks?: boolean) => void;
   reconnecting: boolean;
+  superseded?: ReadonlySet<string>;
   files?: SessionFile[];
   /** Every file of the session by ID, so tool rows can name what they touched. */
   fileNames?: ReadonlyMap<string, string>;
   sessionId?: string;
   onRegenerate?: () => void;
+  onRestoreSupplement?: (text: string) => void;
+  quote: (text: string) => void;
   onRetry?: () => void;
 }) {
   const live = isLive(turn);
-  const { process, answer } = splitTurn(turn, live);
+  const { earlier, process, answer } = splitTurn(turn, live);
+  const supplements = (step?: number) => {
+    const applied = step !== undefined;
+    return turn.supplements
+      ?.filter((input) => input.step === step)
+      .map((input, i, group) => {
+        const lost = turn.state === "lost" || (live && reconnecting);
+        const recoverable = !live && !applied && !lost;
+        return (
+          <div data-question={input.id} className="cc-addition" key={input.id}>
+            <div data-chat-text="addition" className="cc-addition-text">
+              {input.text}
+            </div>
+            {i === group.length - 1 && (
+              <div className="cc-addition-meta" role="status">
+                <span>
+                  {applied ? <Check size={13} /> : live ? <Clock3 size={12} /> : null}
+                  {group.length > 1 && group.length + " 条"}
+                  {applied
+                    ? "已加入本轮"
+                    : lost
+                      ? "接收状态待确认"
+                      : live
+                        ? "等待当前步骤结束"
+                        : "未加入本轮"}
+                </span>
+                {recoverable && onRestoreSupplement && (
+                  <button
+                    type="button"
+                    onClick={() => onRestoreSupplement(group.map((item) => item.text).join("\n\n"))}
+                  >
+                    <CornerDownLeft size={13} aria-hidden="true" />
+                    {group.length > 1 ? "全部放回输入框" : "放回输入框"}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      });
+  };
   const plan =
     planning && turn.state === "succeeded"
       ? proposedPlan(answer.map((a) => a.text).join("\n"))
@@ -576,24 +779,34 @@ export function AssistantMessage({
     const result = reviewed.get(file.name);
     return !result || (result.passed && result.fileId === file.id);
   });
+  const currentFiles = deliverables?.filter((f) => !superseded?.has(f.id));
+  const earlierFiles = deliverables?.filter((f) => superseded?.has(f.id));
   const jobs = assignments(turn);
   const team = jobs.length > 0;
-  const log =
-    team || presetFor(lead)
-      ? process.filter(
-          (item) =>
-            item.kind === "text" ||
-            item.kind === "thinking" ||
-            (item.kind === "tool" &&
-              (!isTeamTool(item.tool) ||
-                (item.tool.name === "delegate_task" && item.tool.isError))),
-        )
-      : process;
+  const rows = (items: Item[]) =>
+    visibleProcess(items, live).filter(
+      (item) => item.kind !== "tool" || !((team || presetFor(lead)) && isTeamTool(item.tool)),
+    );
+  const log = rows(process);
+  const updates =
+    live && !approval && !question && !reconnecting && !turn.stopping
+      ? turn.steps
+          .at(-1)
+          ?.blocks.flatMap((b) =>
+            b.kind === "tool" &&
+            !b.tool.done &&
+            !b.tool.isError &&
+            b.tool.result &&
+            !isTeamTool(b.tool)
+              ? [b.tool]
+              : [],
+          )
+      : undefined;
   const delivery = answer.map((item) => item.text).join("\n");
   const preview = useContext(OpenPreview);
   const references = new Map<string, number>();
   const activity = new Set<string>();
-  for (const step of turn.steps)
+  for (const [index, step] of turn.steps.entries())
     for (const b of step.blocks) {
       if (b.kind !== "tool" || !b.tool.done || b.tool.isError) continue;
       const name = b.tool.name;
@@ -606,7 +819,8 @@ export function AssistantMessage({
           /* Incomplete event, wait for the saved result. */
         }
       }
-      if (name === "delegate_task" || name === "review_file") continue;
+      if (index < (earlier.at(-1)?.step ?? 0) || name === "delegate_task" || name === "review_file")
+        continue;
       else if (name.startsWith("word_")) activity.add("Word");
       else if (name.startsWith("excel_")) activity.add("Excel");
       else if (name === "pdf_write") activity.add("PDF");
@@ -646,6 +860,11 @@ export function AssistantMessage({
     live && !status && !approval && !question && !answer.some((item) => item.streaming);
   const thoughtShine = idleShine && open && lastItem?.kind === "thinking" && lastItem.streaming;
   const headerShine = idleShine && !thoughtShine;
+  const processLabel = turn.goalPaused
+    ? "推进已暂停"
+    : live && !headerShine
+      ? "执行过程"
+      : processLabels[turn.state];
   return (
     <article className="min-w-0" aria-busy={live && !question && !approval}>
       <div className="flex flex-col gap-3">
@@ -656,32 +875,53 @@ export function AssistantMessage({
             队长
           </div>
         )}
-        {live && !log.length && (
-          <span className={cx("w-fit text-sm leading-7 text-muted", headerShine && "live-status")}>
-            {processLabels[turn.state]}
-          </span>
-        )}
+        {earlier.map(({ items, step }) => {
+          const past = rows(items);
+          return (
+            <Fragment key={step}>
+              {past.length > 0 && (
+                <EarlierProcess
+                  items={past}
+                  turn={turn}
+                  sessionId={sessionId}
+                  files={fileNames}
+                  outputs={deliverables}
+                />
+              )}
+              {supplements(step)}
+            </Fragment>
+          );
+        })}
+        {headerShine && !log.length && <LiveProgress status={processLabels[turn.state]} shine />}
         {log.length > 0 && (
-          <>
-            <button
-              type="button"
-              aria-expanded={open}
-              onClick={() => setExpanded(!open)}
-              className={cx(activityRow, "process-toggle self-start")}
-            >
-              <span className={cx("truncate", headerShine && "live-status")}>
-                {turn.goalPaused ? "推进已暂停" : processLabels[turn.state]}
-                {!live && activity.size > 1 ? " · " + [...activity].join(" / ") : ""}
-              </span>
-              <ChevronRight
-                className={cx("size-3.5 shrink-0 transition-transform", open && "rotate-90")}
-                aria-hidden="true"
-              />
-            </button>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-x-3">
+              <button
+                type="button"
+                aria-expanded={open}
+                onClick={() => {
+                  setExpanded(!open);
+                }}
+                className={activityRow}
+              >
+                <span className="truncate">
+                  <span className={headerShine ? "live-status" : undefined}>{processLabel}</span>
+                  {!live && activity.size > 1 ? " · " + [...activity].join(" / ") : ""}
+                </span>
+                <DisclosureIcon open={open} />
+              </button>
+            </div>
             <Reveal open={open}>
-              <ProcessItems shine={thoughtShine} items={log} turn={turn} files={fileNames} />
+              <ProcessItems
+                sessionId={sessionId}
+                outputs={deliverables}
+                shine={thoughtShine}
+                items={log}
+                turn={turn}
+                files={fileNames}
+              />
             </Reveal>
-          </>
+          </div>
         )}
         {team && (
           <TeamActivity
@@ -702,9 +942,10 @@ export function AssistantMessage({
             }
           />
         )}
+
         {plan ? (
           <>
-            {plan.intro && <Markdown text={plan.intro} />}
+            {plan.intro && <Markdown answer origin={turn.runId + ":intro"} text={plan.intro} />}
             <section
               aria-label="计划"
               className="my-3 overflow-hidden rounded-xl border border-line bg-panel"
@@ -718,7 +959,6 @@ export function AssistantMessage({
                   <Lightbulb size={16} />
                   计划
                 </button>
-                <ActionToolbar body={plan.body} turn={turn} onRegenerate={onRegenerate} />
                 <IconButton
                   label={full ? "收起计划" : "展开计划"}
                   size="sm"
@@ -729,7 +969,7 @@ export function AssistantMessage({
               </div>
               <div className={cx("relative px-4 pt-3 pb-4", !full && "max-h-40 overflow-hidden")}>
                 <div inert={!full}>
-                  <Markdown text={plan.body} />
+                  <Markdown answer origin={turn.runId + ":plan"} text={plan.body} />
                 </div>
                 {!full && (
                   <button
@@ -747,8 +987,17 @@ export function AssistantMessage({
                   收起计划
                 </button>
               )}
+              <div className="px-3 pb-2">
+                <ActionToolbar
+                  quote={quote}
+                  pin={pin}
+                  text={plan.body}
+                  turn={turn}
+                  onRegenerate={onRegenerate}
+                />
+              </div>
             </section>
-            {plan.after && <Markdown text={plan.after} />}
+            {plan.after && <Markdown answer origin={turn.runId + ":after"} text={plan.after} />}
             {onExecute && (
               <div className="flex justify-end">
                 <button
@@ -764,12 +1013,16 @@ export function AssistantMessage({
         ) : (
           answer.map((item) => (
             <Markdown
+              answer
               key={item.key}
               text={planning ? item.text.replace(/<\/?proposed_plan>/g, "") : item.text}
               streaming={item.streaming}
+              origin={turn.runId + ":" + item.key}
+              interrupted={!live && turn.state !== "succeeded" && item === answer.at(-1)}
             />
           ))
         )}
+        {supplements()}
         {live &&
           !turn.stopping &&
           !approval &&
@@ -804,22 +1057,36 @@ export function AssistantMessage({
             ))}
           </div>
         )}
-        {deliverables?.length ? (
+        {earlierFiles?.length ? (
+          <details className="text-sm text-muted">
+            <summary className="mb-1 cursor-pointer py-1 hover:text-fg">
+              <span className="shrink-0">历史版本 · {earlierFiles.length}</span>
+              <span className="truncate" title={earlierFiles.map((f) => f.name).join("、")}>
+                {[...new Set(earlierFiles.map((f) => f.name))].join("、")}
+              </span>
+            </summary>
+            <MessageAttachments
+              shareFile={shareFile}
+              files={earlierFiles.map((f) => ({ fileId: f.id, name: f.name }))}
+              sessionId={sessionId}
+            />
+          </details>
+        ) : null}
+        {currentFiles?.length ? (
           <MessageAttachments
-            files={deliverables.map((file) => ({ fileId: file.id, name: file.name }))}
+            shareFile={shareFile}
+            files={currentFiles.map((file) => ({ fileId: file.id, name: file.name }))}
             sessionId={sessionId}
           />
         ) : null}
         {status && (
-          <span
-            role="status"
-            className={cx(
-              "w-fit max-w-full text-sm leading-7 text-muted wrap-anywhere",
-              !turn.stopping && !reconnecting && "live-status",
-            )}
-          >
-            {status}
-          </span>
+          <LiveProgress
+            key={updates?.map((t) => t.id).join(",")}
+            status={status}
+
+            shine={!turn.stopping && !reconnecting}
+            updates={updates}
+          />
         )}
       </div>
       {turn.state === "cancelled" && <p className="mt-2 text-sm text-faint">已停止生成</p>}
@@ -850,15 +1117,30 @@ export function AssistantMessage({
                 className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 font-medium transition-colors hover:bg-hover active:scale-95"
               >
                 <RotateCcw className="size-3.5" aria-hidden="true" />
-                {turn.state === "lost" ? "重新连接" : "重试"}
+                {turn.state === "lost" ? "重新连接" : "重试整轮"}
               </button>
             )}
           </div>
         )
       )}
       {!emptyReply && !plan && !live && turn.state !== "failed" && turn.state !== "lost" && (
-        <ActionToolbar turn={turn} onRegenerate={onRegenerate} />
+        <ActionToolbar
+          quote={quote}
+          pin={pin}
+          text={answer.map((b) => b.text.trim()).join("\n\n")}
+          turn={turn}
+          onRegenerate={onRegenerate}
+        />
       )}
     </article>
+  );
+}
+
+function DisclosureIcon({ open }: { open: boolean }) {
+  return (
+    <ChevronRight
+      className={open ? "size-3.5 shrink-0 rotate-90" : "size-3.5 shrink-0"}
+      aria-hidden="true"
+    />
   );
 }

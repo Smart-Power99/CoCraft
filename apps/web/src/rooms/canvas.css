@@ -1,0 +1,853 @@
+/* Room surfaces use the same palette from the file tree to the full reader. */
+.ccRoom {
+  --paper: var(--panel);
+  --hairline: var(--line);
+  --violet: var(--ink);
+  --field: var(--chip);
+}
+.ccWorld {
+  background-image:
+    radial-gradient(
+      circle,
+      color-mix(in srgb, var(--muted) 22%, transparent) 0.9px,
+      transparent 1.25px
+    ),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 150 150'%3E%3Cpath d='M71 75h8M75 71v8' vector-effect='non-scaling-stroke' stroke='%23898478' stroke-opacity='.42'/%3E%3C/svg%3E");
+}
+.rfPanel .rfTree .rfFolder small {
+  font-size: 12px;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+}
+.rfTree section + section {
+  margin-top: 4px;
+}
+.rfTree .rfLine {
+  border-radius: 12px;
+}
+.rfLine:has(.rfRow[aria-current]) {
+  background-color: var(--accent-soft);
+}
+.rfLine .rfRow[aria-current] {
+  background: transparent;
+}
+.rfLine .rfMore {
+  flex: none;
+}
+.rfByline {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.ccBoard {
+  container: board / inline-size;
+}
+.ccCardHit,
+.ccSurface {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.ccCardHit {
+  cursor: grab;
+}
+.ccCaption {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  height: 44px;
+  flex: none;
+  font-size: 18px;
+  color: var(--fg);
+}
+.ccCaption .rfMark {
+  width: 26px;
+  height: 26px;
+  background: none;
+}
+.ccCaption b,
+.ccRoom .ccCaption small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ccCaption b {
+  font-weight: 550;
+}
+.ccRoom .ccCaption small {
+  font-size: 15px;
+  margin-left: auto;
+  max-width: 30%;
+  flex: none;
+}
+.ccSurface {
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  box-shadow: var(--shadow-lift);
+  background: var(--panel);
+  border-radius: 5px;
+  outline-offset: 5px;
+}
+.ccSurface .ccThumb {
+  border-radius: inherit;
+}
+.ccPlane [data-card]:hover .ccSurface {
+  outline: 2px solid var(--faint);
+}
+.ccPlane [data-card][data-selected] .ccSurface,
+.ccCardHit:focus-visible .ccSurface {
+  outline: 3px solid var(--accent);
+}
+.ccPlane [data-moving] .ccCardHit {
+  cursor: grabbing;
+}
+.ccPlane [data-format="web"] .ccSurface {
+  border-radius: 15px;
+  padding: 0 5px 5px;
+  background: var(--panel);
+}
+.ccSurface .ccBrowser {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 33px;
+  flex: none;
+  padding-inline: 10px;
+}
+.ccBrowser i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--line);
+}
+.ccBrowser i:first-child {
+  background: var(--accent);
+}
+.ccBrowser span {
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--bg);
+  border-radius: 6px;
+  width: 64%;
+  margin: 0 auto;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ccBrowser + .ccThumb {
+  border-radius: 0 0 10px 10px;
+}
+.ccPlane [data-phone] .ccSurface {
+  background: var(--fg);
+  padding: 7px;
+  border-radius: 26px;
+}
+.ccPlane [data-phone] .ccThumb .ccPage {
+  width: 200%;
+  height: 200%;
+  transform: scale(0.5);
+}
+.ccPlane [data-format="note"] .ccSurface {
+  border-radius: 2px;
+  transform: rotate(-1.5deg);
+}
+.ccPlane [data-format="note"] .ccSurface:after {
+  content: "";
+  position: absolute;
+  top: -9px;
+  left: 35%;
+  width: 30%;
+  height: 23px;
+  background: color-mix(in srgb, var(--spark-b) 42%, transparent);
+  transform: rotate(4deg);
+}
+.ccPlane [data-format="image"] .ccSurface {
+  padding: 10px 10px 20px;
+  border-radius: 3px;
+  transform: rotate(1deg);
+}
+.ccSurface .ccThumb[data-format="image"] > img {
+  object-fit: contain;
+}
+.ccPlane [data-format="sheet"] .ccSurface {
+  border-top: 6px solid var(--file-ink);
+}
+.ccPlane
+  :is([data-format="pdf"], [data-format="word"], [data-format="text"], [data-format="markdown"])
+  .ccSurface {
+  box-shadow:
+    0 0 0 1px var(--line),
+    5px 5px var(--panel),
+    6px 6px var(--line),
+    var(--shadow-lift);
+}
+.ccSelection {
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--panel);
+  box-shadow: var(--shadow-lift);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 4px;
+  max-width: 100%;
+  z-index: 2;
+}
+.ccSelection[data-offset="true"] {
+  top: 52px;
+}
+.ccSelection :is(button, a) {
+  height: 36px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-radius: 9px;
+  font-weight: 550;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.ccSelection :is(button, a):first-child {
+  background: var(--fg);
+  color: var(--panel);
+}
+.ccSelection :is(button, a):hover {
+  background: var(--chip);
+  color: var(--fg);
+}
+.ccRoom .ccSelection svg {
+  width: 16px;
+  height: 16px;
+}
+@container board (max-width:465px) {
+  .ccSelection :is(button, a) {
+    width: 36px;
+    padding: 0;
+  }
+  .ccSelection span {
+    display: none;
+  }
+}
+.ccThumb {
+  position: relative;
+  isolation: isolate;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 16px;
+  pointer-events: none;
+  text-align: left;
+  background: var(--paper);
+  color: var(--fg);
+}
+.ccThumb:after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+.ccThumb .rfPage {
+  height: 100%;
+  overflow: hidden;
+}
+.ccThumb .md {
+  line-height: 1.66;
+  font-size: 18px;
+}
+.ccThumb .md :is(h1, h2, h3) {
+  font-size: 1.22em;
+  letter-spacing: 0.01em;
+}
+.ccThumb .md h1 {
+  font-size: 1.46em;
+}
+.ccThumb .md li {
+  margin-block: 0.3em;
+}
+.ccThumb .md li::marker {
+  color: var(--file-ink);
+}
+.ccThumb:is([data-format="note"], [data-format="slide"]) {
+  background: linear-gradient(118deg, light-dark(#fff9e6, #372e24), light-dark(#fff0c6, #49392b));
+  color: light-dark(#433222, #f7e7cb);
+}
+.ccThumb[data-format="slide"] {
+  background: light-dark(#fff0e8, #402925);
+}
+.ccThumb[data-format="note"] > .md,
+.ccThumb .rfPage > .md,
+.ccThumb pre {
+  height: 100%;
+  overflow: hidden;
+  padding: 28px 32px;
+  mask-image: linear-gradient(black 86%, transparent);
+}
+.ccThumb[data-format="note"] .md :is(h1, h2) {
+  font-family: "Songti SC", "STSong", var(--font-serif);
+  font-size: 1.65em;
+}
+.ccRoom .ccThumb .ccContours {
+  position: absolute;
+  right: -4px;
+  bottom: -10px;
+  width: 76%;
+  height: auto;
+  z-index: -1;
+  color: var(--file-ink);
+  opacity: 0.24;
+  mask-image: linear-gradient(130deg, transparent 22%, black);
+}
+.ccThumb:is([data-format="markdown"], [data-format="word"], [data-format="text"]) {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--file-ink) 5%, var(--paper)),
+    var(--paper) 56%
+  );
+}
+.ccThumb pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 18px;
+  line-height: 1.68;
+}
+.ccThumb:not([data-format="code"]) pre {
+  font-family: inherit;
+}
+.ccThumb:is([data-format="word"], [data-format="slide"]) pre::first-line {
+  font-weight: 650;
+  font-size: 1.35em;
+  line-height: 1.85;
+}
+.ccThumb[data-format="code"] {
+  background: #1b2236;
+  color: #cee4ff;
+}
+.ccThumb[data-format="code"] pre {
+  font-size: 16px;
+}
+.ccThumb > img,
+.ccThumb .rfPage > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+}
+.ccThumb[data-format="pdf"] .rfPage > img {
+  object-position: top;
+}
+.ccThumb .rfPages {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  z-index: 4;
+  font: 500 14px/1.5 var(--font-sans);
+  color: white;
+  background: #20263dd9;
+}
+.rfNotice,
+.rfPagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.rfNotice {
+  height: 100%;
+  padding: 18px;
+  flex-wrap: wrap;
+  align-content: center;
+}
+.rfNotice button {
+  text-decoration: underline;
+  color: var(--violet);
+}
+.ccRoom .rfNotice[role="alert"] {
+  color: var(--danger);
+}
+.rfLimited {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 12px 0;
+}
+.rfSheet {
+  display: flex;
+  flex-direction: column;
+  max-height: 100%;
+  color: var(--fg);
+  background: var(--paper);
+  border-radius: 14px;
+  overflow: hidden;
+}
+.rfSheet > strong {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--file-ink);
+  padding: 11px 16px;
+  background: color-mix(in srgb, currentColor 9%, var(--paper));
+  font-size: 15px;
+  font-weight: 600;
+}
+.rfCells {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.ccThumb .rfCells {
+  overflow: hidden;
+}
+.rfSheet .sheet-grid {
+  width: 100%;
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.rfSheet .sheet-grid th {
+  background: light-dark(#eef6f3, #283c38);
+  color: var(--file-ink);
+}
+.rfSheet .sheet-grid :is(th, td) {
+  border: 0;
+  border-right: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--hairline);
+}
+.rfSheet .sheet-grid td {
+  min-width: 106px;
+  padding: 7px 12px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.rfSheet .sheet-grid tbody tr:first-child {
+  font-weight: 600;
+}
+.rfSheet .sheet-grid tbody tr:nth-child(even) {
+  background: color-mix(in srgb, var(--file-ink) 3%, var(--paper));
+}
+.ccThumb .rfSheet .sheet-grid {
+  font-size: 16px;
+}
+.ccThumb .rfSheet td {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 170px;
+}
+.rfPreview .ccRead:has(.rfPage) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+.rfPreview .rfPage {
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-block: 16px;
+  min-height: 0;
+}
+.rfPreview .rfPagination {
+  padding: 9px;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  border-top: 1px solid var(--hairline);
+}
+.rfPreview .ccRead:is([data-format="pdf"], [data-format="image"]) {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  border-radius: 16px;
+  border: 1px solid var(--hairline);
+  background: var(--field);
+  padding: 0;
+}
+.rfPreview .ccRead[data-format="image"] img {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: contain;
+}
+
+.rfPreview .rfPhoto {
+  display: flex;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.rfPreview .rfPhoto .rfNotice {
+  margin: auto;
+}
+.rfPreview .ccRead[data-format="image"] .rfPhoto[data-original] img {
+  flex: none;
+  width: auto;
+  height: auto;
+  max-width: none;
+}
+.rfPreview .rfZoom {
+  font-size: 12px;
+  gap: 16px;
+  padding: 6px;
+}
+.rfZoom button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  padding: 6px 10px;
+  color: var(--fg);
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--panel);
+}
+.rfZoom button:hover {
+  background: var(--chip);
+}
+.rfPreview .ccRead[data-format="pdf"] .rfPage {
+  padding: 16px;
+}
+.rfPreview .ccRead[data-format="pdf"] img {
+  max-height: none;
+  box-shadow: 0 2px 12px #25345c21;
+}
+.rfPreview .ccRead .rfPage > pre {
+  padding: 18px;
+  border-radius: 14px;
+  background: var(--field);
+}
+.rfPreview .ccRead:is([data-format="word"], [data-format="slide"]) .rfPage > pre {
+  font-family: inherit;
+  line-height: 1.85;
+  font-size: 16px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ccCardHit {
+    transition:
+      box-shadow 0.18s,
+      outline-color 0.18s;
+  }
+}
+
+.ccRoom .rfTitle .rfMark {
+  width: 40px;
+  height: 40px;
+  border-radius: 13px;
+}
+.ccRoom .rfTitle .rfMark svg {
+  width: 22px;
+  height: 22px;
+}
+.ccRoom .rfTitle .rfByline {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+.rfSheet .sheet-grid th {
+  text-align: center;
+}
+.rfSheet .sheet-grid tr th:first-child {
+  width: 42px;
+}
+.ccThumb[data-format="sheet"] .rfPages {
+  top: 8px;
+  bottom: auto;
+  color: var(--file-ink);
+  background: transparent;
+}
+.ccThumb:has(.rfPages) .rfSheet > strong {
+  padding-right: 122px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.rfFooter {
+  container-type: inline-size;
+  container-name: commands;
+}
+@container commands (max-width: 404px) {
+  .rfFooter .ccLink span,
+  .rfFooter .rfManageText {
+    display: none;
+  }
+  .rfFooter .ccLink {
+    min-height: 34px;
+    min-width: 32px;
+    justify-content: center;
+  }
+  .rfFooter button[aria-label="管理"] {
+    width: 36px;
+    min-width: 36px;
+    padding-inline: 0;
+  }
+}
+@container commands (max-width: 310px) {
+  .rfFooter button {
+    padding-inline: 8px;
+  }
+}
+.ccPlane[data-compact] .ccCaption {
+  font-size: 24px;
+  height: 52px;
+}
+.ccPlane[data-compact] .ccCaption small {
+  display: none;
+}
+.ccPlane[data-compact] .ccCaption .rfMark svg {
+  width: 23px;
+  height: 23px;
+}
+.ccPlane[data-compact] .ccThumb .md {
+  font-size: 20px;
+}
+.ccPlane[data-compact] .ccThumb .rfPages {
+  font-size: 17px;
+}
+.ccFloat .composer-dock {
+  --model-pill-gutter: 228px;
+}
+
+.rfPanelHost:not([hidden]) {
+  display: contents;
+}
+.ccRoom .rfCount {
+  font-size: 12px;
+  color: var(--muted);
+  margin-right: auto;
+  font-variant-numeric: tabular-nums;
+}
+.rfSearch input::-webkit-search-cancel-button {
+  display: none;
+}
+.rfSearch button {
+  display: grid;
+  place-items: center;
+  min-width: 30px;
+  min-height: 34px;
+  margin-right: -6px;
+}
+.ccRoom .rfSearch button svg {
+  width: 15px;
+}
+.rfPanel .rfScopes {
+  width: 100%;
+  --choice-pad: 5px;
+  font-size: 12px;
+  flex: none;
+}
+.rfScopes .choice-option {
+  flex: 1;
+}
+.rfRowText {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+.rfRowText > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ccRoom .rfRow .rfRowText small {
+  font-weight: 400;
+  font-size: 12px;
+  margin: 0;
+  color: var(--muted);
+}
+.ccRoom .rfRow > small {
+  font-size: 12px;
+  flex: none;
+}
+.rfTree .rfRow {
+  padding-left: 18px;
+  min-height: 41px;
+}
+.rfTree > .rfPrivate:first-child {
+  border: none;
+  margin: 0;
+  padding: 0;
+}
+.rfPreview {
+  container: reader / inline-size;
+}
+.ccRoom .rfReaderHead:focus {
+  outline: none;
+}
+.rfPanel aside > .bar,
+.rfReaderHead {
+  overflow: clip;
+  overflow-clip-margin: 9px;
+  flex: none;
+}
+.ccRoom .rfStep {
+  display: flex;
+  padding: 3px;
+  flex: none;
+  align-items: center;
+  border-radius: 22px;
+
+  gap: 4px;
+}
+.rfStep span {
+  white-space: nowrap;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  min-width: 40px;
+  text-align: center;
+}
+.ccRoom .rfPreview .rfTitle strong {
+  font-size: 15px;
+}
+@container reader (max-width:485px) {
+  .rfReaderHead:has(.rfStep) {
+    flex-wrap: wrap;
+  }
+  .ccRoom .rfReaderHead:has(.rfStep) .rfTitle {
+    flex: 0 0 100%;
+  }
+  .rfStep {
+    margin-right: auto;
+  }
+}
+
+.ccRoom .rfTree button:focus-visible {
+  outline: 2px solid var(--violet);
+  outline-offset: -2px;
+}
+.ccRoom .rfReaderHead .rfStep .ccIcon {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+}
+@media (max-width: 740px) {
+  .rfReaderHead button:is([aria-label="放大预览"], [aria-label="退出放大"]) {
+    display: none;
+  }
+}
+
+.ccRoom .rfTree .rfFolder {
+  font-size: 12px;
+  color: var(--muted);
+  gap: 6px;
+  padding-inline: 6px;
+  min-height: 32px;
+}
+.ccRoom .rfTree .rfFolder small {
+  margin-left: 0;
+}
+.ccRoom .rfTree .rfFolder svg:last-child {
+  margin-left: auto;
+  width: 14px;
+}
+.ccRoom .rfTree .rfRow,
+.rfBundle {
+  padding: 9px 6px;
+  min-height: 52px;
+  gap: 10px;
+}
+.rfBundle {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+  border-radius: 10px;
+  font-size: 13px;
+}
+.rfBundle:hover,
+.rfTree .rfLine:hover {
+  background: var(--hover);
+}
+.rfBundle .rfRowText small {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.ccRoom .rfBundle small svg {
+  width: 13px;
+  height: 13px;
+}
+.ccRoom .rfBundle > svg {
+  width: 15px;
+  height: 15px;
+  margin-right: 4px;
+}
+.ccRoom .rfTree .rfCopies .rfRow {
+  min-height: 38px;
+  font-size: 12px;
+  padding: 4px 0 4px 8px;
+}
+.rfCopies {
+  margin: 0 0 6px 18px;
+  padding: 0 0 0 4px;
+  border-left: 1px solid var(--line);
+}
+.rfTree .rfMore {
+  flex: none;
+  width: 28px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+}
+.ccRoom .rfMore svg {
+  width: 15px;
+  height: 15px;
+}
+.rfTree .rfLine .rfRow:hover {
+  background: none;
+}
+.rfTree .rfLine:has(.rfRow[aria-current]) {
+  background: var(--accent-soft);
+}
+.rfTree .rfRowText > span {
+  font-weight: 500;
+}
+.rfTree section + section {
+  border-top: 1px solid var(--line);
+  margin-top: 8px;
+  padding-top: 8px;
+}
+.ccRoom .rfSearch {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 13px;
+}
+.ccRoom .rfSearch:focus-within {
+  border-color: var(--faint);
+}
+.ccRoom .rfSearch input {
+  min-width: 0;
+}
+.ccRoom .rfTree .rfPrivate {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-color: var(--line);
+}
+.ccRoom .rfTree > .rfPrivate:first-child {
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.ccRoom .rfVersions {
+  background: var(--chip);
+}
+.ccRoom .rfActions {
+  gap: 2px;
+}
+.ccRoom .rfActions .ccIcon {
+  width: 30px;
+  min-width: 30px;
+  height: 32px;
+  border: none;
+}

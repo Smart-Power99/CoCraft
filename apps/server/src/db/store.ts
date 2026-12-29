@@ -55,11 +55,17 @@ export class PostgresStore implements HarnessStore {
   }
 
   /** Sessions ordered by their latest activity, newest first. */
-  async listSessions(limit: number, ownerId?: string): Promise<Session[]> {
+  async listSessions(limit: number, ownerId?: string, offset = 0): Promise<Session[]> {
     const rows = await this.sessionQuery()
-      .where(ownerId ? eq(sessions.ownerId, ownerId) : undefined)
+      .where(
+        and(
+          ownerId ? eq(sessions.ownerId, ownerId) : undefined,
+          sql`not exists (select 1 from room_members m where m.session_id = ${sessions.id})`,
+        ),
+      )
       .orderBy(desc(sql`updated_at`), desc(sessions.id))
-      .limit(limit);
+      .limit(limit)
+      .offset(offset);
     return rows.map(toSession);
   }
 
@@ -97,7 +103,11 @@ export class PostgresStore implements HarnessStore {
 
   private sessionQuery() {
     const latest = this.db
-      .select({ sessionId: runs.sessionId, at: max(runs.createdAt).as("latest_run_at") })
+      .select({
+        sessionId: runs.sessionId,
+        at: max(runs.createdAt).as("latest_run_at"),
+        running: sql<boolean>`bool_or(${runs.status} = 'running')`.as("is_running"),
+      })
       .from(runs)
       .groupBy(runs.sessionId)
       .as("latest");
@@ -112,6 +122,7 @@ export class PostgresStore implements HarnessStore {
         ) end`,
         projectId: sessions.projectId,
         projectName: schema.projects.name,
+        running: latest.running,
         createdAt: sessions.createdAt,
         updatedAt: sql<Date>`coalesce(${latest.at}, ${sessions.createdAt})`
           .mapWith(sessions.createdAt)
@@ -320,7 +331,7 @@ export class PostgresStore implements HarnessStore {
       .where(
         and(
           eq(sessionMessages.sessionId, sessionId),
-          sql`${sessionMessages.message}->>'role'='user'`,
+          sql`${sessionMessages.message}->>'role'='user' AND ${sessionMessages.message}->>'supplementId' IS NULL`,
         ),
       )
       .orderBy(desc(sessionMessages.id))
@@ -366,6 +377,20 @@ export class PostgresStore implements HarnessStore {
           ]
         : [];
     });
+  }
+
+  // Read only receipts, never the full delta stream, to recover undelivered text after a stop.
+  async queuedInputs(sessionId: string) {
+    const rows = await this.db
+      .select({ runId: runEvents.runId, data: runEvents.data })
+      .from(runEvents)
+      .innerJoin(runs, eq(runs.id, runEvents.runId))
+      .where(and(eq(runs.sessionId, sessionId), eq(runEvents.type, "input.queued")))
+      .orderBy(asc(runEvents.runId), asc(runEvents.seq));
+    return rows.map((row) => ({
+      runId: row.runId,
+      input: row.data as import("@cocraft/protocol").RunSupplement,
+    }));
   }
 
   async listMessages(sessionId: string): Promise<StoredMessage[]> {
@@ -571,6 +596,7 @@ function toSession(
   row: Omit<typeof sessions.$inferSelect, "ownerId"> & {
     updatedAt: Date;
     opening?: AgentMessage | null;
+    running?: boolean | null;
     projectName?: string | null;
   },
 ): Session {
@@ -579,6 +605,7 @@ function toSession(
     title:
       row.title ??
       (row.opening?.role === "user" ? sessionTitle(textOf(row.opening.content)) : null),
+    ...(row.running ? { running: true } : {}),
     ...(row.projectName ? { projectName: row.projectName } : {}),
     ...(row.projectId ? { projectId: row.projectId } : {}),
     createdAt: row.createdAt.toISOString(),

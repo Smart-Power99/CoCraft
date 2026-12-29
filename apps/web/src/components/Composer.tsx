@@ -1,6 +1,4 @@
-import { isAddedSkill, titleFor } from "./skill-selection.ts";
 import {
-  autoTeamLabel,
   presetFor,
   agentMention,
   type AgentProfile,
@@ -20,7 +18,10 @@ import { memo, useEffect, useState, useLayoutEffect, useRef, useMemo, type Ref }
 import { availableThinkingLevels, thinkingLabels, type ModelProfile } from "../api.ts";
 import { toast } from "../ui.tsx";
 import { generateClientId } from "../lib/id.ts";
-import { Lightbulb, CircleX } from "lucide-react";
+import type { DraftRange } from "../lib/draft-edit.ts";
+import { QuickPanel, type Section } from "./QuickPanel.tsx";
+
+import { Lightbulb, ArrowUp, LoaderCircle } from "lucide-react";
 
 import { ApprovalPicker } from "./ApprovalPicker.tsx";
 import { PluginPicker, SkillTokens } from "./PluginPicker.tsx";
@@ -56,11 +57,23 @@ export function readDraftFiles(files: File[], existing: number): DraftFile[] {
 }
 
 type ComposerProps = {
+  runApp: import("./PromptApp.tsx").RunApp;
+  planActive: boolean;
+  scope: string;
+
+  teamName?: string;
+  teamIds: string[];
+  openTeam: () => void;
+  clearTeam: () => void;
+
+  noTools: boolean;
+  setNoTools: (v: boolean) => void;
+  openMemory: () => void;
   approvalMode: ApprovalMode;
   chooseApproval: (mode: ApprovalMode) => void;
   handle?: Ref<LeiBoxComposerHandle>;
   bound?: AgentProfile;
-  manageAgents: () => void;
+
   manageSkills: () => void;
   text: string;
   onText: (text: string) => void;
@@ -70,6 +83,7 @@ type ComposerProps = {
   onRemoveFile: (id: string) => void;
   onSubmit: () => void;
   busy: boolean;
+  supplementing: boolean;
   stopping: boolean;
   onStop: () => void;
   profiles: ModelProfile[];
@@ -78,15 +92,13 @@ type ComposerProps = {
   effort: ThinkingLevel | "";
   onEffort: (level: ThinkingLevel | "") => void;
   enterSends: boolean;
-  account: string;
+
   skills: SkillSummary[] | null;
-  recentSkills: SkillId[] | undefined;
+
   skillIds: SkillId[];
   plan: boolean;
-  goal: string;
-  endGoal: () => void;
   onMode: (mode: "goal" | "plan-mode") => void;
-  onManage: (() => void) | undefined;
+  onManage: ((page?: "models" | "mcp") => void) | undefined;
   onSkill: (value: SkillId[]) => void;
   disabled?: boolean;
 };
@@ -98,15 +110,15 @@ export function Composer(props: ComposerProps) {
   });
   const handlers = useMemo(
     () => ({
+      runApp: (...args: Parameters<ComposerProps["runApp"]>) => latest.current.runApp(...args),
       manageSkills: () => latest.current.manageSkills(),
-      manageAgents: () => latest.current.manageAgents(),
+
       onFiles: (f: File[]) => latest.current.onFiles(f),
       onRemoveFile: (id: string) => latest.current.onRemoveFile(id),
       onSubmit: () => latest.current.onSubmit(),
       onStop: () => latest.current.onStop(),
       onMode: (mode: "plan-mode" | "goal") => latest.current.onMode(mode),
-      endGoal: () => latest.current.endGoal(),
-      onManage: () => latest.current.onManage?.(),
+      onManage: (page?: "models" | "mcp") => latest.current.onManage?.(page),
       onSkill: (ids: SkillId[]) => latest.current.onSkill(ids),
       chooseApproval: (m: ApprovalMode) => latest.current.chooseApproval(m),
     }),
@@ -123,7 +135,7 @@ export function Composer(props: ComposerProps) {
 const ComposerSurface = memo(function ComposerSurface({
   handle,
   bound,
-  manageAgents,
+
   manageSkills,
   text,
   onText,
@@ -133,6 +145,7 @@ const ComposerSurface = memo(function ComposerSurface({
   onRemoveFile,
   onSubmit,
   busy,
+  supplementing,
   stopping,
   onStop,
   profiles,
@@ -141,21 +154,38 @@ const ComposerSurface = memo(function ComposerSurface({
   effort,
   onEffort,
   enterSends,
-  account,
+  scope,
+
+  teamName,
+  teamIds,
+  openTeam,
+  clearTeam,
+
+  runApp,
+  planActive,
+  noTools,
+  setNoTools,
+  openMemory,
   skills,
-  recentSkills,
+
   skillIds,
   onSkill,
   onMode,
   plan,
-  goal,
-  endGoal,
   onManage,
   approvalMode,
   chooseApproval,
   disabled,
 }: ComposerProps) {
-  const local = skillIds.filter(isAddedSkill);
+  const [panel, setPanel] = useState<{ section: Section; selection?: DraftRange }>();
+  function show(section: Section, range?: DraftRange) {
+    setPanel({
+      section,
+      selection:
+        range ?? (handle && typeof handle !== "function" ? handle.current?.selection() : undefined),
+    });
+  }
+
   const [imagePreviews, setImagePreviews] = useState<Record<string, string>>({});
   useEffect(() => {
     const entries = files
@@ -167,10 +197,10 @@ const ComposerSurface = memo(function ComposerSurface({
     };
   }, [files]);
 
+  const extra = skillIds.filter((id) => !teamIds.includes(id));
   const lead = agentMention(text);
   const body = agentBody(text);
   const auto = !!presetFor(lead);
-  const enableTeam = () => onText("@【" + autoTeamLabel + "】 " + body);
   const selected = profiles.find((profile) => profile.key === modelKey);
   const efforts = availableThinkingLevels(selected).map((value) => ({
     value,
@@ -179,7 +209,41 @@ const ComposerSurface = memo(function ComposerSurface({
 
   return (
     <>
+      {panel && (
+        <QuickPanel
+          initial={panel.section}
+          initialSelection={panel.selection}
+          approvalMode={plan ? "ask" : approvalMode}
+          runApp={runApp}
+          occupied={!!text || !!files.length || plan || planActive}
+          noTools={noTools}
+          setNoTools={setNoTools}
+          scope={scope}
+          text={body}
+          change={(value) => onText(lead ? "@【" + lead + "】 " + value : value)}
+          send={onSubmit}
+          disabled={!!disabled || supplementing || stopping}
+          busy={busy}
+          close={(range) => {
+            setPanel(undefined);
+            requestAnimationFrame(() => {
+              if (handle && typeof handle !== "function") handle.current?.focus(range);
+            });
+          }}
+          skills={skills}
+          ids={skillIds}
+          select={onSkill}
+          models={profiles}
+          model={modelKey}
+          locked={!!bound?.model}
+          choose={onModel}
+          memory={openMemory}
+          manage={onManage}
+          manageSkills={manageSkills}
+        />
+      )}
       <LeiBoxComposer
+        openPanel={show}
         handle={handle}
         options={{
           text: body,
@@ -187,8 +251,26 @@ const ComposerSurface = memo(function ComposerSurface({
           onMode,
           prefix: (
             <>
-              {lead && (
-                <button className="cc-token" title="移除主助手" onClick={() => onText(body)}>
+              {noTools && (
+                <button
+                  className="cc-token"
+                  title="退出纯聊天"
+                  aria-label="退出纯聊天"
+                  onClick={() => setNoTools(false)}
+                >
+                  纯聊天
+                </button>
+              )}
+              {(teamName || lead) && (
+                <button
+                  className="cc-token"
+                  aria-label={"移除 " + (teamName ?? lead)}
+                  title={
+                    teamIds.map((id) => skills?.find((s) => s.id === id)?.name ?? id).join(" · ") ||
+                    "移除团队"
+                  }
+                  onClick={clearTeam}
+                >
                   <span
                     style={{
                       maxWidth: "min(160px,40vw)",
@@ -197,8 +279,8 @@ const ComposerSurface = memo(function ComposerSurface({
                       whiteSpace: "nowrap",
                     }}
                   >
-                    {lead}
-                    {bound?.members?.length ? " +" + bound.members.length : ""}
+                    {teamName ?? lead}
+                    {teamIds.length > 0 ? " · " + teamIds.length + " 项技能" : ""}
                   </span>
                 </button>
               )}
@@ -212,41 +294,52 @@ const ComposerSurface = memo(function ComposerSurface({
                   Plan
                 </button>
               )}
-              {local.length > 1 && (
-                <button
-                  className="cc-token cc-skill-group"
-                  title={
-                    "编辑技能组 · " +
-                    local.map((id) => skills?.find((s) => s.id === id)?.name ?? id).join("、")
-                  }
-                  onClick={manageSkills}
-                >
-                  <span>{titleFor(account, local)}</span> · {local.length}
-                </button>
-              )}
               <SkillTokens
-                ids={local.length > 1 ? skillIds.filter((id) => !isAddedSkill(id)) : skillIds}
+                ids={extra}
                 skills={skills}
-                select={(ids) => onSkill(local.length > 1 ? [...local, ...ids] : ids)}
+                select={(ids) => onSkill([...teamIds, ...ids])}
               />
             </>
           ),
-          removePrefix: skillIds.length
-            ? () => onSkill(skillIds.slice(0, -1))
+          removePrefix: extra.length
+            ? () => onSkill([...teamIds, ...extra.slice(0, -1)])
             : plan
               ? () => onMode("plan-mode")
-              : lead
-                ? () => onText(body)
+              : lead || teamName
+                ? clearTeam
                 : undefined,
-          placeholder: auto
-            ? "说说想完成的事，团队会自动分工…"
-            : lead
-              ? "告诉主助手要做什么…"
-              : plan
-                ? "描述想规划的任务…"
-                : skillIds.length
-                  ? "输入任务…"
-                  : "输入 @ 选择模式，$ 选择技能，/ 查看全部…",
+          placeholder: busy
+            ? stopping
+              ? "正在停止…"
+              : "补充这次任务的要求…"
+            : auto
+              ? "说说想完成的事，团队会自动分工…"
+              : lead
+                ? "告诉主 Agent 要做什么…"
+                : plan
+                  ? "描述想规划的任务…"
+                  : skillIds.length
+                    ? "输入任务…"
+                    : "描述你想做的事，输入 / 选择技能或团队",
+          onSupplement: busy && !stopping && !supplementing ? onSubmit : undefined,
+          supplementAction:
+            busy && !stopping && (body.trim() || files.length > 0) ? (
+              <button
+                type="button"
+                className="composer-send-btn composer-send-btn--ready cc-supplement"
+                title="补充到本轮，当前步骤结束后接收"
+                aria-label={supplementing ? "正在发送补充" : "发送补充"}
+                aria-busy={supplementing}
+                disabled={supplementing}
+                onClick={onSubmit}
+              >
+                {supplementing ? (
+                  <LoaderCircle size={16} className="motion-safe:animate-spin" />
+                ) : (
+                  <ArrowUp size={16} />
+                )}
+              </button>
+            ) : undefined,
           sendLabel: "发送",
           stopLabel: stopping ? "正在停止" : "停止生成",
           onSubmit: () => onSubmit(),
@@ -277,15 +370,14 @@ const ComposerSurface = memo(function ComposerSurface({
           toolbarAction: (attach) => (
             <>
               <PluginPicker
-                account={account}
-                recentSkills={recentSkills}
-                openGroups={manageSkills}
-                agents={manageAgents}
-                team={enableTeam}
+                quick={() => show("快捷提示")}
+
+                openGroups={busy || noTools || plan ? undefined : openTeam}
+
                 plan={plan}
                 onMode={onMode}
                 attach={attach}
-                manage={onManage}
+                manage={onManage ? () => onManage() : undefined}
                 skills={skills}
                 current={skillIds}
                 select={onSkill}
@@ -311,16 +403,6 @@ const ComposerSurface = memo(function ComposerSurface({
                 onChange={chooseApproval}
                 disabled={busy || !!disabled || plan}
               />
-              {goal && (
-                <span className="cc-goal">
-                  <button aria-label="结束目标" onClick={endGoal}>
-                    <CircleX size={15} />
-                  </button>
-                  <button aria-label="明确目标" onClick={() => onMode("goal")}>
-                    目标
-                  </button>
-                </span>
-              )}
             </>
           ),
           hideContext: true,

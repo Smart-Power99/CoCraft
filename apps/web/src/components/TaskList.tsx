@@ -1,13 +1,5 @@
 import type { Checkpoint } from "@cocraft/protocol";
-import {
-  ChevronRight,
-  ListChecks,
-  Circle,
-  CircleCheck,
-  CircleDot,
-  CircleAlert,
-  ArrowRight,
-} from "lucide-react";
+import { ListChecks, Circle, CircleCheck, CircleDot, CircleAlert, ArrowRight } from "lucide-react";
 import type { AssistantTurn } from "../conversation.ts";
 
 export function latestTasks(turn: AssistantTurn): Checkpoint | undefined {
@@ -51,8 +43,7 @@ export function TaskList({
         open={snapshot.review?.some((r) => !r.passed)}
         className="mt-2 border-t border-line pt-2 text-xs text-muted wrap-anywhere"
       >
-        <summary className="group/check flex cursor-pointer list-none items-center gap-1 [&::-webkit-details-marker]:hidden">
-          <ChevronRight size={13} className="group-open/check:rotate-90" />
+        <summary className="flex cursor-pointer items-center gap-1">
           {snapshot.review
             ? "文件验收 · " +
               snapshot.review.filter((r) => r.passed).length +
@@ -80,16 +71,12 @@ export function TaskList({
   return (
     <section aria-label="任务清单" className="min-w-0 w-full text-[13px] text-muted">
       <details className="group/plan">
-        <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg py-1 hover:text-fg [&::-webkit-details-marker]:hidden">
+        <summary className="flex cursor-pointer items-center gap-2 rounded-lg py-1 hover:text-fg">
           <ListChecks size={16} className="shrink-0" />
           <span className="shrink-0 font-medium">执行计划</span>
           <span className="shrink-0 tabular-nums">
             {done}/{snapshot.tasks.length}
           </span>
-          <ChevronRight
-            size={14}
-            className="shrink-0 transition-transform group-open/plan:rotate-90"
-          />
           {current && (
             <span className={"truncate group-open/plan:hidden " + (blocked ? "text-danger" : "")}>
               {blocked ? "受阻 · " : live ? "" : "待继续 · "}

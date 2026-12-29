@@ -1,9 +1,6 @@
-import { groups, isAddedSkill, type Group } from "./skill-selection.ts";
 import { useRef, useState } from "react";
 import { Menu } from "@base-ui/react/menu";
 import {
-  Bot,
-  Users,
   Box,
   Check,
   Paperclip,
@@ -50,14 +47,12 @@ const item =
   "flex min-h-8 cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1 text-[13px] outline-none data-[highlighted]:bg-hover data-[disabled]:cursor-default data-[disabled]:opacity-50";
 const group = "px-2.5 pb-1 pt-1.5 text-xs font-medium text-muted";
 export function PluginPicker({
-  account,
-  recentSkills,
   guest = false,
   openGroups,
-  team,
-  agents,
+
   skills,
   current,
+  quick,
   plan,
   onMode,
   select,
@@ -66,12 +61,11 @@ export function PluginPicker({
   full,
   busy,
 }: {
-  account?: string;
-  recentSkills?: string[];
+  quick?: () => void;
+
   guest?: boolean;
   openGroups?: () => void;
-  agents?: () => void;
-  team?: () => void;
+
   skills: SkillSummary[] | null;
   plan: boolean;
   onMode: (mode: "plan-mode" | "goal") => void;
@@ -82,18 +76,6 @@ export function PluginPicker({
   full: boolean;
   busy: boolean;
 }) {
-  const [saved, setSaved] = useState<Group[]>([]);
-  const added = skills?.filter((s) => s.installed && isAddedSkill(s.id)) ?? [];
-  const previous = recentSkills?.filter(isAddedSkill) ?? [];
-  const retained = current.filter((id) => !isAddedSkill(id));
-  const picked = current.filter(isAddedSkill);
-  const shortcuts =
-    previous.length &&
-    !saved.some(
-      (g) => g.ids.length === previous.length && g.ids.every((id) => previous.includes(id)),
-    )
-      ? [{ name: "复用最近技能", ids: previous }, ...saved]
-      : saved;
   const trigger = useRef<HTMLButtonElement>(null);
   const [allowFlip, setAllowFlip] = useState(false);
   const [skillsOnly, setSkillsOnly] = useState(false);
@@ -104,7 +86,7 @@ export function PluginPicker({
         modal={false}
         onOpenChange={(open) => {
           if (!open || !trigger.current) return;
-          setSaved(account ? groups(account) : []);
+
           setSkillsOnly(trigger.current.dataset.skillsOnly === "true");
           delete trigger.current.dataset.skillsOnly;
           const viewport = window.visualViewport;
@@ -116,8 +98,8 @@ export function PluginPicker({
         <Menu.Trigger
           ref={trigger}
           data-plugin-trigger=""
-          aria-label={guest ? "技能与附件" : "添加文件或使用插件"}
-          title={guest ? "选择技能或添加附件" : "添加文件或使用插件 (/)"}
+          aria-label={guest ? "Skills 与附件" : "添加文件或使用插件"}
+          title={guest ? "选择 Skills 或添加附件" : "附件与更多操作"}
           style={{
             display: "flex",
             alignItems: "center",
@@ -134,7 +116,7 @@ export function PluginPicker({
           }}
         >
           <Plus size={guest ? 16 : 19} />
-          {guest && "技能"}
+          {guest && "Skills"}
         </Menu.Trigger>
         <Menu.Portal>
           <Menu.Positioner
@@ -151,6 +133,12 @@ export function PluginPicker({
             >
               {!skillsOnly && (
                 <Menu.Group>
+                  {quick && (
+                    <Menu.Item className={item} onClick={quick}>
+                      <BookOpen size={15} />
+                      快捷提示<span className="truncate text-muted">模板、工具与模型</span>
+                    </Menu.Item>
+                  )}
                   <Menu.Item className={item} onClick={() => onMode("plan-mode")}>
                     <Lightbulb size={15} />
                     Plan
@@ -163,22 +151,10 @@ export function PluginPicker({
                     <Target size={15} />
                     目标<span className="text-muted">明确目标</span>
                   </Menu.Item>
-                  {agents && (
-                    <Menu.Item className={item} disabled={busy} onClick={agents}>
-                      <Bot size={15} />
-                      Agents<span className="text-muted">选择或新建 Agent</span>
-                    </Menu.Item>
-                  )}
                   {openGroups && (
-                    <Menu.Item className={item} disabled={busy} onClick={openGroups}>
+                    <Menu.Item className={item} disabled={busy || plan} onClick={openGroups}>
                       <Blocks size={15} />
-                      Skills<span className="truncate text-muted">选择技能或搭配技能组</span>
-                    </Menu.Item>
-                  )}
-                  {team && !plan && (
-                    <Menu.Item className={item} disabled={busy} onClick={team}>
-                      <Users size={15} />
-                      自动组队<span className="truncate text-muted">按目标分工并整合成果</span>
+                      Team<span className="text-muted">快速切换团队</span>
                     </Menu.Item>
                   )}
                   <Menu.GroupLabel className={group}>添加</Menu.GroupLabel>
@@ -197,41 +173,10 @@ export function PluginPicker({
               {skillsOnly && openGroups && (
                 <Menu.Item className={item} disabled={busy} onClick={openGroups}>
                   <Blocks size={15} />
-                  Skills<span className="truncate text-muted">选择技能或搭配技能组</span>
+                  Team
                 </Menu.Item>
               )}
-              {account && shortcuts.length > 0 && (
-                <Menu.Group>
-                  <Menu.GroupLabel className={group}>技能组</Menu.GroupLabel>
-                  {shortcuts.map((g, i) => {
-                    const active =
-                      g.ids.length === picked.length && g.ids.every((id) => picked.includes(id));
-                    const missing = g.ids.some((id) => !added.some((s) => s.id === id));
-                    const limited = retained.length + g.ids.length > 32;
-                    return (
-                      <Menu.Item
-                        key={i}
-                        className={item}
-                        disabled={busy || missing || limited}
-                        label={g.name}
-                        onClick={() => select(active ? retained : [...retained, ...g.ids])}
-                      >
-                        <Blocks size={15} className="shrink-0" />
-                        <span className="max-w-[48%] shrink-0 truncate font-medium">{g.name}</span>
-                        <span className="truncate text-muted">
-                          {missing
-                            ? "含失效项，请在 Skills 中编辑"
-                            : limited
-                              ? "超出本轮上限"
-                              : g.ids.map((id) => added.find((s) => s.id === id)?.name).join("、")}
-                        </span>
-                        {active && <Check size={14} className="ml-auto shrink-0" />}
-                      </Menu.Item>
-                    );
-                  })}
-                </Menu.Group>
-              )}
-              {[guest ? "通用能力" : "", "已安装技能", "MCP"].map((label, i) => {
+              {["通用能力", "已安装 Skills", "MCP"].map((label, i) => {
                 if (!label) return null;
                 const list = skills?.filter(
                   (s) => (s.id.startsWith("mcp-") ? 2 : s.installed ? 1 : 0) === i,

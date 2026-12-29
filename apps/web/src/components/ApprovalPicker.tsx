@@ -1,9 +1,9 @@
 import { Menu } from "@base-ui/react/menu";
-import { Check } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 import { useState } from "react";
 import type { ApprovalMode } from "@cocraft/protocol";
 
-const modes = {
+export const modes = {
   ask: ["请求批准", "联网、调用外部工具或产生额外费用前询问"],
   auto: ["帮我批准", "仅在有风险或用途不明时询问"],
   full: ["完全访问权限", "下一轮免审批，可能产生费用或修改数据"],
@@ -29,22 +29,23 @@ export function ApprovalPicker({
       <Menu.Trigger
         aria-label={"审批模式：" + title}
         title={title}
+        className="cc-approval"
         disabled={disabled}
         style={{
-          height: 30,
+          height: 32,
           borderRadius: 16,
           fontSize: 13,
           fontWeight: 500,
           whiteSpace: "nowrap",
-          padding: "0 10px",
+          padding: "0 6px",
           flexShrink: 0,
           cursor: disabled ? "default" : "pointer",
-          background: "color-mix(in srgb,currentColor 6%,transparent)",
-          color: value === "full" ? "#dc6023" : "inherit",
+          color: value === "full" ? "var(--danger)" : "var(--theme-text-secondary)",
           opacity: disabled ? 0.62 : 1,
         }}
       >
         {value === "full" ? "完全访问" : title}
+        <ChevronDown size={12} aria-hidden="true" />
       </Menu.Trigger>
       <Menu.Portal>
         <Menu.Positioner

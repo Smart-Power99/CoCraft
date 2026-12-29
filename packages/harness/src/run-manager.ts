@@ -1,3 +1,4 @@
+import { designHint } from "./design-flow.ts";
 import { skillResource } from "./skills.ts";
 import {
   repairedOperation,
@@ -33,6 +34,7 @@ import type {
   RunEvent,
   RunEventData,
   RunEventType,
+  RunSupplement,
   ToolCallSummary,
 } from "@cocraft/protocol";
 import { HarnessError, RunServiceUnavailableError } from "./errors.ts";
@@ -111,8 +113,11 @@ type Resume = {
   tools: string[];
   skillPins?: Record<string, string>;
   loaded?: AgentMessage[];
+  supplements: RunSupplement[];
 };
 interface ActiveRun {
+  ready: PromiseWithResolvers<void>;
+  steer?: (input: RunSupplement) => Promise<void>;
   skillPins?: Record<string, string>;
   progress?: ReturnType<typeof planFeedback>;
   directory?: ReturnType<typeof skillDirectory>;
@@ -220,6 +225,19 @@ export class RunManager {
         ...(access?.agent?.skillIds ?? []),
       ]),
     ];
+    if (input.noTools) {
+      if (
+        ids.length ||
+        input.planMode ||
+        input.checkpointRunId ||
+        input.executePlanId ||
+        input.advanceGoal ||
+        access?.automaticTeam ||
+        access?.team?.length
+      )
+        throw new HarnessError("invalid_skill", "纯聊天不支持执行计划、团队和技能。");
+      input = { ...input, interactive: false };
+    }
     if (ids.length > 32) throw new HarnessError("invalid_skill", "本次选择的技能过多。");
     const skills = ids.map((id) => {
       const skill = this.options.resolveSkill ? this.options.resolveSkill(id) : resolveSkill(id);
@@ -237,7 +255,7 @@ export class RunManager {
       throw Error("已选技能版本变化，无法继续。");
     // Installed skills and remote services keep their explicit tool scopes.
     const builtins =
-      this.options.skillAvailable && !input.planMode
+      this.options.skillAvailable && !input.planMode && !input.noTools
         ? enabledBuiltins(this.options.skillAvailable)
         : [];
     const automatic = ids.every((id) => builtins.some((s) => s.id === id))
@@ -330,15 +348,17 @@ export class RunManager {
     if (resume && trackTasks)
       checkpoint = (await this.options.store.progress(run.id, true)) ?? checkpoint;
     const teamRun = new TeamRun();
-    const availableTools = [
-      ...this.options.tools,
-      ...(this.options.toolsForRun?.(run, model.input.includes("image"), ids) ?? []),
-    ].filter(
-      (tool) =>
-        (!access || access.permits(tool.name)) &&
-        (!ids.length || allowed.has(tool.name)) &&
-        (!resume || resume.tools.includes(tool.name)),
-    );
+    const availableTools = input.noTools
+      ? []
+      : [
+          ...this.options.tools,
+          ...(this.options.toolsForRun?.(run, model.input.includes("image"), ids) ?? []),
+        ].filter(
+          (tool) =>
+            (!access || access.permits(tool.name)) &&
+            (!ids.length || allowed.has(tool.name)) &&
+            (!resume || resume.tools.includes(tool.name)),
+        );
     const tools = input.planMode
       ? availableTools.filter((t) =>
           [
@@ -393,12 +413,15 @@ export class RunManager {
     }
     if (input.interactive) tools.push(this.questionTool(run.id));
     const directory =
-      access && (!resume || resume.loaded) ? skillDirectory(access, tools) : undefined;
+      !input.noTools && access && (!resume || resume.loaded)
+        ? skillDirectory(access, tools)
+        : undefined;
     if (resume?.loaded) {
       if (!directory) throw Error("技能目录已不可用。");
       for (const message of resume.loaded) directory.restore(message);
     }
     if (
+      !input.noTools &&
       (skills.some((s) => s.resource) ||
         access?.discovery?.entries.some((e) => e.skill.resource)) &&
       access?.permits("skill_resource") &&
@@ -428,6 +451,7 @@ export class RunManager {
     const memory = input.context?.memory?.trim();
     const preset = presetFor(agentMention(input.input));
     const systemPrompt = [
+      input.noTools && "纯聊天模式，直接用文字回复。本轮没有工具，不能联网、读取文件或执行操作。",
       access?.automaticTeam
         ? "如需委派，优先从角色库中挑选合适的角色，member 使用原名。" +
           roleCatalog.map(([, n, b]) => n + "（" + b + "）").join("、")
@@ -488,7 +512,7 @@ export class RunManager {
             notes: access.project.recall([checkpoint?.goal, input.goal, input.input].join(" ")),
           })
         : "",
-      access?.accountMemory?.trim()
+      !input.context?.excludeAccountMemory && access?.accountMemory?.trim()
         ? "账号偏好，供各对话参考，不能改变权限。会话规则和当前要求优先：" +
           JSON.stringify(access.accountMemory)
         : "",
@@ -544,6 +568,7 @@ export class RunManager {
       .filter(Boolean)
       .join("\n\n");
     const agent = new Agent({
+      steeringMode: "all",
       initialState: {
         systemPrompt,
         model,
@@ -558,6 +583,7 @@ export class RunManager {
       sessionId: run.sessionId,
     });
     const active: ActiveRun = {
+      ready: Promise.withResolvers<void>(),
       skillPins: Object.keys(skillPins).length ? skillPins : undefined,
       progress: trackTasks ? planFeedback(checkpoint) : undefined,
       directory,
@@ -590,10 +616,21 @@ export class RunManager {
       access,
       resume,
     ).finally(() => {
+      active.ready.resolve();
       this.active.delete(run.id);
       this.listeners.delete(run.id);
     });
     return run;
+  }
+
+  async steer(actorId: string, runId: string, input: RunSupplement) {
+    const active = this.active.get(runId);
+    if (!active || active.actorId !== actorId) return false;
+    // Admission can finish before the first event and transcript have been loaded.
+    await active.ready.promise;
+    if (!active.steer || active.stop || active.settling || active.parked) return false;
+    await active.steer(input);
+    return true;
   }
 
   /** End only the specified live batch, retaining the parent conversation. */
@@ -612,6 +649,7 @@ export class RunManager {
     if (!active || active.settling) return false;
     active.stop ??= "cancel";
     active.waiting?.abort();
+    active.agent.clearSteeringQueue();
     active.agent.abort();
     return true;
   }
@@ -649,7 +687,7 @@ export class RunManager {
       for (const run of await store.runningRuns()) {
         const events = await store.listEvents(run.id, 0);
         const first = events[0],
-          last = events.at(-1);
+          last = events.findLast((e) => e.type !== "input.queued");
         if (
           first?.type !== "run.started" ||
           last?.type !== "tool.started" ||
@@ -708,7 +746,8 @@ export class RunManager {
           if (!access || access.actorId !== scope.actorId) continue;
           await this.admit(input, access, {
             run,
-            seq: last.seq,
+            seq: events.at(-1)!.seq,
+            supplements: events.flatMap((e) => (e.type === "input.queued" ? [e.data] : [])),
             callId: last.data.toolCallId,
             args: last.data.arguments,
             deadline,
@@ -735,6 +774,7 @@ export class RunManager {
       if (!active.stop && this.questions.has(id)) active.parked = true;
       active.stop ??= "shutdown";
       active.waiting?.abort();
+      active.agent.clearSteeringQueue();
       active.agent.abort();
     }
     await Promise.allSettled(this.admissions);
@@ -788,7 +828,7 @@ export class RunManager {
     const progress = active.progress;
     const recovery = toolRecovery();
     const delivery =
-      access && !metadata.planMode && !access.query
+      access && tools.length > 0 && !metadata.planMode && !access.query
         ? deliveryCheck(
             store,
             run,
@@ -942,7 +982,10 @@ export class RunManager {
           ),
         );
       const boundary = transcript.findLastIndex(
-        ({ message }) => message.role === "user" && startsNewTopic(textOf(message.content)),
+        ({ message }) =>
+          message.role === "user" &&
+          !message.supplementId &&
+          startsNewTopic(textOf(message.content)),
       );
       const stored = boundary < 0 ? transcript : transcript.slice(boundary);
       const query = access?.query;
@@ -969,7 +1012,9 @@ export class RunManager {
         ...history.map((stored) => stored.message),
       ];
       const historySize = resume
-        ? active.agent.state.messages.findLastIndex((m) => m.role === "user")
+        ? active.agent.state.messages.findLastIndex(
+            (m) => m.role === "user" && !("supplementId" in m),
+          )
         : active.agent.state.messages.length;
       active.agent.transformContext = async (messages) => {
         messages = recovery.enrich(active.directory?.enrich(messages) ?? messages);
@@ -987,14 +1032,120 @@ export class RunManager {
           new Map(history.map((row) => [row.message, row.id])),
         );
         if (!active.parked && (preferences || result.usage.compressedTurns))
-          await emit("context.updated", result.usage);
+          await enqueue(() => emit("context.updated", result.usage));
         const progressView =
           progress && !recovery.closing ? progress.enrich(result.messages) : result.messages;
         const checked = delivery?.enrich(progressView) ?? progressView;
+        if (
+          access &&
+          !access.query &&
+          !metadata.planMode &&
+          !recovery.closing &&
+          !goal &&
+          checked.length === progressView.length
+        ) {
+          const names = new Set(
+            tools
+              .map((t) => t.name)
+              .filter(
+                (name) =>
+                  [
+                    "text_create",
+                    "text_replace",
+                    "write",
+                    "edit",
+                    "web_read",
+                    "web_search",
+                    "update_tasks",
+                  ].includes(name) &&
+                  (!active.directory || active.directory.allows(name)) &&
+                  (!delivery || delivery.permitted(name)),
+              ),
+          );
+          const guide = designHint(
+            messages.slice(historySize),
+            names,
+            metadata.skillId === "html" || !!metadata.skillIds?.includes("html"),
+          );
+          const last = checked.at(-1);
+          if (guide && (last?.role === "toolResult" || last?.role === "user")) {
+            const hint = {
+              type: "text" as const,
+              text: "\n\n设计流程提示（受用户要求和工具权限约束）" + guide,
+            };
+            const content =
+              typeof last.content === "string" ? last.content + hint.text : [...last.content, hint];
+            return [
+              ...checked.slice(0, -1),
+              last.role === "user"
+                ? { ...last, content }
+                : { ...last, content: [...last.content, hint] },
+            ];
+          }
+        }
         return goal ? goal.context(checked) : checked;
       };
+      // Stream counts, never partial tool arguments. Throttle writes on long generations.
+      let preparingIndex = -1,
+        characters = 0,
+        reportedAt = 0;
+      // Queue on this exact agent. Pi drains the batch before its next model request.
+      // The SSE receipt must precede the message_end that commits it to the transcript.
+      const receipts = new Map<string, { text: string; written: Promise<void> }>();
+      const inject = ({ id, text }: RunSupplement) => {
+        const message = {
+          role: "user" as const,
+          content: text,
+          timestamp: Date.now(),
+          supplementId: id,
+        };
+        active.agent.steer(message);
+      };
+      for (const item of resume?.supplements ?? []) {
+        receipts.set(item.id, { text: item.text, written: Promise.resolve() });
+        if (!history.some((row) => row.runId === run.id && row.message.supplementId === item.id))
+          inject(item);
+      }
+      active.steer = (item) => {
+        const previous = receipts.get(item.id);
+        if (previous) {
+          if (previous.text !== item.text)
+            throw new HarnessError("context_conflict", "补充消息编号已使用，请重新发送。");
+          return previous.written;
+        }
+        const written = enqueue(() => emit("input.queued", item));
+        receipts.set(item.id, { text: item.text, written });
+        inject(item);
+        return written;
+      };
+      active.ready.resolve();
       active.agent.subscribe((event) => {
+        if (event.type === "agent_end") active.steer = undefined;
         if (active.parked) return;
+        // A cancellation may land after Pi drained the queue, before the new turn begins.
+        if (
+          active.stop &&
+          event.type === "message_end" &&
+          event.message.role === "user" &&
+          "supplementId" in event.message
+        )
+          return;
+        if (event.type === "message_update") {
+          const part = event.assistantMessageEvent;
+          if (part.type === "toolcall_start" || part.type === "toolcall_delta") {
+            const block = part.partial.content[part.contentIndex];
+            if (block?.type !== "toolCall") return;
+            const fresh = part.type === "toolcall_start" || part.contentIndex !== preparingIndex;
+            preparingIndex = part.contentIndex;
+            if (fresh) characters = 0;
+            if (part.type === "toolcall_delta") characters += part.delta.length;
+            const now = Date.now();
+            if (!fresh && now - reportedAt < 600) return;
+            reportedAt = now;
+            const data = { toolName: block.name, characters };
+            return enqueue(() => emit("tool.preparing", data));
+          }
+        }
         // Parallel tool completions share this queue before allocating a sequence number.
         return enqueue(async () => {
           if (
@@ -1032,13 +1183,15 @@ export class RunManager {
             timestamp: Date.now(),
           };
           await store.appendMessage({ sessionId: run.sessionId, runId: run.id, message: result });
-          await emit("tool.completed", {
-            toolCallId: resume.callId,
-            toolName: question.name,
-            text: textOf(reply.content),
-            isError: false,
-          });
-          await emit("step.completed", {});
+          await enqueue(() =>
+            emit("tool.completed", {
+              toolCallId: resume.callId,
+              toolName: question.name,
+              text: textOf(reply.content),
+              isError: false,
+            }),
+          );
+          await enqueue(() => emit("step.completed", {}));
           active.agent.state.messages = [...active.agent.state.messages, result];
           if (!active.stop && !goal?.pause) await active.agent.continue();
         } else await active.agent.prompt(input);
@@ -1050,6 +1203,7 @@ export class RunManager {
             : classifyOutcome(active.agent.state.messages.slice(historySize), active.stop);
       }
     } catch (error) {
+      active.steer = undefined;
       await Promise.allSettled([agentEvents]);
       if (active.parked) return;
       if (active.stop) outcome = stoppedOutcome(active.stop);
@@ -1119,6 +1273,19 @@ export class RunManager {
       case "message_end": {
         const message = event.message;
         if (!isConversationMessage(message)) return;
+        if (
+          message.role === "user" &&
+          "supplementId" in message &&
+          typeof message.supplementId === "string"
+        ) {
+          await this.options.store.appendMessage({
+            sessionId: run.sessionId,
+            runId: run.id,
+            message: { ...message, supplementId: message.supplementId },
+          });
+          await emit("input.applied", { id: message.supplementId });
+          return;
+        }
         await this.options.store.appendMessage({
           sessionId: run.sessionId,
           runId: run.id,

@@ -1,5 +1,7 @@
+import { HomeSky } from "./components/HomeSky.tsx";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiRequestError, request, sendJson } from "./api.ts";
+import { ChatDrafts } from "./lib/chat-drafts.ts";
 import type { SkillSummary } from "@cocraft/protocol";
 import { PluginPicker, SkillTokens } from "./components/PluginPicker.tsx";
 import { ArrowRight, Eye, EyeOff, X, ArrowUpRight } from "lucide-react";
@@ -19,6 +21,7 @@ export type Presence = keyof typeof states;
 type User = { id: string; username: string; admin: boolean; presence: Presence };
 const Account = createContext<{
   user: User;
+  drafts: ChatDrafts;
   change: (value: Presence) => void;
   logout: () => void;
   busy: boolean;
@@ -47,6 +50,16 @@ export type GuestDraft = {
   skillIds: string[];
 };
 export function AccountGate({ children }: { children: (draft: GuestDraft) => ReactNode }) {
+  const [drafts] = useState(() => new ChatDrafts());
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if (!drafts.hasSourceDrafts) return;
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [drafts]);
   const [user, setUser] = useState<User | null>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -67,6 +80,14 @@ export function AccountGate({ children }: { children: (draft: GuestDraft) => Rea
   const chosen = model !== undefined ? choices[Number(model)] : undefined;
   const [skillIds, setSkillIds] = useState<string[]>([]);
   useEffect(() => {
+    // The workbench consumes the signed-out draft once on sign-in.
+    if (user) {
+      setDraft("");
+      setSkillIds([]);
+      setModel(undefined);
+    }
+  }, [user?.id]);
+  useEffect(() => {
     if (user !== null) return;
     const controller = new AbortController();
     setCatalogError(false);
@@ -81,6 +102,7 @@ export function AccountGate({ children }: { children: (draft: GuestDraft) => Rea
   }, [user, retry]);
   const [open, setOpen] = useState(
     () =>
+      location.hash.startsWith("#room") ||
       location.pathname.startsWith(import.meta.env.BASE_URL + "c/") ||
       new URLSearchParams(location.search).has("session"),
   );
@@ -98,6 +120,7 @@ export function AccountGate({ children }: { children: (draft: GuestDraft) => Rea
         setUser(null);
       });
     const reset = () => {
+      drafts.clearSourceDrafts();
       location.replace(import.meta.env.BASE_URL);
     };
     const sync = (e: StorageEvent) => {
@@ -110,7 +133,7 @@ export function AccountGate({ children }: { children: (draft: GuestDraft) => Rea
       window.removeEventListener("storage", sync);
       window.removeEventListener("cocraft-expired", reset);
     };
-  }, []);
+  }, [drafts]);
   async function change(presence: Presence) {
     if (busy || presence === user?.presence) return;
     setBusy(true);
@@ -124,9 +147,11 @@ export function AccountGate({ children }: { children: (draft: GuestDraft) => Rea
   }
   async function logout() {
     if (busy) return;
+    if (drafts.hasSourceDrafts && !window.confirm("退出将清空本页的作品修改，确定退出？")) return;
     setBusy(true);
     try {
       await request("/auth/logout", { method: "POST" });
+      drafts.clearSourceDrafts();
       broadcast();
       location.replace(import.meta.env.BASE_URL);
     } catch {
@@ -136,7 +161,7 @@ export function AccountGate({ children }: { children: (draft: GuestDraft) => Rea
   }
   if (user)
     return (
-      <Account.Provider value={{ user, change, logout, busy }}>
+      <Account.Provider value={{ user, change, logout, busy, drafts }}>
         {children({
           text: draft,
           model: chosen
@@ -174,6 +199,7 @@ export function AccountGate({ children }: { children: (draft: GuestDraft) => Rea
       }}
     >
       <div className="studio-home relative flex min-h-dvh flex-col bg-bg text-fg">
+        <HomeSky />
         <header className="garden-header relative flex shrink-0 items-center justify-between">
           <button
             type="button"
@@ -205,7 +231,7 @@ export function AccountGate({ children }: { children: (draft: GuestDraft) => Rea
                   onMode: login,
                   onFiles: login,
                   enterSends,
-                  placeholder: "想创作什么？写下你的想法…",
+                  placeholder: "写下想法，或从下方选择…",
                   sendLabel: "登录后继续创作",
                   models: choices.map((m) => m.key),
                   modelInfo: choices,
@@ -247,7 +273,7 @@ export function AccountGate({ children }: { children: (draft: GuestDraft) => Rea
                 onClick={() => setRetry((n) => n + 1)}
                 className="mt-3 text-sm text-muted underline"
               >
-                模型和技能加载失败，点击重试
+                模型和 Skills 加载失败，点击重试
               </button>
             )}
             <Starters skills={catalog?.skills ?? []} imageName={catalog?.images[0]} edit={start} />

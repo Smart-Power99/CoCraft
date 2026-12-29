@@ -1,4 +1,4 @@
-import { ChevronRight, ExternalLink, Globe } from "lucide-react";
+import { ExternalLink, Globe } from "lucide-react";
 import type { AssistantTurn } from "../conversation.ts";
 
 type Source = { url: string; title: string; read: boolean };
@@ -57,8 +57,8 @@ export function ResearchSources({ turn }: { turn: AssistantTurn }) {
   const list = [...sources.values()].sort((a, b) => Number(b.read) - Number(a.read));
   const hosts = [...new Set(list.map((s) => new URL(s.url).hostname.replace(/^www\./, "")))];
   return (
-    <details className="group/sources max-w-xl text-[13px] text-muted">
-      <summary className="inline-flex max-w-full cursor-pointer list-none items-center gap-2 rounded-full border border-line bg-panel px-3 py-1.5 transition-colors hover:bg-hover [&::-webkit-details-marker]:hidden">
+    <details className="max-w-xl text-[13px] text-muted">
+      <summary className="inline-flex max-w-full cursor-pointer items-center gap-2 rounded-full border border-line bg-panel px-3 py-1.5 transition-colors hover:bg-hover">
         <Globe size={14} className="shrink-0" />
         <span className="shrink-0 font-medium">
           {sources.size ? sources.size + " 个来源" : "联网未完成"}
@@ -69,10 +69,6 @@ export function ResearchSources({ turn }: { turn: AssistantTurn }) {
           </span>
         )}
         {issues.size > 0 && <span className="shrink-0">{issues.size} 项未核实</span>}
-        <ChevronRight
-          size={14}
-          className="shrink-0 transition-transform group-open/sources:rotate-90"
-        />
       </summary>
       <ul className="mt-2 max-h-72 divide-y divide-line overflow-auto rounded-2xl border border-line bg-panel px-3">
         {list.map((s) => (

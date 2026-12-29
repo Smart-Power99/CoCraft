@@ -10,6 +10,7 @@ import type { Turn } from "../conversation.ts";
 import { assignments } from "../team.ts";
 
 export function TeamBar({
+  actualOnly,
   sessionId,
   turns,
   resume,
@@ -18,6 +19,7 @@ export function TeamBar({
   choose,
   settings,
 }: {
+  actualOnly?: boolean;
   sessionId?: string;
   turns: Turn[];
   resume: (label: string) => void;
@@ -49,7 +51,7 @@ export function TeamBar({
     };
   }, [label, editing]);
   if (!label) return null;
-  if (error)
+  if (error && !presetFor(label))
     return (
       <p className="workbench-column text-sm text-danger" role="alert">
         {error}
@@ -65,12 +67,15 @@ export function TeamBar({
     .slice()
     .reverse()
     .flatMap((t) => (t.kind === "assistant" && ids.has(t.runId) ? assignments(t) : []));
-  const people = auto
-    ? [...new Set([...records.map((j) => j.label), ...auto.members])]
-    : (lead?.members ?? [])
-        .map((name) => resolveMember(agents, name))
-        .filter((a): a is AgentProfile => !!a)
-        .map(agentLabel);
+  if (actualOnly && !records.length) return null;
+  const people = actualOnly
+    ? [...new Set(records.map((j) => j.label))]
+    : auto
+      ? [...new Set([...records.map((j) => j.label), ...auto.members])]
+      : (lead?.members ?? [])
+          .map((name) => resolveMember(agents, name))
+          .filter((a): a is AgentProfile => !!a)
+          .map(agentLabel);
   const history = records.filter((j) => j.label === member);
   return (
     <aside
@@ -107,7 +112,9 @@ export function TeamBar({
                 />
               )}
             </span>
-            <span className="hidden sm:inline">{faceName(name)}</span>{" "}
+            <span className={actualOnly ? "inline" : "hidden sm:inline"}>
+              {faceName(name)}
+            </span>{" "}
           </button>
         ))}
       </div>

@@ -42,7 +42,7 @@ export function prepareContext(
   );
   const starts: number[] = [];
   messages.forEach((m, i) => {
-    if (m.role === "user") starts.push(i);
+    if (m.role === "user" && !("supplementId" in m)) starts.push(i);
   });
   const prior = Math.max(0, starts.length - 1);
   const omittedTurns = Math.max(0, prior - (prefs.historyTurns ?? prior));

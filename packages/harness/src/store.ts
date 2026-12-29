@@ -15,6 +15,7 @@ export interface StoredMessage {
   id: string;
   runId: string;
   message: AgentMessage & {
+    supplementId?: string;
     goal?: string;
     advanceGoal?: boolean;
     goalTokenBudget?: number;

@@ -1,0 +1,257 @@
+/* Hallmark · shape: app screen · genre: modern-minimal · theme: CoCraft paper · signature: illustrated team prints */
+/* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V4 · weakest: H, collapsed team skills into one removable label */
+:root {
+  --deck-dots: #25221e29;
+  --deck-peach: #ffe0c6;
+  --deck-orange: #ffd3b6;
+  --deck-sky: #ccdefa;
+  --deck-yellow: #ffeaad;
+  --deck-mint: #c1e6d8;
+  --deck-ink: #25221e;
+  --deck-paper: #f5e8cd;
+}
+.teamDeck {
+  margin: 32px 0 12px;
+}
+.teamDeck header,
+.commandFlyout header,
+.teamDeck header button,
+.teamDeck small,
+.commandFlyout button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.teamDeck header {
+  justify-content: space-between;
+  font-size: 15px;
+  padding: 0 2px 12px;
+}
+.teamDeck header button,
+.teamDeck p,
+.teamDeck small,
+.commandFlyout small,
+.commandFlyout p {
+  font-size: 12px;
+  color: var(--muted);
+}
+.teamDeck button,
+.commandFlyout button {
+  cursor: pointer;
+  text-align: left;
+}
+.teamDeck header button:hover {
+  color: var(--fg);
+}
+.teamDeck > div {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.teamDeck > div > button {
+  padding: 4px 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: var(--panel);
+  min-width: 0;
+}
+.teamDeck button > div {
+  position: relative;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  overflow: hidden;
+  background:
+    radial-gradient(var(--deck-dots) 0.8px, transparent 1px) 0 0/6px 6px,
+    var(--cover, var(--deck-peach));
+}
+.teamDeck [data-art="0"] {
+  --cover: var(--deck-orange);
+}
+.teamDeck [data-art="1"] {
+  --cover: var(--deck-sky);
+}
+.teamDeck [data-art="2"] {
+  --cover: var(--deck-yellow);
+}
+.teamDeck [data-art="3"] {
+  --cover: var(--deck-mint);
+}
+.teamDeck .deckPrint {
+  width: 100%;
+  height: 88px;
+}
+.teamDeck button > div svg + svg {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  background: var(--deck-ink);
+  color: var(--deck-paper);
+  padding: 4px;
+  border-radius: 50%;
+}
+.teamDeck button[aria-pressed="true"] {
+  border-color: var(--fg);
+  box-shadow: 0 0 0 1px var(--fg);
+}
+.teamDeck button strong,
+.teamDeck p,
+.teamDeck small {
+  display: block;
+  margin: 8px 8px 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.teamDeck button strong {
+  font-size: 15px;
+}
+.teamDeck p {
+  margin-top: 4px;
+}
+.teamDeck small {
+  display: flex;
+  font-size: 11px;
+}
+.teamDeck > div > button:hover {
+  border-color: var(--faint);
+  box-shadow: var(--shadow);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .teamDeck .deckPrint {
+    transition: transform 0.24s ease;
+  }
+  .teamDeck button:hover .deckPrint {
+    transform: rotate(5deg) scale(1.06);
+  }
+}
+@media (max-width: 680px) {
+  .teamDeck > div {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .teamDeck {
+    margin-top: 20px;
+  }
+  .teamDeck .deckPrint {
+    height: 72px;
+  }
+}
+.commandFlyout {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  z-index: 75;
+  width: min(430px, 100% - 20px);
+  background: var(--panel);
+  color: var(--fg);
+  box-shadow: var(--shadow-lift);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 8px;
+  font-size: 13px;
+}
+.commandFlyout header {
+  padding: 4px 8px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.commandFlyout header button {
+  padding: 8px 12px;
+  border-radius: 8px;
+  color: var(--muted);
+}
+.commandFlyout header button[aria-pressed="true"] {
+  font-weight: 600;
+  background: var(--chip);
+  color: var(--fg);
+}
+.commandFlyout header > :last-child {
+  margin-left: auto;
+}
+.commandFlyout [role="listbox"] {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.commandFlyout [role="option"] {
+  gap: 12px;
+  width: 100%;
+  border-radius: 10px;
+  padding: 8px 12px;
+}
+.commandFlyout [role="option"]:hover,
+.commandFlyout [aria-selected="true"] {
+  background: var(--hover);
+}
+.commandFlyout span {
+  flex: 1;
+  min-width: 0;
+}
+.commandFlyout span > * {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.commandFlyout button:disabled {
+  cursor: not-allowed;
+  color: var(--muted);
+}
+.commandFlyout .deckPrint {
+  width: 54px;
+  background: var(--deck-paper);
+  border-radius: 6px;
+}
+.commandFlyout p {
+  padding: 12px;
+}
+
+.teamRow .deckPrint {
+  width: 48px;
+  height: auto;
+  background: var(--chip);
+  border-radius: 8px;
+}
+
+:is(.commandFlyout, .teamDeck) button:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: -2px;
+}
+:is(.commandFlyout, .teamDeck) button:active {
+  background: var(--press);
+}
+
+.commandFlyout .slashAction {
+  min-height: 38px;
+}
+.commandFlyout .slashAction small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.commandFlyout .slashAction strong,
+.commandFlyout .slashAction svg {
+  flex: none;
+}
+.commandFlyout header {
+  gap: 0;
+  flex-wrap: wrap;
+}
+.commandFlyout header button {
+  padding: 8px;
+}
+.commandFlyout header > :last-child:not([aria-pressed]) {
+  margin-left: auto;
+}
+.commandFlyout header [aria-pressed]:last-child {
+  margin-left: 0;
+}
+@media (max-width: 400px) {
+  .commandFlyout header {
+    padding-inline: 0;
+  }
+  .commandFlyout header button {
+    padding: 8px 4px;
+    font-size: 12px;
+  }
+}

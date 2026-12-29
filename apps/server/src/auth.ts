@@ -81,11 +81,15 @@ export function registerAuth(server: FastifyInstance, db: Database) {
     req.account = user;
     const personal =
       path.startsWith("/auth/") ||
+      path === "/rooms" ||
+      path.startsWith("/rooms/") ||
       path === "/projects" ||
       path.startsWith("/projects/") ||
       path.startsWith("/sessions/") ||
       path === "/sessions" ||
       path.startsWith("/runs/") ||
+      path === "/tools/optimize" ||
+      path === "/tools/memory-query" ||
       path === "/images/generations" ||
       (req.method === "GET" && ["/models", "/skills", "/tools"].includes(path));
     if (!personal && !user.admin) return fail(reply, 403, "仅管理员可以管理服务配置");

@@ -1,7 +1,8 @@
+import { ChoiceStrip } from "./ChoiceStrip.tsx";
 import { useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
-import { ArrowUpRight, Dices, X, History, MessageSquareText } from "lucide-react";
-import type { Session, SkillSummary, SkillId } from "@cocraft/protocol";
+import { ArrowUpRight, Dices, X } from "lucide-react";
+import type { SkillSummary, SkillId } from "@cocraft/protocol";
 import { PluginIcon } from "./PluginPicker.tsx";
 
 const examples = [
@@ -76,19 +77,18 @@ export function Inspiration({
           <div className="idea-body">
             {current ? (
               <>
-                <div className="idea-list">
-                  {available.map(([id, title]) => (
-                    <button
-                      type="button"
-                      aria-pressed={current[0] === id}
-                      key={id}
-                      onClick={() => setPick(id)}
-                    >
-                      <PluginIcon id={id} />
-                      {title}
-                    </button>
-                  ))}
-                </div>
+                <ChoiceStrip
+                  label="创意方向"
+                  wrap
+                  className="idea-list"
+                  value={current[0]}
+                  items={available.map(([id, title]) => ({
+                    id,
+                    label: title,
+                    icon: <PluginIcon id={id} />,
+                  }))}
+                  onSelect={setPick}
+                />
                 <p aria-live="polite">{current[2]}</p>
                 <div className="flex items-center gap-2">
                   {available.length > 1 && (
@@ -117,36 +117,11 @@ export function Inspiration({
                 </div>
               </>
             ) : (
-              <p>暂无可用技能，请稍后再试。</p>
+              <p>暂无可用 Skills，请稍后再试。</p>
             )}
           </div>
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
-  );
-}
-export function HomeShelf({
-  sessions,
-  onOpen,
-  onAll,
-}: {
-  sessions: Session[] | null;
-  onOpen: (id: string) => void;
-  onAll: () => void;
-}) {
-  if (!sessions?.length) return null;
-  return (
-    <section className="recent-work" aria-label="接着上次的对话">
-      <button type="button" onClick={onAll}>
-        <History size={15} />
-        最近对话
-      </button>
-      {sessions.slice(0, 3).map((s) => (
-        <button type="button" key={s.id} title={s.title ?? "新对话"} onClick={() => onOpen(s.id)}>
-          <MessageSquareText size={14} />
-          <span>{s.title || "新对话"}</span>
-        </button>
-      ))}
-    </section>
   );
 }

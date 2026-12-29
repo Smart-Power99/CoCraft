@@ -33,7 +33,7 @@ export function ApprovalCard({ runId, approval }: { runId: string; approval: Too
       "review_file",
       [
         "允许复核此版本？",
-        "仅将提取的正文（最多 6000 字符）和复核重点发送给当前模型，另计用量。复核助手无法查看对话或使用工具。",
+        "仅将提取的正文（最多 6000 字符）和复核重点发送给当前模型，另计用量。复核 Agent 无法查看对话或使用工具。",
       ],
     ],
     ["use_project_file", ["引用这份项目成果？", "只复制所选版本，保留原件。"]],
@@ -50,7 +50,7 @@ export function ApprovalCard({ runId, approval }: { runId: string; approval: Too
               ? "允许依次交接？"
               : "允许并行委派？"
             : "允许委派" + memberName(delegation) + "？",
-        "下方任务和材料将单独发送给当前模型，可能产生额外费用。独立助手无法读取其他对话或使用工具。",
+        "下方任务和材料将单独发送给当前模型，可能产生额外费用。独立 Agent 无法读取其他对话或使用工具。",
       ],
     ],
   ]).get(approval.toolName) ?? [
@@ -88,7 +88,7 @@ export function ApprovalCard({ runId, approval }: { runId: string; approval: Too
           <div className="max-h-[36dvh] divide-y divide-line overflow-auto">
             {jobs.map((j) => (
               <details key={j.member} className="py-2">
-                <summary className="group flex cursor-pointer list-none items-center gap-2 wrap-anywhere [&::-webkit-details-marker]:hidden">
+                <summary className="flex cursor-pointer items-center gap-2 wrap-anywhere">
                   <TeamFace label={j.member} />
                   <span className="min-w-0 flex-1">
                     <strong className="font-medium">{faceName(j.member)}</strong> · {j.title}
@@ -97,9 +97,6 @@ export function ApprovalCard({ runId, approval }: { runId: string; approval: Too
                         接收 {j.needs.join("、")} 的成果
                       </span>
                     )}
-                  </span>
-                  <span aria-hidden="true" className="text-muted group-open:rotate-90">
-                    ›
                   </span>
                 </summary>
                 <div className="mt-2 space-y-1 whitespace-pre-wrap wrap-anywhere">

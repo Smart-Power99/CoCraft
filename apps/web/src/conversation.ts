@@ -1,5 +1,11 @@
-import { repairedOperation, tokenCount } from "@cocraft/protocol";
-import type { RunEvent, SessionMessage, SkillId, ToolApproval } from "@cocraft/protocol";
+import { tokenCount } from "@cocraft/protocol";
+import type {
+  RunEvent,
+  RunSupplement,
+  SessionMessage,
+  SkillId,
+  ToolApproval,
+} from "@cocraft/protocol";
 
 export interface ToolStep {
   id: string;
@@ -36,6 +42,7 @@ export interface AgentStep {
 }
 
 export interface AssistantTurn {
+  preparing?: { toolName: string; characters: number };
   tokens?: number;
   requests?: number;
   goalNext?: string;
@@ -48,6 +55,7 @@ export interface AssistantTurn {
   steps: AgentStep[];
   state: ReplyState;
   error?: string;
+  supplements?: (RunSupplement & { step?: number })[];
   lastSeq: number;
   stopping?: boolean;
   /** Epoch ms of run start and end, from events or stored message times. */
@@ -93,10 +101,37 @@ function updateTool(step: AgentStep, id: string, patch: Partial<ToolStep>): Agen
   };
 }
 
+export function enqueueSupplement(turn: AssistantTurn, input: RunSupplement): AssistantTurn {
+  const inputs = turn.supplements ?? [];
+  return inputs.some((item) => item.id === input.id)
+    ? turn
+    : { ...turn, supplements: [...inputs, input] };
+}
+
 /** Fold Pi's ordered events. Older streams without step markers use the same blocks. */
 export function applyEvent(turn: AssistantTurn, event: RunEvent): AssistantTurn {
   if (event.seq <= turn.lastSeq) return turn;
   const next = { ...turn, lastSeq: event.seq };
+  if (event.type === "input.queued") return enqueueSupplement(next, event.data);
+  if (event.type === "input.applied")
+    return {
+      ...next,
+      supplements: turn.supplements?.map((input) =>
+        input.id === event.data.id ? { ...input, step: Math.max(0, turn.steps.length - 1) } : input,
+      ),
+    };
+  if (event.type === "tool.preparing")
+    return { ...next, state: "streaming", preparing: event.data };
+  if (
+    [
+      "message.completed",
+      "tool.started",
+      "step.started",
+      "step.completed",
+      "run.completed",
+    ].includes(event.type)
+  )
+    next.preparing = undefined;
   if (event.type === "approval.requested")
     return { ...next, approvals: [...(turn.approvals ?? []), event.data] };
   if (event.type === "approval.resolved")
@@ -226,26 +261,6 @@ function finalState(status: "running" | "succeeded" | "failed" | "cancelled"): R
   return status === "running" ? "streaming" : status;
 }
 
-export function recoveredCalls(turn: AssistantTurn) {
-  const recovered = new Set<string>();
-  const pending: ToolStep[] = [];
-  for (const step of turn.steps) {
-    for (const b of step.blocks) {
-      if (b.kind !== "tool" || !b.tool.done || b.tool.isError) continue;
-      for (const prior of pending)
-        if (repairedOperation(prior.name, prior.args, b.tool.name, b.tool.args))
-          recovered.add(prior.id);
-    }
-    for (const b of step.blocks)
-      if (
-        b.kind === "tool" &&
-        b.tool.isError &&
-        !/拒绝|禁止|权限|无权|已停用|已取消|执行已停止/.test(b.tool.result ?? "")
-      )
-        pending.push(b.tool);
-  }
-  return recovered;
-}
 // Legacy tool_error can accompany a complete answer. Require text after the last tool.
 export function hasFinalReply(turn: AssistantTurn) {
   const last = turn.steps.at(-1)?.blocks.at(-1);
@@ -268,12 +283,15 @@ export function errorMessage(code: string, message: string): string {
 }
 
 /** Each stored assistant message begins one Pi model step. Tool results attach by ID. */
-export function turnsFromMessages(messages: SessionMessage[]): Turn[] {
+export function turnsFromMessages(
+  messages: SessionMessage[],
+  pending: { runId: string; input: RunSupplement }[] = [],
+): Turn[] {
   const turns: Turn[] = [];
   const replies = new Map<string, AssistantTurn>();
   const asked = new Map<string, number>();
   for (const message of messages) {
-    if (message.role === "user") {
+    if (message.role === "user" && !message.supplementId) {
       asked.set(message.runId, Date.parse(message.createdAt));
       turns.push({
         kind: "user",
@@ -297,6 +315,14 @@ export function turnsFromMessages(messages: SessionMessage[]): Turn[] {
       };
       replies.set(message.runId, reply);
       turns.push(reply);
+    }
+    if (message.role === "user") {
+      (reply.supplements ??= []).push({
+        id: message.supplementId!,
+        text: message.text,
+        step: reply.steps.length,
+      });
+      continue;
     }
     reply.finishedAt = Date.parse(message.createdAt);
     if (message.role === "assistant") {
@@ -331,6 +357,18 @@ export function turnsFromMessages(messages: SessionMessage[]): Turn[] {
         }),
       );
     }
+  }
+  for (const { runId, input } of pending) {
+    let reply = replies.get(runId);
+    if (!reply) {
+      const at = turns.findIndex((t) => t.kind === "user" && t.runId === runId);
+      if (at < 0) continue;
+      reply = { ...emptyReply(runId), state: "cancelled", startedAt: asked.get(runId) };
+      replies.set(runId, reply);
+      turns.splice(at + 1, 0, reply);
+    }
+    if (!reply.supplements?.some((item) => item.id === input.id))
+      (reply.supplements ??= []).push(input);
   }
   return turns;
 }
