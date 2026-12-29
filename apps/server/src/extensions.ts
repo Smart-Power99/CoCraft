@@ -88,6 +88,11 @@ export class Extensions {
     if (name === "edit") name = "text_replace";
     return !apps.some((app) => app.tools.includes(name) && !this.enabled("app-" + app.id));
   }
+  skillTools(id: string) {
+    return resolveSkill(id, (key) => this.skills.get(key))!.tools.filter((name) =>
+      this.allowTool(name),
+    );
+  }
   directory() {
     const skills = [...skillCatalog, ...this.skills.list()];
     return {
@@ -98,9 +103,7 @@ export class Extensions {
         requires: apps.find(
           (app) => app.skills.includes(skill.id) && !this.enabled("app-" + app.id),
         )?.name,
-        tools: resolveSkill(skill.id, (id) => this.skills.get(id))!.tools.filter((name) =>
-          this.allowTool(name),
-        ),
+        tools: this.skillTools(skill.id),
       })),
       servers: this.list(),
     };
@@ -197,6 +200,7 @@ export class Extensions {
         .map(({ id, tools }) => ({
           id: "mcp-" + id,
           name: "MCP · " + id,
+          toolNames: tools,
           description: "仅调用该服务的 " + tools.length + " 个工具。",
         })),
     ];

@@ -219,3 +219,51 @@ export const managedMcp = pgTable("managed_mcp", {
 });
 
 export const disabledPlugins = pgTable("disabled_plugins", { id: text("id").primaryKey() });
+
+export const rooms = pgTable("rooms", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  ownerId: uuid("owner_id")
+    .notNull()
+    .references(() => accounts.id),
+  invite: uuid("invite").unique().notNull().defaultRandom(),
+  revision: integer("revision").notNull().default(0),
+  createdAt: createdAt(),
+});
+export const members = pgTable(
+  "room_members",
+  {
+    sessionId: uuid("session_id")
+      .unique()
+      .references(() => sessions.id, { onDelete: "set null" }),
+    roomId: uuid("room_id")
+      .notNull()
+      .references(() => rooms.id, { onDelete: "cascade" }),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => accounts.id),
+  },
+  (t) => [primaryKey({ columns: [t.roomId, t.accountId] })],
+);
+export const items = pgTable(
+  "room_items",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    roomId: uuid("room_id")
+      .notNull()
+      .references(() => rooms.id, { onDelete: "cascade" }),
+    author: uuid("author")
+      .notNull()
+      .references(() => accounts.id),
+    body: text("body").notNull(),
+    title: text("title"),
+    kind: text("kind").$type<SessionFileKind>(),
+    bytes: bytea("bytes"),
+    x: integer("x").notNull(),
+    y: integer("y").notNull(),
+    onCanvas: boolean("on_canvas").notNull().default(true),
+    version: integer("version").notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [index("room_timeline").on(t.roomId, t.createdAt)],
+);

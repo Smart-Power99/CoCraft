@@ -33,22 +33,31 @@ function mountOriginalDeepAgent(target, initial, variant, css, tokens, dictionar
       background:var(--theme-fg);box-shadow:var(--shadow);color:var(--theme-bg)}
     .composer-send-btn.composer-send-btn--idle{background:var(--chip);color:var(--muted);opacity:1}
     .composer-send-btn:enabled:active{transform:translateY(1px);filter:brightness(.94)}
-    .cc-entry{min-width:0;display:flow-root}
+    .cc-entry{min-width:0;display:flow-root;margin-right:var(--cc-actions,0px)}
     .cc-refs{display:flex;flex-wrap:wrap;gap:4px 6px;max-width:calc(100% - 66px);position:relative;z-index:11;pointer-events:none;overflow:hidden}
     .cc-refs:not(:empty){margin-bottom:-24px}
     .cc-refs>.cc-token{pointer-events:auto;height:24px;padding:0 7px;transform:translateY(var(--cc-scroll,0px))}
     .cc-entry .composer-textarea,.cc-entry [data-message-composer-content]{text-indent:var(--cc-indent,0px);overflow-wrap:anywhere}
     .cc-entry .composer-textarea::placeholder{text-indent:inherit}
-    .cc-token,.cc-goal,.cc-goal button{display:inline-flex;align-items:center;gap:4px;cursor:pointer;line-height:24px}
+    .cc-entry .composer-textarea,.cc-entry [data-message-composer-content]{font-size:var(--entry-size,14px)}
+    .cc-entry{padding-inline:var(--entry-inset,0px)}
+    .cc-token{display:inline-flex;align-items:center;gap:4px;cursor:pointer;line-height:24px}
     .cc-token{font-size:13px;color:var(--fg);background:var(--accent-soft);border-radius:8px;font-weight:500;max-width:100%;white-space:nowrap}
     .cc-token span{overflow:hidden;text-overflow:ellipsis}
     .cc-token svg{flex-shrink:0}
     .cc-token::after{content:"×";margin-left:2px;font-size:16px}
     .cc-token.cc-skill-group::after{content:"+";font-size:14px}
     .cc-token:hover{filter:brightness(.94)}
-    .cc-goal{position:relative;color:var(--theme-text-secondary);font-size:13px;flex-shrink:0;border-left:1px solid color-mix(in srgb,currentColor 18%,transparent);padding-left:9px}
-    .cc-goal button:hover{color:var(--theme-fg)}
-    .cc-goal:hover:after,.cc-goal:focus-within:after{content:"明确目标";position:absolute;bottom:calc(100% + 8px);left:50%;transform:translateX(-50%);color:white;background:#1c1e21;white-space:nowrap;border-radius:20px;padding:3px 12px;box-shadow:0 4px 16px #0002;pointer-events:none;z-index:20}
+    .composer-toolbar{height:auto;min-height:32px;flex-wrap:wrap;gap:8px}
+    .composer-primary-tools{flex:1 0 auto;max-width:100%;flex-wrap:wrap}
+    .composer-model-tools{margin-left:auto}
+    .composer-model-tools:has(.cc-supplement) .composer-send-btn--stop{color:var(--theme-fg);background:var(--chip);box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 14%,transparent)}
+    .composer-model-tools:has(.cc-supplement) .composer-send-btn--stop:hover{background:var(--theme-hover)}
+    .cc-supplement:disabled{opacity:.5}
+    @media (max-width: 420px){.composer-toolbar:has(.cc-supplement) .cc-approval:disabled{display:none}}
+    .cc-approval{display:inline-flex;align-items:center;gap:4px}
+    .cc-approval:is(:hover,[data-popup-open]){background:var(--theme-hover)}
+    .composer-primary-tools button[data-plugin-trigger]{border-radius:50px!important}
     .composer-textarea[data-native]::selection {
       background: Highlight;
       color: HighlightText;
@@ -62,6 +71,10 @@ function mountOriginalDeepAgent(target, initial, variant, css, tokens, dictionar
     }
     @media (max-width: 420px) {
       .composer-thinking-label { display: none; }
+    }
+    @media (max-width: 360px) {
+      .composer-model-tools button:has(.composer-thinking-label) { padding-inline: 8px; }
+      .composer-model-tools button:has(.composer-thinking-label) > svg:first-child { display: none; }
     }
   `;
   const appHost = owner.createElement("div"), portals = owner.createElement("div");
@@ -1994,6 +2007,8 @@ function mountDeepAgentComposer(target, options = {}) {
           bottom: panelPlacement === "above" ? 0 : "auto",
           top: panelPlacement === "below" ? 0 : "auto"
         });
+        // A scrollable home page clips the menu below the workbench header.
+        const scrollArea = anchor.getRootNode().host?.closest("main.overflow-y-auto");
         const expandedSize = () => {
           panel.style.width = "";
           const scrollTop = content.scrollTop;
@@ -2002,7 +2017,20 @@ function mountDeepAgentComposer(target, options = {}) {
           const width = Math.min(content.offsetWidth, window.innerWidth - 32);
           panel.style.width = `${width}px`;
           const rect = anchor.getBoundingClientRect();
-          const availableHeight = panelPlacement === "above" ? rect.bottom - 16 : window.innerHeight - rect.top - 16;
+          const clip = scrollArea?.getBoundingClientRect();
+          const top = Math.max(0, clip?.top ?? 0);
+          const bottom = Math.min(window.innerHeight, clip?.bottom ?? window.innerHeight);
+          const availableHeight = Math.floor((panelPlacement === "above" ? rect.bottom - top : bottom - rect.top) - 16);
+          // Keep the heading and effort control visible while only the models scroll.
+          const list = content.querySelector("[data-model-list]");
+          if (list) {
+            const chrome = panel.offsetHeight - list.offsetHeight;
+            const max = Math.max(72, Math.min(240, window.innerHeight * .36, availableHeight - chrome));
+            list.style.maxHeight = max + "px";
+            const selected = list.querySelector('[data-current-model]');
+            if (selected && !list.dataset.measured) list.scrollTop = Math.max(0, selected.offsetTop + selected.offsetHeight - list.clientHeight);
+            list.dataset.measured="true";
+          }
           if (panel.offsetHeight > availableHeight) {
             content.style.maxHeight = `${Math.max(24, availableHeight)}px`;
             content.style.overflowY = "auto";
@@ -2126,6 +2154,7 @@ function mountDeepAgentComposer(target, options = {}) {
         const media = window.matchMedia("(prefers-reduced-motion: reduce)");
         document.addEventListener("focusin", outsideFocus);
         window.addEventListener("resize", retarget);
+        scrollArea?.addEventListener("scroll",retarget,{passive:true});
         media.addEventListener("change", play);
         return () => {
           disposed = true;
@@ -2134,6 +2163,7 @@ function mountDeepAgentComposer(target, options = {}) {
           observer.disconnect();
           document.removeEventListener("focusin", outsideFocus);
           window.removeEventListener("resize", retarget);
+          scrollArea?.removeEventListener("scroll",retarget);
           media.removeEventListener("change", play);
         };
       }, [open, showPanel, panelAlign, panelPlacement, panelShadow, triggerLayout]);
@@ -2239,13 +2269,13 @@ function mountDeepAgentComposer(target, options = {}) {
           children: /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "py-2", children: [
             /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: cn(MODEL_MENU.padX, "pb-1"), children: [
               /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { className: MODEL_MENU.section, children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { className: "font-medium text-text-base", children: "\u6A21\u578B" }) }),
-              /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { ref: revealSelection, className: "overflow-y-auto", style: {maxHeight:"min(240px, 36vh)"}, children: models.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { className: "rounded-lg px-2.5 py-2 text-[12px] text-text-secondary", children: noModelsLabel }) : /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(SlidingMenuList, { activeId: selectedModel, pillClassName: MODEL_MENU.pill, className: "w-full py-0.5", children: Array.from(Map.groupBy(models, id => modelInfo(id)?.provider), ([provider, ids]) => {
+              /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { ref: revealSelection, "data-model-list": true, className: "overflow-y-auto", style: {maxHeight:"min(240px, 36vh)"}, children: models.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { className: "rounded-lg px-2.5 py-2 text-[12px] text-text-secondary", children: noModelsLabel }) : /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(SlidingMenuList, { activeId: selectedModel, pillClassName: MODEL_MENU.pill, className: "w-full py-0.5", children: Array.from(Map.groupBy(models, id => modelInfo(id)?.provider), ([provider, ids]) => {
                 const rows = ids.map((id) => {
                 const selected = id === selectedModel;
                 return /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(
                   ListItem,
                   {
-                    ...{ [MENU_ITEM_ATTR]: id },
+                    ...{ [MENU_ITEM_ATTR]: id }, "data-current-model":selected||undefined,
                     sliding: true,
                     selected,
                     onClick: switching ? void 0 : () => onChooseModel(id),
@@ -4128,6 +4158,7 @@ function mountDeepAgentComposer(target, options = {}) {
           if (__deepAgentBridge.options.enterSends === false && !e.ctrlKey && !e.metaKey) return;
           e.preventDefault();
           if (!busy) submitWithAttachments();
+          else if (!e.repeat) __deepAgentBridge.options.onSupplement?.();
         }
       };
       return /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("div", { ref: composerRef, className: "group/composer relative w-full", children: [
@@ -4467,7 +4498,8 @@ function mountDeepAgentComposer(target, options = {}) {
                       ),
                       children: stopping ? /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(import_lucide_react4.Loader2, { className: "h-3.5 w-3.5 animate-spin" }) : /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(import_react_fontawesome4.FontAwesomeIcon, { icon: busy ? ["fas", "stop"] : ["fas", "arrow-up"], className: "text-[11px]" })
                     }
-                  ) })
+                  ) }),
+                  __deepAgentBridge.options.supplementAction
                 ] })
               ] })
             ] })

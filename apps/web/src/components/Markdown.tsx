@@ -1,18 +1,48 @@
-import { Check, Copy, CodeXml, PanelRightOpen, ChevronDown } from "lucide-react";
-import { OpenPreview } from "./preview.ts";
-import { useContext, memo, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  Check,
+  Copy,
+  CodeXml,
+  PanelRightOpen,
+  ChevronDown,
+  AppWindow,
+  FileText,
+  Shapes,
+  Workflow,
+  Component,
+} from "lucide-react";
+import { OpenPreview, RegisterArtifact, kinds, WorkEdits } from "./preview.ts";
+import {
+  useContext,
+  useSyncExternalStore,
+  createContext,
+  useId,
+  memo,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
-import { copyText, cx } from "../ui.tsx";
+import {
+  displayMarkdown,
+  openFence,
+  workTitle,
+  type FragmentState,
+} from "../lib/stream-markdown.ts";
+import { copyText, cx, toast } from "../ui.tsx";
 
 const LANGUAGE_NAMES: Record<string, string> = {
   js: "JavaScript",
   javascript: "JavaScript",
-  jsx: "JSX",
+  jsx: "React · JSX",
+  react: "React",
+  mermaid: "Mermaid",
+  svg: "SVG",
   ts: "TypeScript",
   typescript: "TypeScript",
-  tsx: "TSX",
+  tsx: "React · TSX",
   py: "Python",
   python: "Python",
   sh: "Shell",
@@ -43,46 +73,110 @@ function textContent(node: ReactNode): string {
   return "";
 }
 
-export function CodeBlock({ language, children }: { language: string; children: ReactNode }) {
+const BlockContext = createContext<{ text: string; origin?: string; state?: FragmentState }>({
+  text: "",
+});
+
+function CodeBlock({
+  language,
+  children,
+  start,
+  end,
+}: {
+  language: string;
+  children: ReactNode;
+  start?: number;
+  end?: number;
+}) {
+  const { text, origin, state } = useContext(BlockContext);
+  const pending = state && openFence(text.slice(start, end)) ? state : undefined;
   const open = useContext(OpenPreview);
   const [expanded, setExpanded] = useState(false);
   const raw = textContent(children).replace(/\n$/, "");
+  const ext = language === "markdown" ? "md" : language.replace(/[^a-z0-9]/gi, "") || "txt";
+  const kind = Object.hasOwn(kinds, ext) ? kinds[ext] : undefined;
+  const artifact = !!kind && !!open;
+  const fallback = useId();
+  const inlineId = origin && start !== undefined ? origin + ":" + start + ":" + ext : fallback;
+  const register = useContext(RegisterArtifact);
+  const edits = useContext(WorkEdits);
+  const changed = useSyncExternalStore(edits.subscribe, () => edits.has(inlineId));
+  const name = "预览." + ext;
+  const title = artifact ? workTitle(ext, raw) : undefined;
+  const canOpen = !!open && !pending && !!raw.trim();
+  const Icon =
+    ext === "html"
+      ? AppWindow
+      : ext === "md"
+        ? FileText
+        : ext === "svg"
+          ? Shapes
+          : ext === "mermaid" || ext === "mmd"
+            ? Workflow
+            : Component;
+  useEffect(() => {
+    if (artifact && register && canOpen) return register({ inlineId, name, text: raw, title });
+  }, [register, artifact, canOpen, inlineId, name, raw, title]);
   const lines = raw.split("\n").length;
-  const folded = lines > 12 && !expanded;
+  const folded = (artifact || lines > 12) && !expanded;
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   const copy = async () => {
-    if (!(await copyText(raw))) return;
+    if (!(await copyText(raw))) {
+      toast("error", "复制失败，请展开代码后手动复制");
+      return;
+    }
     setCopied(true);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setCopied(false), 2000);
   };
   return (
-    <div className="code-card bg-code text-code-fg">
+    <div className="code-card bg-code text-code-fg" data-artifact={artifact}>
       <div className="code-toolbar">
-        <CodeXml size={16} className="shrink-0 text-[var(--studio-accent)]" />
-        <span className="mr-auto truncate font-mono text-xs font-medium">
-          {LANGUAGE_NAMES[language] ?? (language || "代码")}
-        </span>
-        {open && (
-          <button
-            className="code-preview"
-            onClick={() =>
-              open({
-                name:
-                  "预览." +
-                  (language === "markdown" ? "md" : language.replace(/[^a-z0-9]/gi, "") || "txt"),
-                text: raw,
-              })
-            }
-          >
-            <PanelRightOpen size={14} /> 预览
-          </button>
+        {artifact ? (
+          <>
+            <span className="work-icon" aria-hidden="true">
+              <Icon size={19} strokeWidth={1.7} />
+            </span>
+            <div className="work-name">
+              <span title={title ?? kind}>{title ?? kind}</span>
+              <small title={changed ? "预览包含本地修改，展开和复制使用原始代码" : undefined}>
+                {pending
+                  ? pending === "streaming"
+                    ? "正在生成 · "
+                    : "代码未写完 · "
+                  : title && kind + " · "}
+                {changed ? "本地修改" : lines + " 行"}
+              </small>
+            </div>
+            <button
+              type="button"
+              className="code-expand code-toggle"
+              aria-expanded={expanded}
+              aria-label={expanded ? "收起代码" : "展开代码"}
+              title={expanded ? "收起代码" : changed ? "展开原始代码" : "展开代码"}
+              onClick={() => setExpanded((value) => !value)}
+            >
+              <CodeXml size={16} />
+            </button>
+          </>
+        ) : (
+          <>
+            <CodeXml size={16} className="shrink-0 text-[var(--studio-accent)]" />
+            <span className="mr-auto truncate font-mono text-xs font-medium">
+              {LANGUAGE_NAMES[language] ?? (language || "代码")}
+            </span>
+            {pending && (
+              <span className="text-xs shrink-0 text-muted">
+                {pending === "streaming" ? "生成中" : "未写完"}
+              </span>
+            )}
+          </>
         )}
         <button
           type="button"
-          title={copied ? "已复制" : "复制代码"}
+          title={copied ? "已复制" : changed ? "复制原始代码" : "复制代码"}
           onClick={() => void copy()}
           aria-live="polite"
           className="code-copy"
@@ -103,16 +197,29 @@ export function CodeBlock({ language, children }: { language: string; children: 
               )}
             />
           </span>
-          <span className="sr-only">{copied ? "已复制" : "复制代码"}</span>
+          <span className="sr-only">
+            {copied ? "已复制" : changed ? "复制原始代码" : "复制代码"}
+          </span>
         </button>
+        {canOpen && (
+          <button
+            type="button"
+            className="code-preview"
+            onClick={() => open({ inlineId, name, text: raw, title })}
+          >
+            <PanelRightOpen size={14} /> 预览
+          </button>
+        )}
       </div>
-      <div key={folded ? "folded" : "full"} className="code-scroll" data-folded={folded}>
-        <span aria-hidden="true" className="code-lines">
-          {Array.from({ length: folded ? 12 : lines }, (_, i) => i + 1).join("\n")}
-        </span>
-        <pre>{children}</pre>
-      </div>
-      {lines > 12 && (
+      {!(artifact && folded) && (
+        <div key={folded ? "folded" : "full"} className="code-scroll" data-folded={folded}>
+          <span aria-hidden="true" className="code-lines">
+            {Array.from({ length: folded ? 12 : lines }, (_, i) => i + 1).join("\n")}
+          </span>
+          <pre>{children}</pre>
+        </div>
+      )}
+      {!artifact && lines > 12 && (
         <button
           className="code-expand"
           aria-expanded={expanded}
@@ -128,14 +235,22 @@ export function CodeBlock({ language, children }: { language: string; children: 
 }
 
 const components: Components = {
-  pre({ children }) {
+  pre({ children, node }) {
     const code = Array.isArray(children) ? children[0] : children;
     const className =
       code && typeof code === "object" && "props" in code
         ? ((code.props as { className?: string }).className ?? "")
         : "";
     const language = /language-([\w+-]+)/.exec(className)?.[1]?.toLowerCase() ?? "";
-    return <CodeBlock language={language}>{code}</CodeBlock>;
+    return (
+      <CodeBlock
+        language={language}
+        start={node?.position?.start.offset}
+        end={node?.position?.end.offset}
+      >
+        {code}
+      </CodeBlock>
+    );
   },
   table({ children }) {
     return (
@@ -144,7 +259,16 @@ const components: Components = {
       </div>
     );
   },
+  img({ src, alt, title }) {
+    // Incomplete image placeholders have no usable URL after Markdown sanitization.
+    return src ? (
+      <img src={src} alt={alt ?? ""} title={title} />
+    ) : (
+      <span className="text-muted">{alt}</span>
+    );
+  },
   a({ children, href }) {
+    if (!href) return <>{children}</>;
     const label = textContent(children);
     const bare = typeof href === "string" && /^https?:\/\//i.test(label) && URL.parse(href);
     if (bare && bare.href === URL.parse(label)?.href && !bare.username && !bare.password) {
@@ -174,42 +298,57 @@ const rehype = [[rehypeHighlight, { detect: false, ignoreMissing: true }]] as co
 export const Markdown = memo(function Markdown({
   text,
   streaming,
+  interrupted,
+  origin,
+  answer,
   image,
 }: {
   image?: (src: string) => { ref: string; url?: string };
   text: string;
   streaming?: boolean;
+  interrupted?: boolean;
+  origin?: string;
+  answer?: boolean;
 }) {
+  const state = streaming ? "streaming" : interrupted ? "interrupted" : undefined;
+  const shown = displayMarkdown(text, state);
   return (
-    <div className={cx("md", streaming && "md-streaming")}>
-      <ReactMarkdown
-        remarkPlugins={plugins}
-        rehypePlugins={rehype as never}
-        components={
-          image
-            ? {
-                ...components,
-                img({ src, alt }) {
-                  const resolved = image(typeof src === "string" ? src : "");
-                  return resolved.url ? (
-                    <a href={resolved.url} download={resolved.ref}>
-                      <img
-                        data-asset={resolved.ref}
-                        className="my-4 max-w-full rounded-lg"
-                        alt={alt ?? ""}
-                        src={resolved.url}
-                      />
-                    </a>
-                  ) : (
-                    <span className="text-muted">〔{alt || resolved.ref || "图片"} · 未关联〕</span>
-                  );
-                },
-              }
-            : components
-        }
+    <BlockContext.Provider value={{ text: shown, state, origin }}>
+      <div
+        data-chat-text={answer ? "answer" : undefined}
+        className={cx("md", streaming && "md-streaming")}
       >
-        {text}
-      </ReactMarkdown>
-    </div>
+        <ReactMarkdown
+          remarkPlugins={plugins}
+          rehypePlugins={rehype as never}
+          components={
+            image
+              ? {
+                  ...components,
+                  img({ src, alt }) {
+                    const resolved = image(typeof src === "string" ? src : "");
+                    return resolved.url ? (
+                      <a href={resolved.url} download={resolved.ref}>
+                        <img
+                          data-asset={resolved.ref}
+                          className="my-4 max-w-full rounded-lg"
+                          alt={alt ?? ""}
+                          src={resolved.url}
+                        />
+                      </a>
+                    ) : (
+                      <span className="text-muted">
+                        〔{alt || resolved.ref || "图片"} · 未关联〕
+                      </span>
+                    );
+                  },
+                }
+              : components
+          }
+        >
+          {shown}
+        </ReactMarkdown>
+      </div>
+    </BlockContext.Provider>
   );
 });

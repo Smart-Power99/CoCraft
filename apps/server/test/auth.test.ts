@@ -30,6 +30,17 @@ it("isolates conversations, files and runs, restricts settings and revokes login
   ).json().id;
   expect((await get("/sessions")).json().sessions).toHaveLength(1);
   expect((await get("/sessions", member)).json().sessions).toHaveLength(0);
+  await app.inject({
+    url: "/sessions",
+    method: "POST",
+    headers: { cookie },
+    payload: { title: "second" },
+  });
+  const ordered = (await get("/sessions")).json().sessions;
+  expect(ordered).toHaveLength(2);
+  expect((await get("/sessions?offset=1&limit=1")).json().sessions).toEqual(ordered.slice(1));
+  expect((await get("/sessions?offset=1&limit=1", member)).json().sessions).toEqual([]);
+  expect((await get("/sessions?offset=-1")).statusCode).toBe(400);
   const run = await store.createRun({ sessionId: id, model: "faux/alpha" });
   for (const path of [
     "/sessions/" + id,

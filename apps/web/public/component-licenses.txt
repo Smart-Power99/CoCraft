@@ -1,6 +1,9 @@
 CoCraft component adaptations. Changes include styling, accessibility, host state and event binding.
 
 
+Streamdown / remend 1.5.3 (unmodified dependency)
+https://github.com/vercel/streamdown/tree/main/packages/remend
+
 AI Elements / ChainOfThoughtStep
 https://github.com/vercel/ai-elements/blob/6a8870c5b99e77bcf812ffe0bba6c3fba8fbdb12/packages/elements/src/chain-of-thought.tsx
 Copyright 2023 Vercel, Inc.
@@ -528,3 +531,10 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Open Vetta — Copyright 2026 Vetta. Apache License 2.0
+https://github.com/openvetta/open-vetta/tree/d0b9208646cbd7784ea2605c63ef1470a9f51138/packages/plugins/presets/vetta-ui-design/src
+CoCraft adapted portions of canvas/use-viewport.ts, canvas/frame-order.ts,
+canvas/arrange.ts and vetd/size-presets.ts for room geometry and device previews.
+See open-vetta-LICENSE.txt and open-vetta-NOTICE.txt.
+Also uses CanvasDotGlow.tsx and the dot grid from style.css, and adapts the desktop renderer shared/components/chat-doodle/ChatDoodleBackdrop.tsx for browsers.

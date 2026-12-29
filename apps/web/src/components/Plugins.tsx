@@ -1,3 +1,5 @@
+import { ChoiceStrip } from "./ChoiceStrip.tsx";
+import { ToolList, toolDirectory, type ToolDirectory } from "./ToolList.tsx";
 import { SkillBrowser } from "./SkillBrowser.tsx";
 import { PluginIcon } from "./PluginPicker.tsx";
 import { SettingsFilter } from "./SettingsFilter.tsx";
@@ -32,14 +34,11 @@ type Directory = {
 };
 const tabs = { app: "应用", mcp: "MCP", skill: "通用能力" };
 type Tab = keyof typeof tabs;
-type Catalog = Record<Tab, Entry[]>;
+type Catalog = Record<Tab, Entry[]> & { directory: ToolDirectory };
 async function catalog(): Promise<Catalog> {
-  const [directory, { tools }] = await Promise.all([
-    request<Directory>("/plugins"),
-    request<{ tools: { name: string; server: string | null }[] }>("/tools"),
-  ]);
+  const [directory, tools] = await Promise.all([request<Directory>("/plugins"), toolDirectory()]);
   const mcp: Entry[] = directory.servers.map((s) => ({ ...s, name: s.id, description: s.url }));
-  for (const tool of tools) {
+  for (const tool of tools.values()) {
     if (!tool.server || mcp.some((s) => !s.fixed && s.tools.includes(tool.name))) continue;
     let server = mcp.find((s) => s.fixed && s.id === tool.server);
     if (!server) {
@@ -56,6 +55,7 @@ async function catalog(): Promise<Catalog> {
     server.tools.push(tool.name);
   }
   return {
+    directory: tools,
     app: directory.apps,
     mcp,
     skill: directory.skills.map((s) => ({ ...s, ...directory.origins?.[s.id] })),
@@ -66,8 +66,10 @@ export function Plugins({
   reload,
   onUse,
   skillOnly = false,
+  startMcp = false,
 }: {
   skillOnly?: boolean;
+  startMcp?: boolean;
   reload: () => void;
   onUse: (id: string) => void;
 }) {
@@ -96,8 +98,10 @@ export function Plugins({
     }
   }
   const [data, setData] = useState<Catalog>();
-  const [tab, setTab] = useState<Tab>(skillOnly ? "skill" : "app");
-  const [query, search] = useState("");
+  const [tab, setTab] = useState<Tab>(skillOnly ? "skill" : startMcp ? "mcp" : "app");
+  const [queries, setQueries] = useState<Partial<Record<Tab, string>>>({});
+  const query = queries[tab] ?? "";
+  const search = (text: string) => setQueries((current) => ({ ...current, [tab]: text }));
   const [detail, show] = useState("");
   const [form, add] = useState<"skill" | "mcp" | null>(null);
   const [busy, lock] = useState(false);
@@ -120,7 +124,6 @@ export function Plugins({
   function select(next: Tab, adding: "skill" | "mcp" | null = null) {
     setPreview(undefined);
     setTab(next);
-    search("");
     show("");
     ask("");
     fail("");
@@ -148,12 +151,17 @@ export function Plugins({
     data?.[tab]
       .filter((x) => tab !== "skill" || Boolean(x.installed) === skillOnly)
       .filter((x) =>
-        [x.name, x.description, x.id, ...x.tools].some((field) => field.toLowerCase().includes(q)),
+        [
+          x.name,
+          x.description,
+          x.id,
+          ...x.tools.flatMap((name) => [name, data.directory.get(name)?.description ?? ""]),
+        ].some((field) => field.toLowerCase().includes(q)),
       ) ?? [];
   return (
     <section className="plugin-center min-w-0">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <h3 className="text-lg font-semibold tracking-tight">{skillOnly ? "Skills" : "插件"}</h3>
+        <h3 className="text-lg font-semibold tracking-tight">{skillOnly ? "技能库" : "插件"}</h3>
         {!form && (
           <button
             disabled={!!pending}
@@ -161,30 +169,26 @@ export function Plugins({
             onClick={() => (skillOnly ? select("skill", "skill") : select("mcp", "mcp"))}
           >
             <Plus size={15} />
-            {skillOnly ? "添加 Skill" : "添加 MCP 服务"}
+            {skillOnly ? "添加技能" : "添加 MCP 服务"}
           </button>
         )}
       </div>
       {skillOnly && !form && (
-        <div className="mt-3 mb-4 flex gap-5 border-b border-line">
-          {["已安装", "仓库", "skills.sh"].map((label) => (
-            <button
-              key={label}
-              disabled={!!pending}
-              aria-pressed={page === label}
-              className="cursor-pointer border-b-2 border-transparent py-2 text-[13px] text-muted aria-pressed:border-accent aria-pressed:font-medium aria-pressed:text-fg"
-              onClick={() => {
-                setPage(label);
-                select("skill");
-              }}
-            >
-              {label}
-              {label === "已安装"
-                ? " " + (data?.skill.filter((s) => s.installed).length ?? "")
-                : ""}
-            </button>
-          ))}
-        </div>
+        <ChoiceStrip
+          label="技能来源"
+          className="mt-3 mb-4"
+          value={page}
+          items={["已安装", "仓库", "skills.sh"].map((label) => ({
+            id: label,
+            label,
+            count: label === "已安装" ? data?.skill.filter((s) => s.installed).length : undefined,
+          }))}
+          disabled={!!pending}
+          onSelect={(label) => {
+            setPage(label);
+            select("skill");
+          }}
+        />
       )}
       {error && (
         <div role="alert" className="my-3 text-sm wrap-anywhere text-danger">
@@ -238,16 +242,11 @@ export function Plugins({
               items={
                 skillOnly
                   ? []
-                  : (Object.keys(tabs) as Tab[])
-                      .filter((id) => !skillOnly || id === "skill")
-                      .map((id) => ({
-                        id,
-                        label: skillOnly ? "已安装" : tabs[id],
-                        count:
-                          data?.[id].filter(
-                            (x) => id !== "skill" || Boolean(x.installed) === skillOnly,
-                          ).length ?? "–",
-                      }))
+                  : (Object.keys(tabs) as Tab[]).map((id) => ({
+                      id,
+                      label: tabs[id],
+                      count: data?.[id].filter((x) => id !== "skill" || !x.installed).length ?? "–",
+                    }))
               }
               value={tab}
               onSelect={(id) => select(id)}
@@ -264,15 +263,18 @@ export function Plugins({
           {!data && !error && <p className="text-sm text-muted">正在读取插件…</p>}
           {data && !rows.length && (
             <div className="flex flex-col items-center gap-4 py-12 text-sm text-muted">
-              {q ? "没有匹配的结果" : skillOnly ? "暂无技能" : "还没有配置 MCP 服务"}
-              {q ? (
+              <p role="status">
+                {q
+                  ? "没有匹配的结果"
+                  : skillOnly
+                    ? "还没有安装技能"
+                    : tab === "mcp"
+                      ? "还没有配置 MCP 服务"
+                      : "暂无可用" + tabs[tab]}
+              </p>
+              {q && (
                 <button className={ghostButton} onClick={() => search("")}>
                   清空搜索
-                </button>
-              ) : skillOnly ? null : (
-                <button className={ghostButton} onClick={() => select("mcp", "mcp")}>
-                  <Plus className="size-4" />
-                  添加 MCP 服务
                 </button>
               )}
             </div>
@@ -359,12 +361,16 @@ export function Plugins({
                   </div>
                   {open && (
                     <div className="space-y-3 pb-4 sm:pl-12">
-                      <p className="text-xs wrap-anywhere text-muted">
-                        {tab === "skill"
-                          ? (entry.installed ? "已安装" : "内置技能") + " · " + entry.id + " · "
-                          : null}
-                        {entry.tools.join(" · ") || "暂无可用工具"}
-                      </p>
+                      {tab === "skill" && (
+                        <p className="text-xs wrap-anywhere text-muted">
+                          {entry.installed ? "已安装" : "内置技能"} · {entry.id}
+                        </p>
+                      )}
+                      {entry.tools.length ? (
+                        <ToolList names={entry.tools} query={query} directory={data?.directory} />
+                      ) : (
+                        <p className="text-xs text-muted">暂无可用工具</p>
+                      )}
                       {tab === "skill" && entry.installed && (
                         <SkillVersion key={entry.id} id={entry.id} refresh={() => void refresh()} />
                       )}

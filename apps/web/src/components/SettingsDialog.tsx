@@ -1,31 +1,37 @@
+import { ChoiceStrip } from "./ChoiceStrip.tsx";
 import { useAccount } from "../Account.tsx";
-import { SkillGroups } from "./SkillGroups.tsx";
+import { SkillGroups, type CombinationProps } from "./SkillGroups.tsx";
 import type { SkillId, SkillSummary } from "@cocraft/protocol";
 import { Dialog } from "@base-ui/react/dialog";
 import { ContextPanel, type ContextProps } from "./ContextPanel.tsx";
-import { Bot, Layers, Brain, Blocks, SlidersHorizontal, X } from "lucide-react";
-import { type ReactNode } from "react";
+import { X } from "lucide-react";
+import { type ReactNode, useState, useEffect } from "react";
 import { Plugins } from "./Plugins.tsx";
-import { cx, Toasts } from "../ui.tsx";
-import type { SettingsTab } from "./Header.tsx";
+import { Toasts } from "../ui.tsx";
+import { settingsSections, type SettingsTab } from "./Header.tsx";
 import { ModelsPanel } from "./ModelSettings.tsx";
 
 /* ---------- Dialog ---------- */
 
-const TABS: { id: SettingsTab; label: string; icon: ReactNode }[] = [
-  {
-    id: "models",
-    label: "模型",
-    icon: <SlidersHorizontal className="size-4" aria-hidden="true" />,
-  },
-  { id: "agents", label: "Agents", icon: <Bot size={16} /> },
-  { id: "skills", label: "Skills", icon: <Layers size={16} /> },
-  { id: "context", label: "上下文", icon: <Brain size={16} /> },
-  { id: "plugins", label: "插件", icon: <Blocks className="size-4" aria-hidden="true" /> },
-];
+// Mount on the first visit. Keep drafts and scroll in this dialog until it closes.
+function SettingsPage({ active, children }: { active: boolean; children: ReactNode }) {
+  const [visited, visit] = useState(active);
+  useEffect(() => {
+    if (active) visit(true);
+  }, [active]);
+  if (!visited && !active) return null;
+  return (
+    <div
+      hidden={!active}
+      className="settings-body min-h-0 min-w-0 flex-1 overflow-y-auto p-4 sm:p-6"
+    >
+      {children}
+    </div>
+  );
+}
 
 export function SettingsDialog({
-  tab,
+  tab: destination,
   context,
   project,
   agents,
@@ -35,23 +41,28 @@ export function SettingsDialog({
   skills,
   current,
   apply,
+  label,
+  disabled,
   onUseSkill,
   onRetrySkills,
 }: {
   context: ContextProps;
   project: ReactNode;
   agents: ReactNode;
-  tab: SettingsTab | null;
+  tab: SettingsTab | "mcp" | null;
   onTab: (tab: SettingsTab) => void;
   onClose: () => void;
   onModelsChange: () => void;
   skills: SkillSummary[];
   current: string[];
-  apply: (ids: string[]) => void;
+  apply: CombinationProps["apply"];
+  label?: string;
+  disabled: boolean;
   onUseSkill: (skillId: SkillId) => void;
   onRetrySkills: () => void;
 }) {
   const { user } = useAccount();
+  const tab = destination === "mcp" ? "plugins" : destination;
   return (
     <Dialog.Root open={tab !== null} onOpenChange={(open) => !open && onClose()}>
       <Dialog.Portal>
@@ -67,67 +78,78 @@ export function SettingsDialog({
               <X className="size-5" aria-hidden="true" />
             </Dialog.Close>
           </div>
-          <div className="flex min-h-0 flex-1 max-sm:flex-col">
-            <nav
-              aria-label="设置分类"
-              className="flex shrink-0 gap-1 bg-sidebar p-2 sm:w-36 sm:flex-col sm:border-r sm:border-line sm:px-3 sm:py-4 max-sm:border-b max-sm:border-line"
-            >
-              {TABS.filter(
-                (t) => user.admin || t.id === "context" || t.id === "agents" || t.id === "skills",
-              ).map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-current={tab === item.id ? "page" : undefined}
-                  onClick={() => onTab(item.id)}
-                  className={cx(
-                    "flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-lg px-3 text-[13px] transition-colors max-sm:flex-1 max-sm:justify-center max-sm:px-1",
-                    tab === item.id
-                      ? "bg-chip font-medium text-fg"
-                      : "text-muted hover:bg-hover hover:text-fg",
-                  )}
-                >
-                  <span className="max-sm:hidden">{item.icon}</span>
-                  {item.label}
-                </button>
-              ))}
-            </nav>
+          {tab && (
             <div
-              key={tab}
-              className="settings-body min-h-0 min-w-0 flex-1 overflow-y-auto p-4 sm:p-6"
+              className="flex min-h-0 flex-1 max-sm:flex-col"
+              key={JSON.stringify([context.scope, context.sessionId])}
             >
-              {tab === "agents" && agents}
-              {tab === "skills" && (
+              <div className="settings-nav">
+                <ChoiceStrip
+                  label="设置分类"
+                  value={tab}
+                  items={settingsSections(user.admin)}
+                  onSelect={onTab}
+                />
+              </div>
+
+              <SettingsPage active={tab === "agents"}>{agents}</SettingsPage>
+              <SettingsPage active={tab === "skills"}>
+                {user.admin ? (
+                  <Plugins skillOnly reload={onRetrySkills} onUse={onUseSkill} />
+                ) : (
+                  <section>
+                    <h2 className="text-lg font-semibold">技能库</h2>
+                    {skills
+                      .filter((s) => !s.id.startsWith("mcp-"))
+                      .map((s) => (
+                        <button
+                          key={s.id}
+                          disabled={disabled}
+                          onClick={() => onUseSkill(s.id)}
+                          className="block w-full cursor-pointer rounded-lg p-3 text-left text-sm hover:bg-hover"
+                        >
+                          <strong>{s.name}</strong>
+                          <p className="text-muted">{s.description}</p>
+                        </button>
+                      ))}
+                  </section>
+                )}
+              </SettingsPage>
+              <SettingsPage active={tab === "team"}>
                 <SkillGroups
+                  active={tab === "team"}
                   account={user.id}
+                  scope={context.scope}
                   skills={skills}
                   current={current}
-                  select={apply}
-                  management={
-                    user.admin ? (
-                      <Plugins skillOnly reload={onRetrySkills} onUse={onUseSkill} />
-                    ) : null
-                  }
+                  apply={apply}
+                  label={label}
+                  disabled={disabled}
                 />
+              </SettingsPage>
+              <SettingsPage active={tab === "context"}>
+                <ContextPanel {...context} />
+                {project}
+              </SettingsPage>
+              {user.admin && (
+                <SettingsPage active={tab === "models"}>
+                  <ModelsPanel onChange={onModelsChange} />
+                </SettingsPage>
               )}
-              {tab === "context" && (
-                <>
-                  <ContextPanel {...context} />
-                  {project}
-                </>
-              )}
-              {tab === "models" && <ModelsPanel onChange={onModelsChange} />}
-              {tab === "plugins" && (
-                <Plugins
-                  reload={() => {
-                    onRetrySkills();
-                    onModelsChange();
-                  }}
-                  onUse={onUseSkill}
-                />
+              {user.admin && (
+                <SettingsPage active={tab === "plugins"}>
+                  <Plugins
+                    startMcp={destination === "mcp"}
+                    reload={() => {
+                      onRetrySkills();
+                      onModelsChange();
+                    }}
+                    onUse={onUseSkill}
+                  />
+                </SettingsPage>
               )}
             </div>
-          </div>
+          )}
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>

@@ -41,7 +41,8 @@ export function SkillInstaller({ reload, initial }: Reload & { initial?: Preview
         path: file.webkitRelativePath.split("/").slice(1).join("/"),
       }));
       const main = paths.find((p) => p.path === "SKILL.md");
-      if (!main || main.file.size > 65536) throw Error("请选择根目录含 SKILL.md 的单个技能目录。");
+      if (!main || main.file.size > 65536)
+        throw Error("请选择根目录含 SKILL.md 的单个 Skills 目录。");
       const assets = paths.filter((p) =>
         /^(reference|references|library|subskills|tools|assets|scripts|agents|templates)\//.test(
           p.path,
@@ -137,14 +138,14 @@ export function SkillInstaller({ reload, initial }: Reload & { initial?: Preview
   return (
     <div className="space-y-4">
       <h4 className="text-lg font-semibold">
-        {update ? "预览更新" : initial ? "预览安装" : "安装技能"}
+        {update ? "预览更新" : initial ? "预览安装" : "安装 Skills"}
       </h4>{" "}
       <fieldset disabled={busy} className="min-w-0 space-y-3 rounded-2xl border border-line p-4">
         {!initial && (
           <>
             {" "}
             <p className={muted}>
-              粘贴安装命令或公开 GitHub 链接，也可选择本地目录。仅导入技能文件，不执行命令。
+              粘贴安装命令或公开 GitHub 链接，也可选择本地目录。仅导入 Skills 文件，不执行命令。
               <a
                 className="underline"
                 href="https://github.com/anthropics/skills/tree/main/skills"
@@ -179,10 +180,10 @@ export function SkillInstaller({ reload, initial }: Reload & { initial?: Preview
             </div>
             <div className="space-y-1 text-xs text-muted">
               <p>npx impeccable skills install · 已安装时可将 install 换成 update</p>
-              <p>npx skills add 作者/仓库 --skill 技能名</p>
+              <p>npx skills add 作者/仓库 --skill Skills 名</p>
             </div>
             <label className={ghostButton}>
-              选择本地技能目录
+              选择本地 Skills 目录
               <input
                 type="file"
                 multiple
@@ -207,7 +208,7 @@ export function SkillInstaller({ reload, initial }: Reload & { initial?: Preview
         )}
         {omitted > 0 && (
           <p role="alert" className={danger}>
-            技能包超过容量限制，未包含 assets 下的 {omitted} 份素材。依赖这些素材的步骤不可用。
+            Skills 包超过容量限制，未包含 assets 下的 {omitted} 份素材。依赖这些素材的步骤不可用。
           </p>
         )}
         {update && (
@@ -258,7 +259,7 @@ export function SkillInstaller({ reload, initial }: Reload & { initial?: Preview
             setSource(e.target.value);
           }}
           className="block h-44 w-full rounded-xl border border-line bg-sidebar p-3 font-mono text-sm"
-          placeholder={"---\nname: my-skill\ndescription: 技能用途\n---\n具体执行步骤"}
+          placeholder={"---\nname: my-skill\ndescription: Skills 用途\n---\n具体执行步骤"}
         />
         <p className={muted}>
           目录导入 reference、references、library、assets、templates、agents 和

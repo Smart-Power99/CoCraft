@@ -28,6 +28,10 @@ function outboundRisk(args: unknown) {
     return "参数可能包含凭据或个人信息，请核对后再发送。";
 }
 
+// Eligibility for discovery only. Actual calls are checked again with live arguments and policy.
+export function autoCandidate(tool: Tool) {
+  return approvalFor("auto", tool, {}) === "allow";
+}
 export function approvalFor(
   mode: ApprovalMode,
   tool: Tool,

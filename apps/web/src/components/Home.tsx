@@ -8,15 +8,28 @@ export function HomeIntro() {
   return (
     <section className="garden-intro">
       <h1>
-        Build it <em>together.</em>
+        一起，把
+        <span className="idea-selection">
+          想法
+          <i aria-hidden="true" />
+          <svg aria-hidden="true" viewBox="0 0 26 30">
+            <path
+              d="M2 2 24 18 14 19 8 28Z"
+              fill="currentColor"
+              stroke="currentColor"
+              strokeLinejoin="round"
+              strokeWidth="2"
+            />
+          </svg>
+        </span>
+        做出来
       </h1>
-      <p>让创造始于对话，让想法成为现实。</p>
     </section>
   );
 }
 /* ---------- Quick starts ---------- */
 
-const STARTERS: {
+export const STARTERS: {
   skillId: SkillId;
   icon: ReactNode;
   title: string;

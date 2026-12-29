@@ -164,7 +164,10 @@ it("recreates a pending question from durable history without repeating writes",
     ),
     ({ messages }) =>
       fauxAssistantMessage(
-        JSON.stringify(messages.at(-1)).includes("读者A") ? "resumed" : "missing",
+        JSON.stringify(messages).includes("读者A") &&
+          JSON.stringify(messages.at(-1)).includes("补充附录")
+          ? "resumed"
+          : "missing",
       ),
   ]);
   const id = await t.start({ context: { memory: "never-persist", historyTurns: 0 } });
@@ -177,6 +180,10 @@ it("recreates a pending question from durable history without repeating writes",
     },
     { timeout: 3500 },
   );
+  expect(
+    (await t.post("/runs/" + id + "/supplements", { id: "a".repeat(32), text: "补充附录" }))
+      .statusCode,
+  ).toBe(202);
   await t.runs.shutdown();
   expect((await t.store.getRun(id))?.status).toBe("running");
   const next = t.manager();
@@ -398,7 +405,11 @@ it("isolates opt-in account memory and delegates only approved material", async 
   expect(prompts[1]).not.toContain("不应发给复核助手");
   expect(prompts[2]).toContain("独立意见");
   const other = (await t.post("/sessions", {})).json().id;
-  for (const enabled of [true, false]) {
+  for (const [enabled, excludeAccountMemory] of [
+    [true, false],
+    [true, true],
+    [false, false],
+  ] as const) {
     if (!enabled) expect((await save(1, false)).statusCode).toBe(200);
     t.faux.setResponses([
       ({ messages }) => {
@@ -406,9 +417,13 @@ it("isolates opt-in account memory and delegates only approved material", async 
         return fauxAssistantMessage("ok");
       },
     ]);
-    const r = await t.post("/sessions/" + other + "/runs", { input: "hello", interactive: true });
+    const r = await t.post("/sessions/" + other + "/runs", {
+      input: "hello",
+      interactive: true,
+      context: { excludeAccountMemory },
+    });
     await t.finishedRun(r.json().id);
-    expect(prompts.at(-1)?.includes("偏好紫色插画")).toBe(enabled);
+    expect(prompts.at(-1)?.includes("偏好紫色插画")).toBe(enabled && !excludeAccountMemory);
   }
 }, 30000);
 
@@ -2971,3 +2986,282 @@ it.each(["same", "incremental", "disabled", "resource-changed", "explicit-change
   },
   30000,
 );
+
+it("keeps pure chat free of builtin, interactive and discovered tools", async () => {
+  const t = await accounts();
+  let names: string[] | undefined;
+  t.faux.setResponses([
+    ({ messages }) => {
+      names = getCurrentTools(messages).map((x) => x.name);
+      return fauxAssistantMessage("你好");
+    },
+  ]);
+  const id = await t.start({ noTools: true });
+  expect((await t.finishedRun(id)).status).toBe("succeeded");
+  expect(names).toEqual([]);
+  expect(
+    (
+      await t.post("/sessions/" + t.session + "/runs", {
+        input: "test",
+        noTools: true,
+        skillId: "html",
+      })
+    ).statusCode,
+  ).toBe(400);
+}, 30000);
+
+it("optimizes only the supplied draft with an enabled tool model", async () => {
+  const t = await accounts();
+  const url = "/tools/optimize",
+    body = { prompt: "写篇文章", model: "faux/beta" };
+  expect((await t.app.inject({ method: "POST", url, payload: body })).statusCode).toBe(401);
+  expect((await t.post(url, { ...body, prompt: "   " })).statusCode).toBe(400);
+  expect((await t.post(url, { ...body, model: "faux/missing" })).statusCode).toBe(400);
+  let input = "";
+  t.faux.setResponses([
+    ({ messages }) => {
+      input = JSON.stringify(messages);
+      return fauxAssistantMessage("「请写一篇文章」");
+    },
+  ]);
+  const result = await t.post(url, body);
+  expect(result.json()).toEqual({ prompt: "请写一篇文章" });
+  expect(input).toContain("prompt optimizer");
+  expect(input).toContain(body.prompt);
+  expect(await t.store.listMessages(t.session)).toHaveLength(0);
+}, 30000);
+
+it("rewrites a private memory query without the account profile or tools", async () => {
+  const t = await accounts();
+  const url = "/tools/memory-query",
+    body = { prompt: "页面配色", model: "faux/alpha" };
+  expect((await t.app.inject({ method: "POST", url, payload: body })).statusCode).toBe(401);
+  expect((await t.post(url, { ...body, prompt: "a".repeat(2001) })).statusCode).toBe(400);
+  expect((await t.post(url, { ...body, model: "faux/none" })).statusCode).toBe(400);
+  await t.app.inject({
+    method: "PUT",
+    url: "/auth/memory",
+    headers: t.owner,
+    payload: { revision: 0, enabled: true, memory: "不可外发的账号资料" },
+  });
+  let seen = "";
+  t.faux.setResponses([
+    ({ messages }) => {
+      seen = JSON.stringify(messages);
+      return fauxAssistantMessage("视觉 色彩 风格");
+    },
+  ]);
+  const result = await t.post(url, body);
+  expect(result.json()).toEqual({ prompt: "视觉 色彩 风格" });
+  expect(seen).toContain("页面配色");
+  expect(seen).not.toContain("不可外发的账号资料");
+  expect(await t.store.listMessages(t.session)).toHaveLength(0);
+}, 30000);
+it("steers the live owner run once at the next model call without dropping the task or tool results", async () => {
+  const t = await accounts();
+  let received = "";
+  t.faux.setResponses([
+    fauxAssistantMessage(
+      fauxToolCall("request_user_input", { questions: [{ question: "面向谁？" }] }),
+      { stopReason: "toolUse" },
+    ),
+    ({ messages }) => {
+      received = JSON.stringify(messages);
+      return fauxAssistantMessage("已修改");
+    },
+  ]);
+  const run = await t.start({ input: "写一篇邀请函", context: { historyTurns: 0 } });
+  const base = "/runs/" + run;
+  const listed = async () =>
+    (await t.app.inject({ url: "/sessions", headers: t.owner }))
+      .json()
+      .sessions.find((s: { id: string }) => s.id === t.session);
+  expect((await listed()).running).toBe(true);
+  expect(
+    (await t.app.inject({ url: "/sessions/" + t.session + "/messages", headers: t.owner })).json()
+      .running,
+  ).toBe(true);
+  expect((await t.app.inject({ url: "/sessions/" + t.session, headers: t.other })).statusCode).toBe(
+    404,
+  );
+  const question = await vi.waitFor(
+    async () => {
+      const last = (await t.store.listEvents(run, 0)).at(-1);
+      if (last?.type !== "tool.started") throw Error("waiting for question");
+      return last.data;
+    },
+    { timeout: 4000 },
+  );
+  const a = { id: "a".repeat(32), text: "改在周五" },
+    b = { id: "b".repeat(32), text: "加上集合地点" };
+  const url = base + "/supplements";
+  expect((await t.post(url, a, t.other)).statusCode).toBe(404);
+  expect((await t.post(url, { ...a, text: "  " })).statusCode).toBe(400);
+  expect((await t.post(url, { ...a, text: "x".repeat(16001) })).statusCode).toBe(400);
+  const results = await Promise.all([t.post(url, a), t.post(url, a), t.post(url, b)]);
+  expect(results.map((r) => r.statusCode)).toEqual([202, 202, 202]);
+  expect((await t.post(url, { ...a, text: "不同内容" })).statusCode).toBe(409);
+  expect(
+    (await t.post(base + "/answers", { toolCallId: question.toolCallId, answers: ["家长"] }))
+      .statusCode,
+  ).toBe(200);
+  expect((await t.finishedRun(run)).status).toBe("succeeded");
+  expect((await listed()).running).toBeUndefined();
+  for (const text of ["写一篇邀请函", "家长", a.text, b.text]) expect(received).toContain(text);
+  expect((await t.post(url, a)).statusCode).toBe(409);
+  const events = await t.store.listEvents(run, 0);
+  expect(expectContiguous(events)).toBe(true);
+  expect(events.filter((e) => e.type === "input.queued")).toHaveLength(2);
+  expect(events.flatMap((e) => (e.type === "input.applied" ? [e.data.id] : []))).toEqual([
+    a.id,
+    b.id,
+  ]);
+  const saved = (
+    await t.app.inject({ url: "/sessions/" + t.session + "/messages", headers: t.owner })
+  ).json();
+  expect(await t.store.recentRequests(t.session, 8)).toMatchObject([
+    { runId: run, text: "写一篇邀请函" },
+  ]);
+  expect(saved.running).toBeUndefined();
+  expect(saved.pending).toBeUndefined();
+  expect(saved.messages.filter((m: { supplementId?: string }) => m.supplementId)).toMatchObject([
+    { supplementId: a.id, text: a.text },
+    { supplementId: b.id, text: b.text },
+  ]);
+}, 15000);
+it("keeps undelivered supplements out of model history on cancellation", async () => {
+  const t = await accounts();
+  t.faux.setResponses([
+    fauxAssistantMessage(
+      fauxToolCall("request_user_input", { questions: [{ question: "地点？" }] }),
+      { stopReason: "toolUse" },
+    ),
+  ]);
+  const run = await t.start();
+  await vi.waitFor(
+    async () => expect((await t.store.listEvents(run, 0)).at(-1)?.type).toBe("tool.started"),
+    { timeout: 4000 },
+  );
+  const input = { id: "a".repeat(32), text: "稍后确认" };
+  expect((await t.post("/runs/" + run + "/supplements", input)).statusCode).toBe(202);
+  await t.post("/runs/" + run + "/cancel", {});
+  expect((await t.finishedRun(run)).status).toBe("cancelled");
+  const saved = (
+    await t.app.inject({ url: "/sessions/" + t.session + "/messages", headers: t.owner })
+  ).json();
+  expect(saved.pending).toEqual([{ runId: run, input }]);
+  expect(JSON.stringify(saved.messages)).not.toContain(input.text);
+}, 15000);
+
+it("accepts text while a plain answer streams and continues the same run without a tool call", async () => {
+  const t = await accounts(60);
+  const input = { id: "b".repeat(32), text: "周四上午" };
+  let seen = "";
+  t.faux.setResponses([
+    fauxAssistantMessage("花园开放日的初步安排，包含植物拓印、晨间漫步和茶会。".repeat(4)),
+    ({ messages }) => {
+      seen = JSON.stringify(messages);
+      return fauxAssistantMessage("已调整");
+    },
+  ]);
+  const run = await t.start({ input: "拟定展览安排", context: { historyTurns: 0 } });
+  await vi.waitFor(
+    async () =>
+      expect((await t.store.listEvents(run, 0)).some((e) => e.type === "message.delta")).toBe(true),
+    { timeout: 4000 },
+  );
+  expect((await t.post("/runs/" + run + "/supplements", input)).statusCode).toBe(202);
+  expect((await t.finishedRun(run)).status).toBe("succeeded");
+  expect(seen).toContain("拟定展览安排");
+  expect(seen).toContain(input.text);
+  const events = await t.store.listEvents(run, 0);
+  expect(events.filter((e) => e.type === "step.started")).toHaveLength(2);
+  expect(events.filter((e) => e.type === "input.applied")).toHaveLength(1);
+  expect(expectContiguous(events)).toBe(true);
+}, 15000);
+
+it("runs a fixed composition with two installed methods and isolates each assignment", async () => {
+  const t = await accounts();
+  const methods = await Promise.all(
+    ["outline", "review"].map((n) =>
+      t.extensions.skills.install(
+        "---\nname: " + n + "\ndescription: Method\ncocraft-tools: [read]\n---\nPrivateMethod-" + n,
+        [],
+      ),
+    ),
+  );
+  await t.extensions.load();
+  const lead = {
+    name: "发布准备",
+    face: "🦉",
+    instructions: "组织分工并汇总",
+    members: ["✦需求分析", "✦体验审核"],
+  };
+  const saved = await t.app.inject({
+    method: "PUT",
+    url: "/auth/agents",
+    headers: t.owner,
+    payload: { revision: 0, agents: [lead] },
+  });
+  expect(saved.statusCode, saved.body).toBe(200);
+  const jobs = methods.map((s, i) => ({
+    member: i ? "体验审核" : "需求分析",
+    task: "检查提案",
+    title: "审核",
+    material: "公开样例",
+    needs: i ? ["需求分析"] : [],
+    skillIds: [s.id],
+  }));
+  const contexts: string[] = [];
+  t.faux.setResponses([
+    (ctx) => {
+      contexts.push(JSON.stringify(ctx));
+      return fauxAssistantMessage(fauxToolCall("delegate_task", { jobs }), {
+        stopReason: "toolUse",
+      });
+    },
+    (ctx) => {
+      contexts.push(JSON.stringify(ctx));
+      return fauxAssistantMessage("需求结论");
+    },
+    (ctx) => {
+      contexts.push(JSON.stringify(ctx));
+      return fauxAssistantMessage("体验结论");
+    },
+    (ctx) => {
+      contexts.push(JSON.stringify(ctx));
+      return fauxAssistantMessage("最终方案");
+    },
+  ]);
+  const run = await t.start({
+    input: "@【🦉 发布准备】 评估提案",
+    approvalMode: "auto",
+    skillIds: methods.map((s) => s.id),
+    context: { excludeAccountMemory: true },
+  });
+  const done = await t.finishedRun(run);
+  expect(done.status).toBe("succeeded");
+  expect(contexts).toHaveLength(4);
+  expect(contexts[0]).toContain("组织分工并汇总");
+  expect(contexts[1]).toContain("PrivateMethod-outline");
+  expect(contexts[1]).not.toContain("PrivateMethod-review");
+  expect(contexts[2]).toContain("PrivateMethod-review");
+  expect(contexts[2]).not.toContain("PrivateMethod-outline");
+  expect(contexts[2]).toContain("需求结论");
+  expect(contexts[3]).toContain("体验结论");
+}, 30000);
+
+it("routes reference design guidance to Pi without storing it as user content", async () => {
+  const t = await accounts();
+  let seen = "";
+  t.faux.setResponses([
+    ({ messages }) => {
+      seen = JSON.stringify(messages);
+      return fauxAssistantMessage("先确认方向");
+    },
+  ]);
+  const run = await t.start({ input: "参考 https://example.org 做一份交互网页", skillId: "html" });
+  await t.finishedRun(run);
+  expect(seen).toContain("先用 web_read");
+  expect(JSON.stringify(await t.store.listMessages(t.session))).not.toContain("设计流程提示");
+}, 30000);

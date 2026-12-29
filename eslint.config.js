@@ -4,6 +4,7 @@ import tseslint from "typescript-eslint";
 export default tseslint.config(
   {
     ignores: [
+      "apps/web/vendor/leibox/",
       "**/node_modules/",
       "**/dist/",
       "**/.turbo/",

@@ -1,23 +1,14 @@
+import { ChoiceStrip } from "./ChoiceStrip.tsx";
+import type { Preferences } from "../lib/memory.ts";
+import { LocalMemory } from "./LocalMemory.tsx";
 import { GenieSelect } from "./leibox/GenieSelect.tsx";
-import type {
-  AccountMemory,
-  ContextPreferences,
-  ContextUsage,
-  SessionContext,
-} from "@cocraft/protocol";
+import type { AccountMemory, ContextUsage, SessionContext } from "@cocraft/protocol";
 import { Toggle } from "./bencho/Toggle.tsx";
 import { toast } from "../ui.tsx";
 import { api, describeError } from "../api.ts";
 import { useState, useEffect } from "react";
 
-export type Preferences = {
-  enabled: boolean;
-  memory: string;
-  historyTurns: number;
-  autoCompact: boolean;
-  thresholdPercent: number;
-};
-const key = "cocraft.context.v1";
+export const preferenceKey = (id: string) => "cocraft.context.v1." + id;
 const initial: Preferences = {
   enabled: false,
   memory: "",
@@ -27,12 +18,22 @@ const initial: Preferences = {
 };
 export function readPreferences(id: string): Preferences {
   try {
-    const p = JSON.parse(localStorage.getItem(key + "." + id) ?? "null");
+    const p = JSON.parse(localStorage.getItem(preferenceKey(id)) ?? "null");
     if (
       p &&
       typeof p.enabled === "boolean" &&
       typeof p.memory === "string" &&
       p.memory.length <= 2000 &&
+      [p.semantic, p.learn, p.relevantOnly].every(
+        (x) => x === undefined || typeof x === "boolean",
+      ) &&
+      (p.learned === undefined ||
+        (Array.isArray(p.learned) &&
+          p.learned.length <= 6 &&
+          p.learned.every((line: unknown) => typeof line === "string" && line.length <= 100))) &&
+      (p.maxRecall === undefined ||
+        (Number.isInteger(p.maxRecall) && p.maxRecall >= 1 && p.maxRecall <= 20)) &&
+      (p.minScore === undefined || [0.05, 0.25, 0.5].includes(p.minScore)) &&
       [-1, 20, 6, 0].includes(p.historyTurns) &&
       typeof p.autoCompact === "boolean" &&
       [50, 65, 80, 90].includes(p.thresholdPercent)
@@ -45,22 +46,17 @@ export function readPreferences(id: string): Preferences {
 }
 export function savePreferences(id: string, p: Preferences) {
   try {
-    localStorage.setItem(key + "." + id, JSON.stringify(p));
+    localStorage.setItem(preferenceKey(id), JSON.stringify(p));
     return true;
   } catch {
     toast("error", "浏览器禁止保存设置，请检查本地存储权限。");
     return false;
   }
 }
-export function forRun(p: Preferences): ContextPreferences {
-  return {
-    autoCompact: p.autoCompact,
-    thresholdPercent: p.thresholdPercent,
-    ...(p.historyTurns >= 0 ? { historyTurns: p.historyTurns } : {}),
-    ...(p.enabled && p.memory.trim() ? { memory: p.memory.trim() } : {}),
-  };
-}
 export interface ContextProps {
+  scope: string;
+  report?: string;
+  inRoom?: boolean;
   sessionId?: string | null;
   preferences: Preferences;
   update: (p: Preferences) => boolean;
@@ -69,71 +65,29 @@ export interface ContextProps {
 }
 export function ContextPanel({
   preferences: p,
+  report,
+  inRoom,
   update,
   usage,
   windowSize,
   sessionId,
 }: ContextProps) {
-  const [draft, setDraft] = useState(p.memory);
-  const [confirm, ask] = useState(false);
   const count = usage?.estimatedTokens;
   const limit = usage?.window ?? windowSize;
   return (
     <section className="context-panel">
       <h3 className="text-lg font-semibold">记忆与上下文</h3>
-      <AccountNotes />
+      {inRoom ? (
+        <p>这里只使用你在当前房间保存的本机记忆，不读取个人账号记忆。其他成员不可见。</p>
+      ) : (
+        <AccountNotes />
+      )}
       {sessionId ? (
         <SessionNotes key={sessionId} id={sessionId} />
       ) : (
         <p>打开一段对话后，可单独设置它的规则、记忆和工具权限。</p>
       )}
-      <div className="context-row">
-        <div>
-          <h4>使用本机记忆</h4>
-          <p>在聊天框输入「记住：偏好」可追加。启用后随请求发送给模型，勿填敏感信息。</p>
-        </div>
-        <Toggle
-          size="sm"
-          label="使用本机记忆"
-          checked={p.enabled}
-          onChange={(enabled) => update({ ...p, enabled })}
-        />
-      </div>
-      <textarea
-        maxLength={2000}
-        aria-label="记忆内容"
-        placeholder="例如，默认用简体中文，先给结论。"
-        value={draft}
-        onChange={(e) => {
-          setDraft(e.target.value);
-          ask(false);
-        }}
-      />
-      <div className="flex items-center gap-3 text-xs text-muted">
-        <span className="mr-auto tabular-nums">{draft.length} / 2000</span>
-        {confirm && <button onClick={() => ask(false)}>取消</button>}
-        <button
-          disabled={!p.memory && !draft}
-          onClick={() => {
-            if (!confirm) return ask(true);
-            if (update({ ...p, memory: "" })) {
-              setDraft("");
-              ask(false);
-            }
-          }}
-        >
-          {confirm ? "确认清空" : "清空"}
-        </button>
-        <button
-          className="rounded-lg bg-ink px-3 py-2 text-on-ink"
-          disabled={draft === p.memory}
-          onClick={() => {
-            if (update({ ...p, memory: draft })) toast("success", "已保存到当前浏览器");
-          }}
-        >
-          保存记忆
-        </button>
-      </div>
+      <LocalMemory p={p} update={update} report={report} />
       <div className="context-row">
         <div>
           <h4>对话历史</h4>
@@ -168,17 +122,13 @@ export function ContextPanel({
       {p.autoCompact && (
         <div className="flex items-center justify-between gap-2 text-xs text-muted">
           <span>触发比例</span>
-          <div className="context-choices">
-            {[50, 65, 80, 90].map((n) => (
-              <button
-                aria-pressed={p.thresholdPercent === n}
-                onClick={() => update({ ...p, thresholdPercent: n })}
-                key={n}
-              >
-                {n}%
-              </button>
-            ))}
-          </div>
+          <ChoiceStrip
+            label="自动压缩触发比例"
+            className="context-choices"
+            value={p.thresholdPercent}
+            items={[50, 65, 80, 90].map((n) => ({ id: n, label: n + "%" }))}
+            onSelect={(thresholdPercent) => update({ ...p, thresholdPercent })}
+          />
         </div>
       )}
       {limit && (

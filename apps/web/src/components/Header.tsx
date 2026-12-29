@@ -1,14 +1,18 @@
+import { CraftMark } from "./CraftMark.tsx";
 import { useAccount, states, type Presence } from "../Account.tsx";
 import { Menu } from "@base-ui/react/menu";
 import {
   Brain,
-  History,
   Bot,
+  UsersRound,
+  UserRound,
+  MenuIcon,
   Blocks,
   Check,
   Monitor,
   Moon,
-  Sparkles,
+  SlidersHorizontal,
+  Layers,
   SquarePen,
   Sun,
   LogOut,
@@ -16,18 +20,27 @@ import {
 import type { ReactNode } from "react";
 import { cx, IconButton, Tip } from "../ui.tsx";
 
-export type ThemeChoice = "light" | "dark" | "system";
-export type SettingsTab = "agents" | "skills" | "models" | "plugins" | "context";
+export type ThemeChoice = "light" | "dark" | "system" | "graphite";
+export type SettingsTab = "team" | "agents" | "skills" | "models" | "plugins" | "context";
+
+export function settingsSections(admin: boolean) {
+  const entries: { id: SettingsTab; label: string; icon: ReactNode; admin?: boolean }[] = [
+    { id: "models", label: "模型", icon: <SlidersHorizontal size={16} />, admin: true },
+
+    { id: "team", label: "共创团队", icon: <UsersRound size={16} /> },
+    { id: "agents", label: "助手", icon: <Bot size={16} /> },
+    { id: "skills", label: "技能库", icon: <Layers size={16} /> },
+    { id: "context", label: "记忆与上下文", icon: <Brain size={16} /> },
+    { id: "plugins", label: "插件", icon: <Blocks size={16} />, admin: true },
+  ];
+  return entries.filter((item) => admin || !item.admin);
+}
 
 export function Wordmark({ className }: { className?: string }) {
   return (
     <span className={cx("garden-brand", className)}>
-      <svg aria-hidden="true" viewBox="-18 -18 36 36" width="30" height="30" fill="currentColor">
-        {Array.from({ length: 10 }, (_, i) => (
-          <ellipse key={i} rx="3.1" ry="8.6" cy="-8.6" transform={`rotate(${i * 36})`} />
-        ))}
-      </svg>
-      CoCraft
+      <CraftMark />
+      <span>CoCraft</span>
     </span>
   );
 }
@@ -47,8 +60,8 @@ function MenuLine({ icon, children }: { icon: ReactNode; children: ReactNode }) 
 export function Header({
   documents,
   title,
-  onHome,
-  onHistory,
+  showNav,
+  heading,
   onNewChat,
 
   onSettings,
@@ -57,8 +70,8 @@ export function Header({
 }: {
   documents?: ReactNode;
   title?: string | null;
-  onHome: () => void;
-  onHistory: () => void;
+  showNav?: () => void;
+  heading: string;
   onNewChat?: () => void;
 
   onSettings: (tab: SettingsTab) => void;
@@ -69,29 +82,35 @@ export function Header({
   const themes: { value: ThemeChoice; label: string; icon: ReactNode }[] = [
     { value: "light", label: "浅色", icon: <Sun className="size-4" aria-hidden="true" /> },
     { value: "dark", label: "深色", icon: <Moon className="size-4" aria-hidden="true" /> },
+    {
+      value: "graphite",
+      label: "石墨 · 跟随系统",
+      icon: <Monitor className="size-4" aria-hidden="true" />,
+    },
     { value: "system", label: "跟随系统", icon: <Monitor className="size-4" aria-hidden="true" /> },
   ];
   return (
-    <header className="garden-header relative z-20 flex shrink-0 items-center gap-2">
-      <div className="flex min-w-0 flex-1 items-center gap-1">
-        <button
-          type="button"
-          onClick={onNewChat ? onHome : onHistory}
-          title={onNewChat ? "CoCraft 首页" : "历史会话"}
-          aria-label={onNewChat ? "CoCraft 首页" : "历史会话"}
-          className="cursor-pointer rounded-lg px-1.5 py-1 text-[26px] leading-none text-fg transition-opacity hover:opacity-75 sm:text-[28px]"
-        >
-          <Wordmark />
-        </button>
-        {onNewChat ? (
-          <IconButton label="历史会话" side="bottom" onClick={onHistory}>
-            <History size={18} />
-          </IconButton>
-        ) : null}
-        {title && (
-          <span className="ml-1 hidden min-w-0 truncate text-sm text-muted sm:block">{title}</span>
-        )}
+    <header className="garden-header relative z-20 flex shrink-0 items-center gap-2 max-[410px]:gap-1">
+      {showNav && (
+        <IconButton label="展开侧栏" side="bottom" onClick={showNav}>
+          <MenuIcon size={18} />
+        </IconButton>
+      )}
+      <div className="min-w-0 flex-1 truncate text-sm font-semibold" title={title || heading}>
+        {title || (heading === "个人工作台" ? <Wordmark /> : heading)}
       </div>
+      {heading !== "共创房间" && (
+        <a
+          href="/workbench/#rooms"
+          target="_blank"
+          rel="noopener"
+          className="desk-rooms"
+          aria-label="共创房间"
+        >
+          <UsersRound size={17} />
+          <span>共创房间</span>
+        </a>
+      )}
       {documents}
       {onNewChat && (
         <IconButton label="新对话" side="bottom" onClick={onNewChat}>
@@ -102,18 +121,21 @@ export function Header({
         <Tip label="账户与设置" side="bottom">
           <Menu.Trigger
             aria-label="账户与设置"
-            className="relative ml-1 flex size-10 cursor-pointer items-center justify-center rounded-full border border-line bg-sidebar text-ink transition-[background-color,transform] duration-150 hover:bg-chip active:scale-95 data-[popup-open]:bg-chip"
+            className="ml-1 flex h-10 shrink-0 cursor-pointer items-center gap-2 rounded-full border border-line bg-panel p-1 text-fg transition-colors hover:border-muted data-[popup-open]:border-muted sm:pr-3"
           >
-            <span className="font-serif text-lg font-semibold">
-              {user.username[0]?.toUpperCase()}
+            <span className="relative grid size-[30px] place-items-center rounded-full bg-accent/15 text-accent">
+              <UserRound size={18} strokeWidth={2} aria-hidden="true" />
+              <span
+                aria-label={states[user.presence].name}
+                className={cx(
+                  "absolute right-0 bottom-0 size-2 rounded-full ring-2 ring-panel",
+                  states[user.presence].color,
+                )}
+              />
             </span>
-            <span
-              aria-label={states[user.presence].name}
-              className={cx(
-                "absolute right-0 bottom-0 size-3 rounded-full ring-2 ring-panel",
-                states[user.presence].color,
-              )}
-            />
+            <span className="hidden max-w-28 truncate text-sm font-medium sm:block">
+              {user.username}
+            </span>
           </Menu.Trigger>
         </Tip>
         <Menu.Portal>
@@ -157,26 +179,11 @@ export function Header({
                 <Menu.GroupLabel className="px-3 pt-1.5 pb-1 text-xs text-faint">
                   设置
                 </Menu.GroupLabel>
-                {user.admin && (
-                  <>
-                    <Menu.Item className={menuItem} onClick={() => onSettings("models")}>
-                      <MenuLine icon={<Sparkles className="size-4" aria-hidden="true" />}>
-                        模型
-                      </MenuLine>
-                    </Menu.Item>
-                    <Menu.Item className={menuItem} onClick={() => onSettings("plugins")}>
-                      <MenuLine icon={<Blocks className="size-4" aria-hidden="true" />}>
-                        插件
-                      </MenuLine>
-                    </Menu.Item>
-                  </>
-                )}
-                <Menu.Item className={menuItem} onClick={() => onSettings("agents")}>
-                  <MenuLine icon={<Bot size={16} />}>Agents</MenuLine>
-                </Menu.Item>
-                <Menu.Item className={menuItem} onClick={() => onSettings("context")}>
-                  <MenuLine icon={<Brain size={16} />}>记忆与上下文</MenuLine>
-                </Menu.Item>
+                {settingsSections(user.admin).map((item) => (
+                  <Menu.Item key={item.id} className={menuItem} onClick={() => onSettings(item.id)}>
+                    <MenuLine icon={item.icon}>{item.label}</MenuLine>
+                  </Menu.Item>
+                ))}
               </Menu.Group>
               <Menu.Separator className="mx-2 my-1 h-px bg-line" />
               <Menu.Group>

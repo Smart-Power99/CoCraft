@@ -1,0 +1,39 @@
+:is(.ccRoom, .work-files) [data-format] {
+  --file-ink: light-dark(#3969bf, #a6c6ff);
+}
+:is(.ccRoom, .work-files) [data-format="note"] {
+  --file-ink: light-dark(#a86512, #ffcf80);
+}
+:is(.ccRoom, .work-files) [data-format="web"] {
+  --file-ink: light-dark(#136fbc, #83ccff);
+}
+:is(.ccRoom, .work-files) [data-format="image"] {
+  --file-ink: var(--violet, light-dark(#5a4dcc, #b9afff));
+}
+:is(.ccRoom, .work-files) [data-format="slide"] {
+  --file-ink: light-dark(#c25828, #ffb587);
+}
+:is(.ccRoom, .work-files) [data-format="sheet"] {
+  --file-ink: light-dark(#127461, #83dfc0);
+}
+:is(.ccRoom, .work-files) [data-format="pdf"] {
+  --file-ink: light-dark(#c4404a, #ff99a0);
+}
+:is(.ccRoom, .work-files) [data-format="code"] {
+  --file-ink: light-dark(#5142aa, #bcb0fc);
+}
+.rfMark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2em;
+  height: 2em;
+  border-radius: 30%;
+  color: var(--file-ink);
+  background-color: color-mix(in srgb, currentColor 10%, transparent);
+}
+.work-files .rfMark svg,
+.ccRoom .rfRow .rfMark svg {
+  width: 16px;
+  height: 16px;
+}

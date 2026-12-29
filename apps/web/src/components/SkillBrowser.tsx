@@ -12,7 +12,7 @@ const featured: Item[] = [
     description: "规划视觉方向，设计与实现前端页面",
   },
   { repo: "anthropics/skills", name: "frontend-design", description: "设计网页、组件与交互原型" },
-  { repo: "anthropics/skills", name: "skill-creator", description: "编写和改进技能说明" },
+  { repo: "anthropics/skills", name: "skill-creator", description: "编写和改进 Skills 说明" },
 ];
 export function SkillBrowser({
   search,
@@ -91,14 +91,14 @@ export function SkillBrowser({
             className="h-8 min-w-0 flex-1 rounded-lg bg-chip px-3 text-fg"
             type="search"
             placeholder="筛选名称、描述或仓库"
-            aria-label="筛选技能"
+            aria-label="筛选 Skills"
             value={filter}
             onChange={(e) => filterBy(e.target.value)}
           />
         </div>
       )}
       {title && !visible.length && (
-        <p className="py-6 text-center text-sm text-muted">没有匹配的技能</p>
+        <p className="py-6 text-center text-sm text-muted">没有匹配的 Skills</p>
       )}
       <ul className="divide-y divide-line rounded-xl border-line has-[li]:border">
         {visible.map((item) => {

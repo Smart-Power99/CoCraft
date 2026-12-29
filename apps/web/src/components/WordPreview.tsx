@@ -1,3 +1,4 @@
+import { ChoiceStrip } from "./ChoiceStrip.tsx";
 import { useEffect, useRef, useState } from "react";
 import zip from "../../node_modules/jszip/dist/jszip.min.js?raw";
 import renderer from "../../node_modules/docx-preview/dist/docx-preview.min.js?raw";
@@ -70,18 +71,16 @@ export default function WordPreview({
             定位图片 · {count}
           </button>
         )}
-        {[0, 1, 1.25, 1.5].map((value) => (
-          <button
-            key={value}
-            aria-pressed={zoom === value}
-            onClick={() => {
-              setZoom(value);
-              frame.current?.contentWindow?.postMessage({ zoom: value }, "*");
-            }}
-          >
-            {value ? value * 100 + "%" : "适合宽度"}
-          </button>
-        ))}
+        <ChoiceStrip
+          label="文档缩放"
+          value={zoom}
+          className="document-scale"
+          items={[0, 1, 1.25, 1.5].map((n) => ({ id: n, label: n ? n * 100 + "%" : "适合宽度" }))}
+          onSelect={(value) => {
+            setZoom(value);
+            frame.current?.contentWindow?.postMessage({ zoom: value }, "*");
+          }}
+        />
       </div>
     </>
   );

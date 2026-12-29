@@ -293,6 +293,18 @@ it("connects from settings and calls the selected MCP through Pi without exposin
     const saved = await t.app.inject({ method: "POST", url: "/mcp", payload });
     expect(saved.statusCode, saved.body).toBe(200);
     expect(saved.json().tools).toContain(TOOL);
+    expect((await t.app.inject({ method: "GET", url: "/skills" })).json().skills).toContainEqual(
+      expect.objectContaining({ id: "mcp-remote", toolNames: expect.arrayContaining([TOOL]) }),
+    );
+    const info = await t.app.inject({ url: "/tools" });
+    expect(info.json().tools).toContainEqual(
+      expect.objectContaining({ name: TOOL, autoCandidate: true }),
+    );
+    expect(info.body).not.toContain(KEY);
+    expect(info.body).not.toContain(url);
+    expect((await t.app.inject({ url: "/skills" })).json().skills).toContainEqual(
+      expect.objectContaining({ id: "word", toolNames: expect.arrayContaining(["word_read"]) }),
+    );
     await t.extensions.close();
     await t.extensions.load();
     const list = await t.app.inject({ url: "/mcp" });
@@ -391,6 +403,32 @@ it("carries a selected rail lookup through a transfer request and restart withou
   }
 }, 20000);
 
+it("keeps modifying tools out of automatic discovery while exposing their names for explicit selection", async () => {
+  const remote = await openRemote("delete_document");
+  try {
+    const url = remote.config.remote.url;
+    const t = await setup({ office: true, trusted: [url] });
+    expect(
+      (
+        await t.app.inject({
+          method: "POST",
+          url: "/mcp",
+          payload: { id: "remote", url, token: KEY },
+        })
+      ).statusCode,
+    ).toBe(200);
+    const name = "mcp__remote__delete_document";
+    expect((await t.app.inject({ url: "/tools" })).json().tools).toContainEqual(
+      expect.objectContaining({ name, autoCandidate: false }),
+    );
+    expect((await t.app.inject({ url: "/skills" })).json().skills).toContainEqual(
+      expect.objectContaining({ id: "mcp-remote", toolNames: [name] }),
+    );
+    expect(remote.attempts).toEqual([]);
+  } finally {
+    await remote.close();
+  }
+}, 20000);
 it("discovers a read service, invokes on demand and forgets it on topic change", async () => {
   const remote = await openRemote("get_forecast");
   try {

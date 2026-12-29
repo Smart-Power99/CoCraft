@@ -1311,15 +1311,17 @@ export function ModelsPanel({ onChange }: { onChange: () => void }) {
             </p>
           )}
         </div>
-        <button
-          type="button"
-          className={primaryButton}
-          onClick={() => setEditing({ connection: null })}
-          disabled={connections === null}
-        >
-          <Plus className="size-4" aria-hidden="true" />
-          添加服务商
-        </button>
+        {connections?.length !== 0 && (
+          <button
+            type="button"
+            className={primaryButton}
+            onClick={() => setEditing({ connection: null })}
+            disabled={connections === null}
+          >
+            <Plus className="size-4" aria-hidden="true" />
+            添加服务商
+          </button>
+        )}
       </div>
       <div>
         <SettingsFilter
@@ -1366,9 +1368,15 @@ export function ModelsPanel({ onChange }: { onChange: () => void }) {
         </button>
       )}
       {connections && connections.length > 0 && visible.length === 0 && (
-        <p className="rounded-2xl border border-dashed border-line px-4 py-8 text-center text-sm text-muted">
-          {needle ? "没有匹配的服务商或模型。" : "这个类别下还没有模型。"}
-        </p>
+        <div className="flex flex-col items-center gap-4 py-12 text-sm text-muted">
+          <p role="status">{needle ? "没有匹配的服务商或模型" : "这个类别下还没有模型"}</p>
+          <button
+            className={ghostButton}
+            onClick={() => (needle ? setQuery("") : setCategory("all"))}
+          >
+            {needle ? "清空搜索" : "查看全部模型"}
+          </button>
+        </div>
       )}
       <div className="grid gap-4">
         {visible.map(({ connection, shown }) => (

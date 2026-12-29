@@ -1,0 +1,25 @@
+.ccStart:has(.crewIdea) {
+  width: min(100%, 390px);
+  padding: 8px 0;
+  gap: 12px;
+}
+.ccStart .crewIntro {
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 5px;
+}
+.ccStart .crewIdea {
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.6;
+  border-top: 1px solid #88889928;
+  padding: 14px 6px;
+  color: var(--muted);
+}
+.ccStart .crewIdea:hover {
+  color: var(--crew-ink);
+}
+
+.ccRoom {
+  --crew-ink: var(--fg);
+}

@@ -163,7 +163,7 @@ export function skillDirectory(access: ToolAccess, initial: AgentTool[]) {
     // Instructions are model-only. Never persist a copy in the session transcript.
     enrich(messages: AgentMessage[]) {
       if (!loaded.size) return messages;
-      const start = messages.findLastIndex((m) => m.role === "user");
+      const start = messages.findLastIndex((m) => m.role === "user" && !("supplementId" in m));
       return messages.map((m, i) => {
         if (i < start) return m;
         if (m.role !== "toolResult" || m.toolName !== "load_skill" || m.isError) return m;

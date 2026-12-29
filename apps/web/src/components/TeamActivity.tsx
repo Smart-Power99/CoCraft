@@ -1,3 +1,4 @@
+import { ChoiceStrip } from "./ChoiceStrip.tsx";
 import { DocumentContent } from "./MessageAttachments.tsx";
 import { api, describeError, sessionFileUrl } from "../api.ts";
 import { Markdown } from "./Markdown.tsx";
@@ -44,6 +45,11 @@ function MemberProcess({ job, sessionId }: { job: Assignment; sessionId?: string
   const handoff = job.deliveredTo.map(faceName).join("、");
   return (
     <div className="ml-[46px] space-y-1 pb-1.5 pr-2 text-[13px] leading-5 text-muted empty:hidden">
+      {job.assignedSkills.length > 0 && (
+        <p className="wrap-anywhere">
+          分配的 Skills {job.assignedSkills.map((id) => id.replace(/^user-/, "")).join("、")}
+        </p>
+      )}
       {actions.map((action, i) => {
         const source = p.sources?.find(
           (s) => action === "读取 " + s.name + " · " + s.id.slice(0, 8),
@@ -442,23 +448,20 @@ export function TeamActivity({
             </Dialog.Close>
           </div>
           <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
-            <nav
-              aria-label="查看成员"
-              className="flex shrink-0 gap-1 overflow-auto border-b border-line p-3 sm:w-48 sm:flex-col sm:border-r sm:border-b-0"
-            >
-              {[null, ...people].map((label) => (
-                <button
-                  type="button"
-                  key={label ?? "all"}
-                  onClick={() => select(label)}
-                  aria-pressed={filter === label}
-                  className="flex shrink-0 cursor-pointer items-center gap-2 rounded-xl p-2 text-sm hover:bg-hover aria-pressed:bg-chip"
-                >
-                  <TeamFace label={label ?? leader} />
-                  <span className="truncate">{label ? faceName(label) : "队长总览"}</span>
-                </button>
-              ))}
-            </nav>
+            <div className="shrink-0 overflow-auto border-b border-line p-3 max-sm:max-h-[36dvh] sm:w-48 sm:border-r sm:border-b-0">
+              <ChoiceStrip
+                label="查看成员"
+                className="team-views"
+                wrap
+                value={filter ?? ""}
+                onSelect={(label) => select(label || null)}
+                items={["", ...people].map((id) => ({
+                  id,
+                  label: id ? faceName(id) : "队长总览",
+                  icon: <TeamFace label={id || leader} />,
+                }))}
+              />
+            </div>
             <div
               key={filter ?? "all"}
               className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-6 [&>section]:max-w-none"

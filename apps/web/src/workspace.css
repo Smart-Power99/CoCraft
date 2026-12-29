@@ -1,0 +1,600 @@
+/* Shared workbench frame. Leave the canvas and document contents on their own surfaces. */
+:root {
+  --desk-bar: 56px;
+  --desk-radius: 10px;
+  --desk-selected: color-mix(in srgb, var(--fg) 8%, transparent);
+}
+.main-workbench {
+  background: var(--panel);
+}
+.workspace-nav {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  color: var(--fg);
+  background: var(--bg);
+  border-right: 1px solid var(--line);
+  padding: 0 10px;
+  font-size: 14px;
+}
+.nav-top,
+.nav-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--desk-bar);
+}
+.nav-top {
+  padding-left: 8px;
+  margin-bottom: 10px;
+}
+.nav-top .garden-brand {
+  font-size: 20px;
+  gap: 6px;
+}
+.nav-top .garden-brand svg {
+  width: 25px;
+  height: 25px;
+}
+.workspace-nav :is(button, a),
+.desk-files {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-radius: var(--desk-radius);
+  min-height: 36px;
+  cursor: pointer;
+  padding: 0 10px;
+  text-align: left;
+  transition: background-color 0.14s;
+}
+.workspace-nav :is(button, a):hover,
+.desk-files:hover {
+  background: var(--hover);
+}
+.workspace-nav :is(button, a)[aria-current],
+.desk-files[aria-expanded="true"] {
+  background: var(--desk-selected);
+  font-weight: 600;
+}
+.workspace-nav :is(button, a) svg {
+  height: 17px;
+  width: 17px;
+  flex: none;
+  stroke-width: 1.8;
+}
+.nav-actions,
+.nav-history section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+.nav-actions small {
+  margin-left: auto;
+  color: var(--muted);
+}
+.nav-actions [aria-current] svg,
+.nav-history [aria-current] svg,
+.nav-history .lucide-pencil-line {
+  color: var(--accent);
+}
+.nav-history {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-block: 12px;
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.nav-history h2,
+.nav-history p {
+  font-size: 12px;
+  color: var(--muted);
+  padding: 5px 10px;
+}
+.nav-history section + section {
+  margin-top: 14px;
+}
+.nav-history section button {
+  font-size: 13px;
+  min-height: 34px;
+  gap: 8px;
+}
+.nav-history section svg {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+}
+.nav-history .session-running {
+  margin-left: auto;
+  flex: none;
+}
+.nav-foot {
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--muted);
+}
+.main-workbench > .garden-header {
+  height: var(--desk-bar);
+  padding-inline: 18px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.desk-files {
+  gap: 6px;
+  font-size: 13px;
+}
+.main-workbench .garden-starts {
+  justify-content: center;
+  gap: 8px;
+}
+.main-workbench .garden-suggestion {
+  height: 35px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+.main-workbench .garden-suggestion:hover {
+  background: var(--bg);
+  color: var(--fg);
+}
+.main-workbench .teamDeck {
+  margin-top: clamp(28px, 5vh, 58px);
+}
+.main-workbench .teamDeck > div {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 18px;
+}
+.main-workbench .teamDeck > div > button {
+  display: grid;
+  grid-template-columns: 86px minmax(0, 1fr);
+  grid-template-rows: auto auto auto;
+  align-items: center;
+  gap: 3px 14px;
+  padding: 10px;
+  border-radius: 14px;
+  box-shadow: none;
+}
+.main-workbench .teamDeck button > div {
+  grid-row: 1/4;
+  height: 70px;
+}
+.main-workbench .teamDeck .deckPrint {
+  height: auto;
+}
+.main-workbench .teamDeck button :is(strong, p, small) {
+  margin: 0;
+}
+.main-workbench .teamDeck button small {
+  font-size: 12px;
+}
+.main-workbench .teamDeck button[aria-pressed="true"] {
+  background: var(--bg);
+  border-color: var(--accent);
+}
+.main-workbench .teamDeck button:hover {
+  background: var(--sidebar);
+}
+.main-workbench .user-bubble {
+  background: var(--accent-soft);
+  border-radius: 18px 18px 5px 18px;
+}
+.main-workbench .lb-composer [data-motion-surface] {
+  --composer-shadow: 0 2px 6px -2px var(--press), 0 10px 24px -12px var(--press);
+}
+.main-workbench .work-files,
+.settings-nav {
+  background: var(--sidebar);
+}
+.settings-shell .settings-nav .choice-option[aria-checked="true"] svg {
+  color: var(--accent);
+}
+.settings-shell .settings-nav .choice-option [data-glass-highlight] {
+  background: var(--desk-selected);
+  box-shadow: none;
+}
+.settings-shell .settings-nav .choice-strip {
+  --choice-text: var(--fg);
+}
+.main-workbench .studio-header {
+  min-height: var(--desk-bar);
+  background: var(--sidebar);
+}
+.main-workbench > .ccRoom {
+  height: auto;
+  flex: 1;
+  min-height: 0;
+  background: var(--panel);
+}
+.main-workbench > .ccRoom .ccBrand {
+  display: none;
+}
+.main-workbench > .ccRoom .ccDirectory .choice-strip {
+  --choice-face: var(--desk-selected);
+}
+.main-workbench .ccRoom .ccRoomSearch input {
+  background: var(--sidebar);
+}
+.ccRoom .ccStage .ccChat,
+.ccRoom .ccStage .rfPanel {
+  color: var(--fg);
+}
+@media (max-width: 760px) {
+  .main-workbench > .garden-header {
+    padding-inline: 10px;
+  }
+  .main-workbench .garden-starts {
+    gap: 4px;
+  }
+  .main-workbench .garden-suggestion {
+    padding-inline: 8px;
+  }
+  .main-workbench .teamDeck > div > button {
+    grid-template-columns: 64px minmax(0, 1fr);
+    gap: 2px 10px;
+  }
+  .main-workbench .teamDeck button > div {
+    height: 58px;
+  }
+}
+@media (max-width: 590px) {
+  .main-workbench .garden-suggestion {
+    border: none;
+    height: 56px;
+    gap: 6px;
+    padding: 0;
+  }
+  .main-workbench .teamDeck > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .main-workbench .teamDeck > div > button {
+    border-color: transparent;
+    padding: 6px 0;
+  }
+  .main-workbench .teamDeck p {
+    font-size: 13px;
+  }
+  .main-workbench .teamDeck button strong {
+    font-size: 14px;
+  }
+  .main-workbench .teamDeck button small {
+    display: none;
+  }
+  .main-workbench .teamDeck button > div {
+    grid-row: 1/3;
+    height: 48px;
+  }
+  .main-workbench .teamDeck {
+    margin-top: 22px;
+  }
+  .desk-files span {
+    display: none;
+  }
+  .desk-files {
+    padding: 0 8px;
+  }
+  .workspace-nav :is(button, a) {
+    min-height: 42px;
+  }
+}
+
+.desk-file-actions {
+  display: flex;
+  align-items: center;
+  border-radius: var(--desk-radius);
+  background: var(--sidebar);
+}
+.desk-file-actions > button + button {
+  border-radius: var(--desk-radius);
+}
+.desk-file-actions > button + button:hover {
+  color: var(--fg);
+}
+.main-workbench .studio-pane:not([data-wide="true"]) {
+  max-width: calc(100% - 360px);
+}
+.main-workbench:has(.studio-pane) aside.work-files {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 36;
+  box-shadow: var(--shadow-lift);
+}
+@media (max-width: 1023px) {
+  .main-workbench .studio-pane:not([data-wide="true"]) {
+    max-width: none;
+  }
+  .main-workbench:has(.studio-pane) aside.work-files {
+    position: fixed;
+    inset: 0;
+  }
+}
+.ccRoom[data-studio] {
+  padding: 0;
+  gap: 0;
+  background: var(--bg);
+}
+.ccRoom[data-studio] .ccHead {
+  height: var(--desk-bar);
+  padding-inline: 12px;
+  z-index: 6;
+  border-bottom: 1px solid var(--line);
+}
+.ccRoom[data-studio] div[data-glass-host]:is(.ccHead, .ccChat, .rfPanel, .rfPreview) {
+  border-radius: 0;
+  box-shadow: none !important;
+}
+.ccRoom[data-studio] .ccAssistant {
+  border-right: 1px solid var(--line);
+}
+.ccRoom[data-studio] :is(.ccDiscussion, .rfPanel, .rfPreview) {
+  border-left: 1px solid var(--line);
+}
+.ccRoom[data-studio] .ccStage {
+  overflow: clip;
+}
+.ccRoom[data-studio] .ccCollapse,
+.ccRoom[data-studio] .ccDiscussionHead {
+  min-height: 45px;
+  padding-block: 0 8px;
+}
+.ccRoom[data-studio] .ccMark strong,
+.ccRoom[data-studio] .ccTitle {
+  font-size: 15px;
+}
+.ccRoom[data-studio] .ccHead .ccIcon {
+  border-radius: var(--desk-radius);
+}
+.ccRoom[data-studio] .ccWorld {
+  inset: 0;
+}
+@media (max-width: 740px) {
+  .ccRoom[data-studio] .ccHead {
+    padding-inline: 6px;
+  }
+  .ccRoom[data-studio] :is(.ccChat, .rfPanel, .rfPreview) {
+    border: 0;
+  }
+}
+
+.desk-rooms {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px;
+  height: 36px;
+  border-radius: 10px;
+  font-size: 14px;
+  color: var(--fg);
+  white-space: nowrap;
+}
+.desk-rooms:hover {
+  background: var(--hover);
+}
+@media (max-width: 640px) {
+  .desk-rooms span {
+    display: none;
+  }
+  .desk-rooms {
+    padding: 0 6px;
+  }
+}
+
+.ccRuntime {
+  container-type: inline-size;
+}
+.ccRuntime .ccRunBar {
+  gap: 4px;
+  padding: 0;
+}
+.designModes,
+.designTools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.designModes {
+  background: var(--bg);
+  border-radius: 11px;
+  padding: 3px;
+  margin-right: auto;
+}
+.ccRuntime :is(.designModes, .designTools) button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px;
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.ccRuntime :is(.designModes, .designTools) button:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+.ccRuntime .designModes button[aria-pressed="true"] {
+  background: var(--panel);
+  box-shadow: 0 1px 4px #0002;
+  color: var(--fg);
+}
+.ccRuntime :is(.designModes, .designTools) svg {
+  width: 15px;
+  height: 15px;
+}
+.designTools span {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ccRuntime .designTools button:last-child {
+  background: var(--fg);
+  color: var(--panel);
+}
+.ccRoom .rfPreview .ccRead pre.designSource {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--bg);
+  color: var(--fg);
+  padding: 16px;
+  border-radius: 10px;
+  margin: 0;
+  font:
+    13px/1.65 ui-monospace,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ccRuntime .ccViewport {
+  border: 1px solid var(--line);
+}
+@container (max-width:375px) {
+  .ccRuntime :is(.designModes, .designTools) button {
+    padding: 0 7px;
+  }
+  .ccRuntime .designModes svg {
+    display: none;
+  }
+  .designTools {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .designTools span {
+    flex-basis: 100%;
+  }
+}
+
+.ccRoom .ccHead .sampleLaunch + .rfToggle {
+  margin-left: 0;
+}
+.ccRoom .ccCanvasStart .sampleStart,
+.ccRoom .sampleActions button:last-child {
+  background: var(--fg);
+  color: var(--panel);
+}
+.ccRoom .ccCanvasStart .sampleStart:hover,
+.ccRoom .sampleActions button:last-child:hover {
+  opacity: 0.85;
+}
+.ccRoom dialog:has(.sampleGrid) {
+  width: min(920px, 95vw);
+}
+.ccRoom .ccModal .sampleGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  flex-shrink: 0;
+}
+.ccRoom .sampleGrid button {
+  display: block;
+  text-align: left;
+  padding: 5px 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  color: var(--fg);
+  min-width: 0;
+  cursor: pointer;
+}
+.ccRoom .sampleGrid button:hover {
+  border-color: var(--muted);
+}
+.ccRoom .sampleGrid button[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.sampleGrid button > div:nth-child(2) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 10px 8px 2px;
+}
+.sampleGrid button small {
+  margin-left: 8px;
+  color: var(--muted);
+}
+.sampleGrid button svg {
+  color: var(--accent);
+}
+.sampleArt {
+  aspect-ratio: 1;
+  overflow: hidden;
+  pointer-events: none;
+  border-radius: 10px;
+}
+.sampleArt .ccPage {
+  width: 200%;
+  height: 200%;
+  transform-origin: 0 0;
+  transform: scale(0.5);
+}
+.sampleActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.ccRoom .ccEditor[data-quick] textarea {
+  height: 76px;
+  min-height: 50px;
+  font: inherit;
+}
+.ccRoom .ccEditor[data-quick] .ccRead {
+  height: 43dvh;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
+.ccRoom .designTools .quickText {
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+}
+@media (max-width: 660px) {
+  .ccRoom .ccModal .sampleGrid {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .ccRoom .sampleGrid button {
+    display: grid;
+    grid-template-columns: 86px 1fr;
+    padding: 5px;
+    align-items: center;
+  }
+  .sampleArt {
+    grid-row: span 2;
+  }
+  .sampleArt .ccPage {
+    width: 400%;
+    height: 400%;
+    transform: scale(0.25);
+  }
+  .sampleGrid button > div:nth-child(2) {
+    align-self: end;
+  }
+  .sampleGrid button small {
+    align-self: start;
+  }
+  .ccRoom .sampleActions button {
+    padding: 0 8px;
+    font-size: 13px;
+  }
+}
+@media (max-width: 430px) {
+  .ccRoom[data-studio] .ccHead {
+    gap: 3px;
+    padding-inline: 4px;
+  }
+  .ccRoom .ccHead .rfToggle {
+    width: 32px;
+  }
+}

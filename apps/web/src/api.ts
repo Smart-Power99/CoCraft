@@ -11,6 +11,7 @@ import type {
   Run,
   RunEvent,
   RunEventType,
+  RunSupplement,
   Session,
   SessionMessage,
   SessionContext,
@@ -157,16 +158,27 @@ export const api = {
     request<GeneratedImage>("/images/generations", sendJson("POST", body)),
   skills: () => request<{ skills: SkillSummary[] }>("/skills"),
   models: () => request<ModelCatalog & { models: string[] }>("/models?scope=workbench"),
-  sessions: () => request<{ sessions: Session[] }>("/sessions"),
+  sessions: (limit = 100, offset = 0) =>
+    request<{ sessions: Session[] }>("/sessions?limit=" + limit + "&offset=" + offset),
   session: (id: string) => request<Session>(`/sessions/${id}`),
   createSession: () => request<Session>("/sessions", sendJson("POST", {})),
   renameSession: (id: string, title: string) =>
     request<Session>(`/sessions/${id}`, sendJson("PATCH", { title })),
   deleteSession: (id: string) => request<void>(`/sessions/${id}`, sendJson("DELETE")),
-  messages: (id: string) => request<{ messages: SessionMessage[] }>(`/sessions/${id}/messages`),
+  messages: (id: string) =>
+    request<{
+      messages: SessionMessage[];
+      running?: boolean;
+      pending?: { runId: string; input: RunSupplement }[];
+    }>(`/sessions/${id}/messages`),
   startRun: (sessionId: string, body: CreateRunBody) =>
     request<Run>(`/sessions/${sessionId}/runs`, sendJson("POST", body)),
   run: (id: string) => request<Run>(`/runs/${id}`),
+  supplement: (runId: string, input: RunSupplement) =>
+    request<{ accepted: boolean }>(`/runs/${runId}/supplements`, {
+      ...sendJson("POST", input),
+      signal: AbortSignal.timeout(15000),
+    }),
   approve: (runId: string, body: ApprovalReply) =>
     request<{ accepted: boolean }>(`/runs/${runId}/approvals`, sendJson("POST", body)),
   answer: (runId: string, body: QuestionReply) =>
@@ -179,12 +191,15 @@ export const api = {
 const EVENT_TYPES: RunEventType[] = [
   "run.started",
   "context.updated",
+  "input.queued",
+  "input.applied",
   "step.started",
   "step.completed",
   "goal.advanced",
   "thinking.delta",
   "message.delta",
   "message.completed",
+  "tool.preparing",
   "tool.started",
   "approval.requested",
   "approval.resolved",

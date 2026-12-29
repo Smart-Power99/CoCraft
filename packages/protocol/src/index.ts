@@ -104,6 +104,8 @@ export type Workspace = Project & {
   }[];
 };
 export const Session = Type.Object({
+  /** Present only while this session has an active run. */
+  running: Type.Optional(Type.Boolean()),
   projectName: Type.Optional(Type.String()),
   projectId: Type.Optional(Type.String()),
   id: Type.String(),
@@ -634,6 +636,7 @@ export type SkillId = Static<typeof SkillId>;
 const SkillIds = Type.Array(SkillId, { minItems: 1, maxItems: 32, uniqueItems: true });
 
 export const SkillSummary = Type.Object({
+  toolNames: Type.Optional(Type.Array(Type.String())),
   id: SkillId,
   installed: Type.Optional(Type.Boolean()),
   name: Type.String(),
@@ -644,6 +647,7 @@ export type SkillSummary = Static<typeof SkillSummary>;
 /** Public projection of a stored conversation message. `thinking` is the model's visible reasoning text. */
 export const SessionMessage = Type.Union([
   Type.Object({
+    supplementId: Type.Optional(Type.String()),
     id: Type.String(),
     runId: Type.String(),
     role: Type.Literal("user"),
@@ -747,7 +751,17 @@ const RunScope = Type.Object({
     maxFileBytes: Type.Integer(),
   }),
 });
+export const RunSupplement = Type.Object(
+  {
+    id: Type.String({ pattern: "^[a-f0-9]{32}$" }),
+    text: Type.String({ minLength: 1, maxLength: 16000, pattern: "\\S" }),
+  },
+  { additionalProperties: false },
+);
+export type RunSupplement = Static<typeof RunSupplement>;
 export const RunEvent = Type.Union([
+  event("input.queued", RunSupplement),
+  event("input.applied", Type.Object({ id: Type.String() })),
   event("context.updated", ContextUsage),
   event("approval.requested", ToolApproval),
   event("approval.resolved", ApprovalReply),
@@ -772,6 +786,10 @@ export const RunEvent = Type.Union([
       stopReason: Type.String(),
       usage: Usage,
     }),
+  ),
+  event(
+    "tool.preparing",
+    Type.Object({ toolName: Type.String(), characters: Type.Integer({ minimum: 0 }) }),
   ),
   event(
     "tool.started",
@@ -817,6 +835,7 @@ export type UpdateSessionBody = Static<typeof UpdateSessionBody>;
 
 export const ContextPreferences = Type.Object(
   {
+    excludeAccountMemory: Type.Optional(Type.Boolean()),
     memory: Type.Optional(Type.String({ maxLength: 2000 })),
     historyTurns: Type.Optional(Type.Integer({ minimum: 0, maximum: 100 })),
     autoCompact: Type.Optional(Type.Boolean()),
@@ -946,6 +965,7 @@ export const Checkpoint = Type.Object(
 export type Checkpoint = Static<typeof Checkpoint>;
 
 export const CreateRunBody = Type.Object({
+  noTools: Type.Optional(Type.Boolean()),
   approvalMode: Type.Optional(ApprovalMode),
   interactive: Type.Optional(Type.Boolean()),
   checkpointRunId: Type.Optional(Type.String({ format: "uuid" })),
@@ -978,3 +998,6 @@ export const skillResourceLimits = {
   perFile: 1600000,
 } as const;
 export const binarySkillFile = /\.(png|jpe?g|webp|woff2|mp4)$/i;
+
+export { recall } from "./recall.ts";
+export { consolidate } from "./consolidate.ts";

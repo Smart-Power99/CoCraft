@@ -1,0 +1,1880 @@
+.ccRoom {
+  height: 100dvh;
+  overflow: clip;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px;
+  color: var(--fg);
+  font:
+    14px/1.55 system-ui,
+    sans-serif;
+  background: var(--bg);
+  --entry-size: 14px;
+}
+.ccRoom svg:not(.room-conversation *) {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.ccRoom button,
+.ccRoom a {
+  cursor: pointer;
+}
+.ccRoom button:disabled {
+  cursor: default;
+}
+.ccRoom .bar,
+.ccHead,
+.ccTools,
+.ccLink,
+.ccPeople {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ccRoom .bar {
+  justify-content: space-between;
+  min-width: 0;
+}
+.ccRoom :is(b, strong, h1, p, small) {
+  overflow-wrap: anywhere;
+}
+.ccRoom small,
+.ccRoom .ccIntro p,
+.ccRoom .ccModal > p {
+  color: var(--muted);
+  font-size: 13px;
+}
+.ccRoom .ccIcon {
+  padding: 0;
+  min-width: 36px;
+  width: 36px;
+  height: 36px;
+}
+.ccRoom .ccHead {
+  flex: none;
+  color: var(--fg);
+  padding: 7px 10px;
+  gap: 14px;
+}
+.ccTitle {
+  font-size: 16px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  min-width: 0;
+}
+.ccPeople {
+  margin-left: auto;
+  flex: none;
+  gap: 0;
+}
+.ccPeople span {
+  margin-left: -6px;
+  border: 2px solid var(--panel);
+  width: 33px;
+  height: 33px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--fg);
+  font-weight: 700;
+}
+.ccPeople span:nth-child(even),
+.ccMember:nth-of-type(even) > span {
+  background: #bef1de;
+  color: #126557;
+}
+.ccPeople small {
+  margin-left: 6px;
+}
+.ccRoom .ccInvite {
+  height: 36px;
+  padding: 0 16px;
+}
+.ccStage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  --side: clamp(382px, 36vw, 550px);
+}
+.ccRoom .ccChat {
+  display: flex;
+  flex-direction: column;
+  width: var(--side);
+  height: 100%;
+  padding: 18px 14px 14px;
+  gap: 14px;
+  z-index: 2;
+}
+.ccFeed {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 5px;
+  scrollbar-width: thin;
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  align-items: stretch;
+}
+.ccFeed > * {
+  flex: none;
+  min-width: 0;
+}
+.ccIntro {
+  margin: auto;
+  text-align: center;
+  padding: 24px;
+}
+.ccIntro svg {
+  margin: 0 auto 10px;
+  width: 26px;
+  height: 26px;
+  color: var(--ink);
+}
+.ccIntro b {
+  display: block;
+  font-size: 17px;
+  margin-bottom: 6px;
+}
+.ccFeed article {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.ccFeed article.mine {
+  align-items: flex-end;
+}
+.ccFeed article p {
+  padding: 9px 13px;
+  border-radius: 5px 17px 17px;
+  background: var(--chip);
+  white-space: pre-wrap;
+  max-width: 90%;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.ccFeed article.mine p {
+  border-radius: 17px 5px 17px 17px;
+  background: var(--accent-soft);
+}
+.ccMessageMeta,
+.ccMember {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+.ccMessageMeta {
+  font-size: 12px;
+  min-height: 26px;
+  margin-bottom: 2px;
+}
+.ccMessageMeta b,
+.ccMember b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ccMessageMeta small,
+.ccMember small {
+  flex: none;
+}
+.ccRoom .ccMessageMeta small {
+  font-size: 12px;
+}
+.ccMessageMeta button,
+.ccChatActions > button,
+.ccSend {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  border-radius: 50%;
+  flex: none;
+}
+.ccMessageMeta button {
+  width: 26px;
+  height: 26px;
+}
+.mine .ccMessageMeta button {
+  order: -1;
+}
+.ccRoom .ccMessageMeta svg,
+.ccRoom .choice-caption svg {
+  width: 15px;
+  height: 15px;
+}
+.ccMember {
+  gap: 10px;
+  padding: 4px;
+}
+.ccMember span {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+.ccMember small {
+  margin-left: auto;
+}
+.ccRoom .ccDiscussion {
+  padding: 12px;
+  gap: 12px;
+  color: var(--fg);
+}
+.ccDiscussionHead {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.ccRoom .choice-strip {
+  --choice-text: var(--fg);
+  --choice-face: var(--chip);
+  background: transparent;
+  gap: 4px;
+  padding: 0;
+  border-radius: 0;
+}
+.ccRoom .choice-option {
+  border-radius: 999px;
+  min-height: 34px;
+}
+.ccRoom .choice-option:focus-visible {
+  outline-offset: -2px;
+}
+.ccRoom .choice-option [data-glass-highlight] {
+  box-shadow: none;
+}
+.ccDirectory .choice-strip {
+  --choice-face: var(--panel);
+}
+.ccModal .ccDirectory .choice-strip {
+  --choice-face: var(--chip);
+}
+.ccRoom .ccComposer {
+  position: relative;
+  flex: none;
+}
+.ccComposeRow,
+.ccChatField {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.ccChatField {
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+  padding: 4px 5px 4px 14px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 22px;
+  box-shadow: 0 2px 6px var(--hover);
+}
+.ccChatField:focus-within {
+  border-color: var(--faint);
+  box-shadow: var(--shadow);
+}
+.ccComposer textarea {
+  padding: 6px 0;
+  flex: 1;
+  min-width: 0;
+  resize: none;
+  font-size: 14px;
+  line-height: 20px;
+  outline: none;
+  min-height: 32px;
+  max-height: min(128px, 18dvh);
+  field-sizing: content;
+}
+.ccSend {
+  width: 40px;
+  height: 40px;
+  margin-bottom: 1px;
+  color: var(--panel);
+  background: var(--fg);
+  transition:
+    background-color 0.16s,
+    color 0.16s;
+}
+.ccSend:disabled {
+  background: var(--chip);
+  color: var(--muted);
+}
+.ccRoom .ccSend svg {
+  stroke-width: 2.4;
+}
+.ccChatActions > button {
+  height: 32px;
+  width: 32px;
+}
+.ccChatActions > button:is(:hover, [aria-expanded="true"]),
+.ccMessageMeta button:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+.ccSend:enabled:hover {
+  box-shadow: var(--shadow);
+}
+
+.ccLink {
+  color: var(--ink);
+  font-weight: 550;
+}
+.ccBoard {
+  position: absolute;
+  inset: 0;
+}
+.expanded .ccBoard {
+  left: calc(var(--assistant) + 14px);
+}
+.ccWorld {
+  position: absolute;
+  inset: -9px;
+  overflow: clip;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+.ccWorld:active {
+  cursor: grabbing;
+}
+.ccPlane,
+.ccBlank {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+}
+.ccPlane {
+  transform-origin: 0 0;
+}
+.ccBlank {
+  transform: translate(-50%, -70%);
+  width: 92%;
+  text-align: center;
+  pointer-events: none;
+}
+.ccBlank h2 {
+  font-weight: 650;
+  font-size: 24px;
+  letter-spacing: 0.025em;
+  margin: 20px 0 6px;
+}
+.ccBlank p {
+  color: var(--muted);
+}
+.ccRoom .ccBlank .ccCanvasMark {
+  width: 64px;
+  height: 64px;
+  margin: auto;
+  color: var(--accent);
+}
+.ccRoom .ccBrand .garden-brand svg {
+  width: 28px;
+  height: 28px;
+}
+.ccPlane [data-card] {
+  position: absolute;
+  cursor: grab;
+}
+.ccRoom .ccTools,
+.ccRoom .ccOpen,
+.ccFloat {
+  position: absolute;
+  z-index: 2;
+}
+.ccRoom .ccTools {
+  bottom: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  gap: 5px;
+  padding: 7px;
+  white-space: nowrap;
+}
+.ccTools > span {
+  height: 20px;
+  width: 1px;
+  background: #9299ae66;
+}
+.ccTools button[title="恢复原始大小"] {
+  min-width: 46px;
+  font-variant-numeric: tabular-nums;
+}
+.ccRoom .ccOpen {
+  top: 0;
+  left: 0;
+}
+.ccFloat {
+  bottom: 72px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(748px, 100%);
+}
+.ccRoom dialog {
+  margin: auto;
+  width: min(640px, 94vw);
+  max-width: none;
+  background: none;
+  overflow: visible;
+  color: inherit;
+}
+.ccRoom dialog::backdrop {
+  background: #21254136;
+  backdrop-filter: blur(6px);
+}
+.ccRoom .ccModal,
+.ccRoom .ccConnecting {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 26px;
+  max-height: min(88dvh, calc(100dvh - 28px));
+  overflow: clip;
+}
+.ccModal strong {
+  font-size: 18px;
+}
+.ccRead {
+  overflow: auto;
+  min-height: 80px;
+}
+.ccRead img {
+  max-height: 58vh;
+  margin: auto;
+  object-fit: contain;
+}
+.ccRead pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ccRead td {
+  border: 1px solid #ccd0da;
+  padding: 5px;
+}
+.ccDirectory input,
+.ccModal input,
+.ccModal textarea {
+  border-radius: 16px;
+  padding: 12px 16px;
+  background: #7279b110;
+  border: 1px solid #8289ae29;
+  width: 100%;
+  min-width: 0;
+}
+.ccRoom .ccConnecting {
+  margin: auto;
+  width: min(540px, 100%);
+  padding: 32px;
+}
+.ccRoom [role="alert"] {
+  color: var(--danger);
+}
+.ccError {
+  position: absolute;
+  top: 80px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 12px 18px;
+  background: var(--panel);
+  border-radius: 16px;
+  box-shadow: var(--shadow-lift);
+  z-index: 5;
+}
+@media (max-width: 740px) {
+  .ccRoom {
+    padding: 8px;
+    gap: 9px;
+  }
+  .ccRoom .ccHead {
+    gap: 7px;
+    padding: 6px;
+  }
+  .ccTitle {
+    font-size: 14px;
+  }
+  .ccPeople small,
+  .ccPeople span:nth-child(n + 3) {
+    display: none;
+  }
+  .ccRoom .ccInvite {
+    padding: 0 10px;
+  }
+  .ccRoom .ccChat {
+    width: 100%;
+  }
+  .expanded .ccBoard {
+    left: 0;
+    visibility: hidden;
+  }
+  .ccRoom .ccTools {
+    gap: 2px;
+    padding: 5px;
+  }
+  .ccRoom .ccTools .ccIcon {
+    width: 34px;
+    min-width: 34px;
+  }
+  .ccBlank {
+    top: 39%;
+  }
+  .ccBlank h2 {
+    font-size: 21px;
+  }
+  .ccBlank p {
+    font-size: 13px;
+  }
+  .ccRoom .ccConnecting,
+  .ccRoom .ccModal {
+    padding: 18px;
+  }
+  .ccRoom .ccComposer textarea {
+    font-size: 16px;
+  }
+}
+@media (max-height: 560px) {
+  .ccBlank {
+    display: none;
+  }
+  .ccComposer textarea {
+    min-height: 32px;
+  }
+  .ccRoom .ccChat {
+    gap: 5px;
+    padding: 8px;
+  }
+}
+.ccRoom .ccDiscussion {
+  position: absolute;
+  right: 0;
+  top: 0;
+  z-index: 4;
+  max-width: none;
+}
+.ccHead :is(.ccGroup, .rfToggle) {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  gap: 6px;
+  padding: 0 12px;
+  height: 36px;
+  font-size: 13px;
+  font-weight: 550;
+  border-radius: 999px;
+  color: var(--muted);
+  transition: background-color 0.15s;
+}
+.ccHead :is(.ccGroup, .rfToggle):hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+.ccHead .rfToggle {
+  margin-left: auto;
+}
+.ccHead :is(.rfToggle, .ccGroup)[aria-expanded="true"] {
+  background: var(--chip);
+  color: var(--fg);
+}
+.ccRoom .ccGroup i {
+  background: #ed526c;
+  border-radius: 50%;
+  width: 8px;
+  height: 8px;
+}
+.ccRoom .ccPeople {
+  margin-left: 0;
+}
+@media (max-width: 740px) {
+  .ccRoom .ccGroup span,
+  .ccRoom .ccPeople {
+    display: none;
+  }
+  .ccRoom .ccGroup {
+    padding: 0;
+    width: 36px;
+  }
+  .ccRoom .ccDiscussion {
+    max-width: none;
+  }
+}
+@media (min-width: 1100px) {
+  .discussing .ccBoard {
+    right: calc(var(--discussion) + 14px);
+  }
+  .discussing .ccFloat {
+    left: calc((100% - var(--discussion) - 14px) / 2);
+  }
+}
+@media (max-width: 740px) {
+  .ccRoom .ccGroup i {
+    position: absolute;
+    right: 2px;
+    top: 2px;
+  }
+}
+.ccModal input:focus-visible,
+.ccModal textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.ccRoom .ccAssistant {
+  gap: 0;
+  padding: 12px;
+  min-width: 0;
+}
+.ccCollapse {
+  display: flex;
+  flex: none;
+}
+.room-conversation {
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+}
+.room-conversation .workbench-column {
+  width: 100%;
+  min-width: 0;
+}
+.room-conversation .workbench-thread {
+  padding: 12px 9px 24px;
+  overflow-wrap: anywhere;
+}
+.room-conversation .room-thread-scroll {
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.ccFloat .room-conversation .room-thread-scroll {
+  display: none;
+}
+.ccFloat .room-conversation > div:first-child,
+.ccFloat .room-conversation main {
+  flex: auto;
+}
+.ccFloat .room-dock {
+  padding: 4px;
+}
+.room-conversation .studio-pane {
+  position: absolute;
+  inset: 0;
+  width: 100% !important;
+  z-index: 25;
+  border-radius: 16px;
+  overflow: hidden;
+}
+.ccRoom .ccModalSurface {
+  overflow: clip;
+}
+.ccRoom .ccModal {
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding-bottom: 32px;
+}
+.ccModal > :not(.ccRead) {
+  flex-shrink: 0;
+}
+.ccModal .bar small {
+  white-space: nowrap;
+}
+
+@media (max-width: 460px) {
+  .ccRoom .ccAssistant {
+    padding: 9px;
+  }
+}
+/* Keep the optical bleed of LeiBox controls out of the dialog's scroll range. */
+.ccModal [data-glass-host] {
+  overflow: clip;
+  overflow-clip-margin: 6px;
+}
+.ccTitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ccTitle svg {
+  color: var(--muted);
+}
+.ccBrand,
+.ccRoom > .ccDirectory {
+  width: min(932px, 100%);
+  margin-inline: auto;
+}
+.ccBrand {
+  padding: 12px 16px;
+}
+.ccBrand .garden-brand {
+  font-size: 24px;
+}
+.ccBrand a:last-child {
+  color: var(--muted);
+}
+.ccBrand a:hover {
+  color: var(--ink);
+}
+.ccDirectory {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: 12px;
+}
+.ccRoom > .ccDirectory {
+  margin-top: clamp(12px, 4vh, 48px);
+  flex: 1;
+  padding-inline: 16px;
+}
+.ccDirectoryTop,
+.ccFilters {
+  flex: none;
+  gap: 12px;
+}
+.ccDirectoryTop h1 {
+  font-size: clamp(23px, 3vw, 29px);
+  line-height: 1.3;
+  font-weight: 660;
+  letter-spacing: -0.035em;
+}
+.ccNewRoom,
+.ccBrand a:last-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 550;
+}
+.ccNewRoom {
+  background: var(--fg);
+  color: var(--panel);
+  border-radius: 12px;
+  height: 38px;
+  padding: 0 15px;
+  margin-left: auto;
+}
+.ccNewRoom:hover {
+  opacity: 0.86;
+}
+.ccFilters {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin: 8px 0 2px;
+}
+.ccRoomSearch {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: min(225px, 100%);
+}
+.ccRoom .ccRoomSearch svg {
+  position: absolute;
+  left: 12px;
+  width: 16px;
+  color: var(--muted);
+}
+.ccRoom .ccRoomSearch input {
+  padding: 7px 10px 7px 36px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  height: 36px;
+}
+.ccDirectory > p {
+  padding: 24px 4px;
+  color: var(--muted);
+}
+.ccRoomList {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 17px;
+}
+.ccEntry {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 44px minmax(0, 1fr) auto 20px;
+  gap: 16px;
+  padding: 13px 16px;
+  border-radius: 12px;
+  transition: background-color 0.15s;
+}
+.ccEntry:hover,
+.ccEntry[aria-current] {
+  background: var(--hover);
+}
+.ccEntry:focus-visible {
+  outline-offset: -2px;
+}
+.ccEntry[aria-current] {
+  cursor: default;
+}
+.ccEntry > svg {
+  color: var(--muted);
+}
+.ccEntry:hover > svg,
+.ccEntry[aria-current] > svg {
+  color: var(--accent);
+}
+.ccEntry h2 {
+  font-size: 16px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ccRoom .ccFolder svg {
+  width: 44px;
+  height: 38px;
+  color: var(--accent);
+}
+.ccRoom .ccFolder[data-owned="false"] svg {
+  color: light-dark(#5876b9, #7d9cec);
+}
+.ccModal .ccEntry {
+  padding: 8px 10px;
+}
+.ccModal .ccFolder svg {
+  width: 36px;
+}
+
+.ccNoRooms {
+  margin-top: 12dvh;
+  text-align: center;
+  color: var(--muted);
+}
+.ccRoom .ccNoRooms svg {
+  width: 38px;
+  height: 38px;
+  margin: 0 auto 16px;
+  color: var(--ink);
+}
+.ccNoRooms h2 {
+  font-size: 20px;
+  font-weight: 640;
+  color: var(--fg);
+  margin-bottom: 5px;
+}
+.ccRoom dialog:has(.ccDirectory) {
+  width: min(820px, 94vw);
+}
+.ccRoom dialog:has(.ccCreate) {
+  width: min(460px, 94vw);
+}
+.ccCreate {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+.ccCreate button {
+  align-self: flex-end;
+}
+.ccRoom .ccModal > .ccDirectory {
+  flex: 1 1 auto;
+  color: var(--fg);
+}
+@media (max-width: 620px) {
+  .ccRoom > .ccDirectory {
+    margin-top: 12px;
+    padding-inline: 8px;
+  }
+  .ccBrand {
+    padding-inline: 8px;
+  }
+  .ccFilters {
+    gap: 10px;
+  }
+  .ccRoomSearch {
+    width: 100%;
+  }
+  .ccRoom .ccRoomSearch input {
+    font-size: 16px;
+  }
+  .ccRoom .ccEntry {
+    grid-template-columns: 40px minmax(0, 1fr) 18px;
+    gap: 0 12px;
+    padding: 10px;
+  }
+  .ccEntry small {
+    grid-column: 2;
+  }
+  .ccEntry > svg {
+    grid-column: 3;
+    grid-row: 1 / 3;
+  }
+  .ccFolder {
+    grid-row: 1 / 3;
+  }
+  .ccRoom .ccFolder svg {
+    width: 40px;
+  }
+  .ccEntry h2 {
+    font-size: 15px;
+  }
+}
+
+.ccStage {
+  --file-width: clamp(260px, 21vw, 330px);
+}
+.ccRoom .rfPanel,
+.ccRoom .rfPreview {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 0;
+}
+.ccRoom .rfPanel {
+  width: var(--file-width);
+  right: 0;
+  z-index: 5;
+  padding: 16px 12px;
+}
+.rfPanel aside,
+.rfPreview {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+  min-height: 0;
+}
+.rfPanel aside > .bar {
+  padding-inline: 7px 1px;
+}
+.rfPanel strong,
+.rfPreview .rfTitle strong {
+  font-size: 16px;
+  font-weight: 620;
+}
+.rfActions,
+.rfSearch,
+.rfRow,
+.rfFolder,
+.rfTitle,
+.rfFooter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.rfSearch {
+  border: 1px solid #7b829e40;
+  border-radius: 13px;
+  min-height: 40px;
+  padding: 0 11px;
+  color: var(--muted);
+  background: #8791ba0a;
+}
+.rfSearch:focus-within {
+  border-color: var(--accent);
+}
+.rfSearch input {
+  flex: 1;
+  min-width: 0;
+  color: var(--fg);
+  outline: none;
+}
+.rfTree {
+  overflow: auto;
+  min-height: 0;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.rfTree h3 {
+  font-size: 12px;
+  color: var(--muted);
+  padding: 6px 9px;
+}
+.rfFolder,
+.rfRow {
+  width: 100%;
+  text-align: left;
+  border-radius: 10px;
+  min-height: 38px;
+  padding: 6px 8px;
+}
+.rfFolder {
+  font-weight: 550;
+}
+.rfFolder svg {
+  color: var(--muted);
+}
+.ccRoom .rfFolder svg:first-child {
+  width: 14px;
+}
+.rfFolder small,
+.rfRow small {
+  margin-left: auto;
+}
+.rfRow {
+  padding-left: 26px;
+  font-size: 13px;
+}
+.rfRow:hover,
+.rfFolder:hover {
+  background: #8894ba18;
+}
+.rfRow[aria-current] {
+  background: var(--accent-soft);
+  color: var(--fg);
+  font-weight: 600;
+}
+.rfPrivate {
+  border-top: 1px solid #7b829e30;
+  margin-top: 14px;
+  padding-top: 12px;
+}
+.rfEmpty {
+  display: grid;
+  justify-items: center;
+  gap: 9px;
+  padding: 36px 8px;
+  color: var(--muted);
+}
+.rfEmpty button {
+  color: var(--ink);
+}
+.ccRoom .rfPreview {
+  inset: 0;
+  z-index: 3;
+  padding: 22px;
+}
+.rfPreview .ccRead {
+  flex: 1;
+  min-width: 0;
+  overscroll-behavior: contain;
+  padding-block: 16px;
+  border-block: 1px solid #8291b32e;
+}
+.rfPreview .ccRead pre {
+  font:
+    14px/1.7 ui-monospace,
+    monospace;
+}
+.rfTitle strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.rfFooter {
+  flex-wrap: wrap;
+}
+.rfFooter a {
+  margin-left: auto;
+}
+.ccStage.reading :is(.ccBoard, .ccFloat, .ccOpen) {
+  visibility: hidden;
+}
+.ccStage.reading .ccBoard * {
+  visibility: hidden;
+}
+@media (min-width: 741px) {
+  .ccRoom .expanded .rfPreview {
+    left: calc(var(--assistant) + 14px);
+  }
+}
+@media (min-width: 1100px) {
+  .with-files .ccBoard,
+  .ccRoom .with-files .rfPreview {
+    right: calc(var(--file-width) + 14px);
+  }
+  .with-files .ccFloat {
+    left: calc((100% - var(--file-width) - 14px) / 2);
+  }
+  .ccRoom .discussing .rfPreview {
+    right: calc(var(--discussion) + 14px);
+  }
+}
+@media (max-width: 740px) {
+  .ccRoom .rfPanel {
+    width: 100%;
+  }
+  .ccRoom .rfToggle span {
+    display: none;
+  }
+  .ccRoom .rfToggle {
+    padding: 0;
+    width: 36px;
+  }
+  .ccRoom .rfPreview {
+    padding: 16px;
+  }
+  .ccRoom
+    .ccStage:is(.with-files, .discussing)
+    :is(.ccAssistant, .ccBoard, .ccOpen, .ccFloat, .rfPreview),
+  .ccRoom .reading .ccAssistant {
+    visibility: hidden;
+  }
+  .rfSearch input {
+    font-size: 16px;
+  }
+  .ccRoom .ccHead {
+    gap: 5px;
+  }
+  .ccRoom .ccTitle {
+    gap: 4px;
+  }
+}
+@media (max-width: 365px) {
+  .ccRoom .ccInvite svg {
+    display: none;
+  }
+  .ccRoom .ccInvite {
+    padding: 0 7px;
+  }
+}
+@media (min-width: 741px) {
+  .ccRoom .ccAssistant {
+    width: var(--assistant);
+  }
+  .ccAssistant > .studio-handle {
+    inset: 20px -8px 20px auto;
+    display: grid;
+    z-index: 5;
+  }
+  .ccRoom .ccDiscussion {
+    width: var(--discussion);
+  }
+  .ccDiscussion > .studio-handle {
+    inset: 20px auto 20px -8px;
+    display: grid;
+    z-index: 5;
+  }
+  .ccChat[data-dragging] > .studio-handle:after {
+    opacity: 1;
+    background: var(--accent);
+  }
+}
+@media (max-width: 740px) {
+  .ccChat > .studio-handle {
+    display: none;
+  }
+}
+@media (min-width: 1100px) {
+  .discussing .ccFloat {
+    max-width: calc(100% - var(--discussion) - 30px);
+  }
+}
+.room-thread-scroll:has(.ccStart) .workbench-thread {
+  min-height: 100%;
+  justify-content: center;
+}
+.ccPage {
+  width: 100%;
+  height: 100%;
+  background: white;
+  border: none;
+}
+.ccThumb .ccPage {
+  width: 150%;
+  height: 150%;
+  transform: scale(0.666667);
+  transform-origin: 0 0;
+}
+.ccStage:not(.expanded) .ccBlank {
+  top: calc(50% - 82px);
+  transform: translate(-50%, -50%);
+}
+.ccCardMore,
+.rfMore {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  border-radius: 12px;
+}
+.ccCardMore:hover,
+.rfMore:hover {
+  background: var(--accent-soft);
+  color: var(--fg);
+}
+.rfLine {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.rfLine .rfRow {
+  flex: 1;
+}
+.rfMore {
+  width: 32px;
+  height: 32px;
+}
+.ccManageTitle {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.ccManageTitle small {
+  display: block;
+  margin-top: 5px;
+  font-weight: 400;
+}
+.ccManageActions {
+  display: flex;
+  gap: 12px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.ccRoom .ccModal button.ccDanger {
+  color: #cf3045;
+}
+.ccRoom dialog:has(.ccManageTitle) {
+  width: min(420px, 94vw);
+}
+@media (prefers-color-scheme: dark) {
+  .ccRoom .ccModal button.ccDanger {
+    color: #ff8d96;
+  }
+}
+.ccCollapse {
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px 8px 6px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 4px;
+}
+.ccMark,
+.ccNext,
+.ccAnother,
+.ccRecent > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ccMark {
+  gap: 2px;
+  position: relative;
+  min-width: 0;
+  z-index: 7;
+  font-size: 16px;
+}
+.ccMark strong {
+  margin-right: 6px;
+}
+.ccBuddy,
+.ccPrivacy {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 32px;
+  color: var(--muted);
+  border-radius: 8px;
+}
+.ccBuddy:hover,
+.ccPrivacy:hover,
+.ccPrivacy[aria-expanded="true"] {
+  background: var(--hover);
+  color: var(--fg);
+}
+.ccRoom .ccMark button svg {
+  width: 15px;
+  height: 15px;
+}
+.ccPrivacyText {
+  position: absolute;
+  left: 0;
+  top: 42px;
+  width: min(248px, 73vw);
+  font-size: 13px;
+  padding: 12px 16px;
+  background: var(--bg, #fff);
+  box-shadow: 0 6px 28px #38325222;
+  border-radius: 14px;
+}
+.ccStart {
+  width: min(100%, 324px);
+  margin: auto;
+  display: grid;
+  gap: 20px;
+  padding: 20px 12px;
+}
+.ccStart h2 {
+  font-size: 20px;
+  font-weight: 650;
+}
+.ccRecent {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  text-align: left;
+  border-radius: 20px;
+  overflow: hidden;
+  box-shadow: 0 8px 24px #39317916;
+  border: 1px solid #ffffffd9;
+  background: var(--panel);
+  color: var(--fg);
+}
+.ccNext,
+.ccAnother {
+  justify-content: center;
+  gap: 14px;
+}
+.ccAnother {
+  color: var(--muted);
+  font-size: 13px;
+  gap: 6px;
+}
+.ccAnother:hover {
+  color: var(--ink);
+}
+.ccRecent {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.ccRecent > span {
+  justify-content: space-between;
+  padding: 12px 15px;
+  font-weight: 550;
+}
+.ccMini {
+  overflow: hidden;
+  height: 140px;
+  pointer-events: none;
+}
+.ccMini .ccThumb {
+  transform-origin: top left;
+  width: 200%;
+  height: 280px;
+  transform: scale(0.5);
+  border-radius: 0;
+  color: var(--fg);
+}
+.ccRecent:hover {
+  outline: 2px solid var(--line);
+  border-radius: 20px;
+}
+@media (prefers-color-scheme: dark) {
+  .ccRecent {
+    background: var(--panel);
+    color: var(--fg);
+    border-color: #ffffff35;
+  }
+}
+.ccRoom dialog:has(.ccEditor) {
+  width: min(900px, 95vw);
+}
+.ccRoom .ccModal .ccEditor {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  flex-shrink: 1;
+}
+.ccEditor textarea,
+.ccEditor .ccRead {
+  height: clamp(160px, 52dvh, 610px);
+  min-height: 120px;
+  flex-shrink: 1;
+}
+.ccRoom .ccEditor textarea {
+  font:
+    14px/1.65 ui-monospace,
+    monospace;
+  resize: none;
+}
+.ccEditor .ccRead {
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--bg, #fff);
+}
+.ccEditor [role="alert"] {
+  color: #d04850;
+}
+.ccEditor label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.ccEditor input[type="file"] {
+  width: 100%;
+}
+.ccEditor .bar {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ccChatActions {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+.ccRoom .ccFaces {
+  position: absolute;
+  left: 6px;
+  bottom: calc(100% + 8px);
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  width: min(272px, calc(100% - 12px));
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  padding: 10px;
+  box-shadow: 0 8px 30px #1d20431f;
+  max-height: min(300px, 46dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  z-index: 4;
+}
+.ccFaces button {
+  font-size: 23px;
+  line-height: 1;
+  min-height: 40px;
+  border-radius: 10px;
+}
+.ccFaces button:is(:hover, :focus-visible) {
+  background: var(--accent-soft);
+}
+.ccPending {
+  position: relative;
+  width: 64px;
+  margin: 2px 0 10px;
+}
+.ccPending img {
+  width: 64px;
+  height: min(64px, 12dvh);
+  object-fit: cover;
+  border-radius: 12px;
+}
+.ccPending button {
+  position: absolute;
+  top: -6px;
+  right: -7px;
+  border-radius: 50%;
+  background: #313246;
+  color: white;
+  display: grid;
+  place-items: center;
+  width: 23px;
+  height: 23px;
+}
+.ccRoom .ccPending svg {
+  width: 14px;
+  height: 14px;
+}
+.ccFeed article .ccPhoto {
+  margin-bottom: 4px;
+  padding: 0;
+  max-width: 88%;
+  border-radius: 15px;
+  overflow: hidden;
+  background: #87829e0e;
+}
+.ccPhoto img {
+  width: 100%;
+  max-width: 240px;
+  height: auto;
+  max-height: 220px;
+  object-fit: contain;
+  min-height: 45px;
+}
+.ccRoom dialog:has(.ccLargePhoto) {
+  width: min(980px, 95vw);
+}
+.ccRoom .ccModal .ccLargePhoto {
+  max-height: 65dvh;
+  object-fit: contain;
+  min-height: 0;
+  flex-shrink: 1;
+}
+.ccRoom .ccFaces {
+  background: var(--panel);
+  outline: 1px solid #8d91a93d;
+  filter: drop-shadow(0 6px 12px #2426441c);
+}
+.dark .ccRoom .ccFaces {
+  background: var(--panel);
+}
+.ccRoom .rfPreview .rfTitle {
+  flex: 1;
+}
+.ccRoom .rfPreview > .bar {
+  gap: 10px;
+}
+.ccRoom .ccStage .rfPreview.rfWide {
+  inset: 0;
+  z-index: 12;
+}
+.ccRoom .rfPreview:has(.ccRuntime) {
+  padding: 14px;
+  gap: 9px;
+}
+.ccRoom .rfPreview .ccRead:has(.ccRuntime) {
+  padding: 0;
+  overflow: hidden;
+}
+.ccRuntime {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  gap: 8px;
+  padding-block: 8px;
+}
+.ccRunBar {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 5px;
+}
+.ccRunBar small {
+  flex: 1;
+}
+.ccViewport {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  justify-content: center;
+  background: #8a8fa415;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.ccViewport[data-phone="true"] iframe {
+  max-width: 390px;
+}
+.ccRoom .rfPreview .ccRead .md {
+  max-width: 76ch;
+  margin: auto;
+  font-size: 16px;
+  line-height: 1.8;
+}
+.ccRoom .rfFooter {
+  row-gap: 10px;
+}
+@media (max-width: 460px) {
+  .ccRoom .rfPreview:has(.ccRuntime) {
+    padding: 10px;
+  }
+  .ccRunBar {
+    gap: 5px;
+  }
+  .ccRunBar small {
+    font-size: 11px;
+  }
+}
+.rfVersions,
+.rfHistory button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  font-size: 12px;
+  color: var(--muted);
+  border-radius: 9px;
+}
+.rfVersions {
+  background: var(--accent-soft);
+  font-variant-numeric: tabular-nums;
+}
+.ccRoom .rfVersions svg {
+  width: 13px;
+}
+.rfHistory {
+  margin: 2px 0 6px 36px;
+  border-left: 1px solid var(--line);
+  padding-left: 5px;
+}
+.rfHistory button {
+  width: 100%;
+  text-align: left;
+}
+.rfHistory small {
+  white-space: nowrap;
+}
+.rfHistory button small:last-child {
+  margin-left: auto;
+}
+.rfHistory button:hover,
+.rfHistory button[aria-current],
+.rfVersions:hover {
+  background: var(--accent-soft);
+  color: var(--fg);
+}
+.ccRoom .ccPager {
+  position: absolute;
+  top: 1px;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.ccPager button[title="查看全部作品"] {
+  min-width: 42px;
+}
+.ccRoom .room-thread-scroll [role="status"] svg.animate-spin {
+  color: var(--accent);
+}
+
+.ccRoom dialog:has(.ccShare) {
+  width: min(486px, 94vw);
+}
+.ccRoom .ccModal:has(.ccShare) {
+  gap: 10px;
+  overflow: auto;
+}
+.ccRoom .ccModal .ccShare {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+.ccShareDestination,
+.ccShareActions,
+.ccShareFile {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ccShareDestination {
+  font-size: 13px;
+  color: var(--muted);
+}
+.ccShareDestination b,
+.ccShareFile b {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+  min-width: 0;
+  color: var(--fg);
+  font-weight: 550;
+}
+.ccShareDestination span {
+  flex: none;
+}
+.ccShare .ccTabs {
+  align-self: stretch;
+  display: flex;
+  width: 100%;
+}
+.ccShare .choice-option {
+  flex: 1;
+}
+.ccShareCard {
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  overflow: hidden;
+  background: var(--panel);
+}
+.ccShareFile {
+  padding: 12px 14px;
+  gap: 11px;
+}
+.ccShareFile > div {
+  flex: 1;
+  min-width: 0;
+}
+.ccShareFile .rfMark {
+  width: 34px;
+  height: 39px;
+  flex: none;
+}
+.ccRoom .ccShareFile small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.ccShareContent {
+  max-height: min(32dvh, 280px);
+  overflow: auto;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  overscroll-behavior: contain;
+}
+.ccShareContent[data-web]:has(> .ccPage) {
+  position: relative;
+  height: min(31dvh, 260px);
+  overflow: clip;
+}
+.ccShareContent > .ccPage {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 135%;
+  height: 135%;
+  transform-origin: 0 0;
+  transform: scale(0.74074);
+  background: white;
+}
+@media (max-width: 500px) {
+  .ccShareContent > .ccPage {
+    width: 180%;
+    height: 180%;
+    transform: scale(0.55556);
+  }
+  .ccShare .choice-option {
+    --choice-pad: 6px;
+  }
+}
+.ccShareContent > img,
+.ccShareContent .rfPage img {
+  object-fit: contain;
+  max-height: 25dvh;
+  margin: auto;
+}
+.ccShareContent pre {
+  font: 12px/1.6 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ccShareContent > .md,
+.ccShareContent > pre,
+.ccShareContent > .rfPage,
+.ccShareContent > p {
+  padding: 14px;
+}
+.ccShareContent .md {
+  font-size: 14px;
+}
+.ccShare .ccShareHint {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.ccShareActions {
+  overflow: clip;
+  overflow-clip-margin: 7px;
+  justify-content: flex-end;
+}
+.ccRoom .ccShareActions button {
+  min-height: 38px;
+  padding-inline: 15px;
+  gap: 6px;
+  font-size: 13px;
+}
+.ccShare [role="alert"] {
+  font-size: 13px;
+}
+.ccRoom .studio-header button.studio-share {
+  color: var(--fg);
+  background: var(--chip);
+  font-size: 12px;
+}
+@container (max-width:540px) {
+  .ccRoom .studio-share span,
+  .ccRoom .studio-download-label {
+    display: none;
+  }
+}
+@container (max-width:340px) {
+  .ccRoom .studio-header {
+    gap: 1px;
+    padding-inline: 3px;
+  }
+}
+
+/* Leave room navigation and the floating composer usable after publishing. */
+.ccRoomToasts .tst:has(> .tst-toast[data-kind="success"]:only-of-type) {
+  width: min(196px, 100% - 24px);
+}
+.ccRoomToasts .tst-toast[data-kind="success"] {
+  min-height: 40px;
+  padding-block: 2px;
+  gap: 8px;
+  border-radius: 22px;
+}
+.ccRoomToasts .tst-toast[data-kind="success"] .tst-text {
+  font-size: 13px;
+}
+@media (max-width: 1099px) {
+  .ccRoomToasts .tst {
+    inset-block-start: max(126px, env(safe-area-inset-top));
+  }
+}
+.ccCanvasStart {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 20px;
+}
+.ccCanvasStart button {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 16px;
+  padding: 10px 14px;
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  font-weight: 550;
+}
+.ccCanvasStart button:hover {
+  background: #8988cc30;
+}
+@media (min-height: 561px) {
+  .ccBoard:has(.ccCanvasStart) .ccTools {
+    display: none;
+  }
+}
+@media (max-height: 660px) {
+  .ccBlank:has(.ccCanvasStart) .ccCanvasMark {
+    display: none;
+  }
+}
+.ccBlank p {
+  text-wrap: balance;
+}
+.ccRoom div[data-glass-host]:not(.choice-strip) {
+  background: var(--panel) !important;
+  box-shadow:
+    0 0 0 1px var(--line),
+    var(--shadow) !important;
+  border-radius: 18px;
+}
+.ccRoom div[data-glass-host]:not(.choice-strip) > canvas[aria-hidden="true"],
+.ccRoom div[data-glass-host]:not(.choice-strip) > span[aria-hidden="true"]:nth-child(2),
+.ccRoom button[data-glass-host] > canvas[aria-hidden="true"] {
+  display: none;
+}
+.ccRoom button[data-glass-host] {
+  box-shadow: none !important;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.ccRoom button[data-glass-host]:not(.bg-fg) {
+  background: var(--panel) !important;
+  color: var(--fg);
+}
+.ccRoom button[data-glass-host].bg-fg {
+  background: var(--fg) !important;
+  color: var(--panel) !important;
+}
+.ccRoom button[data-glass-host]:hover {
+  border-color: var(--faint);
+}
+.ccSingleEdit {
+  display: contents;
+}
+@media (min-width: 960px) {
+  .ccRoom dialog:has(.ccEditor[data-web]) {
+    width: min(1360px, 95vw);
+  }
+  .ccSplitEdit {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: 16px;
+    min-height: 0;
+  }
+  .ccRoom .ccEditor[data-web] :is(.ccRead, textarea) {
+    height: min(64dvh, 820px);
+    min-height: 0;
+    max-height: 100%;
+  }
+  .ccSplitEdit textarea {
+    width: 100%;
+  }
+  .ccSplitEdit .ccRead {
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--line);
+  }
+}

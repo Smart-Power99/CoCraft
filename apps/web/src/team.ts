@@ -200,6 +200,9 @@ export function schedule(turn: AssistantTurn, tool: ToolStep) {
                 .join(" · ");
     return {
       ...job,
+      assignedSkills: Array.isArray(steps?.[i]?.skillIds)
+        ? steps[i]!.skillIds!.filter((id) => typeof id === "string")
+        : [],
       task: steps?.[i]?.task ?? (job.tool.args as { task?: string } | null)?.task,
       flow,
       deliveredTo:

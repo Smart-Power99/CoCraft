@@ -147,7 +147,7 @@ export async function copyText(text: string): Promise<boolean> {
   area.value = text;
   area.setAttribute("readonly", "");
   area.style.cssText = "position:fixed;top:0;left:0;opacity:0;pointer-events:none";
-  document.body.append(area);
+  (document.querySelector("dialog[open]") ?? document.body).append(area);
   area.select();
   let copied: boolean;
   try {

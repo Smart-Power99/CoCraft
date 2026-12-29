@@ -40,7 +40,12 @@ function localNames(text: string, md: boolean) {
 }
 const policy =
   "default-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; worker-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; ";
-function htmlSource(text: string, urls: Map<string, string>, nonce: string, interactive = true) {
+export function htmlSource(
+  text: string,
+  urls: Map<string, string>,
+  nonce: string,
+  interactive = true,
+) {
   const linked = urls.size > 0;
   const scripts = !interactive ? "'nonce-" + nonce + "'" : "'unsafe-inline'";
   const head =

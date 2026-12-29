@@ -1,0 +1,818 @@
+.ccBoard .ccPlane .ccCaption {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  transform-origin: left bottom;
+  transform: scale(var(--label-scale));
+  height: 29px;
+  width: calc(100% / var(--label-scale));
+  font-size: 13px;
+  gap: 5px;
+  color: var(--muted);
+}
+.ccBoard .ccPlane .ccCaption b {
+  font: 500 13px/1.4 var(--font-sans);
+}
+.ccBoard .ccPlane [data-format="web"] .ccSurface {
+  border-radius: var(--frame-radius);
+  padding: 0;
+  box-shadow:
+    0 0 0 1px #16274912,
+    0 6px 20px #16274910;
+}
+.ccBoard .ccPlane [data-format="web"] .ccThumb .ccPage {
+  width: calc(100% / var(--frame-scale));
+  height: calc(100% / var(--frame-scale));
+  transform: scale(var(--frame-scale));
+  transform-origin: 0 0;
+}
+.ccBoard .ccPlane [data-playing] .ccThumb {
+  pointer-events: auto;
+}
+.ccBoard .ccPlane [data-playing] .ccThumb:after {
+  pointer-events: none;
+}
+.ccBoard[data-hand] .ccWorld,
+.ccBoard[data-hand] .ccCardHit {
+  cursor: grab;
+}
+.ccBoard[data-arranged]:not([data-hand]) .ccCardHit {
+  cursor: pointer;
+}
+.ccRoom .rfTree .rfFolder .treeFolder,
+.work-files .treeFolder {
+  color: #bd873a;
+  fill: #e9b960;
+  stroke-width: 1.3;
+  flex: none;
+  width: 17px;
+  height: 17px;
+}
+.work-files section > div {
+  margin-left: 16px;
+}
+.work-files .treeFile .rfMark,
+.ccRoom .rfTree .rfLine .rfMark,
+.ccRoom .rfTree .rfBundle .rfMark {
+  width: 19px;
+  height: 19px;
+  flex: none;
+  background: none;
+}
+.ccRoom .rfPanel .rfTree .rfFolder {
+  font-size: 13px;
+  color: var(--fg);
+  gap: 6px;
+}
+.ccRoom .rfPanel .rfTree .rfFolder small {
+  margin-left: auto;
+}
+.ccRoom .rfPanel .rfTree :is(.rfRow, .rfBundle) {
+  min-height: 36px;
+  padding: 5px 6px;
+  gap: 7px;
+}
+.ccRoom .rfPanel .rfTree section > :not(.rfFolder) {
+  margin-left: 16px;
+  border-left: 1px solid var(--line);
+  padding-left: 5px;
+}
+.ccRoom .rfPanel .rfTree .rfLine:has([aria-current]) {
+  background: var(--desk-selected);
+}
+.ccRoom .rfPanel .rfTree .rfRowText > span {
+  font-size: 13px;
+  font-weight: 500;
+}
+.ccRoom .rfPanel .rfTree .rfLine:not(:has([aria-current])) .rfRowText small {
+  display: none;
+}
+.ccRoom .rfPanel .rfTree .rfLine:has(.rfRowText small) .rfRowText small {
+  font-size: 11px;
+}
+[data-chat-doodle] {
+  --context-segment-1: #c7b6ff;
+  --context-segment-2: #91c3f5;
+  --context-segment-3: #71ccdc;
+  --context-segment-4: #78cdb6;
+  --context-segment-5: #fed376;
+  opacity: 0.64;
+}
+.ccRoom[data-studio],
+.main-workbench:has(.studio-pane, .work-files) {
+  --paper: light-dark(#f8f8f8, #1b1b1d);
+  --sheet: light-dark(#f5f5f5, #222224);
+  --key: light-dark(#ebebeb, #313135);
+  --ink: light-dark(#101011, #fafafa);
+  --rule: light-dark(#00000012, #ffffff18);
+  background: var(--paper);
+}
+.ccRoom[data-studio] .ccHead {
+  height: 48px;
+  gap: 6px;
+  border: 0;
+  background: var(--paper) !important;
+}
+.ccRoom[data-studio] .ccHead :is(.rfToggle, .ccGroup, .ccInvite) {
+  height: 30px;
+  border-radius: 99px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+.ccRoom[data-studio] .ccHead :is(.rfToggle, .ccGroup) {
+  background: var(--key);
+}
+.ccRoom[data-studio] .ccAssistant {
+  border: 0;
+  background: transparent !important;
+  padding: 0 12px 10px;
+}
+.ccRoom[data-studio] .ccCollapse {
+  border: 0;
+  min-height: 35px;
+  padding: 0 6px;
+}
+:is(.room-conversation, .main-workbench:has(.studio-pane, .work-files)) .user-bubble {
+  background: #075cca;
+  color: white;
+  border-radius: 20px 20px 5px 20px;
+}
+.ccStage {
+  --edge: 0px;
+  --tab-height: 36px;
+}
+@media (min-width: 741px) {
+  .ccStage.expanded {
+    --edge: var(--assistant);
+  }
+}
+.ccWorkTabs {
+  position: absolute;
+  left: var(--edge);
+  right: 0;
+  top: 0;
+  height: var(--tab-height);
+  display: flex;
+  align-items: end;
+  gap: 2px;
+  padding-left: 12px;
+}
+.ccWorkTabs button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--muted);
+  padding: 6px 13px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 9px 9px 0 0;
+}
+.ccRoom .ccWorkTabs button svg {
+  width: 15px;
+  height: 15px;
+}
+.ccWorkTabs button:hover {
+  background: var(--key);
+}
+.ccWorkTabs button[aria-pressed="true"] {
+  background: var(--sheet);
+  color: var(--ink);
+  border-color: var(--rule);
+  font-weight: 550;
+  position: relative;
+  z-index: 1;
+  bottom: -1px;
+}
+.ccWorkTabs button[aria-pressed="true"] svg {
+  color: #883cff;
+  fill: #efd568;
+}
+.ccRoom[data-studio] .ccStage :is(.ccBoard, .rfPanel) {
+  left: var(--edge);
+  top: var(--tab-height);
+  border: 1px solid var(--rule);
+  border-bottom: 0;
+  border-right: 0;
+  border-top-left-radius: 14px;
+  overflow: hidden;
+}
+.ccRoom[data-studio] .ccStage .rfPanel {
+  width: auto;
+  right: 0;
+  background: var(--sheet) !important;
+  padding: 8px 12px;
+  border-top-left-radius: 14px;
+}
+.ccRoom .ccStage.with-files :is(.ccBoard, .ccOpen, .ccFloat) {
+  visibility: hidden;
+}
+.ccRoom .ccStage.with-files .ccBoard {
+  right: 0;
+}
+.ccRoom .ccStage .ccOpen {
+  left: auto;
+  right: 10px;
+  top: 0;
+  height: 30px;
+  border-radius: 30px;
+  font-size: 12px;
+}
+.ccRoom .ccStage .rfPanel aside {
+  gap: 5px;
+}
+.ccRoom .ccStage .rfPanel .bar strong,
+.ccRoom .ccStage .rfPanel .rfCount {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.ccRoom .ccStage .rfPanel .rfSearch {
+  border: 0;
+  min-height: 30px;
+  border-radius: 7px;
+  background: var(--rule);
+  max-width: 420px;
+}
+.ccRoom .ccStage .rfPanel .rfTree :is(.rfFolder, .rfRow, .rfBundle) {
+  height: 29px;
+  min-height: 29px;
+  padding-block: 0;
+  font-size: 13px;
+}
+.ccRoom .ccStage .rfPanel .rfTree .rfRowText small {
+  display: none;
+}
+.ccRoom .ccStage .rfPanel .rfTree .rfLine {
+  border-radius: 6px;
+}
+.ccRoom .rfTree .rfLine:is(:hover, :focus-within) {
+  background: var(--rule);
+}
+@media (hover: hover) {
+  .ccRoom .rfTree .rfLine:not(:hover, :focus-within) .rfMore {
+    opacity: 0;
+  }
+}
+@media (max-width: 740px) {
+  .ccStage.expanded:not(.with-files) .ccWorkTabs,
+  .ccStage.discussing .ccWorkTabs {
+    display: none;
+  }
+}
+.ccRoom .ccStage .ccWorld.vetd-canvas-bg {
+  --secondary: light-dark(#efefef, #242426);
+  --foreground: var(--ink);
+}
+.ccWorld.vetd-canvas-bg:before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 65px;
+  background: linear-gradient(var(--sheet), transparent);
+  pointer-events: none;
+  z-index: 1;
+}
+.ccRoom .ccBoard .ccPlane [data-selected] .ccSurface {
+  outline: 2px solid var(--vetd-selected);
+  outline-offset: 0;
+}
+.ccRoom .ccBoard .ccPlane [data-selected] .ccCaption {
+  color: var(--vetd-selected);
+}
+.ccRoom .ccBoard .ccPlane .ccCaption {
+  height: 24px;
+}
+.ccRoom .ccBoard .ccPlane .ccCaption b {
+  font-size: 12px;
+}
+.ccRoom .ccBoard .ccPlane [data-format="web"] .ccSurface {
+  box-shadow: none;
+}
+.ccRoom[data-studio] .ccBoard :is(.ccPager, .boardModes) {
+  position: absolute;
+  top: 12px;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  border: 0;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--key) 88%, transparent);
+  backdrop-filter: blur(14px);
+  padding: 2px;
+  box-shadow: none !important;
+  z-index: 2;
+}
+.ccRoom[data-studio] .ccBoard .ccPager {
+  left: 12px;
+  right: auto;
+  background: transparent;
+}
+.ccRoom .ccBoard .boardModes {
+  right: 12px;
+  left: auto;
+}
+.ccRoom .ccBoard .boardModes button {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 99px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.boardModes button[aria-pressed="true"] {
+  background: light-dark(#0002, #fff2);
+}
+.boardModes button:disabled {
+  opacity: 0.4;
+}
+.ccRoom[data-studio] .ccBoard .ccTools {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px;
+  position: absolute;
+  bottom: 14px;
+  max-width: calc(100% - 14px);
+  border: 1px solid var(--rule);
+  background: var(--panel) !important;
+  box-shadow:
+    0 2px 5px #0001,
+    0 6px 16px #0001 !important;
+  z-index: 2;
+}
+.ccRoom .ccBoard .ccTools button,
+.ccRoom .ccBoard .ccPager .ccIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  width: 34px;
+  height: 34px;
+  border-radius: 100px;
+  background: var(--key);
+  font-size: 13px;
+  transition:
+    transform 0.15s,
+    background 0.15s;
+}
+.ccRoom .ccBoard .ccPager .ccIcon {
+  min-width: 25px;
+  width: 25px;
+  height: 25px;
+  background: transparent;
+}
+.ccRoom .ccBoard .ccTools button[title="恢复原始大小"] {
+  min-width: 58px;
+}
+.ccRoom .ccBoard .ccTools button:disabled {
+  opacity: 0.38;
+}
+.ccRoom .ccBoard .ccTools button[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--panel);
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .ccRoom .ccBoard .ccTools button:enabled:hover {
+    transform: translateY(-3px) scale(1.12);
+  }
+}
+.ccRoom .ccBoard .ccTools button svg {
+  width: 16px;
+  height: 16px;
+}
+.ccRoom .ccBoard:has(.ccCanvasStart) .ccTools {
+  display: none;
+}
+.frameActions {
+  display: flex;
+  align-items: center;
+  position: absolute;
+  top: clamp(50px, calc(50% + var(--frame-y) - 66px), calc(100% - 260px));
+  left: clamp(145px, calc(50% + var(--frame-x)), 100% - 145px);
+  transform: translateX(-50%);
+  z-index: 4;
+  gap: 2px;
+  border-radius: 24px;
+  background: var(--ink);
+  color: var(--panel);
+  box-shadow: 0 2px 10px #0002;
+  padding: 3px;
+}
+.ccRoom :is(.frameActions, .readerMore) summary {
+  list-style: none;
+  cursor: pointer;
+}
+.ccRoom summary::-webkit-details-marker {
+  display: none;
+}
+.ccRoom .frameActions :is(button, a, summary),
+.ccRoom .readerMore summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 29px;
+  min-width: 28px;
+  padding: 0 6px;
+  gap: 5px;
+  border-radius: 18px;
+  white-space: nowrap;
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.ccRoom .frameActions .askFrame {
+  padding-inline: 9px;
+  background: #8884;
+}
+.ccRoom .frameActions :is(button, a, summary):hover,
+.ccRoom .readerMore summary:hover {
+  background: #8883;
+}
+.ccRoom .frameActions svg,
+.ccRoom .readerMore svg {
+  width: 15px;
+  height: 15px;
+}
+.ccRoom .frameActions .frameMenu,
+.ccRoom .readerMore .rfFooter {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  position: absolute;
+  right: 0;
+  top: calc(100% + 5px);
+  padding: 5px;
+  border-radius: 12px;
+  border: 1px solid var(--rule);
+  background: var(--panel);
+  color: var(--fg);
+  box-shadow: 0 6px 26px #0002;
+  min-width: 164px;
+  z-index: 7;
+}
+.ccRoom .frameActions .frameMenu :is(button, a),
+.ccRoom .readerMore .rfFooter :is(button, a) {
+  justify-content: flex-start;
+  width: 100%;
+  gap: 8px;
+  border-radius: 7px;
+  font-size: 13px;
+  padding: 0 9px;
+  height: 32px;
+}
+.frameMenu button[aria-pressed="true"] {
+  background: var(--key);
+}
+.ccRoom .frameMenu small {
+  margin-left: auto;
+  font-size: 11px;
+}
+@container board (max-width:520px) {
+  .ccRoom .ccBoard .ccTools .viewHistory {
+    display: none;
+  }
+  .ccRoom[data-studio] .ccBoard .ccTools {
+    gap: 1px;
+    padding: 3px;
+    overflow: auto;
+    scrollbar-width: none;
+  }
+  .ccRoom .ccBoard .ccTools button {
+    min-width: 30px;
+    width: 30px;
+  }
+  .ccRoom .ccBoard .ccTools button[title="恢复原始大小"] {
+    min-width: 44px;
+  }
+}
+.ccRoom[data-studio] .ccStage .rfPreview {
+  padding: 0;
+  gap: 0;
+  background: var(--sheet) !important;
+}
+.ccRoom[data-studio] .ccStage .rfPreview:not(.rfWide) {
+  left: var(--edge);
+}
+.ccRoom .ccStage .rfPreview .rfReaderHead {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 3px;
+  min-height: 42px;
+  padding: 4px 7px 4px 12px;
+  overflow: visible;
+}
+.ccRoom .ccStage .rfReaderHead .rfTitle {
+  flex: 1;
+  min-width: 0;
+}
+.ccRoom .ccStage .rfReaderHead .rfTitle strong {
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ccRoom .ccStage .rfReaderHead .ccIcon {
+  width: 27px;
+  min-width: 27px;
+  height: 27px;
+}
+.ccRoom .ccStage .rfReaderHead svg {
+  width: 15px;
+  height: 15px;
+}
+.ccRoom .ccStage .rfReaderHead .rfStep {
+  padding: 0;
+  gap: 0;
+  box-shadow: none !important;
+  background: none !important;
+}
+.ccRoom .ccStage .rfReaderHead .rfStep span {
+  display: none;
+}
+.ccRoom .readerMore {
+  position: relative;
+}
+.ccRoom .ccStage .readerMore .rfFooter {
+  container-type: normal;
+  min-width: 150px;
+}
+.ccRoom .readerMore .rfFooter span {
+  display: inline;
+}
+.ccRoom .ccStage .rfPreview .ccRead {
+  border: 0;
+  background: var(--panel);
+}
+.ccRoom .ccStage .ccRuntime {
+  padding: 0;
+  gap: 0;
+}
+.ccRoom .ccStage .ccRuntime .designTools {
+  padding: 5px 9px;
+  border-top: 1px solid var(--rule);
+}
+.ccRoom .ccStage .ccRuntime .designTools span {
+  flex-basis: 0;
+}
+.ccRoom .ccStage .ccRunBar {
+  gap: 3px;
+  padding: 0;
+}
+.ccRoom .readerTools .designModes {
+  gap: 0;
+  border-radius: 20px;
+  background: var(--key);
+  padding: 2px;
+}
+.ccRoom .readerTools .designModes button {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 16px;
+  font-size: 12px;
+}
+.ccRoom .readerTools .designModes svg {
+  display: none;
+}
+.ccRoom .readerTools .designModes [aria-pressed="true"] {
+  background: light-dark(#0002, #fff2);
+  font-weight: 600;
+}
+@container reader (max-width:520px) {
+  .ccRoom .ccStage .rfReaderHead .rfStep {
+    display: none;
+  }
+  .ccRoom .readerTools .designModes button {
+    padding: 0 6px;
+  }
+  .ccRoom .ccStage .rfPreview .rfReaderHead {
+    gap: 0;
+    padding-inline: 6px;
+  }
+
+  .ccRoom .ccStage .ccRuntime .designTools {
+    justify-content: flex-end;
+  }
+  .ccRoom .ccStage .ccRuntime .designTools button {
+    padding: 0 6px;
+  }
+}
+@media (min-width: 1024px) {
+  .main-workbench aside.work-files,
+  .main-workbench .studio-pane:not([data-wide="true"]) {
+    max-width: calc(100% - 365px);
+    border: 1px solid var(--rule);
+    border-radius: 14px 0 0;
+    background: var(--sheet);
+  }
+}
+.main-workbench .studio-pane .studio-header {
+  min-height: 39px;
+  background: var(--sheet);
+  gap: 4px;
+  padding: 3px 8px;
+}
+.main-workbench .studio-pane .studio-tools {
+  min-height: 34px;
+  padding: 2px 8px;
+  background: var(--sheet);
+}
+.main-workbench aside.work-files h2 {
+  font-size: 13px;
+  font-weight: 550;
+}
+.main-workbench aside.work-files .treeFile {
+  min-height: 29px;
+  padding-block: 1px;
+}
+
+.ccRoom .frameActions summary::before,
+.ccRoom .readerMore summary::before {
+  content: none;
+}
+.ccRoom .ccStage .frameActions {
+  max-width: calc(100% - 8px);
+  left: clamp(145px, calc(50% + var(--frame-x)), 100% - 145px);
+}
+.ccRoom .ccStage .frameActions :is(button, summary) {
+  padding-inline: 5px;
+}
+.ccRoom[data-studio] .ccHead .rfToggle:not(.sampleLaunch) {
+  margin-left: 0;
+}
+.ccRoom[data-studio] .ccHead .rfToggle:not(.sampleLaunch),
+.ccRoom[data-studio] .ccHead .ccGroup {
+  margin-left: -6px;
+  border-radius: 0;
+}
+.ccRoom[data-studio] .ccHead .sampleLaunch {
+  border-radius: 99px 0 0 99px;
+}
+.ccRoom[data-studio] .ccHead .ccGroup {
+  border-radius: 0 99px 99px 0;
+}
+.ccRoom[data-studio] .ccHead :is(.rfToggle, .ccGroup):hover {
+  background: var(--desk-selected);
+}
+.ccRoom[data-studio] .ccHead :is(.rfToggle, .ccGroup) svg {
+  width: 16px;
+  height: 16px;
+}
+.ccRoom .ccStart .recentFrames h2 {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 500;
+  margin: 0 10px 5px;
+}
+.ccRoom .recentFrames .ccRecent {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 4px 9px;
+  border: 0;
+  background: none;
+  border-radius: 9px;
+  box-shadow: none;
+  font-size: 14px;
+}
+.ccRoom .recentFrames .ccRecent:hover {
+  background: var(--rule);
+}
+.ccRoom .recentFrames .ccRecent b {
+  flex: 1;
+  font-weight: 500;
+}
+.ccRoom .recentFrames .ccRecent .rfMark {
+  height: 19px;
+  width: 19px;
+  display: grid;
+  padding: 0;
+  background: none;
+}
+.ccRoom .recentFrames .ccRecent svg {
+  height: 15px;
+  width: 15px;
+}
+.ccRoom .recentFrames .ccRecent > svg {
+  color: var(--muted);
+}
+.ccRoom .ccStage .rfPanel aside {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+.ccRoom .ccStage .rfPanel aside > .bar {
+  grid-row: 1;
+  grid-column: 2;
+}
+.ccRoom .ccStage .rfPanel aside > .bar strong {
+  display: none;
+}
+.ccRoom .ccStage .rfPanel .rfSearch {
+  grid-row: 1;
+  grid-column: 1;
+  align-self: center;
+}
+.ccRoom .ccStage .rfPanel aside > :not(.bar, .rfSearch) {
+  grid-column: 1/-1;
+}
+.ccRoom .ccStage .rfPanel aside > .rfTree {
+  grid-row: 3;
+}
+.ccRoom .ccStage .rfPanel .rfSearch input {
+  min-width: 0;
+}
+.ccRoom .ccStage .ccRuntime .designTools span {
+  white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (min-width: 1024px) {
+  .main-workbench aside.work-files {
+    width: 62%;
+    position: relative;
+  }
+}
+.main-workbench .studio-pane .studio-header {
+  height: auto;
+  min-height: 42px;
+  flex-wrap: nowrap;
+}
+.main-workbench .studio-header .studio-tools {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+}
+.main-workbench .studio-header .studio-tools button.ml-auto span,
+.main-workbench .studio-header .artifact-tabs svg {
+  display: none;
+}
+.main-workbench .studio-header .studio-tools button {
+  min-width: 26px;
+  min-height: 28px;
+  padding-inline: 6px;
+}
+.main-workbench .studio-header:has(.studio-tools[data-history="true"]) {
+  flex-wrap: wrap;
+}
+.main-workbench .studio-header .studio-tools[data-history="true"] {
+  order: 4;
+  width: 100%;
+  overflow-x: auto;
+}
+@container (max-width:520px) {
+  .main-workbench .studio-pane .studio-header :is(a, button:not(.genie-field-trigger)) {
+    min-width: 24px;
+    padding-inline: 4px;
+  }
+  .main-workbench .studio-pane .studio-header .studio-tools {
+    flex-shrink: 0;
+  }
+}
+
+.main-workbench aside.work-files {
+  isolation: isolate;
+}
+.ccRoom[data-studio] .ccHead :is(.ccIcon, .rfToggle, .ccGroup) {
+  box-shadow: none !important;
+}
+.ccRoom .ccStage.discussing .ccBoard {
+  top: 0;
+}
+.ccRoom .ccStage .rfReaderHead .readerMore .rfFooter button {
+  width: 100%;
+  justify-content: flex-start;
+}
+.ccRoom .ccStage .rfReaderHead .readerMore .rfFooter {
+  max-height: calc(100dvh - 114px);
+  overflow: auto;
+  flex-wrap: nowrap;
+}
+.ccRoom .ccStage .ccBoard .frameMenu {
+  max-height: calc(100dvh - 186px);
+  overflow: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ccRoom .vetd-dot-glow {
+    display: none;
+  }
+}
+@media (max-width: 740px) {
+  .ccRoom[data-studio] .ccHead .rfToggle {
+    padding: 0;
+    width: 28px;
+  }
+}

@@ -126,6 +126,11 @@ describe("run lifecycle", () => {
     });
     expect(response.statusCode).toBe(202);
     expect((await t.finishedRun(response.json().id)).status).toBe("succeeded");
+    const log = await t.store.listEvents(response.json().id, 0);
+    const preparing = log.findIndex((e) => e.type === "tool.preparing");
+    expect(preparing).toBeGreaterThan(-1);
+    expect(preparing).toBeLessThan(log.findIndex((e) => e.type === "tool.started"));
+    expect(log[preparing]!.data).toEqual({ toolName: "text_create", characters: 0 });
     expect(prompt).toContain("本轮已选择的技能：Excel 表格、Word 文档");
     expect(prompt).toContain("文本与 Markdown");
     const transcript = (await t.app.inject({ url: "/sessions/" + id + "/messages" })).json()

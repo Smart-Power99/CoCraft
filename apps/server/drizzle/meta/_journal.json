@@ -134,6 +134,27 @@
       "when": 1798075000000,
       "tag": "0018_skill_origin",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798076000000,
+      "tag": "0019_rooms",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798076001000,
+      "tag": "0020_room_canvas",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798076002000,
+      "tag": "0021_room_session",
+      "breakpoints": true
     }
   ]
 }

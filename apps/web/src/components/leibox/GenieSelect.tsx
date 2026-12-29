@@ -17,6 +17,7 @@ export function GenieSelect<Value extends string>({
   disabled,
   placeholder,
   toolbar = false,
+  wide = false,
 }: {
   label: string;
   options: GenieOption<Value>[];
@@ -25,6 +26,7 @@ export function GenieSelect<Value extends string>({
   disabled?: boolean;
   placeholder?: string;
   toolbar?: boolean;
+  wide?: boolean;
 }) {
   return (
     <Select.Root
@@ -58,7 +60,11 @@ export function GenieSelect<Value extends string>({
           align="start"
           sideOffset={4}
           collisionPadding={12}
-          className={toolbar ? "genie-toolbar-positioner" : "genie-field-positioner"}
+          className={
+            toolbar
+              ? "genie-toolbar-positioner"
+              : "genie-field-positioner" + (wide ? " genie-wide" : "")
+          }
         >
           <Select.Popup className="genie-popup genie-options">
             <Select.List className="genie-options-list">

@@ -59,6 +59,7 @@ export function toSessionMessage(stored: StoredMessage): SessionMessage {
       return {
         ...base,
         role: "user",
+        ...(message.supplementId ? { supplementId: message.supplementId } : {}),
         text: textOf(message.content),
         ...(message.advanceGoal ? { goal: message.goal } : {}),
         ...(message.planMode ? { planMode: true } : {}),
